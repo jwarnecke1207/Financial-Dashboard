@@ -611,7 +611,7 @@ importTimeRouter.post("/team", express.raw({ type: () => true, limit: "40mb" }),
   const cutoff = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
   const missingRecent = missing.filter((m) => m.last && m.last >= cutoff);
 
-  const changed = plans.filter((p) => p.u && p.what.length), fresh = plans.filter((p) => !p.u), unchanged = plans.filter((p) => p.u && !p.what.length).length;
+  const changed = plans.filter((p) => p.u && p.what.length), fresh = plans.filter((p) => !p.u), unchanged = plans.filter((p) => p.u && !p.proposed.length).length; // (people whose changes you left out all count as held back, not as matching)
   const lastWorked = new Map((db.prepare("SELECT user_id AS uid, MAX(date) AS d, ROUND(SUM(hours), 1) AS h FROM time_entries GROUP BY user_id").all() as unknown as { uid: number; d: string; h: number }[]).map((x) => [x.uid, x]));
   const subName = new Map([...subs.values()].map((x) => [x.id, x.name]));
   const inFile = new Set(plans.filter((p) => p.u).map((p) => p.u!.id));

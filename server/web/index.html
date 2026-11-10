@@ -7508,7 +7508,7 @@ MODULES.push({
   id: 'import', admin: 1, label: 'Import', title: 'Import', sub: 'Load time entries, jobs or team members from a file. Nothing changes until you confirm. Admins only.',
   mount(root) { this.kind = this.kind || 'time'; this.shell(root); },
   shell(root) {
-    this.buf = null; this.tm = { matches: {}, cands: {} }; const t = this.kind === 'time';
+    this.buf = null; this.tm = { matches: {}, cands: {}, skip: {} }; const t = this.kind === 'time';
     root = root || $('#body');
     root.innerHTML = `<div class="att-ctl" style="margin-bottom:14px"><button class="btn ${this.kind === 'time' ? 'pri' : ''}" data-kind="time">Time entries</button><button class="btn ${this.kind === 'jobs' ? 'pri' : ''}" data-kind="jobs">Jobs</button><button class="btn ${this.kind === 'team' ? 'pri' : ''}" data-kind="team">Team members</button></div>
       <div class="notice small">${t
@@ -7528,7 +7528,7 @@ MODULES.push({
         <div style="margin-top:12px"><button class="btn pri" id="icheck" disabled>Check the file</button> <span class="mute small" id="istat"></span></div></div>
       <div id="ires"></div>`;
     root.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { this.kind = b.dataset.kind; this.shell(); });
-    $('#ifile').onchange = async e => { const f = e.target.files[0]; this.buf = f ? await f.arrayBuffer() : null; this.tm = { matches: {}, cands: {} }; $('#icheck').disabled = !f; $('#ires').innerHTML = ''; $('#istat').textContent = f ? f.name : ''; };
+    $('#ifile').onchange = async e => { const f = e.target.files[0]; this.buf = f ? await f.arrayBuffer() : null; this.tm = { matches: {}, cands: {}, skip: {} }; $('#icheck').disabled = !f; $('#ires').innerHTML = ''; $('#istat').textContent = f ? f.name : ''; };
     $('#icheck').onclick = () => this.run(true);
     $('#iexp')?.addEventListener('click', async e => {
       e.preventDefault();
@@ -7544,7 +7544,7 @@ MODULES.push({
     if (this.kind === 'time') { if ($('#iaj').checked) q.set('addJobs', '1'); if ($('#iae').checked) q.set('addEmployees', '1'); if (Object.keys(this.tm.matches).length) q.set('matches', JSON.stringify(this.tm.matches)); } else if (this.kind === 'team') { if ($('#ian').checked) q.set('addNew', '1'); if (!$('#inm').checked) q.set('names', '0'); if ($('#inc').value) q.set('newCompany', $('#inc').value); if ($('#ioff').checked) q.set('turnOffMissing', '1'); if ($('#ipm').checked) q.set('pmAdmin', '1'); } else if ($('#iup').checked) q.set('update', '1');
     const b64 = buf => { const u = new Uint8Array(buf); let out = ''; for (let i = 0; i < u.length; i += 0x8000) out += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(out); };
     const r = this.kind === 'team'
-      ? await fetch('/dash/import/team?' + q, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/vnd.bobcat-team+json', 'X-File-Name': encodeURIComponent($('#ifile')?.files?.[0]?.name || '') }, body: JSON.stringify({ file: b64(this.buf), matches: Object.fromEntries(Object.entries(this.tm.matches).filter(([, v]) => v !== 'new')) }) })
+      ? await fetch('/dash/import/team?' + q, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/vnd.bobcat-team+json', 'X-File-Name': encodeURIComponent($('#ifile')?.files?.[0]?.name || '') }, body: JSON.stringify({ file: b64(this.buf), matches: Object.fromEntries(Object.entries(this.tm.matches).filter(([, v]) => v !== 'new')), skip: this.tm.skip || {} }) })
       : await fetch(`/dash/import/${this.kind}?` + q, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent($('#ifile')?.files?.[0]?.name || '') }, body: this.buf });
     const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Upload failed'); return j;
   },
@@ -7587,12 +7587,31 @@ MODULES.push({
       ${team ? (d.newPeople > miss.length ? `<div class="mute small">…and ${(d.newPeople - miss.length).toLocaleString()} more new people (only the first 400 are compared)</div>` : '') : more(d.missingEmployeeCount, miss.length)}`;
   },
   /* everyone in the app to pick from: the loaded company's people, or (before a company is picked) the list from the server */
+  /* Team file: everyone already here that the file would change. Accept or Deny each person, or untick a single change
+     (the owner, 2026-11-10: "on the ones that say they are being updated, give me the option to accept or deny changes"). */
+  reviewHtml(d) {
+    const rv = d.review, n = v => Number(v || 0).toLocaleString(), skip = this.tm.skip || {};
+    const yes = rv.filter(p => p.changes.some(c => c.on)).length, no = rv.length - yes;
+    return `<h2 style="margin-top:14px">People to be updated (${n(rv.length)})</h2>
+      <div class="csub">Accept or deny each person's changes, or untick a single change. Only what's accepted is changed. <b>${n(yes)}</b> accepted${no ? `, <b>${n(no)}</b> denied` : ''}.
+        <a href="#" data-rv-all="yes">Accept all</a> · <a href="#" data-rv-all="no">Deny all</a></div>
+      <div id="irv" style="max-height:60vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:2px 12px;margin-top:8px">${rv.map(p => {
+        const on = p.changes.filter(c => c.on).length, denied = !on, all = on === p.changes.length, whole = (skip[p.key] || []).includes('*');
+        return `<div data-rp="${esc(p.key)}" style="padding:9px 0;border-bottom:1px solid var(--line)">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b>${esc(p.name)}</b> <span class="mono mute small">${p.id ? '#' + esc(p.id) : ''}</span>
+            <span class="small" style="color:${denied ? 'var(--bad)' : all ? 'var(--good)' : 'var(--warn)'}">${denied ? 'Denied: nothing changes' : all ? 'Accepted' : `Accepted ${on} of ${p.changes.length}`}</span><span style="flex:1"></span>
+            <button class="btn sm ${!denied ? 'pri' : ''}" data-rv="yes">Accept</button><button class="btn sm ${denied ? 'danger' : ''}" data-rv="no">Deny</button></div>
+          ${p.changes.map(c => `<label class="small" style="display:flex;gap:8px;align-items:center;margin:4px 0 0 4px;cursor:pointer;${c.on ? '' : 'color:var(--mute);text-decoration:line-through'}"><input type="checkbox" data-rc="${esc(c.kind)}" ${c.on ? 'checked' : ''} ${whole ? 'disabled' : ''}> ${esc(c.text)}</label>`).join('')}</div>`; }).join('')}</div>`;
+  },
   pool() { return S.EMPS.size ? [...S.EMPS.values()] : (this.people || []).map(p => ({ ...p, id: String(p.id), term: !!p.term })); },
   matchBind() {
     if (!S.EMPS.size && !this.people) api('/dash/import/people').then(p => { this.people = p; const dl = $('#tm-emps'); if (dl) dl.innerHTML = this.pool().map(e => `<option value="${esc(e.name)}${e.ext ? ' #' + esc(e.ext) : ''}">`).join(''); }).catch(() => {});
     const el = $('#ires'), tm = this.tm; if (!el) return;
-    const recheck = () => { this.keepY = window.scrollY; this.run(true); };
+    const recheck = () => { this.keepY = window.scrollY; this.keepRv = $('#irv')?.scrollTop ?? null; this.run(true); };
+    tm.skip = tm.skip || {};
     el.onchange = e => {
+      const rp = e.target.closest('[data-rp]');
+      if (rp && e.target.dataset.rc) { const offK = [...rp.querySelectorAll('[data-rc]')].filter(c => !c.checked).map(c => c.dataset.rc); if (offK.length) tm.skip[rp.dataset.rp] = offK; else delete tm.skip[rp.dataset.rp]; return recheck(); }
       const box = e.target.closest('[data-tm]'); if (!box) return; const k = box.dataset.tm;
       if (e.target.type === 'radio') { tm.matches[k] = e.target.value; return recheck(); }
       if (e.target.dataset.tmSearch !== undefined) {
@@ -7603,6 +7622,10 @@ MODULES.push({
       }
     };
     el.onclick = e => {
+      const rv = e.target.closest('[data-rv]');
+      if (rv) { e.preventDefault(); const k = rv.closest('[data-rp]')?.dataset.rp; if (rv.dataset.rv === 'yes') delete tm.skip[k]; else tm.skip[k] = ['*']; return recheck(); }
+      const rva = e.target.closest('[data-rv-all]');
+      if (rva) { e.preventDefault(); if (rva.dataset.rvAll === 'yes') tm.skip = {}; else (this.lastD?.review || []).forEach(p => { tm.skip[p.key] = ['*']; }); return recheck(); }
       if (!e.target.closest('[data-tm-all]')) return; e.preventDefault();
       for (const [k, c] of Object.entries(tm.cands)) if (!tm.matches[k] && (c.list[0]?.score || 0) >= 85 && !(this.lastD?.matchedByYou || []).some(x => x.key === k)) tm.matches[k] = String(c.list[0].id);
       recheck();
@@ -7644,7 +7667,7 @@ MODULES.push({
       } else if (this.kind === 'team') {
         const c = d.changes;
         html = `<div class="card"><h2>${dry ? '2. What will happen' : 'Done'}</h2><div class="kpis">` +
-          kp('People in file', d.usablePeople.toLocaleString(), `${d.rowsInFile.toLocaleString()} rows${d.duplicatesInFile ? ', ' + d.duplicatesInFile + ' repeated' : ''}`) + kp(dry ? 'Will be updated' : 'Updated', (dry ? d.willUpdate : d.updated).toLocaleString(), `${d.unchanged.toLocaleString()} already match`) +
+          kp('People in file', d.usablePeople.toLocaleString(), `${d.rowsInFile.toLocaleString()} rows${d.duplicatesInFile ? ', ' + d.duplicatesInFile + ' repeated' : ''}`) + kp(dry ? 'Will be updated' : 'Updated', (dry ? d.willUpdate : d.updated).toLocaleString(), `${d.unchanged.toLocaleString()} already match${(n => n ? ` · ${n.toLocaleString()} denied` : '')((d.review || []).filter(p => !p.changes.some(c => c.on)).length)}`) +
           kp(dry ? (d.addNew ? 'Will be added' : 'Won\'t be added') : 'Added', (dry ? d.willAddNew : d.added).toLocaleString(), `${d.newPeople.toLocaleString()} not in the app`) +
           (d.turnOffMissing ? kp(dry ? 'Will be turned off' : 'Turned off', (dry ? d.willTurnOff : d.turnedOff).toLocaleString(), 'not in the file') : '') + `</div>`;
         if (d.turnOffMissing && d.willTurnOff) html += `<div class="notice small" style="margin-top:12px;${d.turnOffRecent ? 'border-color:var(--bad)' : ''}"><b>${d.willTurnOff.toLocaleString()}</b> active people aren't in this file and ${dry ? 'will be' : 'were'} turned off (their old time stays). ${d.turnOffRecent ? `<b style="color:var(--bad)">${d.turnOffRecent} of them entered time in the last 30 days:</b> ${d.sampleTurnOffRecent.map(x => `${esc(x.name)} (${esc(x.last)})`).join(', ')}${d.turnOffRecent > d.sampleTurnOffRecent.length ? '…' : ''}. Add them to the file or untick the box if that's wrong.` : 'None of them entered time in the last 30 days.'}</div>`;
@@ -7652,7 +7675,8 @@ MODULES.push({
         if (rowsC.length) html += `<h2 style="margin-top:14px">Changes to people already in the app</h2>${list(rowsC, x => `<tr><td>${esc(x[0])}</td><td class="num">${x[1].toLocaleString()}</td></tr>`)}`;
         if (d.protectedSkipped) html += `<div class="notice small" style="margin-top:12px"><b>${d.protectedSkipped}</b> company or status change${d.protectedSkipped === 1 ? '' : 's'} for admin or superintendent logins ${dry ? 'will be' : 'were'} skipped on purpose.</div>`;
         if (d.unknownCompanies.length) html += `<div class="notice small" style="margin-top:12px"><b>Companies I don't recognize</b> (those people keep their current company): ${d.unknownCompanies.map(x => `${esc(x.company)} (${x.count})`).join(', ')}</div>`;
-        if (d.sampleChanged.length) html += `<h2 style="margin-top:14px">First changes</h2>${list(d.sampleChanged, x => `<tr><td>${esc(x.name)}<div class="mute small mono">${esc(x.id)}</div></td><td class="small">${x.what.map(esc).join('<br>')}</td></tr>`)}${more(d.willUpdate, d.sampleChanged.length)}`;
+        if (dry && (d.review || []).length) html += this.reviewHtml(d);
+        else if (d.sampleChanged.length) html += `<h2 style="margin-top:14px">First changes</h2>${list(d.sampleChanged, x => `<tr><td>${esc(x.name)}<div class="mute small mono">${esc(x.id)}</div></td><td class="small">${x.what.map(esc).join('<br>')}</td></tr>`)}${more(d.willUpdate, d.sampleChanged.length)}`;
         html += this.matchHtml(d, dry, more);
         if (d.newPeople && d.sampleNew.length) html += `<h2 style="margin-top:14px">${d.addNew ? 'New people' : 'People not in the app (not added)'}</h2>${list(d.sampleNew, x => `<tr><td>${esc(x.name)}</td><td class="mono">${esc(x.id)}</td><td class="small">${esc(x.company || '')}${x.rank ? ' · ' + esc(x.rank) : ''}</td></tr>`)}${more(d.newPeople, d.sampleNew.length)}`;
         if (d.unusable.length) html += `<h2 style="margin-top:14px">Rows that can't be used</h2>${list(d.unusable, x => `<tr><td>${esc(x.reason)}</td><td class="num">${x.count}</td></tr>`)}`;
@@ -7677,8 +7701,9 @@ MODULES.push({
       $('#ijobs')?.addEventListener('click', () => go('jobs'));
       $('#iemps')?.addEventListener('click', () => go('employees'));
       if (this.keepY != null) { window.scrollTo(0, this.keepY); this.keepY = null; }
+      if (this.keepRv != null && $('#irv')) { $('#irv').scrollTop = this.keepRv; this.keepRv = null; }
       if ((this.kind === 'time' || this.kind === 'team') && dry) this.matchBind();
-      if (!dry) { this.tm = { matches: {}, cands: {} }; toast(this.kind === 'time' ? `Imported ${d.added.toLocaleString()} entries` : this.kind === 'team' ? `Updated ${d.updated.toLocaleString()}, added ${d.added.toLocaleString()}${d.turnedOff ? ', turned off ' + d.turnedOff.toLocaleString() : ''}` : `Imported ${d.added.toLocaleString()} jobs`); if (S.chosen) { try { await reloadAll(); } catch {} } $('#ifile').value = ''; this.buf = null; $('#icheck').disabled = true; }
+      if (!dry) { this.tm = { matches: {}, cands: {}, skip: {} }; toast(this.kind === 'time' ? `Imported ${d.added.toLocaleString()} entries` : this.kind === 'team' ? `Updated ${d.updated.toLocaleString()}, added ${d.added.toLocaleString()}${d.turnedOff ? ', turned off ' + d.turnedOff.toLocaleString() : ''}` : `Imported ${d.added.toLocaleString()} jobs`); if (S.chosen) { try { await reloadAll(); } catch {} } $('#ifile').value = ''; this.buf = null; $('#icheck').disabled = true; }
     } catch (e) { toast(e.message); $('#istat').textContent = e.message; }
     if (dry) $('#icheck').disabled = false;
   }
