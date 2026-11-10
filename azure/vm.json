@@ -1,0 +1,15 @@
+﻿{
+    "resourceGroup":  "bobcat-dashboard",
+    "location":  "southcentralus",
+    "vmName":  "bobcat-dashboard",
+    "size":  "Standard_B2pls_v2",
+    "dnsLabel":  "bobcat-dashboard",
+    "adminUser":  "bobcat",
+    "sshKey":  "~/.ssh/bobcat_azure",
+    "vault":  "bobcat-dashboard-backups",
+    "host":  "bobcat-dashboard.southcentralus.cloudapp.azure.com",
+    "addresses":  [
+                      "bobcat-dashboard.southcentralus.cloudapp.azure.com"
+                  ],
+    "image":  "Canonical:ubuntu-24_04-lts:server-arm64:latest"
+}

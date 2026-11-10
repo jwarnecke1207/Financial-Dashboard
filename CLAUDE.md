@@ -1,0 +1,73 @@
+# CLAUDE.md — Bobcat Contracting Dashboard
+
+Read `HANDOFF.md` first: accounts, everyday jobs, and the business rules (OQs, permits, payroll, fleet...). This file is
+the technical background for working on the code.
+
+## Ground rules (from the owner; always apply)
+- Never handle secrets: don't ask for, print, echo or write passwords/keys/tokens. The user sets them with
+  `azure\set-secret.ps1 NAME`. Never `SELECT *` on `users`.
+- Never open, list or read anything on the X: drive. Use only local copies the user names; don't open neighbouring
+  files; ask before anything marked privileged/confidential. Delete scratch copies of user files with personal data after use.
+- No Azure/Railway/Tenna sign-ins or account changes by Claude. Ask before anything that adds cost.
+- **Deploy to production only after the user says "go".** Show what changed and test locally first.
+- Live data changes go through code + deploy (a one-time migration guarded by a `meta` key, logged), never by hand.
+- No permanent deletes without asking; prefer soft delete / restorable copies.
+- Talk to the user in plain words; they are the business owner, not a developer.
+
+## Layout
+- `server/src/index.ts` — Express app; serves `server/web/index.html` (cached at start, `__BOBCAT_VERSION__` replaced by
+  a hash; keep exactly ONE `__BOBCAT_VERSION__` in index.html), `/version`, `/health`; mounts routers with `requireAuth`.
+- `server/src/db.ts` — `node:sqlite` DatabaseSync, schema created/migrated at startup (`CREATE TABLE IF NOT EXISTS`,
+  `ALTER TABLE ... ADD COLUMN` in try/catch). One-time data changes use a `meta` key so they run once.
+- `server/src/access.ts` — `whoIs(uid)` → `Who {full, pages, limit, company, codes, areas, allowed, mvaOnly}`;
+  `can(w, page, level)`, `unlimited(w)`. Positions (`access_positions`, `user_positions`, `combine()` = union of pages,
+  widest limit). `requestCompanyName()` = the page's company (X-Bobcat-Company, AsyncLocalStorage). OQ reach: inside the
+  OQs company a login with the `oq` page sees only oq/jobs/employees, for every company. Time Entry roll-out pause
+  (`meta entry_rollout`). Every access change → `accessLog.ts` (`logAccess`/`logAccessChange`).
+- `server/src/routes/*.ts` — one router per area (dash, payroll, approval, lineup, permits, permitRequests, leaks, fleet,
+  incidents, audits, jsas, oq, jobCosts, importTime, timeDupes, backup, auth, boreLogs, jobMaps...).
+  `jobMaps.ts`: lines/events on a job's map (`job_map_items`, photos in `job_map_files` via `docFiles.ts`); view = Jobs page +
+  `jobAllowed`, change = page `jobmap`. Front end: `jobMapCard()` / `JM` (Leaflet drawing, no plugin; stations from `jmNear`).
+  `boreLogs.ts`: `fileBoreLog(id, by)` keeps one PDF per bore log in its job's `job_files` (`bore_log_id`, category "Bore log";
+  form + photos + scanned PDF pages via pdf-lib), called after every save/status/document change (`addDocRoutes` `after`).
+  `src/wdr.ts` reads exported Atmos WDR as-built PDFs (pdf-parse with a spacing-aware pagerender); `/dash/job-map/wdr/read`
+  and `/wdr/draw` match and draw them (`wdrPlan`, `wdrMatches`); front end `wdrDrawer()`.
+- `server/src/permitCo.ts` — permits per company: SQL functions `in_co(subsidiary_id)` / `cur_co()`; every permits query
+  must use `in_co(subsidiary_id)` and inserts set `subsidiary_id`.
+- `server/src/oqIsn.ts` — ISN exports, rank tasks (`meta oq_rank_tasks`), re-prints (`oq_reprints`).
+- `server/src/fleetHours.ts` — Tenna hours/miles/PM/work orders/fuel/idling imports.
+- `server/web/index.html` — the entire front end (~9k lines, vanilla JS). Key pieces: `S` (state), `api()` (fetch
+  wrapper adding auth + X-Bobcat-Company), `MODULES` (pages), `may(page, level)`, `allowedModules()`, `NOT_ROLLED_OUT`,
+  `go(id)`, `chooseCompany()`, `S.architect` (only the Architect opens Logins: server `isArchitect` / `needArchitect`), `openDrawer()`, `tapTile()` + `drillDrawer()` (every tile must drill down),
+  `RANK_WORD`, OQ helpers (`oqPrep`, `oqTaskPerson`, `oqReqFor`, `oqStatus`, `oqPills`).
+- `azure/` — `deploy.ps1`, `set-secret.ps1`, `restore.ps1`, `allow-my-ip.ps1`, `vm.json` (host, user `bobcat`, key path).
+- `backup/` — nightly copy scripts (run on a PC by the user).
+
+## Conventions
+- New page: add a `MODULES` entry, an access page id in `PAGE_IDS` (access.ts) + `ACCESS_PAGES` (index.html) or reuse
+  one via `page:`, and enforce it server-side with `can()`. Pages that belong to Fleet/Safety/OQs set `cos: [...]`.
+- Match/link people by employee number (`users.external_id`); show names prominently.
+- Store rank codes, show words (`rankWord`).
+- Pages must fit a 375 px phone (wide tables inside `.tablewrap`).
+- Tiles: `tapTile` + `drillDrawer`, list total = tile number.
+- Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).
+  A page with its own drop zone must call `preventDefault()` on drop so the shared one leaves it alone.
+- Colors are CSS variables in three theme blocks (light, dark media query, `[data-theme=dark]`); add new ones to all three.
+- Don't show where data came from on OQ screens (user rule).
+- Security headers are set for every response in `server/src/index.ts` (Content-Security-Policy, no framing, nosniff, HSTS on
+  the live server). The page may only load from this site plus Google Fonts: a new outside script, style, font, image or
+  API call must be added to the CSP there or the browser blocks it. No CORS (only the site's own pages call the server).
+- The server refuses to start in production without its own `JWT_SECRET` (auth.ts); never set it to the dev key.
+
+## Editing and checking
+- Edits to the big files are usually small exact-string patches (a Python script with `assert s.count(a) == 1`,
+  preserving the file's line endings). Shell heredocs can turn `\b` into a literal backspace — after any shell-written
+  patch run `grep -c $'\x08' server/web/index.html` (must be 0).
+- After changes:
+  - `cd server && npx tsc --noEmit`
+  - extract the largest `<script>` from index.html to a temp file and `node --check` it.
+- Local test server: `DATA_DIR=<a test folder, never live data>`, `JWT_SECRET=dev-only-secret-change-me`, `PORT=4010`,
+  `npx tsx src/index.ts`. Restart after editing index.html. Test tokens: `jwt.sign({id, amr: 'mfa'}, secret)` (amr must
+  be the string "mfa"). The browser keeps the token in localStorage `bobcat-token`.
+- Deploy: `powershell -ExecutionPolicy Bypass -File .\azure\deploy.ps1`, then check `/version` and grep the live HTML for
+  the change.

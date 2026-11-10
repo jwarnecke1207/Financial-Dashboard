@@ -1,0 +1,33 @@
+# The dashboard on the Azure VM: the same Docker image as Railway, plus Caddy in front for HTTPS.
+# deploy.ps1 copies the project to /srv/bobcat/app and runs: docker compose -f azure/compose.yaml up -d --build
+name: bobcat
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: /srv/bobcat/.env
+    environment:
+      PORT: "4000"
+      NODE_ENV: production
+    volumes:
+      - /srv/bobcat/data:/app/data
+    expose:
+      - "4000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  caddy:
+    image: caddy:2.8
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /srv/bobcat/app/azure/Caddyfile:/etc/caddy/Caddyfile:ro
+      - /srv/bobcat/caddy:/data
+    depends_on:
+      - app

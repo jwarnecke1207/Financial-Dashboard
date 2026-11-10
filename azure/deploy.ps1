@@ -1,0 +1,67 @@
+<#
+  Puts the current dashboard on the Azure VM (the Azure version of "railway up"). From the project folder:
+      powershell -ExecutionPolicy Bypass -File .\azure\deploy.ps1
+  Copies the code (never the local data, logins files or node_modules), builds the same Docker image Railway builds,
+  restarts the dashboard, and checks it answers. The data on the VM (/srv/bobcat/data) is never touched.
+#>
+$ErrorActionPreference = 'Continue'  # not Stop: Windows PowerShell turns ssh's harmless warnings into errors; each step checks its own result
+$root = Split-Path $PSScriptRoot -Parent
+$c = Get-Content (Join-Path $PSScriptRoot 'vm.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+if (-not $c.host) { throw 'No VM yet: run create-vm.ps1 first.' }
+$key = $c.sshKey -replace '^~', $HOME
+$target = "$($c.adminUser)@$($c.host)"
+$sshOpt = @('-i', $key, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=15')
+# send a bash script to the VM as a plain Linux file (Windows PowerShell would add a byte-order mark and CRLF line endings) and run it as root
+function Invoke-Remote([string]$script) {
+  $tmp = Join-Path $env:TEMP 'bobcat-remote.sh'
+  [IO.File]::WriteAllText($tmp, ($script -replace "`r", ''), (New-Object System.Text.UTF8Encoding $false))
+  & scp @sshOpt $tmp "${target}:/tmp/bobcat-remote.sh" | Out-Host; if ($LASTEXITCODE) { return $LASTEXITCODE }
+  & ssh @sshOpt $target 'sudo bash /tmp/bobcat-remote.sh; rc=$?; rm -f /tmp/bobcat-remote.sh; exit $rc' | Out-Host  # shown, not returned
+  $rc = $LASTEXITCODE
+  Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+  return $rc
+}
+
+# Caddy serves every address in vm.json (the Azure name, and the company address once it's pointed here)
+$sites = ($c.addresses | ForEach-Object { $_ }) -join ', '
+@"
+# Made by deploy.ps1 from vm.json "addresses". Caddy gets and renews the HTTPS certificates itself.
+$sites {
+	encode gzip
+	reverse_proxy app:4000
+}
+"@ | Set-Content (Join-Path $PSScriptRoot 'Caddyfile') -Encoding ASCII
+
+$tar = Join-Path $env:TEMP 'bobcat-deploy.tgz'
+Push-Location $root
+try {
+  & tar -czf $tar --exclude=server/node_modules --exclude=server/data --exclude=server/dist --exclude='*.xlsx' --exclude='*.db' --exclude='*.db-*' `
+    Dockerfile .dockerignore server azure/compose.yaml azure/Caddyfile
+  if ($LASTEXITCODE) { throw 'Packing the code failed' }
+} finally { Pop-Location }
+Write-Host ("Code packed: {0:N1} MB" -f ((Get-Item $tar).Length / 1MB))
+
+& scp @sshOpt $tar "${target}:/tmp/bobcat-deploy.tgz"
+if ($LASTEXITCODE) { throw 'Copying to the VM failed (if the office internet address changed, run allow-my-ip.ps1)' }
+$remote = @'
+set -e
+cd /srv/bobcat
+rm -rf app.new && mkdir app.new && tar -xzf /tmp/bobcat-deploy.tgz -C app.new
+rm -rf app.old && { [ -d app ] && mv app app.old || true; } && mv app.new app
+cd app
+docker compose -f azure/compose.yaml up -d --build --remove-orphans
+docker image prune -f >/dev/null
+for i in $(seq 1 40); do
+  s=$(docker inspect -f '{{.State.Health.Status}}' $(docker compose -f azure/compose.yaml ps -q app) 2>/dev/null || true)
+  [ "$s" = healthy ] && { echo "Dashboard is up"; exit 0; }
+  sleep 3
+done
+echo "The dashboard didn't come up; last log lines:"; docker compose -f azure/compose.yaml logs --tail 30 app; exit 1
+'@
+$rc = Invoke-Remote $remote
+if ($rc) { throw 'Deploy failed (see above)' }
+Remove-Item $tar -Force
+foreach ($a in $c.addresses) {
+  try { $h = Invoke-RestMethod -Uri "https://$a/health" -TimeoutSec 60 -UseBasicParsing; Write-Host "https://$a/health -> ok=$($h.ok)" -ForegroundColor Green }
+  catch { Write-Host "https://$a not answering yet ($($_.Exception.Message)). A new address can take a minute for its HTTPS certificate." -ForegroundColor Yellow }
+}

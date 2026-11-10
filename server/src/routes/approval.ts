@@ -1,0 +1,204 @@
+import express, { Router, Request } from "express";
+import crypto from "crypto";
+import { db, jobArea } from "../db";
+import { whoIs, can, unlimited, deniedMessage, Who, splitAreas } from "../access";
+import { lineupAreas } from "./lineup";
+import { payFor } from "./payroll";
+
+/*
+  Payroll approval. Every weekday, everyone expected in an area has either time or a 0 ("didn't work", with a reason) that their
+  foreman entered. At the end of the week the area's superintendent checks the week and ticks Approved; that can't be done while
+  anyone is missing a weekday. Changing any time or 0 in the area that week afterwards undoes the approval (it has to be approved
+  again). Payroll's exports to the payroll system only take approved weeks unless the office chooses to include the rest.
+  Who is expected in an area for a week: active people assigned to the area (Employees), anyone with time on the area's jobs that
+  week, and people with no assigned area whose time in the 4 weeks before was mostly in the area. Dismissed people and office
+  (full-access) logins without time there that week are not expected. Salaried people (Employees checkbox) aren't on it at all:
+  not listed, never missing, and their time isn't part of the area's hours or what undoes an approval.
+  An area is the code inside the job number (D04 in 01-D04-01173).
+  Page access: "approval" (view to look, change to enter 0s and approve). A login limited to areas sees its own areas (job codes,
+  assigned areas, Lineup); a login that sees every company sees them all.
+*/
+export const approvalRouter = Router();
+class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
+const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
+  try { res.json(fn(req)); } catch (e) {
+    if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
+    console.error(e); res.status(500).json({ error: "Server error" });
+  }
+};
+const who = (req: Request, edit = false): Who => {
+  const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
+  if (!can(w, "approval", edit ? "edit" : "view")) throw new HttpError(403, deniedMessage("approval", edit ? "edit" : "view"));
+  return w;
+};
+const isIso = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
+const addDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+export const monday = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); return addDays(iso, -((d.getUTCDay() + 6) % 7)); };
+const today = () => new Date().toISOString().slice(0, 10);
+export const REASONS = ["Off", "Rain day", "Sick", "No show", "Vacation", "Holiday", "Other"];
+
+/** The areas a login can approve (null: all). */
+const areasFor = (w: Who) => (unlimited(w) ? null : lineupAreas(w));
+
+type Ent = { id: number; uid: number; date: string; s: string; f: string; h: number; jn: string };
+type Person = { id: number; name: string; ext: string | null; rank: string | null; areas: string; active: number; role: string; salaried: number };
+/** A week's time, people, 0s and home areas, read once and shared by every area of that week. */
+export function weekData(week: string) {
+  const days = Array.from({ length: 7 }, (_, i) => addDays(week, i)), end = days[6];
+  const all = db.prepare("SELECT te.id, te.user_id AS uid, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, j.job_number AS jn FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.date BETWEEN ? AND ?").all(addDays(week, -56), end) as unknown as (Ent & { area?: string })[];
+  for (const e of all) e.area = jobArea(e.jn);
+  const inWeek = all.filter((e) => e.date >= week);
+  const people = new Map((db.prepare("SELECT id, name, external_id AS ext, rank, areas, active, role, salaried FROM users WHERE merged_into IS NULL").all() as unknown as Person[]).map((p) => [p.id, p]));
+  // home area from the 4 weeks before, for people with no assigned area (someone who hasn't worked in a month isn't expected)
+  const byArea = new Map<number, Map<string, number>>(), since = addDays(week, -28);
+  for (const e of all) if (e.date < week && e.date >= since) { const m = byArea.get(e.uid) ?? byArea.set(e.uid, new Map()).get(e.uid)!; m.set(e.area!, (m.get(e.area!) ?? 0) + e.h); }
+  const homes = new Map<number, string>(); for (const [uid, m] of byArea) homes.set(uid, [...m].sort((a, b) => b[1] - a[1])[0][0]);
+  const marks = new Map((db.prepare("SELECT user_id AS uid, date, reason, created_by AS by FROM day_marks WHERE date BETWEEN ? AND ?").all(week, end) as unknown as { uid: number; date: string; reason: string; by: string }[]).map((m) => [m.uid + "|" + m.date, m]));
+  return { week, days, inWeek, people, homes, marks };
+}
+/** Everything about one area's week: who's expected, each day's hours or 0, what's missing, and a fingerprint of it all. */
+export function areaWeek(area: string, week: string, wd = weekData(week)) {
+  const { days, inWeek, people, homes, marks } = wd, t = today();
+  const here = inWeek.filter((e) => e.area === area && !people.get(e.uid)?.salaried);
+  const home = (uid: number) => homes.get(uid) ?? "";
+  const ids = new Set<number>(here.map((e) => e.uid));
+  const byUser = new Map<number, typeof inWeek>(); for (const e of inWeek) (byUser.get(e.uid) ?? byUser.set(e.uid, []).get(e.uid)!).push(e);
+  for (const p of people.values()) {
+    if (!p.active || p.role === "admin" || p.salaried) continue; // office logins are only expected where they put time in; salaried people never
+    const as = splitAreas(p.areas);
+    if (as.includes(area) || (!as.length && home(p.id) === area)) ids.add(p.id);
+  }
+  const rows = [...ids].map((uid) => people.get(uid)).filter((p): p is Person => !!p).map((p) => {
+    const cells = days.map((d, i) => {
+      const mine = (byUser.get(p.id) ?? []).filter((e) => e.date === d), inArea = mine.filter((e) => e.area === area);
+      const h = Math.round(inArea.reduce((a, e) => a + e.h, 0) * 100) / 100, other = Math.round((mine.reduce((a, e) => a + e.h, 0) - h) * 100) / 100;
+      const m = marks.get(p.id + "|" + d);
+      const st = h > 0 ? "worked" : other > 0 ? "elsewhere" : m ? "zero" : i >= 5 || d > t || !p.active ? "none" : "missing";
+      return { date: d, hours: h, other, otherAreas: [...new Set(mine.filter((e) => e.area !== area).map((e) => e.area!))], reason: m?.reason ?? "", by: m?.by ?? "", st, entries: inArea.map((e) => ({ id: e.id, s: e.s, f: e.f, h: e.h, jn: e.jn })) };
+    });
+    return { id: p.id, name: p.name, ext: p.ext || "", rank: p.rank || "", active: !!p.active, cells, total: Math.round(cells.reduce((a, c) => a + c.hours, 0) * 100) / 100, missing: cells.filter((c) => c.st === "missing").length };
+  }).sort((a, b) => b.missing - a.missing || a.name.localeCompare(b.name));
+  const fp = crypto.createHash("sha1").update(JSON.stringify([here.map((e) => [e.id, e.uid, e.date, e.s, e.f, e.h]).sort(), rows.map((r) => [r.id, r.cells.map((c) => c.reason)])])).digest("hex");
+  return { area, week, days, rows, missing: rows.reduce((a, r) => a + r.missing, 0), hours: Math.round(here.reduce((a, e) => a + e.h, 0) * 100) / 100, fp };
+}
+/** The approval of an area's week, and whether it still holds (nothing changed since). */
+export function approvalOf(area: string, week: string, fp?: string, wd?: ReturnType<typeof weekData>) {
+  const a = db.prepare("SELECT approved_by AS by, approved_at AS at, fingerprint AS fp FROM payroll_approvals WHERE area = ? AND week = ?").get(area, week) as { by: string; at: string; fp: string } | undefined;
+  if (!a) return null;
+  const current = fp ?? areaWeek(area, week, wd ?? weekData(week)).fp;
+  return { by: a.by, at: a.at, valid: a.fp === current };
+}
+/** The approved (and unchanged) area-weeks between two dates, as "AREA|monday" keys. */
+export function approvedKeys(from: string, to: string) {
+  const out = new Set<string>(), wds = new Map<string, ReturnType<typeof weekData>>();
+  for (const a of db.prepare("SELECT area, week FROM payroll_approvals WHERE week BETWEEN ? AND ?").all(monday(from), to) as unknown as { area: string; week: string }[]) {
+    const wd = wds.get(a.week) ?? wds.set(a.week, weekData(a.week)).get(a.week)!;
+    if (approvalOf(a.area, a.week, undefined, wd)?.valid) out.add(a.area + "|" + a.week);
+  }
+  return out;
+}
+/** The areas with time in a week (for the office's list). */
+/** Each person's time lines for the week (every area, not just this one) and their 0s, for the drop-down under their row. */
+function withLines(cur: ReturnType<typeof areaWeek>, wd: ReturnType<typeof weekData>) {
+  const ids = new Set(cur.rows.map((r) => r.id)), mine = wd.inWeek.filter((e) => ids.has(e.uid));
+  const info = new Map<number, { job: string; notes: string; by: string; equip: string }>();
+  if (mine.length) {
+    const q = mine.map(() => "?").join(",");
+    for (const d of db.prepare(`SELECT te.id, j.description AS job, te.notes, u.name AS by, (SELECT group_concat(eq.name, ', ') FROM time_entry_equipment x JOIN equipment eq ON eq.id = x.equipment_id WHERE x.time_entry_id = te.id) AS equip
+      FROM time_entries te JOIN jobs j ON j.id = te.job_id LEFT JOIN users u ON u.id = te.created_by WHERE te.id IN (${q})`).all(...mine.map((e) => e.id)) as unknown as { id: number; job: string; notes: string | null; by: string | null; equip: string | null }[])
+      info.set(d.id, { job: d.job, notes: d.notes ?? "", by: d.by ?? "", equip: d.equip ?? "" });
+  }
+  // pay worked out the same way as on Payroll: Grade 1 double time, weekly overtime, per diem and rig
+  const pay = payFor(cur.week, cur.days[6]), area = cur.area;
+  const payBy = new Map<string, typeof pay.lines>(); for (const l of pay.lines) { const k = l.empNo + "|" + l.employee; (payBy.get(k) ?? payBy.set(k, []).get(k)!).push(l); }
+  const otBy = new Map<string, { ot: number; dt: number }>();
+  for (const [no, nm, job, date, ot, dt] of pay.overtime) { if (jobArea(job) !== area) continue; const k = no + "|" + nm + "|" + date, v = otBy.get(k) ?? otBy.set(k, { ot: 0, dt: 0 }).get(k)!; v.ot += ot; v.dt += dt; }
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return { ...cur, fp: undefined, rows: cur.rows.map((r0) => {
+    const pk = (r0.ext || String(r0.id)) + "|" + r0.name, pl = (payBy.get(pk) ?? []).sort((a, b) => a.date.localeCompare(b.date) || a.job.localeCompare(b.job) || a.payId.localeCompare(b.payId));
+    const tot = { dbl: 0, pd: 0, rig: 0, ot: 0, dt: 0 };
+    // each day, for this area: Grade 1 double time, per diem, rig, and overtime (1.5x past 40 in the week; no double time for long weeks)
+    const cells = r0.cells.map((c) => {
+      const here = pl.filter((l) => l.date === c.date && String(l.area).toUpperCase() === area), o = otBy.get(pk + "|" + c.date);
+      const dbl = r2(here.reduce((a, l) => a + (l.payId === "Double Time" ? l.units ?? 0 : 0), 0)), pd = r2(here.reduce((a, l) => a + (l.payId === "Per Diem" ? l.amount ?? 0 : 0), 0));
+      const rig = r2(here.reduce((a, l) => a + (l.payId === "Welders Rig Reimbursement" ? l.amount ?? 0 : 0), 0)), ot = r2(o?.ot ?? 0), dt = r2(o?.dt ?? 0);
+      tot.dbl += dbl; tot.pd += pd; tot.rig += rig; tot.ot += ot; tot.dt += dt;
+      return { ...c, dbl, pd, rig, ot, dt };
+    });
+    const r = { ...r0, cells, pay: { dbl: r2(tot.dbl), pd: r2(tot.pd), rig: r2(tot.rig), ot: r2(tot.ot), dt: r2(tot.dt) },
+      payLines: pl.map((l) => ({ date: l.date, jn: l.job, job: l.jobDesc.replace(l.job, "").trim(), area: String(l.area).toUpperCase(), payId: l.payId, units: l.units, amount: l.amount })) };
+    const lines = mine.filter((e) => e.uid === r.id).sort((a, b) => a.date.localeCompare(b.date) || a.s.localeCompare(b.s))
+      .map((e) => ({ id: e.id, date: e.date, jn: e.jn, area: e.area!, s: e.s, f: e.f, h: e.h, ...(info.get(e.id) ?? { job: "", notes: "", by: "", equip: "" }) }));
+    const zeros = wd.days.flatMap((d) => { const m = wd.marks.get(r.id + "|" + d); return m ? [{ date: d, reason: m.reason, by: m.by ?? "" }] : []; });
+    return { ...r, lines, zeros };
+  }) };
+}
+const areasWithTime = (week: string) => [...new Set((db.prepare("SELECT DISTINCT j.job_number AS jn FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.date BETWEEN ? AND ?").all(week, addDays(week, 6)) as unknown as { jn: string }[]).map((r) => jobArea(r.jn)))].sort();
+
+approvalRouter.get("/", handle((req) => {
+  const w = who(req), A = areasFor(w), week = monday(isIso(req.query.week) ? req.query.week : addDays(today(), -7));
+  const list = (A ? [...A].sort() : [...new Set([...areasWithTime(week), ...((db.prepare("SELECT DISTINCT area FROM payroll_approvals WHERE week = ?").all(week) as unknown as { area: string }[]).map((x) => x.area))])].sort());
+  const wd = weekData(week);
+  const all = list.map((a) => { const x = areaWeek(a, week, wd), ap = approvalOf(a, week, x.fp); return { area: a, people: x.rows.length, missing: x.missing, hours: x.hours, approved: ap ? (ap.valid ? "yes" : "changed") : "no", by: ap?.by ?? "" }; });
+  // an area with nobody on it (e.g. only salaried people's time) isn't listed, unless that week was approved
+  const summary = all.filter((x) => x.people || x.hours || x.approved !== "no");
+  const area = String(req.query.area ?? "").toUpperCase() || summary[0]?.area || "";
+  if (area && A && !A.has(area)) throw new HttpError(403, "That isn't one of your areas");
+  const cur = area ? areaWeek(area, week, wd) : null, ap = cur ? approvalOf(area, week, cur.fp) : null;
+  const friday = addDays(week, 4);
+  return { week, area, areas: summary, data: cur ? withLines(cur, wd) : null, approval: ap, reasons: REASONS, canEdit: can(w, "approval", "edit"),
+    canApprove: !!cur && can(w, "approval", "edit") && cur.missing === 0 && today() >= friday, waitFriday: today() < friday };
+}));
+
+/** Approve (or take back) an area's week. Not while anyone is missing a weekday. */
+approvalRouter.post("/approve", express.json(), handle((req) => {
+  const w = who(req, true), A = areasFor(w), area = String(req.body?.area ?? "").toUpperCase(), week = monday(String(req.body?.week ?? ""));
+  if (!area || !isIso(week)) throw new HttpError(400, "Pick the area and week");
+  if (A && !A.has(area)) throw new HttpError(403, "That isn't one of your areas");
+  if (req.body?.approve === false) { db.prepare("DELETE FROM payroll_approvals WHERE area = ? AND week = ?").run(area, week); return { ok: true }; }
+  if (today() < addDays(week, 4)) throw new HttpError(400, "A week can be approved from its Friday on");
+  const x = areaWeek(area, week);
+  if (x.missing) throw new HttpError(400, `${x.missing} day${x.missing === 1 ? " is" : "s are"} still missing. Every weekday needs time or a 0.`);
+  db.prepare("INSERT INTO payroll_approvals (area, week, approved_by, approved_by_id, approved_at, fingerprint) VALUES (?, ?, ?, ?, datetime('now'), ?) ON CONFLICT(area, week) DO UPDATE SET approved_by = excluded.approved_by, approved_by_id = excluded.approved_by_id, approved_at = excluded.approved_at, fingerprint = excluded.fingerprint")
+    .run(area, week, w.name, w.id, x.fp);
+  return { ok: true };
+}));
+
+/** Enter 0 for people on days they didn't work (with the reason); or take a 0 back off. Needs Time Entry or Payroll Approval change access. */
+export const marksRouter = Router();
+const markWho = (req: Request) => {
+  const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
+  if (!can(w, "entry", "edit") && !can(w, "approval", "edit")) throw new HttpError(403, "Entering a 0 needs change access to Time Entry or Payroll Approval");
+  return w;
+};
+marksRouter.post("/", express.json(), handle((req) => {
+  const w = markWho(req), b = req.body ?? {};
+  const dates = (Array.isArray(b.dates) ? b.dates : [b.date]).filter(isIso).slice(0, 31), ids = (Array.isArray(b.userIds) ? b.userIds : []).map(Number).filter(Number.isInteger).slice(0, 200);
+  const reason = REASONS.includes(String(b.reason)) ? String(b.reason) : "Off";
+  if (!dates.length || !ids.length) throw new HttpError(400, "Pick the people and the day");
+  if (dates.some((d: string) => d > addDays(today(), 7))) throw new HttpError(400, "That day is too far ahead");
+  const ppl = db.prepare(`SELECT id, name, active, subsidiary_id AS sub FROM users WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as unknown as { id: number; name: string; active: number; sub: number | null }[];
+  const off = ppl.filter((p) => !p.active); if (off.length) throw new HttpError(400, `${off.map((p) => p.name).join(", ")} ${off.length === 1 ? "is" : "are"} dismissed`);
+  if (!unlimited(w) && w.company != null && ppl.some((p) => p.sub !== w.company)) throw new HttpError(403, "You can only enter 0s for people in your company");
+  const has = db.prepare("SELECT 1 AS x FROM time_entries WHERE user_id = ? AND date = ? AND hours > 0 LIMIT 1");
+  const ins = db.prepare("INSERT INTO day_marks (user_id, date, reason, created_by) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, date) DO UPDATE SET reason = excluded.reason, created_by = excluded.created_by, created_at = datetime('now')");
+  let n = 0; const skipped: string[] = [];
+  db.exec("BEGIN");
+  try {
+    for (const p of ppl) for (const d of dates) { if (has.get(p.id, d)) { skipped.push(`${p.name} ${d}`); continue; } ins.run(p.id, d, reason, w.name); n++; }
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { ok: true, added: n, skipped };
+}));
+marksRouter.delete("/", express.json(), handle((req) => {
+  markWho(req); const uid = Number(req.body?.userId), date = String(req.body?.date ?? "");
+  if (!Number.isInteger(uid) || !isIso(date)) throw new HttpError(400, "Pick the person and day");
+  db.prepare("DELETE FROM day_marks WHERE user_id = ? AND date = ?").run(uid, date);
+  return { ok: true };
+}));
+/** The 0s entered for a day (shown on Time Entry under the day's entries). */
+marksRouter.get("/", handle((req) => {
+  const w = markWho(req), date = String(req.query.date ?? ""); if (!isIso(date)) throw new HttpError(400, "Pick a day");
+  return (db.prepare("SELECT m.user_id AS id, u.name, u.external_id AS ext, u.subsidiary_id AS sub, m.reason, m.created_by AS by FROM day_marks m JOIN users u ON u.id = m.user_id WHERE m.date = ? ORDER BY u.name").all(date) as unknown as { id: number; name: string; ext: string | null; sub: number | null; reason: string; by: string }[])
+    .filter((m) => unlimited(w) || w.company == null || m.sub === w.company).map(({ sub, ...m }) => m);
+}));

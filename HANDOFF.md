@@ -1,0 +1,359 @@
+# Bobcat Dashboard: Hand-off Guide
+
+How the dashboard is built, how to keep it running, and every decision made along the way, so someone other than
+Joseph Warnecke can take it over. Written 2026-11-05. **No passwords, keys or secrets are in this file, and none
+should ever be added.**
+
+Live site: https://bobcat-dashboard.southcentralus.cloudapp.azure.com
+
+---
+
+## 1. What has to happen before the hand-off (accounts)
+
+The dashboard depends on these accounts. Today most of them are in Joseph's name only. Each one needs a second owner
+**before** he leaves. These are sign-in / account steps, so a person does them (not Claude).
+
+| # | What | Where it lives now | What to do |
+|---|------|--------------------|------------|
+| 1 | **The code** (this folder) | Joseph's OneDrive: `CH Accounting\New folder (2)` | Move it somewhere the company owns (a private GitHub repository under a Bobcat account, or a shared SharePoint/Teams folder). A departed user's OneDrive is usually deleted after the retention period. See section 9 for what NOT to copy. |
+| 2 | **Azure subscription** (the server, its backups, the map key) | "Azure subscription 1", pay-as-you-go, in its own directory `jwarneckebobcatcontracting.onmicrosoft.com` (not Bobcat's main Microsoft 365), signed in as jwarnecke@bobcatcontracting.com | Azure portal → Subscriptions → Azure subscription 1 → Access control (IAM) → Add role assignment → **Owner** → the new person (invite them as a guest of that directory first if needed). Make sure the billing card is a company card (Cost Management + Billing). Longer term: transfer the subscription into Bobcat's main tenant. |
+| 3 | **Deploy access to the server** (SSH) | One SSH key, on Joseph's PC only (`~/.ssh/bobcat_azure`). The server firewall only allows SSH from the office internet address. | The new person makes their **own** key (`ssh-keygen -t ed25519 -f ~/.ssh/bobcat_azure`) and someone with access adds the public half (`.pub`) to `/home/bobcat/.ssh/authorized_keys` on the server (or Azure portal → the VM → Reset password → "Add SSH public key", user `bobcat`). Never copy Joseph's private key. If the office IP changes, run `azure\allow-my-ip.ps1` (needs `az login`). |
+| 4 | **Sign in with Microsoft** (app registration) | App "Bobcat Dashboard" in the same Azure directory (Microsoft Entra ID → App registrations). Its secret expires about **Nov 2028**. | Entra ID → App registrations → Bobcat Dashboard → Owners → add the new person. Put a reminder on the calendar for the secret renewal (new secret → `azure\set-secret.ps1 ENTRA_CLIENT_SECRET`). Coworkers are invited to that directory as guests. |
+| 5 | **The dashboard itself** | Joseph's login is the only **Architect** (the only login that opens Logins); full access does not open Logins | The Architect is set in code only (`users.architect`; see `isArchitect` in `server/src/access.ts` and the one-time `architect_2026` step in `routes/dash.ts`). To hand it over, change it in code and deploy. Also give the new person Full access and two-step sign-in. |
+| 6 | **Nightly backup copy to a PC** | Runs from Joseph's PC (if set up) | Run `backup\Set-Up-Nightly-Backup.ps1` on a company PC that stays on, then `azure\set-secret.ps1 BACKUP_KEY -FromBackupSetup` on the PC with the SSH key. Point its folder at a shared/company location. |
+| 7 | **Railway** (the old host) | **Closed** (Joseph deleted the account 2026-11-10). The old `...up.railway.app` link no longer works or forwards. | Nothing to do. Use the Azure address only. |
+| 8 | **Web address** | Only the Azure name above. A company address (e.g. connect.bobcatcontracting.com) was discussed, not set up. | Whoever manages bobcatcontracting.com DNS adds an A record to the server's IP; then add it to `azure\vm.json` → `addresses`, deploy, and add the new `/auth/microsoft/callback` URL to the app registration. |
+
+Monthly cost: about **$40–45** (server ~$29, disk, IP, backup vault, maps).
+
+---
+
+## 2. How it's built (one page)
+
+- **One server** (Azure VM `bobcat-dashboard`, Ubuntu 24.04 ARM, 2 vCPU / 4 GB, South Central US, resource group
+  `bobcat-dashboard`). It runs two Docker containers: `bobcat-app-1` (the dashboard) and `bobcat-caddy-1` (HTTPS with an
+  automatic Let's Encrypt certificate).
+- **The dashboard** is Node.js 24 + Express + TypeScript, with **SQLite** (`node:sqlite`) as the database.
+  - Server code: `server/src` (routes in `server/src/routes`).
+  - The whole web page is **one file**: `server/web/index.html` (plain JavaScript, no framework). Pages are entries in a
+    `MODULES` list: `{id, label, title, sub, page, cos, admin, hidden, parent, mount, update}`.
+- **The data**: `/srv/bobcat/data` on the server: `timeentry.db` (the database) plus folders of uploaded files
+  (job-files, permit-files, incident-files, audit-files, fleet-files, inbox, leak-uploads...). Deploying never touches it.
+- **Settings/secrets** live on the server only (set with `azure\set-secret.ps1`). Names (no values here):
+  `JWT_SECRET` (sign-in tokens; changing it signs everyone out and makes everyone redo two-step setup),
+  `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` (Sign in with Microsoft), `AZURE_MAPS_KEY` (Permits/Jobs
+  maps), `BACKUP_KEY` (nightly copy), `INBOX_EMAIL`, `INBOX_APP_PASSWORD`, `ANTHROPIC_API_KEY` (Document Inbox and the bore-log reader; not set
+  up yet), optional `INBOX_MODEL`, `INBOX_CHECK_MINUTES`, `INBOX_IMAP_HOST`. Railway only: `FORWARD_TO`, `READ_ONLY`.
+- **Companies**: Pipeline, Electrical & Instrumentation, Crane, Poly Distribution, US HydroX, plus three "companies" that
+  hold their own pages: **Fleet**, **Safety** and **OQs**. Every request carries the company the page is in
+  (`X-Bobcat-Company` header).
+
+---
+
+## 3. Everyday jobs
+
+All from this folder in PowerShell, on a PC with the SSH key.
+
+| Job | How |
+|-----|-----|
+| Put a change live | `powershell -ExecutionPolicy Bypass -File .\azure\deploy.ps1` (builds, restarts, checks `/health`). Users get a "new version — Refresh" bar within 5 minutes. |
+| Check what's live | `curl https://bobcat-dashboard.southcentralus.cloudapp.azure.com/version` |
+| Set or change a setting/secret | `powershell -ExecutionPolicy Bypass -File .\azure\set-secret.ps1 NAME` (asks with the typing hidden) |
+| Restore a backup zip | `powershell -ExecutionPolicy Bypass -File .\azure\restore.ps1 "path\to\bobcat-dashboard-backup-....zip"` (moves the current data aside, never deletes; everyone signs in again) |
+| SSH can't connect | Office IP changed: `az login`, then `.\azure\allow-my-ip.ps1` |
+| Look at the live database (read-only) | `ssh -i ~/.ssh/bobcat_azure bobcat@bobcat-dashboard.southcentralus.cloudapp.azure.com "sudo sqlite3 -readonly /srv/bobcat/data/timeentry.db 'SELECT ...'"` — never `SELECT *` on `users` (password hashes). |
+| Server logs | `ssh ... "sudo docker logs --tail 200 bobcat-app-1"` |
+| Test on a PC | `cd server`, `npm install`, set `DATA_DIR` to a test folder (never the live data), `npx tsx src/index.ts` → http://localhost:4000 (or `PORT`). Restart it after editing `index.html` (the page is cached at start). |
+| Lock someone out / reset two-step | Logins page → the person → Turn off login / Reset two-step sign-in / Unlock |
+
+**Backups that exist:** Azure Backup of the whole server every night at 2:00 AM Central (vault
+`bobcat-dashboard-backups`; daily kept 30 days, weekly 12 weeks, monthly 12 months; restore from the portal), the
+Backups page (full access: download a zip any time), and the nightly PC copy if set up (section 1, #6).
+
+---
+
+## 4. Who sees what (access)
+
+- **Logins page** (the **Architect** only, owner 2026-11-10: "Full access should not be able to see the logins page"; Joseph is the only Architect, set in code; if no Architect exists, full access opens it so nobody is locked out; the old separate Access page was folded into it on 2026-11-10, since both set the same company + job codes: filter Access = "Limited to a company" to list them). Each login gets per-page boxes: **View** or **Change**, plus **whose data**:
+  their own time / their company (+ areas) / some companies / every company. Full access = everything.
+- **Positions** are named sets of boxes shared by everyone in them: Superintendent, Foreman, Permits team, Safety team,
+  Fleet Manager, OQ Team. A person can be in several; they get every page any gives and the **widest** whose-data.
+- Superintendents are held to their company and areas (job codes + areas set on Employees + where they were on the
+  Lineup in the last 30 days). They go straight into their company with no chooser.
+- **Choose a company** shows only companies the login can open something in. The dashboard reopens on the last company
+  and page used.
+- **Two-step sign-in** (authenticator app) is required for every login; 5 wrong tries locks it. Sign in with Microsoft
+  works for linked office logins.
+- Every access change is recorded (Logins → Access change log / a person's History).
+- **Preview what they see** on Logins shows the dashboard exactly as that person (read-only).
+
+**Paused features** (not rolled out):
+- **Time Entry**: hidden from everyone except full access and a "keep" list (Logins → Time Entry roll-out card).
+  In Poly Distribution its Rank choice is only Foreman, Skilled Labor, Operator, General Labor, Welder, Truck Driver (plus Auto).
+- **Billing**: hidden from everyone, full access too (`NOT_ROLLED_OUT` in `server/web/index.html`). To bring it back,
+  take `'billing'` out of that list and deploy. Nothing was deleted.
+
+---
+
+## 5. The business rules (decisions made, by area)
+
+These are choices the company made. Keep them unless someone decides otherwise.
+
+**People and time**
+- Everything links people by **employee number**; names are shown big, numbers small. Time imports match by number only.
+- "Dismissed" employees are kept (Employees → Show: Dismissed), not deleted; their past hours still count for pay.
+- Ranks are stored as codes (FOR, SL, OP, LAB, WR, TD...) because Payroll matches codes; the screen shows words.
+- A **0** ("Didn't work") counts as time entered everywhere, and shows as a 0-hour line on Payroll.
+
+**Payroll**
+- Superintendents approve each area-week (only from Friday, with nothing missing). Payroll exports include approved
+  weeks only. Any later change to a week un-approves it.
+- Overtime: hours past 40 in a week are 1.5×. **No** double time past 50. The only 2× is Grade 1 night hours
+  (7 PM–7 AM on Grade 1 jobs).
+- Welders get the welder per diem **on top of** the town/area per diem every day they work.
+- Salaried people are not on Payroll Approval and their hours are left out of the hourly time file.
+- Payroll Approval on a phone (≤ 640 px): one card per person, Mon–Sun in seven boxes (Miss = enter a 0), tap for the time
+  lines as a list with Edit. Computers keep the table.
+- Payroll Approval drop-down: anyone with change access there can **Edit** a time line (date, job, start, end, hours; first date kept in orig_date, re-imports skip moved entries); a limited login only on
+  its own areas' jobs (PATCH /dash/payroll/entries/:id, fixer() in payroll.ts). The original is kept; the area-week needs approving again.
+- The newest time import wins over overlapping entries (replaced ones are kept and can be restored).
+
+**Lineup**
+- Entry columns are in the owner's order (2026-11-09 sheet): LV #, Foreman, Phone, Crew Size, Atmos FCC, Atmos Project #, Leak #, City,
+  Address, Start, End, Tie In, New Leak, BC Job #, Type (billing), Work Type, Desc (optional). The Excel download keeps the workbook's order.
+- Daily entry: a clicked row stays highlighted (blue); a filled-in row that differs from the crew's day before is tinted orange,
+  the changed boxes outlined, and hovering shows old → new. Calendar: click a crew for a drop-down of every column for each day
+  (Open all / Close all; "Open this day" under each day).
+- Crews are cards (no table): two lines of labeled boxes, LV # … Leak # then City … Desc, wrapping on a phone; no sideways
+  scrolling at laptop width (owner, 2026-11-09).
+- **Off** and **Sod** buttons by Submit: empty the job boxes, put OFF / SOD in Address and submit the row. An Off/Sod day is
+  skipped as "the day before" (↺ brings the last day the crew worked; no change marks).
+- A **Map** tab shows the day's crews at their lineup addresses (same map as Jobs/Permits, Azure Maps key on the server).
+- **Load from Excel** with "Keep what's already typed in" fills blank boxes on crews already entered; Start brings crews in with
+  only their LV #, foreman and phone (owner, 2026-11-09: nothing else carries over); ↺ on a row brings its job, address,
+  leak and project from the day before. The old Date column (by Desc.) is gone.
+- Foreman/superintendent phone numbers are remembered. "Load from Excel" can load chosen days and leave crews already
+  entered alone.
+
+**Permits**
+- The Permits page replaced the Poly Permits workbook. **Each company has its own permits** (all existing ones are Poly
+  Distribution's). Superintendents send requests from Permit Requests and are told when theirs move.
+- Expedite jobs are shown first everywhere. Locate tickets over 14 days old and permits expiring within 14 days are
+  flagged. Permits are cancelled, not deleted (office can delete; deleted ones can be brought back).
+
+**Jobs and leak sheets**
+- The Jobs list has a **Created** column and a Created from/to filter (More filters). The date comes from the jobs file's
+  date-created column (zzDateCreated / Date Created, loaded on Import → Jobs; it fills blank dates), else the day the job was
+  added here (not the 2026-10-06 bulk load). With neither, it shows the first day time went on it, gray with a *.
+- Leak sheets are loaded from inside the right company; areas are guessed from that company's jobs. A name in
+  parentheses on the sheet wins ("Posey, William (Hunter)" → Hunter Posey).
+
+- **Access in other companies** (Logins Change panel, one person at a time): add a company and tick its pages (or "Full access to
+  X"). In that company they get just those pages and its whole data; the Choose a company screen lists it with their own.
+- **Only their own company** (Logins, 2026-11-09): a box on positions set to Every company / Some companies, and on project
+  managers. Ticked, each person sees just the company on their employee record (all of it). A PM keeps every page but loses
+  Logins/Access/Backups.
+- **Project manager** (Logins Change panel, 2026-11-09): its own box, separate from Full access (stored as users.position = 'PM').
+  A PM can have full access, a position or hand-picked pages; the Logins list tags every PM. Setting access for many people
+  at once leaves the mark alone.
+- **Full access company by company** (2026-11-09): under Full access, "Only some companies" + the companies ticked (users.full_cos).
+  Every page in those companies; Access in other companies works on top; Logins/Access/Backups need full access everywhere.
+  The old "only their own company" mark reads as their own company ticked.
+
+**Invoices** (the owner's page; only the logins in meta `invoice_users`: `jwarnecke` and `gsanders`, the GIVE list in
+invoices.ts; each added once and logged)
+- **Two tabs** (2026-11-10): "1 · Build invoices" and "2 · Review & billing". Review: Needs review → Approve → Mark sent →
+  Mark paid (notes + history in invoice_events). The editor is a split screen with a live PDF preview (POST /dash/invoices/preview).
+  A change to an approved invoice sends it back to review; sent/paid are locked until reopened. **Sent = billed:** a row in
+  `invoices` (draft_id) so Job Costing counts the revenue, and the PDF in the job's Files (job_files.invoice_id); reopen/delete
+  takes both out. "Billing by week" and "Costs with no revenue" replaced the Billing page (still hidden via NOT_ROLLED_OUT).
+- The invoice's time lines (Details) are editable and "+ Add employee" adds lines; the crew is worked out again on the server
+  (POST /dash/invoices/relines, same 50-hour rule). Invoice only: nobody's time or pay changes. "Pop out PDF" puts the live
+  preview in its own window for a second monitor.
+- Pick the billing period: the jobs with time in it are listed (Man Hour only box, search); tick one, several or all and a
+  draft is built for each. Jobs already invoiced for part of the period show it.
+- **Bore logs** on the job dated in the period become Drilling lines from the poly bore rate sheet (size: service sizes bill
+  at 2"; soil: rock/sandstone = Rock; a job with a single bore of 50 ft or less pays double), with the bore log copies
+  attached. Drillers (Payroll's Drilling list / DRL area) aren't billed by the hour. Each bore log shows which invoice has it
+  (also on the Bore Logs page, for invoice logins only); a bore log is put on one invoice only.
+- Invoice header: no Agreement No or Contract Coordinator (owner, 2026-11-09). "Atmos Project No." (080.XXXXX) is filled from the
+  job's Atmos Project # on the Lineup (by job #, short # + area, or street address) and tidied to 080.XXXXX.
+- **Unit** invoices (service line leak unit rates): one per field ticket billed by unit (the superintendent's "Unit rates" box,
+  or Make it unit / Make it man hour on review). Replacement (Insert/Short/Long/Retirement) and adders from the ticket;
+  additional bellholes = bellholes - 1; downtime billed on the man-hour invoice. That day the man-hour invoice keeps only the
+  welders' hours and everyone's downtime hours. PDF: unit page, then the field ticket's answers, then attachments.
+- **Load field tickets** (Invoices): scans of the paper leak repair field tickets, one ticket per page, read by Claude, checked beside
+  the scan and saved as that day's field ticket on the job (scan in its Files, the day's time tied to it). UNIT RATE ones get a unit
+  invoice with the scan right behind it. The paper form has no bellhole count: fill in Additional Bell Holes by hand.
+- **Call out** invoices: jobs with "call out" or "Grade 1" in the name (or the "Bill it as a call out" button) are laid out like
+  the office CO workbook: 3 Man Crew (foreman's hours), Welder & Machine (each WR), Dump Truck & Driver n (each TD), each day
+  premium hrs (7 PM–7 AM, Fri 7 PM–Mon 7 AM, holidays) and OT hrs; crew past three = Additional Labor at $89.25/hr; vendor
+  bills as materials +10%. Checked against 01-D04-00664 9/10–9/11: $19,129.90 to the cent.
+- Atmos **man-hour** invoices: pick a job and billing period; crew, hours and details come from the time. Standard = the first
+  50 hours of each person's work week (Mon–Sun, all jobs, in order), the rest and holidays at the after-50 rate; welders at
+  the welder rate. Materials at cost + 10%, drilling (bore rate by size/soil, double for a single bore of 50 ft or less),
+  equipment (vac trucks), per diem nights. Everything editable; Save keeps a draft; the PDF = Summary, Labor & per diem,
+  Materials/Drilling/Equipment, Details, then the attachments (files kept for every invoice, e.g. the task request, and the
+  job's files such as the bore log copies). Rates (FY 2026 Atmos sheets) are under **Rates and attachments**; change them
+  when Atmos's new fiscal year (Oct 1) rates come out. Grade 1 call-out and per-foot invoices are not built yet.
+
+**Job Costing** (from the NetSuite Job Profit report uploaded on the page; company by company since 2026-11-10: anyone with the Job Costing page who is held to a company sees only that company's jobs, totals and job-page card; uploading the report stays every-company only)
+- Job numbers ending **-00000** are non-billable overhead accounts (yard, shop, non-billable time), not jobs. They're kept out
+  of the job totals, the list and the charts, and shown as their own **Overhead** tile with "profit after overhead"
+  (tap it to list them; searching finds them too).
+
+**Bore Logs** (Poly Distribution)
+- The drilling team fills in the Bobcat BORE LOG on the dashboard (menu: Bore Logs): the header, each rod's depth / S.S. /
+  address, then print name, title and signature. **Save** keeps it to add rods as they go; **Sign and submit** locks it
+  (then only full access changes it; voided, never erased). Download PDF prints it laid out like the paper form.
+- Access: the "Bore Logs" box on Logins (Change to fill them in).
+- A DRL foreman (rank FOR on Employees, DRL as job code or area) sees only the bore logs they entered themselves.
+- **Approval:** a foreman's signed and submitted log waits for the **Bore Superintendent** (the position on Logins) or full
+  access, who can change it, **Approve** it, or **Send back** to the foreman with what to fix (it returns to a draft). Logs
+  submitted before approvals started (2026-11-09) were marked approved once.
+- **Pre-bore checklist** comes first for every new bore log (+ New bore log, or Add Photo or File): read from the paper checklist
+  when it's in the scan (to review), otherwise filled in and signed by both foremen on screen. A No answer = STOP, do not
+  drill; it can only go on once they tick that their supervisor cleared it. It prints as its own page with the bore log.
+- **Add Photo or File** reads a photo/PDF of a paper bore log with Claude into a new log for the foreman to check and save
+  (needs `ANTHROPIC_API_KEY` set with `set-secret.ps1`; about 5–10¢ per log; the button is hidden without the key).
+- **Copy in the job's Files:** every bore log whose Job # is a dashboard job keeps one PDF (type "Bore log") in that job's
+  Files: the form, its photos, then the scanned paper pages. It's rebuilt each time the log is saved, changed or gets a
+  document (a draft says "not submitted yet"); voiding it or changing its Job # takes it out of the old job. At each server
+  start, logs whose job was added later get their copy. A log with a Job # that isn't on the dashboard isn't filed until
+  the job exists or the Job # is fixed.
+- The drilling crews (area/job code **DRL**) work in every area: a login with DRL in its job codes or Employees areas sees
+  every Poly Distribution job. Their Lineup, Permits and Payroll Approval still go by DRL.
+- **Time for a DRL login is only DRL's:** the time on DRL jobs and the time of the DRL guys — the **Drilling** list under
+  Payroll settings → Special areas, plus anyone with DRL as their Employees area — on whatever job they worked; nobody
+  else's time, even on jobs they can see. To add a driller, add them to that Drilling list. Payroll shows the DRL crew.
+- **Bore Superintendent** position (Logins): the Superintendent's pages plus Bore Logs and Job maps (change). Put the
+  person in it AND give them DRL (job code on Logins, or area on Employees) — without DRL they'd see the whole company.
+
+**Job maps** (every job's page, "Map: pipe route and events")
+- Draw lines on the map (Pipe, Bore, Casing, Other) and drop events at a spot: Weld (weld #, welder, inspection,
+  X-ray/report #), Tie-in, Bore entry / exit (can link that job's bore log), Valve, Fitting, Other, each with date, notes
+  and photos. An event tapped near a line snaps onto it and shows its **station** (feet along the line from where it was
+  started: 12+50 = 1,250 ft). Download CSV gives the weld log / everything on the map. Full screen works while drawing.
+- Lines are drawn point by point (✏️ Draw a line) or **freehand** (〰️: drag along the route; "Move map" to pan meanwhile).
+- An event snapped onto a line **belongs to it**: deleting the line deletes its events too (Undo brings all back), moving
+  the line's points moves its events onto the new line; moving an event off the line un-ties it.
+- **As-built (WDR) reports**: Jobs page → "Load as-built reports" (many PDFs at once) or a job's map → "Load a WDR report".
+  Each exported WDR PDF is read from its text (no AI, no cost), matched to a job by the service-line address in the job's
+  description (the project # is a shared work order, so it isn't used alone), and drawn from its GPS: bore path (depths
+  in its notes, A/B ends), pipes with 2+ GPS points, fittings (tee = tie-in, EFV = valve), welds (no GPS of their own:
+  placed at the fitting that lists them). Casing without GPS is noted on the bore. The PDF is attached to the first line.
+  Loading the same report again replaces what it drew on that job (`src` = WDR key); hand drawing stays.
+- Access: anyone who can see the job sees its map; the "Job maps" box (Change) draws. Superintendents have it (their
+  areas' jobs only); full access everywhere. **Delete** (tap a line or event, Delete, tap again)
+  hides it (kept in the database; Undo shows for 10 seconds); its photos stay.
+
+**Fleet** (company "Fleet")
+- Everything comes from **Tenna exports** loaded by hand (the Tenna API is a paid add-on, not bought). Loads only add or
+  update; nothing is removed by a load. Several exports can be loaded at once.
+- The office can override an asset's status, yard and who has it; Tenna loads never undo that.
+- Work orders are documentation on each asset only (no separate tab).
+
+**Safety** (company "Safety")
+- Incident Reports follow the First Call form; the Fleet company shows only vehicle accidents (MVA).
+- JSAs and Daily Safety Audits are **Submit and lock**: after submitting, only full access can change them.
+- Every signature can be drawn or typed.
+
+**OQs** (company "OQs")
+- The **OQ tracker workbook stays the master**; uploads update the dashboard. ISN Qualification Summary exports give
+  every task's date per customer.
+- Required tasks are set on the **OQ Matrix** by **company → rank → customer** (rank = the Employees profile rank, not the
+  workbook position). Only required tasks count toward dates. Superintendents need no OQs unless tasks are ticked for them.
+- Poly people work **Atmos only**; for them the F series is the Fusion column.
+- Unticking a task for a rank records a **Re-print** for everyone holding it: a blue "I05 Re-print 11/9" tag until it
+  runs out, then "I05 Re-print" until marked Re-printed.
+- **Where the data came from is never shown on screen** (no "last upload by…" notes); it's kept on the server.
+- The OQ Team position can change everything on the OQ pages, and see Jobs and Employees for every company.
+
+**Job Requests** (owner, 2026-11-10; `routes/jobRequests.ts`, page id `jobrequests`)
+- Supers send in new jobs: company, job type, address/city, area, FCC, Atmos work order / project #, plus files ("What's the work?" box taken off 2026-11-10)
+  (drag and drop). No need-by date or notes (owner said not needed). Anyone with Change on Permit Requests got Change on Job Requests (one time, logged).
+- The office (full access in the company + Change on Jobs) opens a request: **Enter job** (new job #, or an existing one when
+  ticked; files copied into the job's Files; no notes box) with an optional "Anything still missing?", and/or **Missing Info**.
+- Missing Info is separate from entering (owner, 2026-11-10): a job can get its number and still wait on info. The requester's Home
+  (and top of Job Requests) has a **Job Requests** chart: waiting on info (red, Fix it), with the office, and jobs entered in the
+  last 14 days with their job numbers. A waiting-on-info row stays until they send the info; on an entered job the office then
+  sees "Info sent in" (Home bar + list) until Got it. Files added to an entered request go into the job's Files too.
+- Either side can cancel before the job is entered (kept under Cancelled, never erased). Requests belong to a company like permits (in_co / cur_co).
+
+**Bids** (owner, 2026-11-10; `routes/bids.ts`, page id `bids`, ticked per login on Logins)
+- Replaces the Bid Schedule workbook. Board: open bids by due date (past due, this week, next week, later, no date) with the
+  workbook columns (scope/prints in hand, location, Atmos analyst, start / in service, drill bid, estimator); pre-bids list.
+- Each bid keeps its job packet (drag and drop). "Read the packet" sends the PDFs to Claude, which fills only EMPTY boxes
+  (marked yellow to check) and writes "What to watch for" points. Costs a little per read on the Anthropic account.
+- Turned in (our price) -> Won / Lost (low bidder + price, % over low) / No bid. A won bid -> Make the job (office: full access
+  + Change on Jobs): job made, packet copied into its Files. Tiles: due this week, pre-bids, waiting on results, win rate.
+- Nothing before 7/4/2025 (owner, 2026-11-10: "dont need a record of it"): erased for good once (meta bids_purge_pre_2025_07_04)
+  and the import skips it (BID_CUTOFF in bids.ts), so the Old tab no longer comes in.
+- "Load Bid Schedule (Excel)" imports Active (open), Submitted Jobs (turned in) and Old (2022-23 with prices/low bidders);
+  rows already there (same name + bid date) are skipped, so it can be loaded again.
+- "Print upcoming bids": one landscape page (bidSchedulePdf.ts) of the open bids due from today on, by week; the type shrinks to fit,
+  and if it still can't the page says how many more are on the dashboard (owner wanted just one page, 2026-11-10).
+
+**Look and feel**
+- Every tile (number box) is clickable and opens the list behind its number.
+- Each person arranges their own Home: **Arrange** to drag tiles and drag a corner to resize (a taller tile shows the list
+  behind its number), **Add tiles** from any page they can open, incl. a **Map** tile; saved to their login (gridstack library).
+- **Daily time entry**, **Who is entering notes** and **Latest entries** are tiles too (General Home): moved and sized with Arrange; an admin can take it off with ✕ and add it
+  back from Add tiles (remembered on their login). Superintendents always have it.
+  The Daily time entry tile shows one row per area (a person's own area, else where they worked most that week): people,
+  % of weekdays with time (or a 0) in, who is missing, and % of entries with notes. Tap an area for its people, day by day.
+- The expedite / new-request permit warning on Home is for the permits team only; admins add those tiles if they want them.
+- Admins (full access) get no permit notifications at all (owner, 2026-11-06): no counts on the Permits / Permit Requests
+  menu and no "updates on your permit requests" pop-up. The permits team and supers keep theirs.
+- Every page must work on a phone (375 px wide, no sideways scrolling).
+- Slide-out panels (openDrawer) open at least half the screen wide, with a Full screen / Side panel button beside them; the choice
+  is remembered on that computer (owner, 2026-11-10). Phones: full width as before.
+
+---
+
+## 6. Things decided NOT to do (or not yet)
+
+- No phone app (removed 2026-11-03; everyone uses the website).
+- No IP restriction on the website (crews use it in the field) and no Microsoft-only sign-in (most crew have no
+  Microsoft account).
+- Document Inbox (emailed invoices, **vendor bills** and permits filed automatically; a scanned PDF of several vendor bills is
+  split so each bill's pages go to its job, matched by the job # written on it, even by hand like D02-114, or the job
+  address) is **on** (documents.bobcat@gmail.com). Only clear bills file themselves: anything the reader marks unsure, a job
+  matched only by address, a missing bill # or total, or a file it was under 90% sure of waits on the card, where every field
+  (pages, vendor, bill #, date, total, job #) can be changed before filing; a filed bill has Change (takes it back out).
+- Supers/foremen OQ alerts (90 days ahead, on their Home) are built as a preview but not turned on.
+- Usability ideas not built yet: "needs attention" cards on each person's Home; loading OQ workbook + ISN exports in one
+  drop; several leak-sheet PDFs at once; Tenna scheduled emails through the Document Inbox.
+
+---
+
+## 7. Rules for whoever changes it
+
+- **Never** put a password, key or secret in a file, a chat, or a command line. Use `set-secret.ps1`.
+- **Never** open the company X: drive from the project or from Claude; copy the needed file to a local folder first.
+  Don't open files marked privileged/confidential.
+- Change the live data only through the dashboard or through code that runs once (marked done in the `meta` table),
+  deployed like any other change. Don't hand-edit the live database.
+- Prefer "soft" deletes (kept and restorable). Ask before any permanent delete.
+- Ask before anything that adds cost in Azure.
+- Test on a copy (local `DATA_DIR`), then deploy. Delete local copies of real data (employee files, exports) when done.
+- Server checks access on every route (`can(w, page, level)` in `server/src/access.ts`); the page hiding things is not
+  security.
+
+---
+
+## 8. Using Claude Code to keep building it
+
+Most of this dashboard was built with Claude Code. To continue that way:
+1. Install Claude Code and open this folder.
+2. Claude reads `CLAUDE.md` (in this folder) automatically: the technical background, how to test, and the rules above.
+3. Describe what you want in plain words; review what it proposes; say "go" before anything is deployed.
+
+---
+
+## 9. When moving the code (section 1, #1)
+
+Do **not** copy these into GitHub or any shared code location (they hold real employee data or are rebuilt):
+`server/data/`, `server/node_modules/`, `server/dist/`, `dashboard/timeentry.db*`, `*.xlsx` employee/login files in
+the top folder, and anything under `backup` logs. The live data is on the server and in the backups; the code doesn't
+need it.

@@ -1,0 +1,52 @@
+#cloud-config
+# First boot of the Bobcat dashboard VM (Ubuntu 24.04). create-vm.ps1 passes this to Azure.
+#   - Docker runs the dashboard and Caddy (the HTTPS lock: certificates from Let's Encrypt, renewed by itself)
+#   - security updates install every night; if one needs a restart, the VM restarts at 4:30 AM Central
+#   - the dashboard's data lives in /srv/bobcat/data (the database and uploaded files), the same as /app/data on Railway
+#   - /srv/bobcat/.env holds the server's settings; its JWT_SECRET (signs logins) is made here and never leaves the VM
+timezone: America/Chicago
+package_update: true
+package_upgrade: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - unattended-upgrades
+  - unzip
+  - sqlite3
+write_files:
+  - path: /etc/apt/apt.conf.d/52bobcat-auto-reboot
+    content: |
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:30";
+  - path: /etc/apt/apt.conf.d/20auto-upgrades
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+  - path: /etc/docker/daemon.json
+    content: |
+      { "log-driver": "local", "log-opts": { "max-size": "20m", "max-file": "5" } }
+  - path: /usr/local/bin/bobcat-setenv
+    permissions: "0755"
+    content: |
+      #!/bin/sh
+      # bobcat-setenv NAME   (the value comes on stdin, so it never shows in a command line)
+      # Sets NAME in /srv/bobcat/.env and restarts the dashboard with it. bobcat-setenv NAME --remove takes it out.
+      set -e
+      n="$1"
+      case "$n" in ""|*[!A-Z0-9_]*) echo "Setting names are capitals, digits and _" >&2; exit 1;; esac
+      [ "$n" = JWT_SECRET ] && { echo "JWT_SECRET is made on the VM and isn't changed this way" >&2; exit 1; }
+      f=/srv/bobcat/.env
+      umask 077
+      touch "$f"
+      grep -v "^$n=" "$f" > "$f.new" || true
+      if [ "$2" != "--remove" ]; then IFS= read -r v; v=$(printf '%s' "$v" | tr -d '\r' | sed 's/^\xEF\xBB\xBF//'); [ -n "$v" ] || { echo "No value given" >&2; rm -f "$f.new"; exit 1; }; printf '%s=%s\n' "$n" "$v" >> "$f.new"; fi
+      mv "$f.new" "$f"
+      cd /srv/bobcat/app && docker compose -f azure/compose.yaml up -d app
+      echo "$n is set; the dashboard restarted with it."
+runcmd:
+  - mkdir -p /srv/bobcat/data /srv/bobcat/app /srv/bobcat/caddy /srv/bobcat/restores
+  - [sh, -c, 'test -f /srv/bobcat/.env || (umask 077; printf "JWT_SECRET=%s\n" "$(openssl rand -base64 48 | tr -d "\n")" > /srv/bobcat/.env)']
+  - systemctl restart docker
+  - systemctl enable docker
+  - usermod -aG docker bobcat
+  - touch /srv/bobcat/.ready

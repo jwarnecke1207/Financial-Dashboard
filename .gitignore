@@ -1,0 +1,34 @@
+# Never on GitHub (HANDOFF.md section 9): real employee data, login files, databases, and things that are rebuilt.
+# The live data lives on the server and in its backups; the code doesn't need it.
+
+# spreadsheets and documents (employee / login lists, exports)
+*.xlsx
+*.xls
+*.csv
+*.docx
+*.pdf
+
+# databases
+*.db
+*.db-*
+*.sqlite
+
+# installed packages, build output, local data
+server/node_modules/
+server/dist/
+server/data/
+server/seed/
+
+# the old hosted-page version (holds time history and customer data)
+dashboard/
+
+# backup logs and local settings
+backup/*.log
+.claude/settings.local.json
+
+# secrets, just in case (secrets are only ever set on the server)
+.env
+*.env
+*.pem
+*.key
+id_*

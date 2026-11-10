@@ -1,0 +1,5 @@
+# Made by deploy.ps1 from vm.json "addresses". Caddy gets and renews the HTTPS certificates itself.
+bobcat-dashboard.southcentralus.cloudapp.azure.com {
+	encode gzip
+	reverse_proxy app:4000
+}

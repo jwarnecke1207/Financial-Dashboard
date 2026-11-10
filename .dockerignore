@@ -1,0 +1,8 @@
+**/node_modules
+**/.expo
+server/data
+server/dist
+mobile/dist
+employee-logins.xlsx
+README.md
+.git
