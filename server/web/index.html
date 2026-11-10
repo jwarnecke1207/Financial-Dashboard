@@ -460,11 +460,16 @@ async function api(path, { method = 'GET', body } = {}) {
 async function loadData() {
   const q = new URLSearchParams(); if (S.company) q.set('company', S.company); if (S.useArchive) q.set('archive', '1');
   const d = await api('/dash/data?' + q);
-  S.hist = d; S.dbTime = d.live || []; S.archiveBefore = d.archiveBefore || S.archiveBefore;
+  S.hist = d; S.dbTime = d.live || []; S.archiveBefore = d.archiveBefore || S.archiveBefore; S.liveRev = d.liveRev || null; S.liveDrawn = Date.now();
 }
 async function reloadLive() {
   if (!S.chosen || !S.hist) return;
-  const d = await api('/dash/live' + (S.company ? '?company=' + encodeURIComponent(S.company) : ''));
+  const q = new URLSearchParams(); if (S.company) q.set('company', S.company); if (S.liveRev) q.set('v', S.liveRev);
+  const d = await api('/dash/live?' + q);
+  /* no time changed anywhere: nothing to rebuild (efficiency audit, 2026-11-10). The page is still redrawn every 5 minutes so tiles fed by
+     other things (permits, requests, bids) stay current. */
+  if (d.same) { if (Date.now() - (S.liveDrawn || 0) > 300000) { S.liveDrawn = Date.now(); S.view?.update?.(); } return; }
+  S.liveRev = d.v || null; S.liveDrawn = Date.now();
   S.dbTime = d.live || []; rebuild(); S.view?.update?.();
   const dr = $('#drawer'); if (dr && !dr.contains(document.activeElement) && dr._redraw) dr._redraw();
 }

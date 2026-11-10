@@ -925,6 +925,37 @@ export function customerChain(code: string): { code: string; name: string }[] {
   }
   return out;
 }
+/* Look-ups by employee number (Fleet, Safety, OQs, imports) and by job or person over a date range (crews, maps, Payroll Approval)
+   had no index (efficiency audit, 2026-11-10). */
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_users_ext ON users(external_id, active);
+  CREATE INDEX IF NOT EXISTS idx_time_entries_job_date ON time_entries(job_id, date);
+  CREATE INDEX IF NOT EXISTS idx_time_entries_user_date ON time_entries(user_id, date);
+`);
+
+/* The live-time version: a number that goes up whenever time entered on the dashboard changes (an entry, its equipment, or a job or
+   person that decides who sees it). Open pages check it every 30 seconds and download the time again only when it moved
+   (dash.ts /live ?v=), instead of re-downloading every entry each time (efficiency audit, 2026-11-10). Triggers catch every writer. */
+{
+  const bump = "UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'live_rev';";
+  db.exec(`
+    INSERT OR IGNORE INTO meta (key, value) VALUES ('live_rev', '0');
+    CREATE TRIGGER IF NOT EXISTS live_rev_te_i AFTER INSERT ON time_entries WHEN NEW.source IS NULL BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS live_rev_te_u AFTER UPDATE ON time_entries WHEN NEW.source IS NULL OR OLD.source IS NULL BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS live_rev_te_d AFTER DELETE ON time_entries WHEN OLD.source IS NULL BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS live_rev_tee_i AFTER INSERT ON time_entry_equipment BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS live_rev_tee_d AFTER DELETE ON time_entry_equipment BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS live_rev_eq_u AFTER UPDATE OF name ON equipment BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS live_rev_jobs_i AFTER INSERT ON jobs BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS live_rev_jobs_u AFTER UPDATE ON jobs BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS live_rev_jobs_d AFTER DELETE ON jobs BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS live_rev_users_u AFTER UPDATE OF subsidiary_id, areas, merged_into, active ON users BEGIN ${bump} END;
+  `);
+}
+const BOOT = Date.now().toString(36); // a restart (deploy, restore) makes every open page download once
+const liveRevQ = db.prepare("SELECT value FROM meta WHERE key = 'live_rev'");
+export const liveRev = () => `${BOOT}.${(liveRevQ.get() as { value: string } | undefined)?.value ?? "0"}`;
+
 /** A job's customer by its code: the top of its areas (D02 -> Atmos Energy), or the code's own name. */
 export function customerName(code: string): string {
   const top = customerChain(code).pop(); if (top) return top.name;

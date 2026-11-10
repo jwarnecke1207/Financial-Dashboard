@@ -2,7 +2,7 @@ import { Router, Request } from "express";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { db, dataDir, customerChain } from "../db";
+import { db, dataDir, customerChain, liveRev } from "../db";
 import { hashPassword, verifyPassword } from "../auth";
 import { lockedFor, logAttempt } from "../mfa";
 import { uniqueUsername } from "../usernames";
@@ -113,13 +113,16 @@ function visibleJobs(c: Ctx, companyId: number | null): JobRec[] {
 }
 
 const equipmentNamesFor = (ids: number[]) => {
-  if (!ids.length) return new Map<number, string[]>();
-  const rows = db.prepare(
-    `SELECT tee.time_entry_id AS id, eq.name FROM time_entry_equipment tee JOIN equipment eq ON eq.id = tee.equipment_id
-     WHERE tee.time_entry_id IN (${ids.map(() => "?").join(",")})`
-  ).all(...ids) as unknown as { id: number; name: string }[];
   const m = new Map<number, string[]>();
-  for (const r of rows) (m.get(r.id) ?? m.set(r.id, []).get(r.id)!).push(r.name);
+  // in batches: one list of every entry would pass SQLite's limit of 32,766 values once there are that many entries (audit 2026-11-10)
+  for (let i = 0; i < ids.length; i += 5000) {
+    const chunk = ids.slice(i, i + 5000);
+    const rows = db.prepare(
+      `SELECT tee.time_entry_id AS id, eq.name FROM time_entry_equipment tee JOIN equipment eq ON eq.id = tee.equipment_id
+       WHERE tee.time_entry_id IN (${chunk.map(() => "?").join(",")})`
+    ).all(...chunk) as unknown as { id: number; name: string }[];
+    for (const r of rows) (m.get(r.id) ?? m.set(r.id, []).get(r.id)!).push(r.name);
+  }
   return m;
 };
 
@@ -174,6 +177,7 @@ dashRouter.get("/me", wrap((req) => {
 }));
 
 dashRouter.get("/data", wrap((req) => {
+  const rev = liveRev(); // the live-time version this answer is current to (the page's 30-second check sends it back)
   const c = ctxOf(req);
   const companyId = companyFilter(c, req.query.company);
   const archive = req.query.archive === "1";
@@ -243,7 +247,7 @@ dashRouter.get("/data", wrap((req) => {
   }
 
   return {
-    archiveBefore: ARCHIVE_BEFORE,
+    archiveBefore: ARCHIVE_BEFORE, liveRev: rev,
     emps: users.map((u) => [u.id, u.name, u.comp || "", u.active ? 0 : 1, u.rank || "", c.w.full ? u.username : "", u.start || "", u.ext || "", c.w.full && u.role === "admin" ? 1 : 0, u.areas || "", u.dis || "", u.sal ? 1 : 0]),
     // created: the real date from the jobs file (opened), and the day the dashboard got the job unless it came in with a whole list at once
     // (a day 200+ jobs were added is a list load, not when those jobs were made)
@@ -254,11 +258,13 @@ dashRouter.get("/data", wrap((req) => {
 }));
 
 dashRouter.get("/live", wrap((req) => {
+  // nothing entered, changed or deleted since the page last looked: say so instead of sending every entry again (db.ts liveRev)
+  const v = liveRev(); if (req.query.v === v) return { same: true, v };
   const c = ctxOf(req);
   const companyId = companyFilter(c, req.query.company);
   const vj = visibleJobs(c, companyId), jobIds = new Set(vj.map((j) => j.id)), codeOf = new Map(vj.map((j) => [j.id, custCode(j.job_number, j.cust)]));
   const ts = c.time;
-  return { live: liveEntries(c, companyId, jobIds, (jid, uid) => !ts || ts.codes.has(codeOf.get(jid) || "") || ts.people.has(uid)) };
+  return { v, live: liveEntries(c, companyId, jobIds, (jid, uid) => !ts || ts.codes.has(codeOf.get(jid) || "") || ts.people.has(uid)) };
 }));
 
 // ---------- time entries ----------
