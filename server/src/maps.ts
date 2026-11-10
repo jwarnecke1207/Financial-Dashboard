@@ -125,7 +125,8 @@ export async function geocodePermits(max = 400, lineupDate?: string) {
     for (const c of lineupCrews(lineupDate)) add(c.key, street(c.address, c.city)); // the lineup day being looked at (else today's) first
     const permits = db.prepare(`SELECT key, address, city, ${DATED} FROM permits WHERE address <> '' ORDER BY id DESC`).all() as unknown as ({ key: string; address: string; city: string } & Dated)[];
     for (const p of permits) if (p.status === "open") add(geoKey(p.key, p.city), street(p.address, p.city));
-    for (const place of recentJobs().values()) add(jobKey(place), { query: place });
+    const gAll = allPoints();
+    for (const place of recentJobs().values()) { add(jobKey(place), { query: place }); const t = townToCheck(place, gAll.get(jobKey(place))); if (t) add(jobKey(t), { query: t }); }
     for (const p of permits) if (p.status !== "open" && worthLookUp(p)) add(geoKey(p.key, p.city), street(p.address, p.city));
     const put = db.prepare("INSERT OR REPLACE INTO geocodes (key, lat, lon, exact, found) VALUES (?, ?, ?, ?, ?)");
     let n = 0, bad = 0;
@@ -146,12 +147,44 @@ export async function geocodePermits(max = 400, lineupDate?: string) {
     if (warned !== er.message) console.log(`Maps: ${er.message}; trying again later.`); warned = er.message;
   } finally { running = false; }
 }
+/** A job's map was opened and its address was never looked up (not worked in 90 days): look it up now, and its town for the check.
+    At most two lookups, each kept for good; gives up after a few seconds (the map then shows it next time). */
+export async function lookUpJob(place: string) {
+  if (!place || !mapsOn() || Date.now() < stopUntil) return;
+  const put = db.prepare("INSERT OR REPLACE INTO geocodes (key, lat, lon, exact, found) VALUES (?, ?, ?, ?, ?)");
+  const one = async (q: string) => {
+    if (db.prepare("SELECT 1 AS x FROM geocodes WHERE key = ?").get(jobKey(q))) return;
+    const g = await lookUp({ query: q }); put.run(jobKey(q), g?.lat ?? null, g?.lon ?? null, g?.exact ? 1 : 0, g?.found ?? "not found");
+  };
+  try {
+    await one(place);
+    const t = townToCheck(place, allPoints().get(jobKey(place))); if (t) await one(t);
+  } catch (e) { const er = e as Error & { stop?: number; one?: boolean }; if (!er.one) stopUntil = Date.now() + (er.stop ?? 30 * 60e3); console.log(`Maps: ${er.message}`); }
+}
 export function startGeocoder() {
   setTimeout(() => void geocodePermits(), 60e3);
   setInterval(() => void geocodePermits(), 10 * 60e3).unref();
 }
 type Pt = [number, number, number];
-const allPoints = () => new Map((db.prepare("SELECT key, lat, lon, exact FROM geocodes").all() as unknown as { key: string; lat: number | null; lon: number | null; exact: number }[]).map((x) => [x.key, x]));
+type Geo = { key: string; lat: number | null; lon: number | null; exact: number; found: string };
+const allPoints = () => new Map((db.prepare("SELECT key, lat, lon, exact, found FROM geocodes").all() as unknown as Geo[]).map((x) => [x.key, x]));
+
+/* A job's pin has to be in (or near) the town its description names (the owner, 2026-11-10, after "Power Way, Midlothian, TX" was put by
+   Krum): kept when what Azure Maps matched names that town, or when it's within 20 miles of the town's own point (each town looked up
+   once). Further away: no pin ("far"). Not known yet (the town not looked up): kept. */
+const townOf = (place: string) => { const p = place.split(",").map((x) => x.trim()).filter(Boolean); return p.length >= 3 ? `${p[p.length - 2]}, ${p[p.length - 1]}` : ""; };
+const miles = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => {
+  const r = (d: number) => (d * Math.PI) / 180, dLat = r(b.lat - a.lat), dLon = r(b.lon - a.lon);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 3959 * 2 * Math.asin(Math.sqrt(h));
+};
+/** the town to look up so a job's pin can be checked ("" when there's nothing to check) */
+const townToCheck = (place: string, x: Geo | undefined) => { const t = townOf(place); if (!t || !x || x.lat == null) return ""; const town = t.split(",")[0].toLowerCase(); return x.found.toLowerCase().includes(town) ? "" : t; };
+function farFromTown(place: string, x: Geo, g: Map<string, Geo>): boolean {
+  const t = townToCheck(place, x); if (!t) return false;
+  const c = g.get(jobKey(t)); if (!c || c.lat == null || c.lon == null) return false;
+  return miles({ lat: x.lat!, lon: x.lon! }, { lat: c.lat, lon: c.lon }) > 20;
+}
 const pt = (x: { lat: number | null; lon: number | null; exact: number }): Pt | null => (x.lat == null || x.lon == null ? null : [Math.round(x.lat * 1e6) / 1e6, Math.round(x.lon * 1e6) / 1e6, x.exact]);
 /** The map points for these permits: id -> [lat, lon, exact]; plus the ones still waiting to be looked up and the ones that couldn't be found. */
 export function permitPoints(rows: ({ id: number; key: string; city: string } & Dated)[]) {
@@ -170,14 +203,15 @@ export function lineupPoints(date: string) {
 }
 /** The Jobs map: for these jobs, job number -> point; waiting (recent, not looked up yet), missing (looked up, not found),
     noPlace (no town in the description), old (not worked in 90 days, never looked up). Plus today's lineup crews with their points. */
-export function jobPoints(jobs: { job_number: string; description: string }[]) {
+export function jobPoints(jobs: { job_number: string; description: string; pin_lat?: number | null; pin_lon?: number | null }[]) {
   const g = allPoints(), recent = recentJobs();
-  const pts: Record<string, Pt> = {}, waiting: string[] = [], missing: string[] = [], noPlace: string[] = [], old: string[] = [];
+  const pts: Record<string, Pt> = {}, waiting: string[] = [], missing: string[] = [], noPlace: string[] = [], old: string[] = [], far: string[] = [];
   for (const j of jobs) {
+    if (j.pin_lat != null && j.pin_lon != null) { pts[j.job_number] = [j.pin_lat, j.pin_lon, 1]; continue; } // placed by hand on its map
     const place = jobPlace(j.description); if (!place) { noPlace.push(j.job_number); continue; }
     const x = g.get(jobKey(place)), p = x && pt(x);
-    if (!x) (recent.has(j.job_number) ? waiting : old).push(j.job_number); else if (!p) missing.push(j.job_number); else pts[j.job_number] = p;
+    if (!x) (recent.has(j.job_number) ? waiting : old).push(j.job_number); else if (!p) missing.push(j.job_number); else if (farFromTown(place, x, g)) far.push(j.job_number); else pts[j.job_number] = p;
   }
   const crews = lineupCrews().map(({ key, ...c }) => { const x = g.get(key); return { ...c, pt: x ? pt(x) : null, waiting: !x }; });
-  return { pts, waiting, missing, noPlace, old, lineup: { date: centralToday(), crews } };
+  return { pts, waiting, missing, noPlace, old, far, lineup: { date: centralToday(), crews } };
 }

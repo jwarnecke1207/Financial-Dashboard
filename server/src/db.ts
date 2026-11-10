@@ -182,6 +182,8 @@ function addColumn(table: string, column: string, ddl: string) {
   if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
 }
 addColumn("jobs", "contract", "TEXT");
+// where the job is, placed by hand on its map (the owner, 2026-11-10: "make it able to drop a pin"); used before the address lookup
+addColumn("jobs", "pin_lat", "REAL"); addColumn("jobs", "pin_lon", "REAL"); addColumn("jobs", "pin_by", "TEXT"); addColumn("jobs", "pin_at", "TEXT");
 addColumn("jobs", "contact", "TEXT");
 addColumn("jobs", "afe", "TEXT");
 addColumn("jobs", "cust", "TEXT"); // customer code override; default is the middle part of the job number

@@ -1948,7 +1948,7 @@ MODULES.push({
       sig = 'lu:' + crews.map(c => c.lv + c.address).join(',');
       text = `<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">${legend()}<span>Today's lineup (${fmtD(lu.date)}): ${shown.length.toLocaleString()} crew${shown.length === 1 ? '' : 's'} on the map${wait ? ` · ${wait} still being looked up (a few minutes)` : ''}. Only crews with a street address on the lineup are shown.</span></div>`;
     } else {
-      const pts = this.geo.pts || {}, sets = Object.fromEntries(['waiting', 'missing', 'noPlace', 'old'].map(k => [k, new Set(this.geo[k] || [])]));
+      const pts = this.geo.pts || {}, sets = Object.fromEntries(['waiting', 'missing', 'noPlace', 'old', 'far'].map(k => [k, new Set(this.geo[k] || [])]));
       for (const j of list) {
         const g = pts[j.id]; if (!g) continue; const a = area(j); counts[a] = (counts[a] || 0) + 1; shown.push([g[0], g[1]]);
         mapDot(L, g, { c: areaColor(a) }).bindTooltip(esc(j.id), { direction: 'top', offset: [0, -6] })
@@ -1956,7 +1956,7 @@ MODULES.push({
       }
       const n = k => list.filter(j => sets[k].has(j.id)).length, gone = list.filter(j => sets.missing.has(j.id));
       sig = 'j:' + list.map(j => j.id).join(',');
-      text = `<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">${legend()}<span>${shown.length.toLocaleString()} of ${list.length.toLocaleString()} jobs on the map${n('waiting') ? ` · ${n('waiting').toLocaleString()} still being looked up (a few minutes)` : ''}${n('noPlace') ? ` · ${n('noPlace').toLocaleString()} have no town in the description` : ''}${n('old') ? ` · ${n('old').toLocaleString()} not worked in 90 days, not looked up` : ''}. A faded dot was placed by the street or town only.</span></div>
+      text = `<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">${legend()}<span>${shown.length.toLocaleString()} of ${list.length.toLocaleString()} jobs on the map${n('waiting') ? ` · ${n('waiting').toLocaleString()} still being looked up (a few minutes)` : ''}${n('noPlace') ? ` · ${n('noPlace').toLocaleString()} have no town in the description` : ''}${n('old') ? ` · ${n('old').toLocaleString()} not worked in 90 days, not looked up` : ''}${n('far') ? ` · ${n('far').toLocaleString()} left off (found in a different town than the description says)` : ''}. A faded dot was placed by the street or town only.</span></div>
         ${gone.length ? `<div style="margin-top:6px">Couldn't find ${gone.length === 1 ? 'this one' : `these ${gone.length}`}: ${gone.slice(0, 25).map(j => `<a href="#" data-jopen="${esc(j.id)}">${esc(j.id)}</a>`).join(' · ')}${gone.length > 25 ? ' …' : ''}</div>` : ''}`;
     }
     if (sig !== this.mapSig && shown.length) { this.mapSig = sig; this.map.fitBounds(shown, { padding: [30, 30], maxZoom: 15 }); }
@@ -2257,8 +2257,8 @@ async function jmLoad(fit) {
       JM.map.closePopup(); jmAct(b.dataset.jm); }; }));
     if (d.edit) {
       const Tools = L.Control.extend({ options: { position: 'topleft' }, onAdd() {
-        const el = L.DomUtil.create('div', 'jm-tools leaflet-bar'); el.innerHTML = '<button type="button" data-jt="line">✏️ Draw a line</button><button type="button" data-jt="free">〰️ Draw freehand</button><button type="button" data-jt="event">📍 Add an event</button>';
-        L.DomEvent.disableClickPropagation(el); el.onclick = e => { const b = e.target.closest('[data-jt]'); if (b) jmStart(b.dataset.jt === 'line' ? { mode: 'line', type: 'pipe', pts: [] } : b.dataset.jt === 'free' ? { mode: 'free', type: 'pipe', pts: [], strokes: [], pan: false } : { mode: 'event', type: 'weld' }); }; return el; } });
+        const el = L.DomUtil.create('div', 'jm-tools leaflet-bar'); el.innerHTML = '<button type="button" data-jt="line">✏️ Draw a line</button><button type="button" data-jt="free">〰️ Draw freehand</button><button type="button" data-jt="event">📍 Add an event</button><button type="button" data-jt="pin">⌂ Place the job pin</button>';
+        L.DomEvent.disableClickPropagation(el); el.onclick = e => { const b = e.target.closest('[data-jt]'); if (b) jmStart(b.dataset.jt === 'pin' ? { mode: 'pin' } : b.dataset.jt === 'line' ? { mode: 'line', type: 'pipe', pts: [] } : b.dataset.jt === 'free' ? { mode: 'free', type: 'pipe', pts: [], strokes: [], pan: false } : { mode: 'event', type: 'weld' }); }; return el; } });
       const box = JM.map.getContainer(); box.addEventListener('pointerdown', jmFreeDown); if (!JM.winBound) { JM.winBound = 1; window.addEventListener('pointermove', jmFreeMove); ['pointerup', 'pointercancel'].forEach(t => window.addEventListener(t, jmFreeUp)); }
       JM.map.addControl(new Tools());
     }
@@ -2276,11 +2276,14 @@ async function jmLoad(fit) {
     JM.map.addControl(new Bar());
   }
   jmSrcDraw(); jmDraw(); jmPre(); jmBarDraw(); jmList();
-  const wh = $('#jm-where'); if (wh) wh.innerHTML = d.center ? `<span class="jm-home-key">●</span> The red pin is the job's address${d.place ? `: ${esc(d.place)}` : ''}${d.center[2] ? '' : ' (placed by the street or town only, so it may be off)'}.`
+  const wh = $('#jm-where'); if (wh) wh.innerHTML = (d.where === 'set' ? `<span class="jm-home-key">●</span> The red pin is where the job is, placed by hand${d.pinBy ? ' by ' + esc(d.pinBy) : ''}${d.pinAt ? ' on ' + fmtD(d.pinAt.slice(0, 10)) : ''}.`
+    : d.center ? `<span class="jm-home-key">●</span> The red pin is the job's address${d.place ? `: ${esc(d.place)}` : ''}${d.center[2] ? '' : ' (placed by the street or town only, so it may be off)'}.`
     : ({ noPlace: "No pin for the job's address: its description has no street and town the map can find (like \"1100 W Richardson St, Longview, TX\").",
          missing: `No pin for the job's address: ${d.place ? esc(d.place) : 'it'} couldn't be found on the map.`,
-         waiting: "The job's address is being looked up; its pin shows within about 10 minutes.",
-         old: "No pin for the job's address: addresses are looked up for jobs worked or added in the last 90 days." })[d.where] || '';
+         far: `No pin for the job's address: the map found ${d.place ? esc(d.place) : 'it'} in a different town (over 20 miles from the town in the description), so it was left off.`,
+         waiting: "The job's address is being looked up; its pin shows the next time this map opens.",
+         old: "The job's address is being looked up; its pin shows the next time this map opens." })[d.where] || '')
+    + (d.edit && d.where !== 'set' ? ` ${d.center ? 'Wrong spot? Drag the pin, or' : 'You can'} use <b>⌂ Place the job pin</b> on the map to put it where the job is.` : '');
   if (fit) {
     const all = d.items.flatMap(x => x.kind === 'line' ? x.coords : [x.coords]);
     if (all.length) JM.map.fitBounds(all, { padding: [30, 30], maxZoom: 18 }); else if (d.center) JM.map.setView([d.center[0], d.center[1]], 16);
@@ -2302,8 +2305,12 @@ function jmDraw() {
   const L = window.L, st = JM.st, live = !st; JM.dots.clearLayers(); JM.layers = new Map();
   if (JM.home) { JM.home.remove(); JM.home = null; }
   const c = JM.d?.center; // where the job is supposed to be (its address): a red pin, behind the drawings
-  if (c) JM.home = L.marker([c[0], c[1]], { icon: L.divIcon({ className: '', html: '<div class="jm-home"><span>⌂</span></div>', iconSize: [30, 40], iconAnchor: [15, 38], popupAnchor: [0, -34] }), interactive: live, keyboard: false, zIndexOffset: -1000 })
-    .bindPopup(`<b>Job address</b><br>${esc(JM.d.place || JM.job?.id || '')}${c[2] ? '' : '<br><span class="small mute">Placed by the street or town only, so it may be off.</span>'}`).addTo(JM.map);
+  const set = JM.d?.where === 'set', ed = !!JM.d?.edit;
+  if (c) {
+    JM.home = L.marker([c[0], c[1]], { icon: L.divIcon({ className: '', html: '<div class="jm-home"><span>⌂</span></div>', iconSize: [30, 40], iconAnchor: [15, 38], popupAnchor: [0, -34] }), interactive: live, draggable: live && ed, keyboard: false, zIndexOffset: -1000 })
+      .bindPopup(`<b>${set ? 'Job location' : 'Job address'}</b><br>${set ? `Placed by hand${JM.d.pinBy ? ' by ' + esc(JM.d.pinBy) : ''}${JM.d.pinAt ? ' on ' + fmtD(JM.d.pinAt.slice(0, 10)) : ''}` : esc(JM.d.place || JM.job?.id || '')}${!set && !c[2] ? '<br><span class="small mute">Placed by the street or town only, so it may be off.</span>' : ''}${ed ? `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" data-jm="pin:0">Move it</button>${set ? '<button class="btn sm" data-jm="pinclear:0">Use the address again</button>' : ''}</div>` : ''}`).addTo(JM.map);
+    if (live && ed) JM.home.on('dragend', ev => { const ll = ev.target.getLatLng(); jmPinSave([+ll.lat.toFixed(7), +ll.lng.toFixed(7)]); });
+  }
   const off = jmSpread(); JM.spreadSig = JSON.stringify([...off]);
   for (const x of JM.d.items) {
     if (st?.item?.id === x.id) continue; // the one being changed is drawn by the editor
@@ -2338,6 +2345,8 @@ function jmPopup(x) {
 function jmAct(s) {
   const [a, n] = s.split(':'), id = +n, x = JM.d.byId.get(id);
   if (a === 'bore') { mapFull(JM, false); S.boreOpen = id; return htIn('Poly Distribution', 'borelogs'); }
+  if (a === 'pin') return jmStart({ mode: 'pin' });
+  if (a === 'pinclear') return jmPinSave(null);
   if (!x) return;
   if (a === 'del') return jmDelete(x);
   if (a === 'open') return jmForm(x);
@@ -2385,6 +2394,12 @@ function jmMapClick(e) {
   if (st.mode === 'line') { st.pts.push(p); jmPre(); jmBarDraw(); }
   else if (st.mode === 'event') { const h = jmSnap(p); jmForm({ kind: 'event', type: st.type, coords: h.at, line_id: h.line, event_date: TODAY, details: {} }); }
   else if (st.mode === 'move') { const h = jmSnap(p); st.at = h.at; st.line = h.line; jmPre(); jmBarDraw(); }
+  else if (st.mode === 'pin') jmPinSave(p);
+}
+/** where the job is, placed by hand (null: take it off, so the address lookup places it again) */
+async function jmPinSave(p) {
+  try { await api(`/dash/job-map/job/${JM.job.dbId}/pin`, { method: 'POST', body: p ? { lat: p[0], lon: p[1] } : { clear: true } }); toast(p ? 'Job pin placed' : 'Job pin back to the address lookup'); if (JM.st) jmStop(); await jmLoad(false); }
+  catch (e) { toast(e.message); }
 }
 /** what's being drawn or changed: its line and points (white squares move or, tapped, go; the small ones between add a point), or the event */
 function jmPre() {
@@ -2419,6 +2434,7 @@ function jmBarDraw() {
   el.innerHTML = st.mode === 'free' ? `<div><b>Drawing freehand</b> ${sel(JM_LINE)} <span>${len}</span></div><div class="jm-help">${st.pan ? 'Drag to move the map, then tap ✏️ Draw to keep drawing.' : 'Drag along the route with your finger or the mouse. Lift and drag again to keep going from the end.'}</div><div class="jm-btns"><button type="button" data-jmb="pan">${st.pan ? '✏️ Draw' : '✋ Move map'}</button><button type="button" data-jmb="unstroke"${st.strokes.length ? '' : ' disabled'}>Undo last stroke</button><button type="button" class="pri" data-jmb="finish"${n > 1 ? '' : ' disabled'}>Finish</button><button type="button" data-jmb="cancel">Cancel</button></div>`
     : st.mode === 'line' ? `<div><b>Drawing a line</b> ${sel(JM_LINE)} <span>${n} point${n === 1 ? '' : 's'} · ${len}</span></div><div class="jm-help">Tap the map to add points along the route. Drag a point to move it, tap it to take it out.</div><div class="jm-btns"><button type="button" data-jmb="undo"${n ? '' : ' disabled'}>Undo point</button><button type="button" class="pri" data-jmb="finish"${n > 1 ? '' : ' disabled'}>Finish</button><button type="button" data-jmb="cancel">Cancel</button></div>`
     : st.mode === 'event' ? `<div><b>Adding</b> ${sel(JM_EV)}</div><div class="jm-help">Tap the map where it is. Near a line it snaps onto it. Keep tapping to add more.</div><div class="jm-btns"><button type="button" class="pri" data-jmb="cancel">Done</button></div>`
+    : st.mode === 'pin' ? `<div><b>Placing the job pin</b></div><div class="jm-help">Tap the map where the job is. You can also drag the red pin.</div><div class="jm-btns"><button type="button" data-jmb="cancel">Cancel</button></div>`
     : st.mode === 'points' ? `<div><b>Moving the points of ${esc(jmName(st.item))}</b> <span>${len}</span></div><div class="jm-help">Drag a white point to move it, tap it to take it out. Drag or tap a small point to add one there.</div><div class="jm-btns"><button type="button" class="pri" data-jmb="save">Save</button><button type="button" data-jmb="cancel">Cancel</button></div>`
     : `<div><b>Moving ${esc(jmName(st.item))}</b>${jmWhere(st.at, st.line) ? ' · ' + esc(jmWhere(st.at, st.line)) : ''}</div><div class="jm-help">Drag it, or tap the map where it goes.</div><div class="jm-btns"><button type="button" class="pri" data-jmb="save">Save</button><button type="button" data-jmb="cancel">Cancel</button></div>`;
 }

@@ -7,7 +7,7 @@ import { readWdr, isoOf, Wdr, Asset, Joint, Gps } from "../wdr";
 import { whoIs, can, jobAllowed, deniedMessage, Who } from "../access";
 import { addDocRoutes, DocError } from "../docFiles";
 import { logAccess } from "../accessLog";
-import { mapsOn, jobPoints, jobPlace, tilePass } from "../maps";
+import { mapsOn, jobPoints, jobPlace, lookUpJob, tilePass } from "../maps";
 import { ownBoreLogsOnly } from "./boreLogs";
 
 /*
@@ -116,9 +116,14 @@ const lineOk = (jobId: number, lineId: number | null) => lineId != null && !!db.
 const out = (r: Record<string, any>) => ({ ...r, coords: JSON.parse(r.coords), details: JSON.parse(r.details || "{}") });
 
 /** a job's map: its lines and events (with their photos), whether this login can change it, where the job is, and the map pictures' pass */
-jobMapsRouter.get("/job/:jobId(\\d+)", handle((req) => {
+jobMapsRouter.get("/job/:jobId(\\d+)", (req, res, next) => { // an older job's address is looked up first (a few seconds at most), then the map
+  const jobId = Number(req.params.jobId), job = db.prepare("SELECT job_number, description, pin_lat, pin_lon, pin_by, pin_at FROM jobs WHERE id = ?").get(jobId) as { job_number: string; description: string; pin_lat: number | null; pin_lon: number | null; pin_by: string | null; pin_at: string | null } | undefined;
+  const p = job && mapsOn() ? jobPoints([job]) : null;
+  if (!job || !p || !(p.old.includes(job.job_number) || p.waiting.includes(job.job_number))) return next();
+  void Promise.race([lookUpJob(jobPlace(job.description)), new Promise((r) => setTimeout(r, 6000))]).then(() => next());
+}, handle((req) => {
   const jobId = Number(req.params.jobId), w = who(req, jobId);
-  const job = db.prepare("SELECT job_number, description FROM jobs WHERE id = ?").get(jobId) as { job_number: string; description: string } | undefined;
+  const job = db.prepare("SELECT job_number, description, pin_lat, pin_lon, pin_by, pin_at FROM jobs WHERE id = ?").get(jobId) as { job_number: string; description: string; pin_lat: number | null; pin_lon: number | null; pin_by: string | null; pin_at: string | null } | undefined;
   if (!job) throw new DocError(404, "Job not found");
   const items = (db.prepare("SELECT id, kind, type, coords, label, event_date, note, details, line_id, src, src_ref, created_by, created_at, updated_by, updated_at FROM job_map_items WHERE job_id = ? AND removed_at IS NULL ORDER BY id").all(jobId) as Record<string, any>[]).map(out);
   const files = db.prepare("SELECT f.id, f.item_id AS item, f.name, f.size, f.uploaded_by AS by, f.uploaded_at AS at FROM job_map_files f JOIN job_map_items i ON i.id = f.item_id WHERE i.job_id = ? AND f.removed_at IS NULL AND i.removed_at IS NULL ORDER BY f.id").all(jobId);
@@ -129,8 +134,18 @@ jobMapsRouter.get("/job/:jobId(\\d+)", handle((req) => {
   const p = jobPoints([job]), n = job.job_number;
   // where the job is supposed to be: the address in its description, looked up once (the owner, 2026-11-10: "put a marker on the map where
   // the job is supposed to be"); when there's no point, why: no address in the description, not found, waiting, or not looked up (old job)
-  const where = p.pts[n] ? "found" : p.noPlace.includes(n) ? "noPlace" : p.missing.includes(n) ? "missing" : p.waiting.includes(n) ? "waiting" : "old";
-  return { on: true, pass: tilePass(w.id), center: p.pts[n] ?? null, place: jobPlace(job.description), where, items, files, bores, edit };
+  const where = job.pin_lat != null ? "set" : p.pts[n] ? "found" : p.noPlace.includes(n) ? "noPlace" : p.missing.includes(n) ? "missing" : p.far.includes(n) ? "far" : p.waiting.includes(n) ? "waiting" : "old";
+  return { on: true, pass: tilePass(w.id), center: p.pts[n] ?? null, place: jobPlace(job.description), where, pinBy: job.pin_by, pinAt: job.pin_at, items, files, bores, edit };
+}));
+
+/** place the job's pin by hand ({lat, lon}), or take it off ({clear: true}) so the address lookup places it again (Change on Job maps) */
+jobMapsRouter.post("/job/:jobId(\\d+)/pin", express.json(), handle((req) => {
+  const jobId = Number(req.params.jobId), w = who(req, jobId, true);
+  if (req.body?.clear === true) { db.prepare("UPDATE jobs SET pin_lat = NULL, pin_lon = NULL, pin_by = NULL, pin_at = NULL WHERE id = ?").run(jobId); return { ok: true }; }
+  const lat = Number(req.body?.lat), lon = Number(req.body?.lon);
+  if (!(lat > 24 && lat < 50 && lon > -125 && lon < -66)) throw new DocError(400, "Put the pin on the map in the United States");
+  db.prepare("UPDATE jobs SET pin_lat = ?, pin_lon = ?, pin_by = ?, pin_at = datetime('now') WHERE id = ?").run(Math.round(lat * 1e6) / 1e6, Math.round(lon * 1e6) / 1e6, w.name, jobId);
+  return { ok: true };
 }));
 
 jobMapsRouter.post("/job/:jobId(\\d+)", express.json({ limit: "2mb" }), handle((req) => {
