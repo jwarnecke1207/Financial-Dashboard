@@ -1036,8 +1036,13 @@ const HT_SRC = {
   bore: () => fetch('/dash/bore-logs', { headers: { Authorization: 'Bearer ' + S.token, 'X-Bobcat-Company': encodeURIComponent('Poly Distribution') } }).then(r => r.ok ? r.json() : Promise.reject(new Error('Bore logs'))),
 };
 const htCache = {}; // src -> { at, p }
-const htLoad = src => { const c = htCache[src]; if (c && Date.now() - c.at < 60e3 && c.co === S.company) return c.p; const p = HT_SRC[src]().catch(() => null); htCache[src] = { at: Date.now(), p, co: S.company }; return p; };
-const htWeek = () => { const ws = weekStart(TODAY), lw = addDays(ws, -7); return { ws, lw, wk: S.ENT.filter(x => x.d >= ws && x.d <= TODAY), pw: S.ENT.filter(x => x.d >= lw && x.d < ws) }; };
+const HT_TTL = { lk: 15 * 60e3 }; // how long a tile's data is kept (default a minute; leak timing changes once a day)
+const htLoad = src => { const c = htCache[src]; if (c && Date.now() - c.at < (HT_TTL[src] || 60e3) && c.co === S.company) return c.p; const p = HT_SRC[src]().catch(() => null); htCache[src] = { at: Date.now(), p, co: S.company }; return p; };
+/* this week's and last week's entries: worked out once each time the data changes (every Home tile used to filter all the entries again) */
+let htW = null;
+const htWeek = () => { const ws = weekStart(TODAY), lw = addDays(ws, -7);
+  if (!htW || htW.ent !== S.ENT || htW.t !== TODAY) htW = { ent: S.ENT, t: TODAY, wk: S.ENT.filter(x => x.d >= ws && x.d <= TODAY), pw: S.ENT.filter(x => x.d >= lw && x.d < ws) };
+  return { ws, lw, wk: htW.wk.slice(), pw: htW.pw.slice() }; };
 const htPermits = (stage, view) => { pq.view = view || 'open'; pq.stage = stage || ''; pq.q = ''; go('permits'); };
 const htIn = (co, page, before) => { if (before) before(); if (S.company !== co && COMPANIES.includes(co)) chooseCompany(co).then(() => go(page)); else go(page); };
 const htStage = (rows, k) => (rows || []).filter(p => p.status === 'open' && pmStage(p) === k).length;
@@ -1326,9 +1331,6 @@ MODULES.push({
   },
   update() {
     if (!$('#kpis')) return;
-    const E = S.ENT, ws = weekStart(TODAY), lw = addDays(ws, -7);
-    const wk = E.filter(x => x.d >= ws && x.d <= TODAY), pw = E.filter(x => x.d >= lw && x.d < ws);
-    const wh = sum(wk), ph = sum(pw), delta = ph ? Math.round((wh - ph) / ph * 100) : null;
     homeTileRow($('#kpis'), 'general'); // the tiles this person picked (or the standard ones)
     attUpdate();
   }
@@ -3890,12 +3892,22 @@ MODULES.push({
     const el = $('#cr-lu'); if (!el) return; $('#cr-sens').closest('label').hidden = !!cq.lineup.length;
     const L = cq.loaded, n = cq.lineup.length, unmatched = cq.lineup.filter(c => c.userId == null);
     if (!(may('crews', 'edit') && S.unlimited)) { el.innerHTML = n ? `<div class="mute small" style="margin:0 0 10px">Crews and foremen from the crew lineup${L ? ` loaded ${fmtD(L.at.slice(0, 10))}` : ''}.</div>` : ''; return; }
-    const empOpts = this.empOpts || (this.empOpts = [...S.EMPS.values()].filter(e => !e.term).sort((a, b) => a.name.localeCompare(b.name)).map(e => `<option value="${esc(e.id)}">${esc(e.name)}${e.ext ? ' · #' + esc(e.ext) : ''}${e.rank ? ' · ' + esc(e.rank) : ''}</option>`).join(''));
+    if (!this.empOpts) { const act = [...S.EMPS.values()].filter(e => !e.term).sort((a, b) => a.name.localeCompare(b.name)); this.empIds = new Set(act.map(e => String(e.id)));
+      this.empOpts = act.map(e => `<option value="${esc(e.id)}">${esc(e.name)}${e.ext ? ' · #' + esc(e.ext) : ''}${e.rank ? ' · ' + esc(e.rank) : ''}</option>`).join(''); }
     el.innerHTML = `<div class="card" style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><div><h2 style="margin:0">Crew lineup</h2><div class="csub" style="margin:4px 0 0">${n ? `${n} crews${L?.file ? ' from ' + esc(L.file) : ''}${L ? `, loaded ${fmtD(L.at.slice(0, 10))} by ${esc(L.by)}` : ''}. Each crew is its foreman plus the people who worked alongside that foreman.` : 'No lineup loaded, so crews are grouped automatically. Upload the Distribution Lineup workbook to use your crew names (LV #) and foremen.'}</div></div>
       <div><input type="file" id="cr-file" accept=".xlsx,.xls" hidden><button class="btn ${n ? '' : 'pri'}" id="cr-up">${n ? 'Upload a new lineup' : 'Upload lineup'}</button></div></div>
       ${unmatched.length ? `<div class="notice small" style="margin-top:10px"><b>${unmatched.length} ${unmatched.length === 1 ? 'foreman' : 'foremen'} not matched to an employee:</b> ${unmatched.map(c => `${esc(c.code)} ${esc(c.foreman)}`).join(', ')}. Pick them below so their crews fill in.</div>` : ''}
-      ${n ? `<details style="margin-top:10px" ${unmatched.length ? 'open' : ''}><summary class="small" style="cursor:pointer">Foremen in the lineup</summary><div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>Area</th><th>Crew</th><th>Foreman in the lineup</th><th>Employee</th></tr></thead><tbody>${cq.lineup.map(c => `<tr><td>${esc(c.area || '')}</td><td class="mono">${esc(c.code)}</td><td>${esc(c.foreman)}</td><td><select data-lu="${esc(c.code)}"><option value="">Not matched</option>${empOpts}</select></td></tr>`).join('')}</tbody></table></div></details>` : ''}</div>`;
-    cq.lineup.forEach(c => { const s = el.querySelector(`select[data-lu="${CSS.escape(c.code)}"]`); if (s) { if (c.userId != null && !s.querySelector(`option[value="${c.userId}"]`)) s.insertAdjacentHTML('beforeend', `<option value="${c.userId}">${esc(c.match || 'Employee ' + c.userId)}</option>`); s.value = c.userId == null ? '' : String(c.userId); } });
+      ${n ? `<details style="margin-top:10px" ${unmatched.length ? 'open' : ''}><summary class="small" style="cursor:pointer">Foremen in the lineup</summary><div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>Area</th><th>Crew</th><th>Foreman in the lineup</th><th>Employee</th></tr></thead><tbody>${cq.lineup.map(c => `<tr><td>${esc(c.area || '')}</td><td class="mono">${esc(c.code)}</td><td>${esc(c.foreman)}</td><td><select data-lu="${esc(c.code)}"><option value="">Not matched</option></select></td></tr>`).join('')}</tbody></table></div></details>` : ''}</div>`;
+    cq.lineup.forEach(c => { const s = el.querySelector(`select[data-lu="${CSS.escape(c.code)}"]`); if (s) { if (c.userId != null && !s.querySelector(`option[value="${c.userId}"]`)) s.insertAdjacentHTML('beforeend', `<option value="${c.userId}">${esc(S.EMPS.get(String(c.userId))?.name || c.match || 'Employee ' + c.userId)}</option>`); s.value = c.userId == null ? '' : String(c.userId); } });
+    /* Each box shows just its match until it's opened; then it gets every active employee. (Every crew's box held all ~3,000 employees and
+       was rebuilt on every redraw: heavy on phones. Efficiency audit, 2026-11-10.) */
+    if (!el._luFill) {
+      el._luFill = true;
+      const fill = e => { const sel = e.target.closest && e.target.closest('select[data-lu]'); if (!sel || sel.dataset.full) return; sel.dataset.full = '1';
+        const v = sel.value, extra = [...sel.options].slice(1).filter(o => !this.empIds.has(o.value)).map(o => o.outerHTML).join(''); // a match who's no longer active stays
+        sel.innerHTML = '<option value="">Not matched</option>' + this.empOpts + extra; sel.value = v; };
+      el.addEventListener('pointerdown', fill); el.addEventListener('focusin', fill);
+    }
     $('#cr-up').onclick = () => $('#cr-file').click();
     $('#cr-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) this.previewLineup(f); };
     el.onchange = async e => {
