@@ -3124,13 +3124,13 @@ function crewAreasDrawer(after) {
 }
 
 function teamUpdateDrawer(after) {
-  const st = { buf: null, name: '', d: null, busy: false, add: true, off: true, names: true, co: '', matches: {}, cands: {}, skip: {}, skipFields: [] };
+  const st = { buf: null, name: '', d: null, busy: false, add: true, off: true, names: true, pm: false, co: '', matches: {}, cands: {}, skip: {}, skipFields: [] };
   const b64 = buf => { const u = new Uint8Array(buf); let out = ''; for (let i = 0; i < u.length; i += 0x8000) out += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(out); };
   const n = v => Number(v || 0).toLocaleString();
-  const send = dry => { const q = new URLSearchParams(); if (dry) q.set('dry', '1'); if (st.add) q.set('addNew', '1'); if (st.off) q.set('turnOffMissing', '1'); if (!st.names) q.set('names', '0'); if (st.co) q.set('newCompany', st.co);
+  const send = dry => { const q = new URLSearchParams(); if (dry) q.set('dry', '1'); if (st.add) q.set('addNew', '1'); if (st.off) q.set('turnOffMissing', '1'); if (!st.names) q.set('names', '0'); if (st.pm && S.full) q.set('pmAdmin', '1'); if (st.co) q.set('newCompany', st.co);
     return fetch('/dash/import/team?' + q, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/vnd.bobcat-team+json', 'X-File-Name': encodeURIComponent(st.name) }, body: JSON.stringify({ file: b64(st.buf), matches: st.matches, skip: st.skip, skipFields: st.skipFields }) }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Upload failed'); return j; }); };
   const preview = () => { const d = st.d; if (!d) return ''; const c = d.changes || {};
-    const rowsC = [['Employee numbers filled in', c.numbers], ['Name changes', c.name], ['Rank changes', c.rank], ['Area changes', c.areas], ['Moved to another company', c.company], ['Dismissed (turned off)', c.dismissed], ['Turned back on', c.reactivated], ['Start dates', c.startDates]].filter(x => x[1]);
+    const rowsC = [['Employee numbers filled in', c.numbers], ['Name changes', c.name], ['Rank changes', c.rank], ['Area changes', c.areas], ['Moved to another company', c.company], ['Dismissed (turned off)', c.terminated], ['Turned back on', c.reactivated], ['Start dates', c.startDates], ['Made a project manager (full access)', c.projectManagers]].filter(x => x[1]);
     const t = (rows, f) => rows.length ? `<div class="tablewrap" style="margin-top:6px"><table><tbody>${rows.map(f).join('')}</tbody></table></div>` : '';
     return `<h4 style="margin:16px 0 6px">What will happen</h4>
       <div class="small">${n(d.usablePeople)} people in the file (columns: ${esc((d.columnsFound || []).join(', '))}). <b>${n(d.willUpdate)}</b> will be updated, ${n(d.unchanged)} already match${st.add ? `, <b>${n(d.willAddNew)}</b> will be added` : `, ${n(d.newPeople)} not in the app won't be added`}${st.off ? `, <b>${n(d.willTurnOff)}</b> not in the file will be turned off` : ''}.</div>
@@ -3151,13 +3151,17 @@ function teamUpdateDrawer(after) {
     const cnt = {}; rv.forEach(p => p.changes.forEach(c => { cnt[c.kind] = (cnt[c.kind] || 0) + 1; }));
     const kinds = Object.keys(KIND).filter(k => cnt[k]);
     const on = rv.reduce((a, p) => a + p.changes.filter(c => c.on).length, 0), all = rv.reduce((a, p) => a + p.changes.length, 0);
-    return `<h4 style="margin:16px 0 4px">Changes to people already here <span class="mute" style="font-weight:400">· ${n(on)} of ${n(all)} will be made</span></h4>
-      <div class="small mute">Untick anything you don't want changed: a whole kind of change, one person, or a single change.</div>
+    const yes = rv.filter(p => p.changes.some(c => c.on)).length;
+    return `<h4 style="margin:16px 0 4px">People to be updated (${n(rv.length)}) <span class="mute" style="font-weight:400">· ${n(yes)} accepted${rv.length - yes ? `, ${n(rv.length - yes)} denied` : ''} · ${n(on)} of ${n(all)} changes will be made</span></h4>
+      <div class="small mute">Accept or deny each person's changes, untick a single change, or untick a whole kind of change for everyone. Only what's accepted is changed. <a href="#" data-rv-all="yes">Accept all</a> · <a href="#" data-rv-all="no">Deny all</a></div>
       <div style="display:flex;gap:6px 14px;flex-wrap:wrap;margin:8px 0">${kinds.map(k => `<label class="small" style="display:flex;gap:5px;align-items:center;cursor:pointer"><input type="checkbox" data-rk="${k}" ${st.skipFields.includes(k) ? '' : 'checked'}> ${KIND[k]} (${n(cnt[k])})</label>`).join('')}</div>
       <div id="tu-rv" style="max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px 10px">${rv.map(p => {
         const some = p.changes.some(c => c.on), off = st.skip[p.key] && st.skip[p.key].includes('*');
-        return `<div data-rp="${esc(p.key)}" style="padding:7px 0;border-bottom:1px solid var(--line)"><label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input type="checkbox" data-rall ${some && !off ? 'checked' : ''}> <b>${esc(p.name)}</b> <span class="mono mute small">${p.id ? '#' + esc(p.id) : ''}</span>${!some ? ' <span class="small mute">· not updated</span>' : ''}</label>
-          ${p.changes.map(c => `<label class="small" style="display:flex;gap:8px;align-items:center;margin:3px 0 0 26px;cursor:pointer;${c.on ? '' : 'color:var(--mute);text-decoration:line-through'}"><input type="checkbox" data-rc="${c.kind}" ${c.on ? 'checked' : ''} ${st.skipFields.includes(c.kind) || off ? 'disabled' : ''}> ${esc(c.text)}</label>`).join('')}</div>`; }).join('')}</div>`;
+        const k = p.changes.filter(c => c.on).length;
+        return `<div data-rp="${esc(p.key)}" style="padding:8px 0;border-bottom:1px solid var(--line)"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>${esc(p.name)}</b> <span class="mono mute small">${p.id ? '#' + esc(p.id) : ''}</span>
+            <span class="small" style="color:${!some ? 'var(--bad)' : k === p.changes.length ? 'var(--good)' : 'var(--warn)'}">${!some ? 'Denied: nothing changes' : k === p.changes.length ? 'Accepted' : `Accepted ${k} of ${p.changes.length}`}</span><span style="flex:1"></span>
+            <button class="btn sm ${some ? 'pri' : ''}" data-rv="yes">Accept</button><button class="btn sm ${!some ? 'danger' : ''}" data-rv="no">Deny</button></div>
+          ${p.changes.map(c => `<label class="small" style="display:flex;gap:8px;align-items:center;margin:4px 0 0 4px;cursor:pointer;${c.on ? '' : 'color:var(--mute);text-decoration:line-through'}"><input type="checkbox" data-rc="${c.kind}" ${c.on ? 'checked' : ''} ${st.skipFields.includes(c.kind) || off ? 'disabled' : ''}> ${esc(c.text)}</label>`).join('')}</div>`; }).join('')}</div>`;
   };
   /* people in the file that aren't matched by number but look like someone already here: update that person, add a new one, or skip */
   const dupHtml = () => {
@@ -3183,6 +3187,7 @@ function teamUpdateDrawer(after) {
     <label class="eq"><input type="checkbox" data-o="add" ${st.add ? 'checked' : ''}> Add people who aren't in the app yet (without a login)</label>
     <label class="eq"><input type="checkbox" data-o="off" ${st.off ? 'checked' : ''}> Turn off people who aren't in the file (their time stays; admin and superintendent logins are never turned off)</label>
     <label class="eq"><input type="checkbox" data-o="names" ${st.names ? 'checked' : ''}> Update names from the file</label>
+    ${S.full ? `<label class="eq"><input type="checkbox" data-o="pm" ${st.pm ? 'checked' : ''}> Give people whose <b>Title</b> is Project Manager full access (a "Project manager" login with the same access as an admin)</label>` : ''}
     <label class="f" style="max-width:300px;margin:6px 0 0">Company for new people when the file has none<select id="tu-co"><option value="">No company yet</option>${COMPANIES.map(c => `<option${c === st.co ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
     <div style="margin-top:12px"><button class="btn" id="tu-check" ${st.buf ? '' : 'disabled'}>Check the file</button> <span class="small mute" id="tu-stat"></span></div>
     <div id="tu-prev">${preview()}</div>`;
@@ -3196,7 +3201,6 @@ function teamUpdateDrawer(after) {
     $('#tu-prev', d).onchange = e => {
       const t = e.target, rp = t.closest('[data-rp]');
       if (t.dataset.rk) { st.skipFields = t.checked ? st.skipFields.filter(k => k !== t.dataset.rk) : [...st.skipFields, t.dataset.rk]; return recheck(); }
-      if (rp && t.dataset.rall !== undefined) { if (t.checked) delete st.skip[rp.dataset.rp]; else st.skip[rp.dataset.rp] = ['*']; return recheck(); }
       if (rp && t.dataset.rc) { const offK = [...rp.querySelectorAll('[data-rc]')].filter(c => !c.checked).map(c => c.dataset.rc); if (offK.length) st.skip[rp.dataset.rp] = offK; else delete st.skip[rp.dataset.rp]; return recheck(); }
       const box = t.closest('[data-dk]'); if (!box) return; const k = box.dataset.dk;
       if (e.target.type === 'radio') { if (e.target.value === 'new') delete st.matches[k]; else st.matches[k] = e.target.value; check(); }
@@ -3208,6 +3212,9 @@ function teamUpdateDrawer(after) {
       }
     };
     $('#tu-prev', d).onclick = async e => {
+      const rv = e.target.closest('[data-rv]'), rva = e.target.closest('[data-rv-all]');
+      if (rv) { e.preventDefault(); const k = rv.closest('[data-rp]').dataset.rp; if (rv.dataset.rv === 'yes') delete st.skip[k]; else st.skip[k] = ['*']; return recheck(); }
+      if (rva) { e.preventDefault(); if (rva.dataset.rvAll === 'yes') { st.skip = {}; st.skipFields = []; } else (st.d?.review || []).forEach(p => { st.skip[p.key] = ['*']; }); return recheck(); }
       if (e.target.closest('[data-dk-all]')) { e.preventDefault(); for (const [k, v] of Object.entries(st.cands)) if (!st.matches[k] && (v.list[0]?.score || 0) >= 85) st.matches[k] = String(v.list[0].id); return check(); }
       if (!e.target.closest('#tu-go')) return; const b = $('#tu-go', d); b.disabled = true; b.textContent = 'Updating…';
       try { const r = await send(false); toast(`Updated ${n(r.updated)}${r.added ? `, added ${n(r.added)}` : ''}${r.turnedOff ? `, turned off ${n(r.turnedOff)}` : ''}`); closeDrawer(); await reloadAll(); after && after(); }
@@ -7513,44 +7520,41 @@ MODULES.push({
   id: 'import', admin: 1, label: 'Import', title: 'Import', sub: 'Load time entries, jobs or team members from a file. Nothing changes until you confirm. Admins only.',
   mount(root) { this.kind = this.kind || 'time'; this.shell(root); },
   shell(root) {
-    this.buf = null; this.tm = { matches: {}, cands: {}, skip: {} }; const t = this.kind === 'time';
+    this.buf = null; this.tm = { matches: {}, cands: {} }; const t = this.kind === 'time';
     root = root || $('#body');
-    root.innerHTML = `<div class="att-ctl" style="margin-bottom:14px"><button class="btn ${this.kind === 'time' ? 'pri' : ''}" data-kind="time">Time entries</button><button class="btn ${this.kind === 'jobs' ? 'pri' : ''}" data-kind="jobs">Jobs</button><button class="btn ${this.kind === 'team' ? 'pri' : ''}" data-kind="team">Team members</button></div>
+    const tabs = `<div class="att-ctl" style="margin-bottom:14px"><button class="btn ${this.kind === 'time' ? 'pri' : ''}" data-kind="time">Time entries</button><button class="btn ${this.kind === 'jobs' ? 'pri' : ''}" data-kind="jobs">Jobs</button><button class="btn ${this.kind === 'team' ? 'pri' : ''}" data-kind="team">Team members</button></div>`;
+    /* Team members: one update screen for the whole app, the Employees page's "Update from file" window (teamUpdateDrawer). This tab
+       used to have its own copy with different defaults (efficiency audit, 2026-11-10: "yes start on it"). */
+    if (this.kind === 'team') {
+      root.innerHTML = tabs + `<div class="card"><h2>Update your team from a file</h2>
+        <p class="small" style="margin:6px 0 12px">Load your team list (Excel or CSV). People are matched by employee #; you see every change first and can accept or deny each person's before anything is saved. It's the same as <b>Update from file</b> on the Employees page.</p>
+        <button class="btn pri" id="iteam">Update employees from a file</button></div><div id="iteam-last" style="margin-top:14px"></div>`;
+      root.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { this.kind = b.dataset.kind; this.shell(); });
+      const last = async () => { const el = $('#iteam-last'); if (el && canTeamFile()) el.innerHTML = teamLastHtml(await teamHistory()); };
+      $('#iteam').onclick = () => teamUpdateDrawer(() => { if (S.view?.id === 'import') last(); });
+      $('#iteam-last').onclick = e => { const b = e.target.closest('[data-trevert]'); if (b) teamRevert(b.dataset.trevert, b, () => { if (S.view?.id === 'import') last(); }); };
+      last(); return;
+    }
+    root.innerHTML = tabs + `
       <div class="notice small">${t
         ? `Use the time export from your old system (Excel or CSV). Columns needed: <b>TDate</b>, <b>_fkEmpListID</b> (or EmpName), <b>_fkJobsID</b>, <b>TStart</b>, <b>TEnd</b> and <b>TTotalHours</b>. <b>_fkEmpRank</b> is used if it's there. Rows with a job and notes but <b>no employee</b> are the job's notes: they are kept and shown on the time entered on that job the same day (or else the same week). <b>zzCreatedby</b> (who typed the time in) and <b>WeekOf</b> are used if they're there. Import file after file. Anything already in the app (same person, job, date and hours) is skipped, so loading the same file twice is safe. Imported entries can't be edited.`
-        : this.kind === 'team' ? `Update your team from an Excel or CSV file. It needs an employee number column (<b>Employee ID number</b>, <b>__pkEmplistID</b>...) or a <b>Name</b> column, and any of: <b>Company</b> (or EmpComp like 01-BC), <b>Rank</b> and <b>Termed</b> (Yes/No) or <b>Status</b>. People are matched by employee number. Only the columns in your file, and only cells with a value, are changed, so a blank cell never erases anything. A <b>Termed = Yes</b> turns that person off; <b>No</b> turns them back on. Admin and superintendent logins keep their company and always stay on. Nothing changes until you confirm.` : `Use your jobs list (Excel or CSV), like <b>Jobs-ALL</b>. Columns: a job number (<b>__pkJobsID</b>, <b>Project Number</b> or <b>Job Number</b>), and optionally <b>jobdesc</b> / <b>Project Description</b>, <b>Contract</b>, <b>Contact</b>, <b>AFE</b> and the date the job was made (<b>zzDateCreated</b> or <b>Date Created</b>; it fills in jobs' blank Created dates). New jobs are added and given a company from the job number (03 Electrical &amp; Instrumentation, 04 Crane, 05 US HydroX, 01 Poly Distribution in its areas, other 01 jobs Pipeline). Jobs already in the app are left alone unless you tick the update box.`}</div>
+        : `Use your jobs list (Excel or CSV), like <b>Jobs-ALL</b>. Columns: a job number (<b>__pkJobsID</b>, <b>Project Number</b> or <b>Job Number</b>), and optionally <b>jobdesc</b> / <b>Project Description</b>, <b>Contract</b>, <b>Contact</b>, <b>AFE</b> and the date the job was made (<b>zzDateCreated</b> or <b>Date Created</b>; it fills in jobs' blank Created dates). New jobs are added and given a company from the job number (03 Electrical &amp; Instrumentation, 04 Crane, 05 US HydroX, 01 Poly Distribution in its areas, other 01 jobs Pipeline). Jobs already in the app are left alone unless you tick the update box.`}</div>
       <div class="card" style="margin-bottom:14px"><h2>1. Choose the file</h2>
-        <div class="bar"><label class="f" style="flex:2 1 280px">${t ? 'Time file' : this.kind === 'team' ? 'Team members file' : 'Jobs file'}<input type="file" id="ifile" accept=".xlsx,.xls,.csv"></label></div>
+        <div class="bar"><label class="f" style="flex:2 1 280px">${t ? 'Time file' : 'Jobs file'}<input type="file" id="ifile" accept=".xlsx,.xls,.csv"></label></div>
         ${t ? `<label class="eq"><input type="checkbox" id="iaj" checked> Add jobs that aren't in the app yet</label>
         <label class="eq"><input type="checkbox" id="iae" checked> Add employees that aren't in the app yet (without a login)</label>`
-            : this.kind === 'team' ? `<label class="eq"><input type="checkbox" id="inm" checked> Update names from the file</label>
-        <label class="eq"><input type="checkbox" id="ian" checked> Add people who aren't in the app yet (without a login)</label>
-        <label class="f" style="max-width:320px;margin:4px 0 6px 26px">Company for new people (when the file has no company column)<select id="inc"><option value="">No company yet</option>${COMPANIES.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
-        <label class="eq"><input type="checkbox" id="ipm"> Give people whose <b>Title</b> is Project Manager full access (a "Project manager" login with the same access as an admin)</label>
-        <label class="eq"><input type="checkbox" id="ioff"> Turn off active people who are <b>not</b> in this file (use this when the file lists everyone who currently works for you)</label>
-        <div class="mute small" style="margin-top:6px">Want a starting point? <a href="#" id="iexp">Download your current team as an Excel file</a>, change what you need, and import it back.</div>`
             : `<label class="eq"><input type="checkbox" id="iup"> Also update jobs already in the app (description, contract, contact, AFE)</label>`}
         <div style="margin-top:12px"><button class="btn pri" id="icheck" disabled>Check the file</button> <span class="mute small" id="istat"></span></div></div>
       <div id="ires"></div>`;
     root.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { this.kind = b.dataset.kind; this.shell(); });
-    $('#ifile').onchange = async e => { const f = e.target.files[0]; this.buf = f ? await f.arrayBuffer() : null; this.tm = { matches: {}, cands: {}, skip: {} }; $('#icheck').disabled = !f; $('#ires').innerHTML = ''; $('#istat').textContent = f ? f.name : ''; };
+    $('#ifile').onchange = async e => { const f = e.target.files[0]; this.buf = f ? await f.arrayBuffer() : null; this.tm = { matches: {}, cands: {} }; $('#icheck').disabled = !f; $('#ires').innerHTML = ''; $('#istat').textContent = f ? f.name : ''; };
     $('#icheck').onclick = () => this.run(true);
-    $('#iexp')?.addEventListener('click', async e => {
-      e.preventDefault();
-      try {
-        const r = await fetch('/dash/import/team-export', { headers: { Authorization: 'Bearer ' + S.token } }); if (!r.ok) throw new Error('Download failed');
-        const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = 'team-members.xlsx'; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-      } catch (er) { toast(er.message); }
-    });
-    ['iaj', 'iae', 'iup', 'ian', 'inm', 'inc', 'ioff', 'ipm'].forEach(i => { const el = $('#' + i); if (el) el.onchange = () => { $('#ires').innerHTML = ''; }; });
+    ['iaj', 'iae', 'iup'].forEach(i => { const el = $('#' + i); if (el) el.onchange = () => { $('#ires').innerHTML = ''; }; });
   },
   async post(dry) {
     const q = new URLSearchParams(); if (dry) q.set('dry', '1');
-    if (this.kind === 'time') { if ($('#iaj').checked) q.set('addJobs', '1'); if ($('#iae').checked) q.set('addEmployees', '1'); if (Object.keys(this.tm.matches).length) q.set('matches', JSON.stringify(this.tm.matches)); } else if (this.kind === 'team') { if ($('#ian').checked) q.set('addNew', '1'); if (!$('#inm').checked) q.set('names', '0'); if ($('#inc').value) q.set('newCompany', $('#inc').value); if ($('#ioff').checked) q.set('turnOffMissing', '1'); if ($('#ipm').checked) q.set('pmAdmin', '1'); } else if ($('#iup').checked) q.set('update', '1');
-    const b64 = buf => { const u = new Uint8Array(buf); let out = ''; for (let i = 0; i < u.length; i += 0x8000) out += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(out); };
-    const r = this.kind === 'team'
-      ? await fetch('/dash/import/team?' + q, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/vnd.bobcat-team+json', 'X-File-Name': encodeURIComponent($('#ifile')?.files?.[0]?.name || '') }, body: JSON.stringify({ file: b64(this.buf), matches: Object.fromEntries(Object.entries(this.tm.matches).filter(([, v]) => v !== 'new')), skip: this.tm.skip || {} }) })
-      : await fetch(`/dash/import/${this.kind}?` + q, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent($('#ifile')?.files?.[0]?.name || '') }, body: this.buf });
+    if (this.kind === 'time') { if ($('#iaj').checked) q.set('addJobs', '1'); if ($('#iae').checked) q.set('addEmployees', '1'); if (Object.keys(this.tm.matches).length) q.set('matches', JSON.stringify(this.tm.matches)); } else if ($('#iup').checked) q.set('update', '1');
+    const r = await fetch(`/dash/import/${this.kind}?` + q, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent($('#ifile')?.files?.[0]?.name || '') }, body: this.buf });
     const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Upload failed'); return j;
   },
   /* People in a time file or team file the app doesn't know: pick who each one is (someone already in the app, a new employee, or skip them).
@@ -7592,31 +7596,12 @@ MODULES.push({
       ${team ? (d.newPeople > miss.length ? `<div class="mute small">…and ${(d.newPeople - miss.length).toLocaleString()} more new people (only the first 400 are compared)</div>` : '') : more(d.missingEmployeeCount, miss.length)}`;
   },
   /* everyone in the app to pick from: the loaded company's people, or (before a company is picked) the list from the server */
-  /* Team file: everyone already here that the file would change. Accept or Deny each person, or untick a single change
-     (the owner, 2026-11-10: "on the ones that say they are being updated, give me the option to accept or deny changes"). */
-  reviewHtml(d) {
-    const rv = d.review, n = v => Number(v || 0).toLocaleString(), skip = this.tm.skip || {};
-    const yes = rv.filter(p => p.changes.some(c => c.on)).length, no = rv.length - yes;
-    return `<h2 style="margin-top:14px">People to be updated (${n(rv.length)})</h2>
-      <div class="csub">Accept or deny each person's changes, or untick a single change. Only what's accepted is changed. <b>${n(yes)}</b> accepted${no ? `, <b>${n(no)}</b> denied` : ''}.
-        <a href="#" data-rv-all="yes">Accept all</a> · <a href="#" data-rv-all="no">Deny all</a></div>
-      <div id="irv" style="max-height:60vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:2px 12px;margin-top:8px">${rv.map(p => {
-        const on = p.changes.filter(c => c.on).length, denied = !on, all = on === p.changes.length, whole = (skip[p.key] || []).includes('*');
-        return `<div data-rp="${esc(p.key)}" style="padding:9px 0;border-bottom:1px solid var(--line)">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><b>${esc(p.name)}</b> <span class="mono mute small">${p.id ? '#' + esc(p.id) : ''}</span>
-            <span class="small" style="color:${denied ? 'var(--bad)' : all ? 'var(--good)' : 'var(--warn)'}">${denied ? 'Denied: nothing changes' : all ? 'Accepted' : `Accepted ${on} of ${p.changes.length}`}</span><span style="flex:1"></span>
-            <button class="btn sm ${!denied ? 'pri' : ''}" data-rv="yes">Accept</button><button class="btn sm ${denied ? 'danger' : ''}" data-rv="no">Deny</button></div>
-          ${p.changes.map(c => `<label class="small" style="display:flex;gap:8px;align-items:center;margin:4px 0 0 4px;cursor:pointer;${c.on ? '' : 'color:var(--mute);text-decoration:line-through'}"><input type="checkbox" data-rc="${esc(c.kind)}" ${c.on ? 'checked' : ''} ${whole ? 'disabled' : ''}> ${esc(c.text)}</label>`).join('')}</div>`; }).join('')}</div>`;
-  },
   pool() { return S.EMPS.size ? [...S.EMPS.values()] : (this.people || []).map(p => ({ ...p, id: String(p.id), term: !!p.term })); },
   matchBind() {
     if (!S.EMPS.size && !this.people) api('/dash/import/people').then(p => { this.people = p; const dl = $('#tm-emps'); if (dl) dl.innerHTML = this.pool().map(e => `<option value="${esc(e.name)}${e.ext ? ' #' + esc(e.ext) : ''}">`).join(''); }).catch(() => {});
     const el = $('#ires'), tm = this.tm; if (!el) return;
-    const recheck = () => { this.keepY = window.scrollY; this.keepRv = $('#irv')?.scrollTop ?? null; this.run(true); };
-    tm.skip = tm.skip || {};
+    const recheck = () => { this.keepY = window.scrollY; this.run(true); };
     el.onchange = e => {
-      const rp = e.target.closest('[data-rp]');
-      if (rp && e.target.dataset.rc) { const offK = [...rp.querySelectorAll('[data-rc]')].filter(c => !c.checked).map(c => c.dataset.rc); if (offK.length) tm.skip[rp.dataset.rp] = offK; else delete tm.skip[rp.dataset.rp]; return recheck(); }
       const box = e.target.closest('[data-tm]'); if (!box) return; const k = box.dataset.tm;
       if (e.target.type === 'radio') { tm.matches[k] = e.target.value; return recheck(); }
       if (e.target.dataset.tmSearch !== undefined) {
@@ -7627,10 +7612,6 @@ MODULES.push({
       }
     };
     el.onclick = e => {
-      const rv = e.target.closest('[data-rv]');
-      if (rv) { e.preventDefault(); const k = rv.closest('[data-rp]')?.dataset.rp; if (rv.dataset.rv === 'yes') delete tm.skip[k]; else tm.skip[k] = ['*']; return recheck(); }
-      const rva = e.target.closest('[data-rv-all]');
-      if (rva) { e.preventDefault(); if (rva.dataset.rvAll === 'yes') tm.skip = {}; else (this.lastD?.review || []).forEach(p => { tm.skip[p.key] = ['*']; }); return recheck(); }
       if (!e.target.closest('[data-tm-all]')) return; e.preventDefault();
       for (const [k, c] of Object.entries(tm.cands)) if (!tm.matches[k] && (c.list[0]?.score || 0) >= 85 && !(this.lastD?.matchedByYou || []).some(x => x.key === k)) tm.matches[k] = String(c.list[0].id);
       recheck();
@@ -7669,24 +7650,6 @@ MODULES.push({
         if (d.missingJobCount) html += `<h2 style="margin-top:14px">Jobs not in the app (${d.missingJobCount.toLocaleString()})</h2>${list(d.missingJobs, x => `<tr><td class="mono">${esc(x.job)}</td><td class="num">${x.count} rows</td></tr>`)}${more(d.missingJobCount, d.missingJobs.length)}`;
         html += this.matchHtml(d, dry, more);
         goCount = d.willAdd + (d.notes ? d.notes.willAdd : 0) + (d.willBackfill || 0) + (d.willMove || 0) + (d.numbersGivenCount || 0) + (d.willReplace || 0); goLabel = `Import ${d.willAdd.toLocaleString()} entries${d.willReplace ? ` (replacing ${d.willReplace.toLocaleString()} that overlap)` : ''}${d.willMove ? `, move ${d.willMove.toLocaleString()} to the right person` : ''}${d.notes && d.notes.willAdd ? ` and ${d.notes.willAdd.toLocaleString()} job notes` : ''}${d.willBackfill ? `, fill in who entered ${d.willBackfill.toLocaleString()} existing entries` : ''}`;
-      } else if (this.kind === 'team') {
-        const c = d.changes;
-        html = `<div class="card"><h2>${dry ? '2. What will happen' : 'Done'}</h2><div class="kpis">` +
-          kp('People in file', d.usablePeople.toLocaleString(), `${d.rowsInFile.toLocaleString()} rows${d.duplicatesInFile ? ', ' + d.duplicatesInFile + ' repeated' : ''}`) + kp(dry ? 'Will be updated' : 'Updated', (dry ? d.willUpdate : d.updated).toLocaleString(), `${d.unchanged.toLocaleString()} already match${(n => n ? ` · ${n.toLocaleString()} denied` : '')((d.review || []).filter(p => !p.changes.some(c => c.on)).length)}`) +
-          kp(dry ? (d.addNew ? 'Will be added' : 'Won\'t be added') : 'Added', (dry ? d.willAddNew : d.added).toLocaleString(), `${d.newPeople.toLocaleString()} not in the app`) +
-          (d.turnOffMissing ? kp(dry ? 'Will be turned off' : 'Turned off', (dry ? d.willTurnOff : d.turnedOff).toLocaleString(), 'not in the file') : '') + `</div>`;
-        if (d.turnOffMissing && d.willTurnOff) html += `<div class="notice small" style="margin-top:12px;${d.turnOffRecent ? 'border-color:var(--bad)' : ''}"><b>${d.willTurnOff.toLocaleString()}</b> active people aren't in this file and ${dry ? 'will be' : 'were'} turned off (their old time stays). ${d.turnOffRecent ? `<b style="color:var(--bad)">${d.turnOffRecent} of them entered time in the last 30 days:</b> ${d.sampleTurnOffRecent.map(x => `${esc(x.name)} (${esc(x.last)})`).join(', ')}${d.turnOffRecent > d.sampleTurnOffRecent.length ? '…' : ''}. Add them to the file or untick the box if that's wrong.` : 'None of them entered time in the last 30 days.'}</div>`;
-        const rowsC = [['Name changes', c.name], ['Rank changes', c.rank], ['Moved to another company', c.company], ['Dismissed (turned off)', c.dismissed], ['Turned back on', c.reactivated], ['Made a project manager (full access)', c.projectManagers], ['Start dates', c.startDates]].filter(x => x[1]);
-        if (rowsC.length) html += `<h2 style="margin-top:14px">Changes to people already in the app</h2>${list(rowsC, x => `<tr><td>${esc(x[0])}</td><td class="num">${x[1].toLocaleString()}</td></tr>`)}`;
-        if (d.protectedSkipped) html += `<div class="notice small" style="margin-top:12px"><b>${d.protectedSkipped}</b> company or status change${d.protectedSkipped === 1 ? '' : 's'} for admin or superintendent logins ${dry ? 'will be' : 'were'} skipped on purpose.</div>`;
-        if (d.unknownCompanies.length) html += `<div class="notice small" style="margin-top:12px"><b>Companies I don't recognize</b> (those people keep their current company): ${d.unknownCompanies.map(x => `${esc(x.company)} (${x.count})`).join(', ')}</div>`;
-        if (dry && (d.review || []).length) html += this.reviewHtml(d);
-        else if (d.sampleChanged.length) html += `<h2 style="margin-top:14px">First changes</h2>${list(d.sampleChanged, x => `<tr><td>${esc(x.name)}<div class="mute small mono">${esc(x.id)}</div></td><td class="small">${x.what.map(esc).join('<br>')}</td></tr>`)}${more(d.willUpdate, d.sampleChanged.length)}`;
-        html += this.matchHtml(d, dry, more);
-        if (d.newPeople && d.sampleNew.length) html += `<h2 style="margin-top:14px">${d.addNew ? 'New people' : 'People not in the app (not added)'}</h2>${list(d.sampleNew, x => `<tr><td>${esc(x.name)}</td><td class="mono">${esc(x.id)}</td><td class="small">${esc(x.company || '')}${x.rank ? ' · ' + esc(x.rank) : ''}</td></tr>`)}${more(d.newPeople, d.sampleNew.length)}`;
-        if (d.unusable.length) html += `<h2 style="margin-top:14px">Rows that can't be used</h2>${list(d.unusable, x => `<tr><td>${esc(x.reason)}</td><td class="num">${x.count}</td></tr>`)}`;
-        if (!dry) html += `<p>Updated <b>${d.updated.toLocaleString()}</b>${d.added ? `, added <b>${d.added.toLocaleString()}</b>` : ''}${d.turnedOff ? ` and turned off <b>${d.turnedOff.toLocaleString()}</b>` : ''} team members. <button class="btn sm" id="iemps">Open Employees</button></p>`;
-        goCount = d.willUpdate + d.willAddNew + d.willTurnOff; goLabel = `Update ${d.willUpdate.toLocaleString()}${d.willAddNew ? `, add ${d.willAddNew.toLocaleString()}` : ''}${d.willTurnOff ? ` and turn off ${d.willTurnOff.toLocaleString()}` : ''}`;
       } else {
         html = `<div class="card"><h2>${dry ? '2. What will happen' : 'Done'}</h2><div class="kpis">` +
           kp('Jobs in file', d.usableJobs.toLocaleString(), `${d.rowsInFile.toLocaleString()} rows${d.duplicatesInFile ? ', ' + d.duplicatesInFile + ' repeated' : ''}`) + kp(dry ? 'New jobs' : 'Added', (dry ? d.newJobs : d.added).toLocaleString(), 'not in the app yet') +
@@ -7706,9 +7669,8 @@ MODULES.push({
       $('#ijobs')?.addEventListener('click', () => go('jobs'));
       $('#iemps')?.addEventListener('click', () => go('employees'));
       if (this.keepY != null) { window.scrollTo(0, this.keepY); this.keepY = null; }
-      if (this.keepRv != null && $('#irv')) { $('#irv').scrollTop = this.keepRv; this.keepRv = null; }
       if ((this.kind === 'time' || this.kind === 'team') && dry) this.matchBind();
-      if (!dry) { this.tm = { matches: {}, cands: {}, skip: {} }; toast(this.kind === 'time' ? `Imported ${d.added.toLocaleString()} entries` : this.kind === 'team' ? `Updated ${d.updated.toLocaleString()}, added ${d.added.toLocaleString()}${d.turnedOff ? ', turned off ' + d.turnedOff.toLocaleString() : ''}` : `Imported ${d.added.toLocaleString()} jobs`); if (S.chosen) { try { await reloadAll(); } catch {} } $('#ifile').value = ''; this.buf = null; $('#icheck').disabled = true; }
+      if (!dry) { this.tm = { matches: {}, cands: {} }; toast(this.kind === 'time' ? `Imported ${d.added.toLocaleString()} entries` : this.kind === 'team' ? `Updated ${d.updated.toLocaleString()}, added ${d.added.toLocaleString()}${d.turnedOff ? ', turned off ' + d.turnedOff.toLocaleString() : ''}` : `Imported ${d.added.toLocaleString()} jobs`); if (S.chosen) { try { await reloadAll(); } catch {} } $('#ifile').value = ''; this.buf = null; $('#icheck').disabled = true; }
     } catch (e) { toast(e.message); $('#istat').textContent = e.message; }
     if (dry) $('#icheck').disabled = false;
   }
