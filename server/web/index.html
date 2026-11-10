@@ -474,6 +474,17 @@ async function reloadLive() {
   const dr = $('#drawer'); if (dr && !dr.contains(document.activeElement) && dr._redraw) dr._redraw();
 }
 async function reloadAll() { await loadData(); rebuild(); S.view?.update?.(); }
+/* After a small save (a job, a customer, a person's details): fetch only the lists (jobs, people, customers) and rebuild from the time
+   already on the page, instead of downloading all the time again (efficiency audit, 2026-11-10). Imports, reverts, merges, deletes and a
+   job or person moving company still use reloadAll. */
+async function reloadLists() {
+  if (!S.hist) return reloadAll();
+  const q = new URLSearchParams({ light: '1' }); if (S.company) q.set('company', S.company); if (S.useArchive) q.set('archive', '1');
+  const d = await api('/dash/data?' + q);
+  const emps = new Map(S.hist.emps.map(e => [e[0], e])); d.emps.forEach(e => emps.set(e[0], e)); // people listed only because their time is here keep their row
+  S.hist = { ...S.hist, jobs: d.jobs, customers: d.customers, emps: [...emps.values()] };
+  rebuild(); S.view?.update?.();
+}
 
 /* ============ data build ============ */
 function rebuild() {
@@ -631,7 +642,7 @@ async function leakSheets(file) {
       closeDrawer();
       const added = res.permits.filter(p => p.added).length, joined = res.permits.length - added;
       toast(`Made ${res.jobs.length} job${res.jobs.length === 1 ? '' : 's'}: ${res.jobs.join(', ')}.${added ? ` ${added} added to Permits.` : ''}${joined ? ` ${joined} already on Permits got the job #.` : ''}`);
-      await reloadAll();
+      await reloadLists();
     } catch (er) { toast(er.message); b.disabled = false; b.textContent = `Make ${items.length} job${items.length === 1 ? '' : 's'}`; }
   });
   dr.querySelector('[data-close]').onclick = closeDrawer;
@@ -758,7 +769,7 @@ const MODULES = [];
 const SUPER_PAGES = { overview: 'view', entry: 'edit', jobs: 'view', history: 'edit', crews: 'view', lineup: 'edit', requests: 'edit', approval: 'edit', payroll: 'view', jobmap: 'edit', jobrequests: 'edit' };
 /* Pages not rolled out yet: hidden from everyone, full access too (the user, 2026-11-05: "Hide the billing tab from everyone. We are not
    rolling that out either"). Everyone's boxes stay as they are; take a page out of this list to bring it back. */
-const NOT_ROLLED_OUT = new Set(['billing']);
+const NOT_ROLLED_OUT = new Set(); // pages built but hidden from everyone (empty: Billing was removed 2026-11-10, Invoices does its job)
 const may = (page, level = 'view') => { if (NOT_ROLLED_OUT.has(page)) return false; const P = S.previewing; if (P) { const v = P.pages[page]; return level === 'view' ? !!v : v === 'edit'; } const v = S.access?.pages?.[page]; return S.full || v === 'edit' || (level === 'view' && v === 'view'); };
 const PAGE_OF = { job: 'jobs', employee: 'employees', dupes: 'employees' };
 /* Fleet and Safety have their own pages (a page's cos lists the companies it belongs to): Fleet the assets and its vehicle accidents, Safety
@@ -934,9 +945,9 @@ const writeGuard = () => true; // the server decides who may change what
    pages' data. Which one a person sees is set on Logins (Home screen), or picked by them at the top of Home; left on Automatic it
    follows their access. */
 const HOME_KINDS = [['general', 'General', 'Hours, jobs and who has put their time in.'], ['permits', 'Permits', 'Permit jobs that need something done: expedite, new requests, old locate tickets, permits about to expire.'],
-  ['billing', 'Billing', 'Jobs to bill, revenue still to come in, invoices received and documents to look at.'], ['field', 'Field', "Today's lineup for your areas and where your permit requests stand."]];
-const homeOk = k => k === 'general' || (k === 'permits' && may('permits')) || (k === 'billing' && may('billing') && S.unlimited) || (k === 'field' && (may('lineup') || may('requests')));
-const homeAuto = () => S.full ? 'general' : !S.unlimited && (may('lineup') || may('requests')) ? 'field' : may('permits') && !may('history') ? 'permits' : may('billing') && S.unlimited && !may('history') ? 'billing' : 'general';
+  ['field', 'Field', "Today's lineup for your areas and where your permit requests stand."]];
+const homeOk = k => k === 'general' || (k === 'permits' && may('permits')) || (k === 'field' && (may('lineup') || may('requests')));
+const homeAuto = () => S.full ? 'general' : !S.unlimited && (may('lineup') || may('requests')) ? 'field' : may('permits') && !may('history') ? 'permits' : 'general';
 const homeKind = () => { const k = S.home && homeOk(S.home) ? S.home : homeAuto(); return homeOk(k) ? k : 'general'; };
 const hpRow = (p, right) => `<tr class="click" data-hp="${p.id}"><td><div style="font-weight:600">${p.rush ? '<span style="color:var(--bad)">⚡</span> ' : ''}${esc(p.address)}</div><div class="small mute">${esc([p.city, p.area, p.kind].filter(Boolean).join(' · '))}</div></td><td class="small">${right}</td></tr>`;
 const hpCard = (title, sub, box, tone, empty) => `<div class="card" style="margin-bottom:14px${tone ? ';border:2px solid ' + tone : ''}"><h2 style="margin:0${tone ? ';color:' + tone : ''}">${title} <span class="mute" style="font-weight:400">· ${box.count.toLocaleString()}</span></h2><div class="csub">${sub}</div>
@@ -959,22 +970,6 @@ async function homePermits(root) {
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-hgo="permits">Open Permits</button>${may('inbox') ? '<button class="btn" data-hgo="inbox">Document Inbox</button>' : ''}${may('lineup') ? '<button class="btn" data-hgo="lineup">Lineup</button>' : ''}</div>`;
   homeTileRow($('#home-tiles'), 'permits', { pmsum: d });
-}
-async function homeBilling(root) {
-  root.innerHTML = '<div class="empty small">Loading…</div>';
-  let d; try { d = await api('/dash/job-costs/home-billing'); } catch (e) { root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  if (S.view?.id !== 'overview') return;
-  bf.week = d.lastWeek; // Open Billing lands on the week shown here
-  const kp = (a, b, c, go, tone) => `<button style="all:unset;cursor:pointer;display:block" data-hgo="${go}"><div class="kpi"><span>${a}</span><b style="${tone ? 'color:' + tone : ''}">${b}</b><i>${c}</i></div></button>`;
-  root.innerHTML = `<div class="kpis" style="margin-bottom:14px">
-      ${kp('Still to bill', `${d.toBill} <span style="font-size:15px" class="mute">of ${d.workedLastWeek}</span>`, `jobs worked the week of ${fmtD(d.lastWeek)}`, 'billing', d.toBill ? 'var(--warn)' : 'var(--good)')}
-      ${kp('Costs, no revenue', d.noRevenue.toLocaleString(), `${money(d.noRevenueCosts)} in costs`, 'costing', d.noRevenue ? 'var(--warn)' : '')}
-      ${kp('Invoices received', d.invoices.n.toLocaleString(), `${money(d.invoices.amount)} in the last 7 days`, 'inbox')}
-      ${kp('Documents to look at', d.inboxReview.toLocaleString(), 'in the Document Inbox', 'inbox', d.inboxReview ? 'var(--warn)' : '')}</div>
-    <div class="card" style="margin-bottom:14px"><h2 style="margin:0">Still to bill · week of ${fmtD(d.lastWeek)}</h2><div class="csub">Jobs with time that week that aren't marked billed yet, most hours first.</div>
-      ${d.toBillList.length ? `<div class="tablewrap" style="margin-top:8px"><table><tbody>${d.toBillList.map(j => `<tr class="click" data-job="${esc(j.n)}"><td class="mono" style="font-weight:600">${esc(j.n)}</td><td class="small">${esc((j.d || '').replace(j.n, '').trim())}</td><td class="num">${fmtH(j.hours)} hrs</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty small">Everything from last week is billed.</div>'}</div>
-    <div class="small mute" style="margin-bottom:10px">${d.report ? `Job Costing is from the NetSuite report loaded ${fmtD(String(d.report.at).slice(0, 10))}.` : 'No NetSuite report loaded yet.'}</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-hgo="billing">Open Billing</button><button class="btn" data-hgo="costing">Job Costing</button>${may('inbox') ? '<button class="btn" data-hgo="inbox">Document Inbox</button>' : ''}</div>`;
 }
 /* ---- Permit status for superintendents: updates on the requests they sent in (permitAlerts.ts on the server), and where the permits in
    their areas stand. On the Field home, on the General home for a login limited to areas, and on Permit Requests. ---- */
@@ -1319,7 +1314,7 @@ MODULES.push({
         else if (st) { pq.view = 'open'; pq.stage = st.dataset.hstage; go('permits'); }
         else if (g) go(g.dataset.hgo); else rowClicks(e);
       };
-      return k === 'permits' ? homePermits(root) : k === 'billing' ? homeBilling(root) : homeField(root);
+      return k === 'permits' ? homePermits(root) : homeField(root);
     }
     this.mountGeneral(root);
   },
@@ -1833,7 +1828,7 @@ MODULES.push({
       const ids = (this.list || []).filter(j => S.jobSel.has(j.id)).map(j => j.id), reopen = S.jobQ.status === 'closed';
       if (!ids.length) return;
       if (!this.armed) { this.armed = true; return this.update(); }
-      try { const r = await api('/dash/jobs-close', { method: 'POST', body: { jobNumbers: ids, reopen } }); S.jobSel.clear(); this.armed = false; toast(`${reopen ? 'Reopened' : 'Closed'} ${r.changed} job${r.changed === 1 ? '' : 's'}`); await reloadAll(); }
+      try { const r = await api('/dash/jobs-close', { method: 'POST', body: { jobNumbers: ids, reopen } }); S.jobSel.clear(); this.armed = false; toast(`${reopen ? 'Reopened' : 'Closed'} ${r.changed} job${r.changed === 1 ? '' : 's'}`); await reloadLists(); }
       catch (er) { this.armed = false; toast(er.message); this.update(); }
     };
     if ($('#jc')) { $('#jc').value = S.jobQ.comp; $('#jc').onchange = e => { S.jobQ.comp = e.target.value; S.jobQ.areas = ''; S.jobQ.page = 0; this.update(); }; }
@@ -2005,7 +2000,7 @@ function openJobDrawer(id) {
       if (!jid) return toast('Enter a job number.'); if (isNew && S.JOBS.has(jid)) return toast('That job number already exists.');
       const custVal = $('#j-cust', d).value.trim().toUpperCase();
       const rec = { company: isNew ? (S.company || $('#j-co', d)?.value || '') : $('#j-co', d).value, desc: $('#j-desc', d).value.trim(), contact: $('#j-contact', d).value.trim(), cust: custVal && custVal !== custCode(jid).toUpperCase() ? custVal : '', contract: $('#j-contract', d).value.trim(), afe: $('#j-afe', d).value.trim(), status: $('#j-st', d).value, notes: $('#j-notes', d).value.trim() };
-      try { await api('/dash/jobs/' + encodeURIComponent(jid), { method: 'PUT', body: rec }); toast(isNew ? 'Job created' : 'Job saved'); await reloadAll(); if (isNew) closeDrawer(); } catch (er) { toast(er.message); }
+      try { await api('/dash/jobs/' + encodeURIComponent(jid), { method: 'PUT', body: rec }); toast(isNew ? 'Job created' : 'Job saved'); await (!isNew && rec.company !== (S.JOBS.get(jid)?.comp || '') ? reloadAll() : reloadLists()); if (isNew) closeDrawer(); } catch (er) { toast(er.message); }
     };
   };
   bindDrawer(d);
@@ -2040,7 +2035,7 @@ MODULES.push({
     if ($('#jp-edit')) $('#jp-edit').onclick = () => openJobDrawer(j.id);
     const toggleClosed = reopen => async e => {
       const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = reopen ? 'Click again to reopen' : 'Click again to close this job'; b.classList.add('pri'); return; }
-      try { await api('/dash/jobs-close', { method: 'POST', body: { jobNumbers: [j.id], reopen } }); toast(reopen ? 'Job reopened' : 'Job closed and archived'); await reloadAll(); go('job'); } catch (er) { toast(er.message); }
+      try { await api('/dash/jobs-close', { method: 'POST', body: { jobNumbers: [j.id], reopen } }); toast(reopen ? 'Job reopened' : 'Job closed and archived'); await reloadLists(); go('job'); } catch (er) { toast(er.message); }
     };
     if ($('#jp-close')) $('#jp-close').onclick = toggleClosed(false);
     if ($('#jp-open')) $('#jp-open').onclick = toggleClosed(true);
@@ -2090,14 +2085,7 @@ MODULES.push({
       html += `<div class="kpis" style="margin-bottom:12px">${kp('Revenue', money0(c.revenue), c.invoiced ? `incl. ${money0(c.invoiced)} invoiced since the report` : 'billed to date')}${kp('Costs', money0(c.costs), c.lastUpdate ? 'as of ' + fmtD(c.lastUpdate.slice(0, 10)) : 'to date')}${kp('Profit', money0(c.profit), margin == null ? 'no revenue yet' : margin.toFixed(1) + '% margin', c.profit < 0 ? 'bad' : c.revenue ? 'good' : '')}${hrs ? kp('Cost per hour', '$' + (c.costs / hrs).toFixed(2), `${fmtH(hrs)} hrs in this app`) : ''}${hrs && c.revenue ? kp('Revenue per hour', '$' + (c.revenue / hrs).toFixed(2), 'billed ÷ hours') : ''}</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin-bottom:12px">${[['Project manager', c.manager], ['Work order', c.workOrder], ['Department', c.department], ['Class', c.cls], ['State', c.state], ['Report status', c.inactive ? 'Inactive' : 'Active']].map(([k, v]) => `<div><div class="mute small">${k}</div><div>${v ? esc(v) : '<span class="mute">—</span>'}</div></div>`).join('')}</div>${c.excluded ? '<div class="notice small" style="margin-bottom:10px">This job is excluded from the job costing totals and the ready-to-bill list.</div>' : ''}`;
     }
-    const wk = d.weeks.slice(0, 12);
-    if (wk.length && !NOT_ROLLED_OUT.has('billing')) { // Weekly billing: part of Billing (not rolled out)
-      const open = d.weeks.filter(w => !w.billed).length;
-      html += `<h2 class="mute" style="font:600 14px var(--f-display);letter-spacing:.08em;text-transform:uppercase;margin:6px 0 4px">Weekly billing</h2><div class="csub">${open ? `${open} week${open === 1 ? '' : 's'} with time not marked billed` : 'Every week with time is marked billed'}. Mark weeks on the Billing tab.</div>
-        <div class="tablewrap"><table><thead><tr><th>Week of</th><th class="num">Hours</th><th>Billed</th><th></th></tr></thead><tbody>${wk.map(w => `<tr><td class="mono"><a href="#" data-billwk="${esc(w.week)}" style="color:inherit" title="Open this week on the Billing tab">${fmtD(w.week)}</a></td><td class="num">${fmtH(w.hours)}</td><td>${w.billed ? '<span class="pill on">Billed</span>' : '<span class="pill warn">Not marked</span>'}</td><td class="num"><a href="#" data-billwk="${esc(w.week)}" class="small" style="color:var(--accent-text);font-weight:600">Open in Billing →</a></td></tr>`).join('')}</tbody></table></div>${d.weeks.length > wk.length ? `<div class="mute small" style="margin-top:6px">Showing the latest 12 of ${d.weeks.length} weeks.</div>` : ''}`;
-    }
     el.innerHTML = html || '<div class="mute small">Nothing to show for this job yet.</div>';
-    el.onclick = ev => { const a = ev.target.closest('[data-billwk]'); if (!a) return; ev.preventDefault(); bf.week = a.dataset.billwk; bf.show = 'all'; bf.focus = j.id; go('billing'); };
   },
   rows() {
     const f = this.f;
@@ -2685,7 +2673,7 @@ function openCust(code) {
     if ($('#dc-areas', d)) $('#dc-areas', d).onclick = e => { const tr = e.target.closest('tr[data-carea]'); if (tr) openCust(tr.dataset.carea); };
     $('#cf', d).onsubmit = async e => {
       e.preventDefault(); if (!writeGuard()) return;
-      try { await api('/dash/customers/' + encodeURIComponent(code), { method: 'PUT', body: { parent: $('#c-parent', d).value, name: $('#c-name', d).value, contact: $('#c-contact', d).value, phone: $('#c-phone', d).value, email: $('#c-email', d).value, address: $('#c-address', d).value, notes: $('#c-notes', d).value } }); toast(S.CUST.get(code)?.parent || $('#c-parent', d)?.value ? 'Area saved' : 'Customer saved'); await reloadAll(); } catch (er) { toast(er.message); }
+      try { await api('/dash/customers/' + encodeURIComponent(code), { method: 'PUT', body: { parent: $('#c-parent', d).value, name: $('#c-name', d).value, contact: $('#c-contact', d).value, phone: $('#c-phone', d).value, email: $('#c-email', d).value, address: $('#c-address', d).value, notes: $('#c-notes', d).value } }); toast(S.CUST.get(code)?.parent || $('#c-parent', d)?.value ? 'Area saved' : 'Customer saved'); await reloadLists(); } catch (er) { toast(er.message); }
     };
   };
   bindDrawer(d);
@@ -2724,16 +2712,16 @@ MODULES.push({
       if (e.target.closest('[data-erank]')) {
         const v = $('#em-rank').value; if (!v) return toast('Pick the rank');
         try { const r = await api('/dash/employees-rank', { method: 'POST', body: { ids: [...S.empSel].map(Number), rank: v === '__none' ? null : v } });
-          toast(`${r.changed} ${r.changed === 1 ? 'person' : 'people'} now ${r.rank ? rankWord(r.rank) : 'have no rank'}`); await reloadAll(); if (S.view?.id === 'employees') this.update(); } catch (er) { toast(er.message); }
+          toast(`${r.changed} ${r.changed === 1 ? 'person' : 'people'} now ${r.rank ? rankWord(r.rank) : 'have no rank'}`); await reloadLists(); if (S.view?.id === 'employees') this.update(); } catch (er) { toast(er.message); }
       }
       const sl = e.target.closest('[data-esal]'); if (sl) {
         try { const r = await api('/dash/employees-salaried', { method: 'POST', body: { ids: [...S.empSel].map(Number), salaried: sl.dataset.esal === '1' } });
-          toast(`${r.changed} ${r.changed === 1 ? 'person' : 'people'} marked ${sl.dataset.esal === '1' ? 'salaried' : 'not salaried'}`); await reloadAll(); if (S.view?.id === 'employees') this.update(); } catch (er) { toast(er.message); }
+          toast(`${r.changed} ${r.changed === 1 ? 'person' : 'people'} marked ${sl.dataset.esal === '1' ? 'salaried' : 'not salaried'}`); await reloadLists(); if (S.view?.id === 'employees') this.update(); } catch (er) { toast(er.message); }
       }
       const m = e.target.closest('[data-earea]'); if (m) {
         const area = ($('#em-area').value || '').trim().toUpperCase(); if (!area && m.dataset.earea !== 'clear') return toast('Pick the area');
         try { const r = await api('/dash/employees-areas', { method: 'POST', body: { ids: [...S.empSel].map(Number), area, mode: m.dataset.earea } });
-          toast(`${r.changed} ${r.changed === 1 ? 'person' : 'people'} changed`); S.AREAS = null; await reloadAll(); if (S.view?.id === 'employees') this.update(); } catch (er) { toast(er.message); }
+          toast(`${r.changed} ${r.changed === 1 ? 'person' : 'people'} changed`); S.AREAS = null; await reloadLists(); if (S.view?.id === 'employees') this.update(); } catch (er) { toast(er.message); }
       }
     };
     if (!S.empSel) S.empSel = new Set();
@@ -3117,7 +3105,7 @@ function crewAreasDrawer(after) {
     const b = $('#ca-go', d); b.disabled = true; b.textContent = 'Saving…';
     const byArea = new Map(); for (const r of st.rows) if (st.on[r.id] && r.kind !== 'same') (byArea.get(r.top) || byArea.set(r.top, []).get(r.top)).push(Number(r.id));
     try { let n = 0; for (const [area, ids] of byArea) n += (await api('/dash/employees-areas', { method: 'POST', body: { ids, area, mode: 'set' } })).changed || 0;
-      toast(`Areas set for ${n} ${n === 1 ? 'person' : 'people'}`); closeDrawer(); await reloadAll(); after && after(); }
+      toast(`Areas set for ${n} ${n === 1 ? 'person' : 'people'}`); closeDrawer(); await reloadLists(); after && after(); }
     catch (er) { toast(er.message); b.disabled = false; b.textContent = 'Try again'; }
   });
   work();
@@ -3500,7 +3488,7 @@ async function editEmployee(id) {
       const body = { areas, name: $('#ee-name', x).value, ext: $('#ee-ext', x).value, company: $('#ee-co', x).value, rank: $('#ee-rank', x).value, start: $('#ee-start', x).value, active: $('#ee-act', x).value === '1', salaried: $('#ee-sal', x) ? $('#ee-sal', x).checked : undefined };
       try {
         await api('/dash/employees/' + encodeURIComponent(id), { method: 'PUT', body });
-        const moved = body.company !== e.comp; closeDrawer(); await reloadAll();
+        const moved = body.company !== e.comp; closeDrawer(); await (moved ? reloadAll() : reloadLists());
         toast(moved ? `${body.name} moved to ${body.company}` : 'Saved');
         if (S.route === 'employee') { if (S.EMPS.has(String(id))) go('employee'); else { toast(`${body.name} is now in ${body.company}. Switch company to see them.`); go('employees'); } }
       } catch (er) { $('#ee-msg', x).innerHTML = `<span style="color:var(--bad)">${esc(er.message)}</span>`; }
@@ -3533,7 +3521,7 @@ function openEmp(id) {
       if (!isNew) return;
       try {
         const r = await api('/dash/employees', { method: 'POST', body: { name: $('#e-name', d).value, company: S.company || '', rank: $('#e-rank', d).value } });
-        await reloadAll();
+        await reloadLists();
         openDrawer(`<div style="display:flex;justify-content:space-between"><h3>Employee created</h3><button class="btn sm" data-close>Close</button></div><p>Username: <b class="mono">${esc(r.username)}</b><br>Temporary password: <b class="mono">${esc(r.password)}</b></p><p class="mute small">Write these down now. The password is not shown again. You can reset it later from the app's admin screen.</p>`);
       } catch (er) { toast(er.message); }
     };
@@ -5119,7 +5107,7 @@ MODULES.push({
           const body = { job_number: num.value, desc: $('#jr-desc', p).value, contact: $('#jr-contact', p).value, afe: $('#jr-afe', p).value, contract: $('#jr-contract', p).value, missing: $('#jr-emiss', p).value, link: $('#jr-link', p).checked };
           let res; try { res = await api(`/dash/job-requests/${id}/enter`, { method: 'POST', body }); } catch (er) { if (/already exists/i.test(er.message)) $('#jr-linkl', p).style.display = 'flex'; return toast(er.message); }
           toast(`Job ${res.job_number} entered${res.files ? ` · ${res.files} file${res.files === 1 ? '' : 's'} put in its Files` : ''}${body.missing.trim() ? ' · waiting on info' : ''}`);
-          await reloadAll().catch(() => {}); reload();
+          await reloadLists().catch(() => {}); reload();
         };
       }
     };
@@ -5420,7 +5408,7 @@ MODULES.push({
           if (!ev.target.closest('[data-mk]')) return;
           try {
             const r = await api(`/dash/bids/${b.id}/job`, { method: 'POST', body: { job_number: num.value, company: $('#bd-co', p).value, desc: $('#bd-desc', p).value, afe: $('#bd-afe', p).value, contact: $('#bd-ct', p).value, contract: $('#bd-ctr', p).value, link: $('#bd-link', p).checked } });
-            toast(`Job ${r.job_number} made${r.files ? ` · ${r.files} packet file${r.files === 1 ? '' : 's'} in its Files` : ''}`); await reloadAll().catch(() => {}); reopen();
+            toast(`Job ${r.job_number} made${r.files ? ` · ${r.files} packet file${r.files === 1 ? '' : 's'} in its Files` : ''}`); await reloadLists().catch(() => {}); reopen();
           } catch (er) { if (/already exists/i.test(er.message)) $('#bd-linkl', p).style.display = 'flex'; toast(er.message); }
         };
       }
@@ -5852,7 +5840,6 @@ const ACCESS_PAGES = [
   { id: 'borelogs', g: 'Jobs', label: 'Bore Logs', edit: 'fill in, save and submit bore logs', note: 'Poly Distribution' },
   { id: 'customers', g: 'Jobs', label: 'Customers', edit: 'edit customer details' },
   { id: 'costing', g: 'Jobs', label: 'Job Costing', edit: 'leave jobs out (and upload the report: every company only)', note: 'company by company: a login limited to a company sees only its jobs' },
-  { id: 'billing', g: 'Jobs', label: 'Billing', edit: 'mark weeks billed', note: 'moved to Invoices → Review & billing: hidden from everyone' },
   { id: 'jobfiles', g: 'Jobs', label: 'Job files', edit: 'upload and remove files', note: 'on the job page' },
   { id: 'jobmap', g: 'Jobs', label: 'Job maps', edit: 'draw pipe routes, bores and casing, and add welds, tie-ins, bore entries/exits, valves and fittings with photos (only their own areas when limited)', note: 'on the job page; seeing a job\'s map comes with Jobs' },
   { id: 'employees', g: 'Admin', label: 'Employees', edit: 'add employees' },
@@ -5913,7 +5900,7 @@ MODULES.push({
 const posById = id => (S.POS || []).find(p => String(p.id) === String(id));
 const posPagesText = p => ACCESS_PAGES.filter(x => p.pages[x.id]).map(x => x.label + (p.pages[x.id] === 'edit' ? ' (change)' : '')).join(', ') || 'no pages';
 const POS_LIMIT = { company: "Each person's own company and areas", none: 'Every company', companies: 'Some companies', own: 'Only their own time' };
-const HOME_OPTS = [['', 'Automatic (from their access)'], ['general', 'General (hours and time entry)'], ['permits', 'Permits'], ['billing', 'Billing'], ['field', 'Field (superintendents)']];
+const HOME_OPTS = [['', 'Automatic (from their access)'], ['general', 'General (hours and time entry)'], ['permits', 'Permits'], ['field', 'Field (superintendents)']];
 const codesIn = v => String(v || '').split(/[,\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean);
 /* Several positions together (the same rule as the server, access.ts combine): every page any gives (Change over View), the widest
    whose-data, some companies plus their own company when one of them is held to it, MVA only if every position with Incident Reports has it. */
@@ -6647,101 +6634,6 @@ cf.company = S.company || ''; cf.area = '';
     const csv = ['Job,Description,Company,Manager,Class,Department,State,Status,Counted,Kind,Revenue,Costs,Profit,Margin %,App hours,Last cost update', ...list.map(r => [r[0], r[1], r[12], r[6], r[11], r[8], r[10], r[9] ? 'Inactive' : 'Active', r[15] ? 'Left out' : 'Counted', isOverhead(r) ? 'Overhead' : 'Job', r[3], r[4], r[5], margin(r) == null ? '' : margin(r).toFixed(1), r[13] || '', r[2]].map(q).join(','))].join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = `job-costing-${TODAY}.csv`; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(`Exported ${list.length.toLocaleString()} jobs`);
-  }
-});
-
-/* ============ MODULE: Billing (admins) ============ */
-/* Weekly billing: every job with time entered in the week gets billed; any job with costs and no revenue is also ready to bill. */
-let bf = { week: '', company: '', area: '', since: '', show: 'all', inactive: false, page: 0, sort: { key: 'hours', dir: 'desc' }, rsort: { key: 'cost', dir: 'desc' } };
-const BILL_KEYS = { n: r => r[0], comp: r => (r[2] || '').toLowerCase(), hours: r => r[3], people: r => r[4], last: r => r[5] || '', rev: r => r[7] ?? -1, cost: r => r[8] ?? -1, billed: r => r[6] };
-const NOREV_KEYS = { n: r => r[0], pm: r => (r[4] || '').toLowerCase(), cls: r => (r[6] || '').toLowerCase(), cost: r => r[3], last: r => r[7] || '' };
-MODULES.push({
-  id: 'billing', admin: 1, label: 'Billing', title: 'Billing', sub: 'Jobs with time entered last week, and jobs with costs but no revenue. Admins only.',
-  async mount(root) {
-    bf.week = bf.week || addDays(weekStart(TODAY), -7); bf.company = S.company || ''; bf.area = ''; bf.page = 0;
-    $('#head-actions').innerHTML = `<button class="btn" id="bexp">Export week CSV</button>`;
-    root.innerHTML = `<div class="bar">
-        <div class="att-ctl" style="margin-bottom:6px"><button class="btn sm" data-bw="-1" aria-label="Previous week">‹</button><span id="brange" class="mono"></span><button class="btn sm" data-bw="1" aria-label="Next week">›</button><button class="btn sm" data-bw="0">Last week</button></div>
-        <label class="f">Company<select id="bco"></select></label><label class="f">Area<select id="bar2"></select></label>
-        <label class="f">Show<select id="bsh"><option value="all">All jobs</option><option value="open">Not billed yet</option><option value="done">Billed</option></select></label>
-        <label class="f" title="Ready-to-bill list: hides jobs whose most recent cost update is before this date">Cost update after<input type="date" id="bcd"></label></div>
-      <div class="kpis" id="bk"></div><div class="charts" id="bch"></div>
-      <div class="card" style="margin-bottom:14px"><h2 id="bth">Bill this week</h2><div class="mute small" style="margin:-6px 0 10px">Every job with time entered in the week. Tick a job once it has been billed. Ticks are saved for everyone.</div><div class="tablewrap" id="bt"></div></div>
-      <div class="card"><h2>Ready to bill: costs with no revenue</h2><div class="mute small" id="bnote" style="margin:-6px 0 10px"></div>
-        <label class="archive" style="margin:0 0 10px"><input type="checkbox" id="binc"> Include inactive jobs</label><div class="tablewrap" id="br"></div><div class="pager" id="brp"></div></div>`;
-    $('#bsh').value = bf.show;
-    root.querySelector('.att-ctl').onclick = e => { const b = e.target.closest('[data-bw]'); if (!b) return; const n = +b.dataset.bw, cur = weekStart(TODAY); bf.week = n === 0 ? addDays(cur, -7) : addDays(bf.week, n * 7); if (bf.week > cur) bf.week = cur; this.load(); };
-    $('#bco').onchange = () => { bf.company = $('#bco').value; bf.area = ''; this.fillAreas(); bf.page = 0; this.update(); };
-    $('#bar2').onchange = () => { bf.area = $('#bar2').value; bf.page = 0; this.update(); };
-    $('#bsh').onchange = () => { bf.show = $('#bsh').value; this.update(); };
-    $('#binc').onchange = e => { bf.inactive = e.target.checked; bf.page = 0; this.update(); };
-    $('#bcd').value = bf.since; $('#bcd').onchange = e => { bf.since = e.target.value; bf.page = 0; this.update(); };
-    wireSort($('#bt'), () => bf.sort, st => { bf.sort = st; this.update(); }, ['hours', 'people', 'last', 'rev', 'cost'], e => this.tableClick(e));
-    wireSort($('#br'), () => bf.rsort, st => { bf.rsort = st; bf.page = 0; this.update(); }, ['cost', 'last'], e => { const tr = e.target.closest('tr[data-n]'); if (tr && S.JOBS.has(tr.dataset.n)) openJob(tr.dataset.n); });
-    $('#brp').onclick = e => { const b = e.target.closest('[data-pg]'); if (b) { bf.page += +b.dataset.pg; this.update(); } };
-    $('#bt').onchange = e => this.markChange(e);
-    $('#bexp').onclick = () => this.exportCsv();
-    await this.load();
-  },
-  async load() {
-    try { this.data = await api('/dash/job-costs/billing?week=' + bf.week); } catch (e) { toast(e.message); return; }
-    if (!$('#bco')) return;
-    const comps = [...new Set([...this.data.toBill.map(r => r[2]), ...this.data.noRevenue.map(r => r[2])].filter(Boolean))].sort();
-    $('#bco').innerHTML = '<option value="">All companies</option>' + comps.map(v => `<option>${esc(v)}</option>`).join('');
-    if (bf.company && !comps.includes(bf.company)) bf.company = ''; $('#bco').value = bf.company;
-    this.fillAreas(); this.update(); this.focusRow();
-  },
-  /* arriving from a job page: scroll to that job's row and highlight it */
-  focusRow() {
-    const f = bf.focus; if (!f) return; bf.focus = '';
-    const tr = [...document.querySelectorAll('#bt tr[data-n]')].find(r => r.dataset.n === f);
-    if (tr) { tr.style.background = 'var(--accent-soft)'; tr.scrollIntoView({ block: 'center' }); } else toast('That job has no time in this week with the current filters.');
-  },
-  fillAreas() {
-    const rows = [...this.data.toBill, ...this.data.noRevenue].filter(r => !bf.company || r[2] === bf.company), counts = new Map();
-    rows.forEach(r => { const a = custCode(r[0]).toUpperCase(); counts.set(a, (counts.get(a) || 0) + 1); });
-    $('#bar2').innerHTML = '<option value="">All areas</option>' + [...counts].sort((a, b) => a[0].localeCompare(b[0])).map(([a, n]) => `<option value="${esc(a)}">${esc(a)} (${n.toLocaleString()})</option>`).join('');
-    if (bf.area && !counts.has(bf.area)) bf.area = ''; $('#bar2').value = bf.area;
-  },
-  pass(r) { return (!bf.company || r[2] === bf.company) && (!bf.area || custCode(r[0]).toUpperCase() === bf.area); },
-  weekRows() { return this.data.toBill.filter(r => this.pass(r)); },
-  update() {
-    if (!$('#bt') || !this.data) return;
-    const wk = this.weekRows(), shown = sortList(wk.filter(r => bf.show === 'all' || (bf.show === 'open' ? !r[6] : !!r[6])), bf.sort, BILL_KEYS);
-    const billed = wk.filter(r => r[6]).length, open = wk.filter(r => !r[6]);
-    const nrAll = this.data.noRevenue.filter(r => this.pass(r) && (bf.inactive || !r[5]) && (!bf.since || (r[7] && r[7] >= bf.since))), nr = nrAll.filter(r => !r[8]), nrOut = nrAll.length - nr.length, nrCost = sum(nr, r => r[3]);
-    $('#brange').textContent = `${fmtD(bf.week)} – ${fmtD(addDays(bf.week, 6))}`;
-    const BT = { 'Jobs to bill': 'all', 'Billed': 'done', 'Still to bill': 'open', 'Costs, no revenue': 'nr' }, kp = (a, b, c) => tapTile('bktile', BT[a], a, b, c);
-    $('#bk').onclick = e => { const t = e.target.closest('[data-bktile]'); if (!t) return; const k = t.dataset.bktile;
-      if (k === 'nr') return scrollToEl('#br');
-      bf.show = k; if ($('#bsh')) $('#bsh').value = k; this.update(); scrollToEl('#bt'); };
-    $('#bk').innerHTML = kp('Jobs to bill', wk.length.toLocaleString(), `${fmtH(sum(wk, r => r[3]))} hrs entered`) + kp('Billed', `${billed} of ${wk.length}`, wk.length ? Math.round(billed / wk.length * 100) + '% done' : '') +
-      kp('Still to bill', open.length.toLocaleString(), `${fmtH(sum(open, r => r[3]))} hrs`) + kp('Costs, no revenue', nr.length.toLocaleString(), money(nrCost) + ' in costs');
-    $('#bch').innerHTML = billCharts(wk, nr);
-    $('#bth').textContent = `Bill this week: time entered ${fmtD(bf.week)} – ${fmtD(addDays(bf.week, 6))}`;
-    const st = bf.sort, never = r => this.data.haveReport && r[7] != null && r[7] <= 0;
-    const allOn = shown.length && shown.every(r => r[6]);
-    $('#bt').innerHTML = shown.length ? `<table><thead><tr><th><input type="checkbox" id="ball" ${allOn ? 'checked' : ''} aria-label="Mark every job shown as billed"></th>${thSort(st, 'n', 'Job')}${thSort(st, 'comp', 'Company')}${thSort(st, 'hours', 'Hours', 'num')}${thSort(st, 'people', 'People', 'num')}${thSort(st, 'last', 'Last entry')}${thSort(st, 'rev', 'Revenue to date', 'num')}${thSort(st, 'cost', 'Costs to date', 'num')}</tr></thead><tbody>${shown.map(r => `<tr data-n="${esc(r[0])}"${r[6] ? ' style="opacity:.6"' : ''}><td><input type="checkbox" data-bill="${esc(r[0])}" ${r[6] ? 'checked' : ''} aria-label="Billed"></td><td><a href="#" data-job="${esc(r[0])}" class="mono" style="color:inherit">${esc(r[0])}</a>${never(r) ? ' <span class="pill warn">Never billed</span>' : ''}<div class="mute small">${esc((r[1] || '').replace(r[0], '').trim())}</div>${r[10] ? `<div class="small" style="color:var(--good)">${esc(r[10])}</div>` : ''}</td><td class="small">${esc(r[2])}</td><td class="num">${fmtH(r[3])}</td><td class="num">${r[4]}</td><td class="mono">${fmtD(r[5])}</td><td class="num">${r[7] == null ? '<span class="mute">—</span>' : money(r[7])}</td><td class="num">${r[8] == null ? '<span class="mute">—</span>' : money(r[8])}</td></tr>`).join('')}</tbody></table>`
-      : `<div class="empty">${wk.length ? 'Nothing matches this filter.' : 'No time was entered for this week.'}</div>`;
-    const rs = bf.rsort, list = sortList(nr, rs, NOREV_KEYS), pages = Math.max(1, Math.ceil(list.length / 100)); bf.page = Math.min(bf.page, pages - 1);
-    $('#bnote').textContent = this.data.haveReport ? `From the NetSuite report loaded on the Job Costing page. These jobs have costs and no revenue yet.${nrOut ? ' ' + nrOut.toLocaleString() + ' job(s) you left out on the Job Costing page are hidden.' : ''}` : 'Upload the NetSuite Job Profit report on the Job Costing page to see this list.';
-    $('#br').innerHTML = list.length ? `<table><thead><tr>${thSort(rs, 'n', 'Job')}${thSort(rs, 'pm', 'Manager')}${thSort(rs, 'cls', 'Class')}${thSort(rs, 'cost', 'Costs', 'num')}${thSort(rs, 'last', 'Last cost')}</tr></thead><tbody>${list.slice(bf.page * 100, (bf.page + 1) * 100).map(r => `<tr class="click" data-n="${esc(r[0])}"><td><span class="mono">${esc(r[0])}</span>${r[5] ? ' <span class="pill">Inactive</span>' : ''}<div class="mute small">${esc((r[1] || '').replace(r[0], '').trim())}</div></td><td>${esc(r[4])}</td><td class="small">${esc(r[6])}</td><td class="num">${money(r[3])}</td><td class="mono">${fmtD(r[7])}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No jobs match.</div>';
-    $('#brp').innerHTML = list.length > 100 ? `<span class="mute">Showing ${bf.page * 100 + 1}–${Math.min(list.length, (bf.page + 1) * 100)} of ${list.length.toLocaleString()}</span><span><button class="btn sm" data-pg="-1" ${bf.page === 0 ? 'disabled' : ''}>Previous</button> <span class="mute">Page ${bf.page + 1} of ${pages}</span> <button class="btn sm" data-pg="1" ${bf.page >= pages - 1 ? 'disabled' : ''}>Next</button></span>` : '';
-  },
-  tableClick(e) { const a = e.target.closest('[data-job]'); if (a) { e.preventDefault(); if (S.JOBS.has(a.dataset.job)) openJob(a.dataset.job); } },
-  async markChange(e) {
-    const one = e.target.closest('[data-bill]'), all = e.target.closest('#ball'); if (!one && !all) return;
-    const names = one ? [one.dataset.bill] : this.weekRows().filter(r => bf.show === 'all' || (bf.show === 'open' ? !r[6] : !!r[6])).map(r => r[0]), on = e.target.checked;
-    names.forEach(n => { const r = this.data.toBill.find(x => x[0] === n); if (r) r[6] = on ? 1 : 0; });
-    this.update();
-    try { await api('/dash/job-costs/billing/mark', { method: 'POST', body: { week: bf.week, jobNumbers: names, billed: on } }); }
-    catch (er) { toast(er.message); this.load(); }
-  },
-  exportCsv() {
-    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, rows = sortList(this.weekRows(), bf.sort, BILL_KEYS);
-    const csv = ['Job,Description,Company,Hours,People,Last entry,Billed,Revenue to date,Costs to date', ...rows.map(r => [r[0], r[1], r[2], r[3], r[4], r[5], r[6] ? 'Yes' : 'No', r[7] ?? '', r[8] ?? ''].map(q).join(','))].join('\r\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = `jobs-to-bill-${bf.week}.csv`; document.body.append(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(`Exported ${rows.length} jobs`);
   }
 });
 
@@ -11518,7 +11410,7 @@ async function epOq(id) {
 /* Side menu groups. A page not listed here sits on its own at the top; a group with only one page you can open shows that page on its own. */
 const RAIL_GROUPS = [
   { label: 'Time', ids: ['entry', 'history', 'approval', 'crews', 'lineup', 'payroll'] },
-  { label: 'Jobs', ids: ['jobs', 'bids', 'permits', 'requests', 'jobrequests', 'customers', 'costing', 'billing'] },
+  { label: 'Jobs', ids: ['jobs', 'bids', 'permits', 'requests', 'jobrequests', 'customers', 'costing'] },
   { label: 'Admin', ids: ['employees', 'logins', 'import', 'inbox', 'backup'] },
   { label: 'Fleet', ids: ['fleethome', 'fleet', 'fleetsvc', 'fleetreg'], fleet: 1 }, // in All companies
   { label: 'Safety', ids: ['incidents', 'audits', 'jsas'], fleet: 1 },

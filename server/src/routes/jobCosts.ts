@@ -142,7 +142,7 @@ jobCostsRouter.get("/", handle((req) => {
   return { meta: meta ? JSON.parse(meta.value) : null, rows: out, company: co, upload: !co && can(w, "costing", "edit") };
 }));
 
-/** One job's line from the latest report, plus which weeks of its time have been marked billed (for the job page). */
+/** One job's line from the latest report (for the job page). */
 jobCostsRouter.get("/job/:jobNumber", handle((req) => {
   const { co } = costScope(req, "view");
   const n = String(req.params.jobNumber);
@@ -156,67 +156,11 @@ jobCostsRouter.get("/job/:jobNumber", handle((req) => {
             EXISTS(SELECT 1 FROM cost_exclusions x WHERE x.project_number = job_costs.project_number) AS excl FROM job_costs WHERE project_number = ?`
   ).get(n) as Record<string, unknown> | undefined;
   const meta = db.prepare("SELECT value FROM meta WHERE key = 'job_costs_uploaded'").get() as { value: string } | undefined;
-  const weeks = db.prepare(
-    `SELECT date(te.date, '-' || ((CAST(strftime('%w', te.date) AS INTEGER) + 6) % 7) || ' days') AS wk, ROUND(SUM(te.hours), 2) AS hours
-     FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE j.job_number = ? GROUP BY wk ORDER BY wk DESC`
-  ).all(n) as unknown as { wk: string; hours: number }[];
-  const billed = new Set((db.prepare("SELECT week FROM billing_marks WHERE job_number = ?").all(n) as unknown as { week: string }[]).map((b) => b.week));
   return {
     haveReport: !!meta, uploaded: meta ? JSON.parse(meta.value) : null,
     invoices: pendingInvoices().get(n)?.list ?? [],
     cost: c || pendingInvoices().has(n) ? { lastUpdate: c?.lu || "", revenue: Number(c?.rev ?? 0) + (pendingInvoices().get(n)?.amount ?? 0), costs: c?.cost ?? 0, profit: Number(c?.profit ?? 0) + (pendingInvoices().get(n)?.amount ?? 0), manager: c?.pm ?? "", workOrder: c?.wo ?? "", department: c?.dept ?? "", inactive: !!c?.inactive, state: c?.state ?? "", cls: c?.cls ?? "", company: c?.comp ?? "", excluded: !!c?.excl, invoiced: pendingInvoices().get(n)?.amount ?? 0 } : null,
-    weeks: weeks.map((w) => ({ week: w.wk, hours: w.hours, billed: billed.has(w.wk) })),
   };
-}));
-
-// ---------- weekly billing ----------
-const ymd = (d: Date) => d.toISOString().slice(0, 10);
-const addDays = (s: string, n: number) => { const d = new Date(s + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return ymd(d); };
-
-/** Jobs with time entered in the week (these get billed), plus jobs with costs and no revenue (ready to bill). */
-jobCostsRouter.get("/billing", handle((req) => {
-  needAdmin(req, "billing", "view");
-  const week = String(req.query.week ?? "");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(week)) throw new HttpError(400, "week (a Monday, YYYY-MM-DD) is required");
-  const costs = new Map<string, { rev: number; cost: number; pm: string; inactive: number; last: string }>();
-  for (const c of db.prepare("SELECT project_number AS n, revenue AS rev, costs AS cost, manager AS pm, inactive, COALESCE(last_update, '') AS last FROM job_costs").all() as unknown as { n: string; rev: number; cost: number; pm: string; inactive: number; last: string }[])
-    costs.set(c.n, c);
-  const marks = new Set((db.prepare("SELECT job_number AS n FROM billing_marks WHERE week = ?").all(week) as unknown as { n: string }[]).map((m) => m.n));
-  const worked = db.prepare(
-    `SELECT j.job_number AS n, j.description AS d, s.name AS comp, ROUND(SUM(te.hours), 2) AS hours, COUNT(DISTINCT te.user_id) AS people, MAX(te.date) AS lastd
-     FROM time_entries te JOIN jobs j ON j.id = te.job_id LEFT JOIN subsidiaries s ON s.id = j.subsidiary_id
-     WHERE te.date BETWEEN ? AND ? GROUP BY j.id ORDER BY j.job_number`
-  ).all(week, addDays(week, 6)) as unknown as { n: string; d: string; comp: string | null; hours: number; people: number; lastd: string }[];
-  const known = new Map<string, string>(); // company for ready-to-bill rows
-  for (const r of db.prepare("SELECT project_number AS n, company AS c FROM job_costs").all() as unknown as { n: string; c: string }[]) known.set(r.n, r.c);
-  const noRevenue = db.prepare(
-    "SELECT project_number AS n, description AS d, costs AS cost, manager AS pm, inactive, class AS cls, company AS comp, COALESCE(last_update, '') AS last, EXISTS(SELECT 1 FROM cost_exclusions x WHERE x.project_number = job_costs.project_number) AS excl FROM job_costs WHERE costs > 0 AND revenue <= 0 ORDER BY costs DESC"
-  ).all() as unknown as { n: string; d: string; cost: number; pm: string; inactive: number; cls: string; comp: string; last: string; excl: number }[];
-  const meta = db.prepare("SELECT value FROM meta WHERE key = 'job_costs_uploaded'").get() as { value: string } | undefined;
-  // the invoices (from the document inbox) that marked this week billed, by job: shown under the job
-  const P = pendingInvoices(), inv = new Map<string, string[]>();
-  for (const r of db.prepare("SELECT job_number AS n, invoice_no AS no, amount FROM invoices WHERE removed_at IS NULL AND weeks LIKE ?").all(`%"${week}"%`) as unknown as { n: string; no: string; amount: number }[])
-    (inv.get(r.n) ?? inv.set(r.n, []).get(r.n)!).push(`Invoice ${r.no} · $${r.amount.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
-  return {
-    week, haveReport: !!meta,
-    toBill: worked.map((w) => { const c = costs.get(w.n), p = P.get(w.n)?.amount ?? 0; return [w.n, w.d, w.comp || known.get(w.n) || "", w.hours, w.people, w.lastd, marks.has(w.n) ? 1 : 0, c || p ? (c?.rev ?? 0) + p : null, c ? c.cost : null, c ? c.pm : "", (inv.get(w.n) || []).join("; ")]; }),
-    noRevenue: noRevenue.map((r) => [r.n, r.d, r.comp, r.cost, r.pm, r.inactive, r.cls, r.last, r.excl]),
-  };
-}));
-
-jobCostsRouter.post("/billing/mark", handle((req) => {
-  needAdmin(req, "billing", "edit");
-  const { week, jobNumbers, billed } = req.body ?? {};
-  if (typeof week !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(week) || !Array.isArray(jobNumbers) || !jobNumbers.length || !jobNumbers.every((x: unknown) => typeof x === "string"))
-    throw new HttpError(400, "week and jobNumbers are required");
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const add = db.prepare("INSERT OR IGNORE INTO billing_marks (week, job_number, marked_by) VALUES (?, ?, ?)");
-    const del = db.prepare("DELETE FROM billing_marks WHERE week = ? AND job_number = ?");
-    for (const n of jobNumbers as string[]) billed === false ? del.run(week, n) : add.run(week, n, req.user!.name);
-    db.exec("COMMIT");
-  } catch (e) { db.exec("ROLLBACK"); throw e; }
-  return { ok: true };
 }));
 
 /** Switch jobs out of (or back into) the job-costing totals, charts and the ready-to-bill list. */
@@ -236,21 +180,4 @@ jobCostsRouter.post("/exclude", handle((req) => {
   return { ok: true };
 }));
 
-/** The Billing home screen: last week's jobs still to bill, jobs with costs and no revenue, invoices that came in, documents to look at. */
-jobCostsRouter.get("/home-billing", handle((req) => {
-  needAdmin(req, "billing", "view");
-  const t = new Date(); const today = t.toISOString().slice(0, 10);
-  const mon = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
-  const lastWeek = addDays(mon(today), -7), thisWeek = mon(today);
-  const worked = (wk: string) => db.prepare(
-    `SELECT j.job_number AS n, j.description AS d, ROUND(SUM(te.hours), 2) AS hours, EXISTS(SELECT 1 FROM billing_marks b WHERE b.week = ? AND b.job_number = j.job_number) AS billed
-     FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.date BETWEEN ? AND ? GROUP BY j.id ORDER BY hours DESC`
-  ).all(wk, wk, addDays(wk, 6)) as unknown as { n: string; d: string; hours: number; billed: number }[];
-  const lw = worked(lastWeek), toBill = lw.filter((r) => !r.billed);
-  const noRev = db.prepare("SELECT COUNT(*) AS n, ROUND(SUM(costs), 2) AS c FROM job_costs WHERE costs > 0 AND revenue <= 0 AND project_number NOT IN (SELECT project_number FROM cost_exclusions)").get() as { n: number; c: number | null };
-  let invoices = { n: 0, amount: 0 }, inboxReview = 0;
-  try { invoices = db.prepare("SELECT COUNT(DISTINCT invoice_no) AS n, ROUND(COALESCE(SUM(amount), 0), 2) AS amount FROM invoices WHERE removed_at IS NULL AND created_at >= ?").get(addDays(today, -7)) as typeof invoices; } catch { /* no inbox yet */ }
-  try { inboxReview = (db.prepare("SELECT COUNT(*) AS n FROM inbox_docs WHERE status = 'review'").get() as { n: number }).n; } catch { /* no inbox yet */ }
-  const meta = db.prepare("SELECT value FROM meta WHERE key = 'job_costs_uploaded'").get() as { value: string } | undefined;
-  return { lastWeek, thisWeek, workedLastWeek: lw.length, toBill: toBill.length, toBillList: toBill.slice(0, 12), noRevenue: noRev.n, noRevenueCosts: noRev.c ?? 0, invoices, inboxReview, report: meta ? JSON.parse(meta.value) : null };
-}));
+

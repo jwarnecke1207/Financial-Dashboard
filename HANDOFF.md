@@ -90,8 +90,13 @@ Backups page (full access: download a zip any time), and the nightly PC copy if 
 **Paused features** (not rolled out):
 - **Time Entry**: hidden from everyone except full access and a "keep" list (Logins → Time Entry roll-out card).
   In Poly Distribution its Rank choice is only Foreman, Skilled Labor, Operator, General Labor, Welder, Truck Driver (plus Auto).
-- **Billing**: hidden from everyone, full access too (`NOT_ROLLED_OUT` in `server/web/index.html`). To bring it back,
-  take `'billing'` out of that list and deploy. Nothing was deleted.
+- **Billing**: removed 2026-11-10 (it was hidden; Invoices → Review & billing does its job with the same `billing_marks`).
+  `NOT_ROLLED_OUT` in `server/web/index.html` is empty now; put a page id in it to hide a page from everyone.
+
+**Efficiency clean-up (2026-11-10):** open pages check a change counter every 30 s (`live_rev`, db.ts triggers) and download time
+only when it moved; small saves (a job, customer, person) refresh just the lists (`reloadLists`, `/dash/data?light=1`); new indexes
+on employee # and on time by job/person + date; one team import (Employees → Update from file; Import → Team members opens it);
+Time History edits keep the original date/job and who changed it, like Payroll corrections.
 
 ---
 
@@ -166,7 +171,7 @@ invoices.ts; each added once and logged)
   Mark paid (notes + history in invoice_events). The editor is a split screen with a live PDF preview (POST /dash/invoices/preview).
   A change to an approved invoice sends it back to review; sent/paid are locked until reopened. **Sent = billed:** a row in
   `invoices` (draft_id) so Job Costing counts the revenue, and the PDF in the job's Files (job_files.invoice_id); reopen/delete
-  takes both out. "Billing by week" and "Costs with no revenue" replaced the Billing page (still hidden via NOT_ROLLED_OUT).
+  takes both out. "Billing by week" and "Costs with no revenue" replaced the Billing page (removed 2026-11-10).
 - The invoice's time lines (Details) are editable and "+ Add employee" adds lines; the crew is worked out again on the server
   (POST /dash/invoices/relines, same 50-hour rule). Invoice only: nobody's time or pay changes. "Pop out PDF" puts the live
   preview in its own window for a second monitor.

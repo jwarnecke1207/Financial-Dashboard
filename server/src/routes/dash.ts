@@ -181,6 +181,8 @@ dashRouter.get("/data", wrap((req) => {
   const c = ctxOf(req);
   const companyId = companyFilter(c, req.query.company);
   const archive = req.query.archive === "1";
+  // light=1: just the lists (jobs, people, customers) after a small save; the page keeps the time it has (efficiency audit, 2026-11-10)
+  const light = req.query.light === "1";
   const jobs = visibleJobs(c, companyId);
   const jobIds = new Set(jobs.map((j) => j.id));
   const ts = c.time, codeOf = new Map(jobs.map((j) => [j.id, custCode(j.job_number, j.cust)]));
@@ -191,7 +193,7 @@ dashRouter.get("/data", wrap((req) => {
   ).all({ cid: companyId }) as unknown as { id: number; name: string; username: string; active: number; rank: string | null; role: string; start: string | null; ext: string | null; areas: string | null; dis: string | null; sal: number; comp: string | null }[];
 
   let time: unknown[] = [];
-  if (c.kind !== "employee") {
+  if (c.kind !== "employee" && !light) {
     const rows = db.prepare(
       `SELECT te.date, te.user_id AS u, te.job_id AS j, te.rank, te.start_time AS s, te.end_time AS f, te.hours AS h, te.id AS id, te.entered_by AS eb
        FROM time_entries te JOIN users us ON us.id = te.user_id JOIN jobs jb ON jb.id = te.job_id
@@ -204,7 +206,7 @@ dashRouter.get("/data", wrap((req) => {
 
   // job notes that came with imported time files, and the first day imported notes were on record (imported entries from then on are expected to have notes)
   let notes: unknown[] = [];
-  if (c.kind !== "employee") {
+  if (c.kind !== "employee" && !light) {
     const nr = db.prepare("SELECT n.id, n.job_id AS j, n.date, n.week_of AS wk, n.start_time AS s, n.end_time AS f, n.notes AS t, n.created_by AS cb FROM entry_notes n WHERE (@arch = 1 OR n.date >= @before)")
       .all({ arch: archive ? 1 : 0, before: ARCHIVE_BEFORE }) as unknown as { id: number; j: number; date: string; wk: string | null; s: string | null; f: string | null; t: string; cb: string | null }[];
     notes = nr.filter((n) => jobIds.has(n.j)).map((n) => [n.id, n.j, n.date, n.wk || "", n.s != null ? mins(n.s) : null, n.f != null ? mins(n.f) : null, n.t, n.cb || ""]);
@@ -222,7 +224,7 @@ dashRouter.get("/data", wrap((req) => {
 
   // people on this company's jobs who belong to another company still need a name in the history
   const have = new Set(users.map((u) => u.id));
-  const live = liveEntries(c, companyId, jobIds, timeOk);
+  const live = light ? [] : liveEntries(c, companyId, jobIds, timeOk);
   if (ts) { // the day's job notes only where they see time that day, or on their own areas' jobs
     const seen = new Set<string>([...(time as [string, number, number][]).map((r) => `${r[2]}|${r[0]}`), ...live.map((r) => `${r.jid}|${r.date}`)]);
     notes = (notes as [number, number, string][]).filter((n) => ts.codes.has(codeOf.get(n[1]) || "") || seen.has(`${n[1]}|${n[2]}`));
@@ -240,7 +242,7 @@ dashRouter.get("/data", wrap((req) => {
   }
   // 0s entered for days people didn't work (Payroll Approval, Time Entry), for the people listed: the Home calendar shows them instead of Missing
   let marks: unknown[] = [];
-  if (c.kind !== "employee") {
+  if (c.kind !== "employee" && !light) {
     const ids = ts ? new Set([...ts.people, ...referenced]) : new Set(users.map((u) => u.id)); // DRL: the 0s of its own people and of anyone whose time it sees
     marks = (db.prepare("SELECT user_id AS u, date, reason, created_by AS by FROM day_marks WHERE (@arch = 1 OR date >= @before)").all({ arch: archive ? 1 : 0, before: ARCHIVE_BEFORE }) as unknown as { u: number; date: string; reason: string; by: string | null }[])
       .filter((m) => ids.has(m.u)).map((m) => [m.u, m.date, m.reason, m.by || ""]);
@@ -386,10 +388,13 @@ dashRouter.post("/entries/update", wrap((req) => {
   const c = ctxOf(req); needPage(c, "history", "edit"); const ids = idList(req.body?.ids);
   ownEditable(c, ids);
   const { date, jobNumber, notes, equipment } = req.body ?? {};
+  /* Every change keeps a record, the same as a Payroll correction (efficiency audit, 2026-11-10): the first date, job, start, end and hours
+     stay in the orig_ columns, and who changed it and when in edited_by / edited_at. Payroll's look-up shows "Edited by ... (was ...)". */
   const sets: string[] = []; const vals: (string | number)[] = [];
-  if (typeof date === "string" && date) { sets.push("date = ?"); vals.push(date); }
-  if (typeof jobNumber === "string" && jobNumber) { sets.push("job_id = ?"); vals.push(jobForWrite(c, jobNumber).id); }
+  if (typeof date === "string" && date) { sets.push("orig_date = CASE WHEN ? <> date THEN COALESCE(orig_date, date) ELSE orig_date END", "date = ?"); vals.push(date, date); }
+  if (typeof jobNumber === "string" && jobNumber) { const jid = jobForWrite(c, jobNumber).id; sets.push("orig_job_id = CASE WHEN ? <> job_id THEN COALESCE(orig_job_id, job_id) ELSE orig_job_id END", "job_id = ?"); vals.push(jid, jid); }
   if (typeof notes === "string" && notes.trim()) { sets.push("notes = ?"); vals.push(notes.trim()); }
+  if (sets.length || (Array.isArray(equipment) && equipment.length)) { sets.push("orig_start = COALESCE(orig_start, start_time)", "orig_end = COALESCE(orig_end, end_time)", "orig_hours = COALESCE(orig_hours, hours)", "edited_by = ?", "edited_at = datetime('now')"); vals.push(c.name || ""); }
   let eqIds: number[] | null = null;
   if (Array.isArray(equipment) && equipment.length) {
     eqIds = (equipment as string[]).map((n) => (db.prepare("SELECT id FROM equipment WHERE name = ? AND active = 1").get(n) as { id: number } | undefined)?.id as number);
@@ -922,7 +927,7 @@ dashRouter.put("/logins/:id/microsoft", wrap((req) => {
 
 /* Set what a login can do: full access (optionally shown as project manager), or a list of pages (view or change) with a data limit:
    none, one company (+ job codes), or only their own time. Body: { full, pm, pages: { payroll: "view", ... }, limit, company, codes }. */
-export const HOMES = ["", "general", "permits", "billing", "field"];
+export const HOMES = ["", "general", "permits", "field"]; // (the Billing home went with the Billing page, 2026-11-10)
 function accessBody(body: any) {
   const full = body?.full === true, pm: boolean | undefined = body?.pm === undefined ? undefined : body.pm === true, home = HOMES.includes(body?.home) ? (body.home as string) : undefined;
   // full access in some companies only: { full: true, fullCos: ["Poly Distribution", ...] } (not sent = leave it as it is; [] = every company)
