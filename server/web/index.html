@@ -439,7 +439,7 @@ const S = {
   ENT: [], JOBS: new Map(), EMPS: new Map(), CUST: new Map(), RANKS: [], userName: '',
   route: 'overview', view: null,
   hf: { from: '', to: '', emp: '', job: '', rank: '', fresh: 1 },
-  jobQ: { q: '', status: 'recent', page: 0, comp: '', areas: '', from: '', to: '', emp: '', kind: '', more: false }, jobSort: { key: 'last', dir: 'desc' }, empSort: { key: 'name', dir: 'asc' }, custQ: '', empQ: '',
+  jobQ: { q: '', status: 'open', page: 0, comp: '', areas: '', from: '', to: '', emp: '', kind: '', more: false }, jobSort: { key: 'id', dir: 'asc' }, empSort: { key: 'name', dir: 'asc' }, custQ: '', empQ: '',
   crew: [], entryDate: TODAY, favs: new Set(), sel: new Set(), isAdmin: false, company: null, chosen: false,
   previewing: false, myScope: null, attWeek: null, attMiss: false, useArchive: lsGet('bobcat-archive', false),
 };
@@ -1787,7 +1787,7 @@ MODULES.push({
     }
     if (may('jobmap', 'edit')) { $('#head-actions').insertAdjacentHTML('afterbegin', '<button class="btn" id="wdrb" title="Draw jobs on their maps from exported WDR as-built reports (PDFs)">Load as-built reports</button> '); $('#wdrb').onclick = () => wdrDrawer(null); }
     root.innerHTML = `<div class="bar"><label class="f" style="flex:3 1 240px">Search<input id="jq" type="search" placeholder="Job #, description, contact, AFE" value="${esc(S.jobQ.q)}"></label>
-      <label class="f">Show<select id="js"><option value="recent">Open, worked in last 90 days</option><option value="open">All open jobs</option><option value="stale">Open, not worked in 90 days</option><option value="closed">Closed (archived)</option><option value="all">Everything, open and closed</option><option value="orphan">Not in your Jobs list</option></select></label>
+      <label class="f">Show<select id="js"><option value="open">All open jobs</option><option value="recent">Open, worked in last 90 days</option><option value="stale">Open, not worked in 90 days</option><option value="closed">Closed (archived)</option><option value="all">Everything, open and closed</option><option value="orphan">Not in your Jobs list</option></select></label>
       ${dataCo() ? '' : `<label class="f"><span>Company</span><select id="jc"><option value="">All companies</option>${[...new Set([...S.JOBS.values()].map(j => j.comp).filter(Boolean))].sort().map(c => `<option>${esc(c)}</option>`).join('')}</select></label>`}
       <div class="f" style="display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--mute);font-weight:600;min-width:150px;flex:1 1 150px">Area<details class="apick" id="jar"><summary>All areas</summary><div class="apanel" id="jarl"></div></details></div>
       <button class="btn" id="jmorebtn" style="align-self:end"></button><button class="btn" id="jclear" style="align-self:end">Clear</button></div>
@@ -1838,7 +1838,7 @@ MODULES.push({
     };
     ['jfrom', 'jto', 'jcfrom', 'jcto'].forEach(i => $('#' + i).onchange = e => { S.jobQ[{ jfrom: 'from', jto: 'to', jcfrom: 'cfrom', jcto: 'cto' }[i]] = e.target.value; S.jobQ.page = 0; this.moreBtn(); this.update(); });
     $('#jemp').oninput = debounce(e => { S.jobQ.emp = e.target.value.trim(); S.jobQ.page = 0; this.moreBtn(); this.update(); });
-    $('#jclear').onclick = () => { S.jobQ = { ...S.jobQ, q: '', status: 'recent', page: 0, comp: '', areas: '', from: '', to: '', emp: '', kind: '', more: false, cfrom: '', cto: '' }; go('jobs'); };
+    $('#jclear').onclick = () => { S.jobQ = { ...S.jobQ, q: '', status: 'open', page: 0, comp: '', areas: '', from: '', to: '', emp: '', kind: '', more: false, cfrom: '', cto: '' }; S.jobSort = { key: 'id', dir: 'asc' }; go('jobs'); };
     $('#jmorebtn').onclick = () => { S.jobQ.more = !S.jobQ.more; this.moreBtn(); };
     $('#jkinds').onclick = e => { const b = e.target.closest('[data-kind]'); if (!b) return; S.jobQ.kind = S.jobQ.kind === b.dataset.kind ? '' : b.dataset.kind; S.jobQ.page = 0; this.update(); };
     this.moreBtn();
@@ -1894,7 +1894,7 @@ MODULES.push({
     if (jq.kind) list = list.filter(j => jq.kind === '-' ? !kindsOf(j).length : kindsOf(j).includes(jq.kind));
     if (inRange) list = list.map(j => ({ ...j, hours: inRange.get(j.id) }));
     this.list = list;
-    list = sortList(list, S.jobSort, { id: j => j.id, desc: j => (j.desc || '').toLowerCase(), cust: j => (custOf(j.cust)?.name || j.cust || '').toLowerCase(), contact: j => (j.contact || '').toLowerCase(), hours: j => j.hours, last: j => j.last || '', created: j => j.cr || '', status: j => j.status || '' });
+    list = sortList(list, S.jobSort, { id: j => String(j.id).toLowerCase().replace(/\d+/g, d => d.padStart(12, '0')), desc: j => (j.desc || '').toLowerCase(), cust: j => (custOf(j.cust)?.name || j.cust || '').toLowerCase(), contact: j => (j.contact || '').toLowerCase(), hours: j => j.hours, last: j => j.last || '', created: j => j.cr || '', status: j => j.status || '' });
     const pages = Math.max(1, Math.ceil(list.length / JOBPAGE)); S.jobQ.page = Math.min(S.jobQ.page, pages - 1);
     const rows = list.slice(S.jobQ.page * JOBPAGE, (S.jobQ.page + 1) * JOBPAGE);
     const sel = S.jobSel || new Set(), nSel = this.list.filter(j => sel.has(j.id)).length, allSel = this.list.length > 0 && nSel === this.list.length, reopen = st === 'closed', recent = this.list.filter(j => sel.has(j.id) && j.last >= addDays(TODAY, -30)).length;
@@ -6218,7 +6218,7 @@ MODULES.push({
       ${bulk ? '' : `<label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0" id="l-pmw"><input type="checkbox" id="l-pm" ${a.pm ? 'checked' : ''} style="margin-top:4px"><span><b>Project manager</b><br><span class="mute small">Marks them as a project manager. What they can open is set below: full access, a position, or pages ticked by hand.</span></span></label>`}
       <label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input type="checkbox" id="l-full" ${a.full ? 'checked' : ''} style="margin-top:4px"><span><b>Full access</b><br><span class="mute small">Every page and every company, except this Logins page (only the Architect).</span></span></label>
       <div class="notice small" id="l-fullhint" style="display:${a.full && !(a.fullCos || []).length ? '' : 'none'};margin:0 0 8px 26px">This login already sees and changes everything. To give them only some pages (Fleet Manager, Safety team, Permits team…), untick <b>Full access</b> and the page list appears.</div>
-      ${bulk ? '' : `<div id="l-pmow" style="display:${a.full ? '' : 'none'};margin:0 0 8px 26px"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="l-pmown" ${(a.fullCos || []).length ? 'checked' : ''} style="margin-top:3px"><span><b>Only some companies</b><br><span class="mute small">Full access only in the companies ticked (every page, all of that company). They pick one at a time from the Choose a company screen. Logins, Access and Backups stay with full access everywhere.</span></span></label>
+      ${bulk ? '' : `<div id="l-pmow" style="display:${a.full ? '' : 'none'};margin:0 0 8px 26px"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="l-pmown" ${(a.fullCos || []).length ? 'checked' : ''} style="margin-top:3px"><span><b>Only some companies</b><br><span class="mute small">Full access only in the companies ticked (every page, all of that company). They pick one at a time from the Choose a company screen. They do not get Logins (only the Architect) or Backups (only full access in every company).</span></span></label>
         <div id="l-fcos" style="display:${(a.fullCos || []).length ? 'flex' : 'none'};gap:6px 16px;flex-wrap:wrap;margin:6px 0 0 26px">${COMPANIES.map(c => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-lfco="${esc(c)}" ${((a.fullCos || []).length ? a.fullCos.includes(c) : c === co) ? 'checked' : ''}>${esc(c)}${c === co ? ' <span class="mute small">(theirs)</span>' : ''}</label>`).join('')}</div></div>`}
       <div id="l-posw" style="${a.full ? 'display:none' : ''}"><div style="font-weight:600;margin:6px 0 4px">Positions <span class="mute small" style="font-weight:400">tick one or more; none ticked = tick their pages by hand</span></div>
         <div style="display:flex;gap:6px 18px;flex-wrap:wrap;margin-bottom:8px">${(S.POS || []).map(p => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-lposc="${p.id}" ${mine.some(m => m.id === p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('') || '<span class="mute small">No positions yet: add them in the Positions card above.</span>'}</div>
