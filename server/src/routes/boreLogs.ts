@@ -175,7 +175,7 @@ boreLogsRouter.post("/", express.json({ limit: "4mb" }), handle((req) => {
   const cols = Object.keys(o);
   const r = db.prepare(`INSERT INTO bore_logs (${cols.join(", ")}, created_by, updated_by, updated_at${submit ? ", submitted_at" : ""}) VALUES (${cols.map(() => "?").join(", ")}, ?, ?, datetime('now')${submit ? ", datetime('now')" : ""})`)
     .run(...cols.map((k) => o[k]), w.name, w.name);
-  void fileBoreLog(Number(r.lastInsertRowid), w.name);
+  fileBoreLogSoon(Number(r.lastInsertRowid), w.name);
   return { ok: true, id: Number(r.lastInsertRowid) };
 }));
 /** change one: a draft, anyone with Change on Bore Logs; a submitted or approved one, the bore superintendent or full access */
@@ -189,7 +189,7 @@ boreLogsRouter.put("/:id(\\d+)", express.json({ limit: "4mb" }), handle((req) =>
   db.prepare(`UPDATE bore_logs SET ${cols.map((k) => `${k} = ?`).join(", ")}, updated_by = ?, updated_at = datetime('now')${submit && cur.status === "draft" ? ", status = 'submitted', submitted_by = ?, submitted_at = datetime('now')" : ""} WHERE id = ?`)
     .run(...cols.map((k) => o[k]), w.name, ...(submit && cur.status === "draft" ? [w.name] : []), id);
   if (submit && cur.status === "draft") db.prepare("UPDATE bore_logs SET sent_back = NULL WHERE id = ?").run(id);
-  void fileBoreLog(id, w.name);
+  fileBoreLogSoon(id, w.name);
   return { ok: true };
 }));
 /** fill in or change a saved log's pre-bore checklist: while it's a draft, or the bore superintendent / full access */
@@ -199,7 +199,7 @@ boreLogsRouter.put("/:id(\\d+)/prebore", express.json({ limit: "2mb" }), handle(
   const from = Number(req.body?.prebore?.from) || 0;
   if (from === id) throw new DocError(400, "Pick another bore log's checklist");
   db.prepare("UPDATE bore_logs SET prebore = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?").run(JSON.stringify(from ? sharedPrebore(w, from, cur) : cleanPrebore(req.body?.prebore, w.name)), w.name, id);
-  void fileBoreLog(id, w.name);
+  fileBoreLogSoon(id, w.name);
   return { ok: true };
 }));
 /** approve a submitted bore log (the bore superintendent or full access) */
@@ -208,7 +208,7 @@ boreLogsRouter.post("/:id(\\d+)/approve", handle((req) => {
   if (!isBoreApprover(w)) throw new DocError(403, "Only the bore superintendent (or an admin) approves bore logs.");
   if (cur.status !== "submitted") throw new DocError(409, cur.status === "approved" ? "It's already approved" : "Only a signed and submitted bore log can be approved");
   db.prepare("UPDATE bore_logs SET status = 'approved', approved_by = ?, approved_at = datetime('now'), updated_by = ?, updated_at = datetime('now') WHERE id = ?").run(w.name, w.name, id);
-  void fileBoreLog(id, w.name);
+  fileBoreLogSoon(id, w.name);
   return { ok: true };
 }));
 /** void a log entered by mistake, bring it back, or send it back to the foreman to fix (the bore superintendent or full access) */
@@ -220,13 +220,13 @@ boreLogsRouter.post("/:id(\\d+)/status", express.json(), handle((req) => {
     const why = String(req.body?.note ?? "").replace(/\s+/g, " ").trim().slice(0, 500);
     db.prepare("UPDATE bore_logs SET status = 'draft', submitted_by = NULL, submitted_at = NULL, approved_by = NULL, approved_at = NULL, sent_back = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?")
       .run(`Sent back by ${w.name} on ${new Date().toISOString().slice(0, 10)}${why ? ": " + why : ""}`, w.name, id);
-    void fileBoreLog(id, w.name);
+    fileBoreLogSoon(id, w.name);
     return { ok: true };
   }
   if (s !== "void" && s !== "back") throw new DocError(400, "Unknown status");
   const to = s === "void" ? "void" : cur.approved_at ? "approved" : cur.submitted_at ? "submitted" : "draft";
   db.prepare("UPDATE bore_logs SET status = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?").run(to, w.name, id);
-  void fileBoreLog(id, w.name);
+  fileBoreLogSoon(id, w.name);
   return { ok: true };
 }));
 
@@ -243,7 +243,7 @@ const docWho = (req: Request, edit = false, id?: number, act?: string): Who => {
   }
   throw new DocError(403, act === "remove" ? "Only an admin can remove a document from a bore log." : "This bore log was submitted. Only an admin can add to it now.");
 };
-const docsOf = addDocRoutes(boreLogsRouter, { table: "bore_log_files", fk: "bore_log_id", parent: "bore_logs", folder: "bore-files", who: docWho, after: (id, by) => void fileBoreLog(id, by) });
+const docsOf = addDocRoutes(boreLogsRouter, { table: "bore_log_files", fk: "bore_log_id", parent: "bore_logs", folder: "bore-files", who: docWho, after: (id, by) => fileBoreLogSoon(id, by) });
 
 /* ---- reading a paper bore log (the user asked 2026-11-06: "an add file/pic of bore log function where it will read the paper one"): a photo or
    a scanned PDF of the handwritten BORE LOG goes to Claude, which reads it into the form's fields. Nothing is saved here: the page opens a
@@ -514,11 +514,20 @@ export function fileBoreLog(id: number, by: string): Promise<void> {
     .finally(() => { if (filing.get(id) === p) filing.delete(id); });
   filing.set(id, p); return p;
 }
-/* at every start: a bore log with a job # that's a dashboard job but no copy in that job's Files yet gets one (the first start files the
+/* Saves, photo uploads and status changes come in bursts (a foreman saving as they go, ten photos at once), and each one used to rebuild
+   the whole PDF (photos and scanned pages) on the spot while everyone else on the dashboard waited. Now it's rebuilt once, 15 seconds
+   after the last change (efficiency audit, 2026-11-10). If the server restarts in between, the next start catches it (below). */
+const soon = new Map<number, ReturnType<typeof setTimeout>>();
+export function fileBoreLogSoon(id: number, by: string) {
+  clearTimeout(soon.get(id));
+  soon.set(id, setTimeout(() => { soon.delete(id); void fileBoreLog(id, by); }, 15000));
+}
+/* at every start: a bore log with a job # that's a dashboard job but no copy in that job's Files yet gets one, and so does one changed
+   after its copy was made (a restart while a rebuild was waiting) (the first start files the
    ones already on the dashboard; later, a log whose job was added to the dashboard after it was entered) */
 setTimeout(async () => {
   const ids = (db.prepare(`SELECT b.id FROM bore_logs b JOIN jobs j ON j.job_number = TRIM(b.job_no) COLLATE NOCASE
-    WHERE b.status <> 'void' AND NOT EXISTS (SELECT 1 FROM job_files f WHERE f.bore_log_id = b.id AND f.job_id = j.id AND f.removed_at IS NULL) ORDER BY b.id`).all() as { id: number }[]).map((x) => x.id);
+    WHERE b.status <> 'void' AND NOT EXISTS (SELECT 1 FROM job_files f WHERE f.bore_log_id = b.id AND f.job_id = j.id AND f.removed_at IS NULL AND f.uploaded_at >= COALESCE(b.updated_at, '')) ORDER BY b.id`).all() as { id: number }[]).map((x) => x.id);
   for (const id of ids) await fileBoreLog(id, "Bore Logs");
   if (ids.length) console.log(`Bore logs: ${ids.length} put into their jobs' Files`);
 }, 5000);

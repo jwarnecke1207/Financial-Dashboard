@@ -45,7 +45,7 @@ type Person = { id: number; name: string; ext: string | null; rank: string | nul
 /** A week's time, people, 0s and home areas, read once and shared by every area of that week. */
 export function weekData(week: string) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(week, i)), end = days[6];
-  const all = db.prepare("SELECT te.id, te.user_id AS uid, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, j.job_number AS jn FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.date BETWEEN ? AND ?").all(addDays(week, -56), end) as unknown as (Ent & { area?: string })[];
+  const all = db.prepare("SELECT te.id, te.user_id AS uid, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, j.job_number AS jn FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.date BETWEEN ? AND ?").all(addDays(week, -28), end) as unknown as (Ent & { area?: string })[];
   for (const e of all) e.area = jobArea(e.jn);
   const inWeek = all.filter((e) => e.date >= week);
   const people = new Map((db.prepare("SELECT id, name, external_id AS ext, rank, areas, active, role, salaried FROM users WHERE merged_into IS NULL").all() as unknown as Person[]).map((p) => [p.id, p]));
@@ -54,18 +54,20 @@ export function weekData(week: string) {
   for (const e of all) if (e.date < week && e.date >= since) { const m = byArea.get(e.uid) ?? byArea.set(e.uid, new Map()).get(e.uid)!; m.set(e.area!, (m.get(e.area!) ?? 0) + e.h); }
   const homes = new Map<number, string>(); for (const [uid, m] of byArea) homes.set(uid, [...m].sort((a, b) => b[1] - a[1])[0][0]);
   const marks = new Map((db.prepare("SELECT user_id AS uid, date, reason, created_by AS by FROM day_marks WHERE date BETWEEN ? AND ?").all(week, end) as unknown as { uid: number; date: string; reason: string; by: string }[]).map((m) => [m.uid + "|" + m.date, m]));
-  return { week, days, inWeek, people, homes, marks };
+  // worked out once for the week, not again for every area (efficiency audit, 2026-11-10)
+  const byUser = new Map<number, typeof inWeek>(); for (const e of inWeek) (byUser.get(e.uid) ?? byUser.set(e.uid, []).get(e.uid)!).push(e);
+  const areasOf = new Map([...people.values()].map((p) => [p.id, splitAreas(p.areas)]));
+  return { week, days, inWeek, people, homes, marks, byUser, areasOf };
 }
 /** Everything about one area's week: who's expected, each day's hours or 0, what's missing, and a fingerprint of it all. */
 export function areaWeek(area: string, week: string, wd = weekData(week)) {
-  const { days, inWeek, people, homes, marks } = wd, t = today();
+  const { days, inWeek, people, homes, marks, byUser, areasOf } = wd, t = today();
   const here = inWeek.filter((e) => e.area === area && !people.get(e.uid)?.salaried);
   const home = (uid: number) => homes.get(uid) ?? "";
   const ids = new Set<number>(here.map((e) => e.uid));
-  const byUser = new Map<number, typeof inWeek>(); for (const e of inWeek) (byUser.get(e.uid) ?? byUser.set(e.uid, []).get(e.uid)!).push(e);
   for (const p of people.values()) {
     if (!p.active || p.role === "admin" || p.salaried) continue; // office logins are only expected where they put time in; salaried people never
-    const as = splitAreas(p.areas);
+    const as = areasOf.get(p.id) ?? [];
     if (as.includes(area) || (!as.length && home(p.id) === area)) ids.add(p.id);
   }
   const rows = [...ids].map((uid) => people.get(uid)).filter((p): p is Person => !!p).map((p) => {

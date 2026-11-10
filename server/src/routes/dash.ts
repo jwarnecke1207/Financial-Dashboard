@@ -176,13 +176,18 @@ dashRouter.get("/me", wrap((req) => {
   };
 }));
 
+/* The pages that show time or hours worked. A login that can open none of them (permits only, bids only, Fleet, Safety, OQs only) isn't
+   sent the company's time at all (efficiency audit, 2026-11-10); those pages never used it. */
+const TIME_PAGES = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "customers", "employees", "costing", "import"];
+const seesTime = (c: Ctx) => c.kind === "employee" || TIME_PAGES.some((p) => can(c.w, p));
+
 dashRouter.get("/data", wrap((req) => {
   const rev = liveRev(); // the live-time version this answer is current to (the page's 30-second check sends it back)
   const c = ctxOf(req);
   const companyId = companyFilter(c, req.query.company);
   const archive = req.query.archive === "1";
   // light=1: just the lists (jobs, people, customers) after a small save; the page keeps the time it has (efficiency audit, 2026-11-10)
-  const light = req.query.light === "1";
+  const light = req.query.light === "1" || !seesTime(c);
   const jobs = visibleJobs(c, companyId);
   const jobIds = new Set(jobs.map((j) => j.id));
   const ts = c.time, codeOf = new Map(jobs.map((j) => [j.id, custCode(j.job_number, j.cust)]));
@@ -262,7 +267,7 @@ dashRouter.get("/data", wrap((req) => {
 dashRouter.get("/live", wrap((req) => {
   // nothing entered, changed or deleted since the page last looked: say so instead of sending every entry again (db.ts liveRev)
   const v = liveRev(); if (req.query.v === v) return { same: true, v };
-  const c = ctxOf(req);
+  const c = ctxOf(req); if (!seesTime(c)) return { v, live: [] };
   const companyId = companyFilter(c, req.query.company);
   const vj = visibleJobs(c, companyId), jobIds = new Set(vj.map((j) => j.id)), codeOf = new Map(vj.map((j) => [j.id, custCode(j.job_number, j.cust)]));
   const ts = c.time;
@@ -1243,15 +1248,6 @@ dashRouter.get("/security", wrap((req) => {
   return { attempts, active: n.active, mfa: n.mfa ?? 0, locked: n.locked ?? 0, failedToday: fails.n };
 }));
 
-dashRouter.put("/logins/:id/active", wrap((req) => {
-  const c = ctxOf(req); needArchitect(c);
-  const uid = Number(req.params.id), active = req.body?.active === true ? 1 : 0;
-  if (uid === c.id && !active) throw new HttpError(400, "You cannot turn off your own login");
-  if (!db.prepare("SELECT 1 AS x FROM users WHERE id = ?").get(uid)) throw new HttpError(404, "User not found");
-  db.prepare("UPDATE users SET active = ? WHERE id = ?").run(active, uid);
-  logAccess(c, uid, active ? "Turned back on (employee)" : "Dismissed (employee and login)");
-  return { ok: true };
-}));
 /** The access change log: newest first, everyone or one person (?user=id), up to 2,000 lines */
 dashRouter.get("/access-log", wrap((req) => {
   const c = ctxOf(req); needArchitect(c);

@@ -2,7 +2,7 @@ import express, { Router, Request } from "express";
 import * as XLSX from "xlsx";
 import { db } from "../db";
 import { whoIs, positionsOf, splitAreas, Who, can, deniedMessage, Level } from "../access";
-import { isIsnExport, importIsn, taskData, taskLog, setRole, setPosTasks, setPosMerge, setRankTasks, reprintDone, TaskError } from "../oqIsn";
+import { isIsnExport, importIsn, taskData, taskLog, setRole, setPosMerge, setRankTasks, reprintDone, TaskError } from "../oqIsn";
 
 /*
   OQs (the OQs company's pages): operator qualifications, from the OQ Department's "Bobcat Master OQ Tracker" workbook. The workbook stays
@@ -308,8 +308,6 @@ oqRouter.put("/roles", handle((req) => {
   return setRole(key, role);
 }));
 
-/** A position's required tasks for a customer (OQ Matrix): {client, list, title, tasks: [ids] | null (back to its Matrix role)} */
-oqRouter.put("/pos-tasks", handle((req) => { admin(req, "edit"); const b = req.body ?? {}; return setPosTasks(b.client, b.list, b.title, b.tasks); }));
 /** A company's rank's required tasks for a customer (OQ Matrix): {client, company, rank, tasks: [ids] | null (back to each position's role)} */
 oqRouter.put("/rank-tasks", handle((req) => { const w = admin(req, "edit"), b = req.body ?? {}; return setRankTasks(b.client, b.company, b.rank, b.tasks, b.drops, b.adds, w.name); }));
 /** A re-print is done (OQ person's record) */

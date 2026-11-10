@@ -188,7 +188,19 @@ export function payFor(from: string, to: string) {
   const b = buildWith({ admin: true, company: null, codes: [], own: null }, { from, to });
   return { lines: b.lines, overtime: b.overtime.cells };
 }
+/* The Payroll page asks for the pay lines and the approvals at the same moment, Payroll Approval asks for every person's pay, and each
+   tile drawer and export asks again: each of those used to work the whole payroll out from scratch. A build is now reused for 20 seconds
+   for the same login and filters, and thrown away the moment anything changes anywhere (index.ts calls forgetPayroll on every request
+   that isn't a read). Builds are only read, never changed, by everything that uses them. (Efficiency audit, 2026-11-10.) */
+const BUILT = new Map<string, { at: number; v: ReturnType<typeof buildFresh> }>();
+const BUILD_KEYS = ["from", "to", "company", "area", "jarea", "job", "employee"]; // every q.* that buildFresh reads
+export const forgetPayroll = () => BUILT.clear();
 function buildWith(w: ReturnType<typeof who>, q: Record<string, unknown>) {
+  const key = JSON.stringify([w, BUILD_KEYS.map((k) => String(q[k] ?? ""))]); // only what changes a build (a tile's kind or an export's format doesn't)
+  const hit = BUILT.get(key); if (hit && Date.now() - hit.at < 20000) return hit.v;
+  const v = buildFresh(w, q); if (BUILT.size >= 40) BUILT.clear(); BUILT.set(key, { at: Date.now(), v }); return v;
+}
+function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
   const from = String(q.from ?? ""), to = String(q.to ?? "");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) throw new HttpError(400, "Choose a from date and a to date");
   let cid: number | null = null;

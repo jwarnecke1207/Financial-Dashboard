@@ -11,7 +11,7 @@ import { favoritesRouter } from "./routes/favorites";
 import { dashRouter } from "./routes/dash";
 import { jobCostsRouter } from "./routes/jobCosts";
 import { importTimeRouter } from "./routes/importTime";
-import { payrollRouter } from "./routes/payroll";
+import { payrollRouter, forgetPayroll } from "./routes/payroll";
 import { jobFilesRouter } from "./routes/jobFiles";
 import { crewLineupRouter } from "./routes/crewLineup";
 import { lineupRouter } from "./routes/lineup";
@@ -34,7 +34,6 @@ import { jobMapsRouter } from "./routes/jobMaps";
 import { invoicesRouter } from "./routes/invoices";
 import { leaksRouter } from "./routes/leaks";
 import { oqRouter } from "./routes/oq";
-import { startForwarding } from "./forward";
 import { mapsRouter, startGeocoder } from "./maps";
 import { drawMajorAsBuilt, addMajorConstructionOrder, fileMajorDocs } from "./asbuiltMajor";
 import { db } from "./db";
@@ -66,6 +65,8 @@ app.disable("x-powered-by");
 app.use(compression());
 const jsonBody = express.json({ limit: "10mb" }); // a JSA with its drawn signatures runs to a few hundred KB
 app.use((req, res, next) => (req.path === "/dash/bids/read" ? next() : jsonBody(req, res, next))); // a bid packet to read can be bigger: bids.ts reads its own body (45 MB)
+// a payroll build is reused for a few seconds (payroll.ts); any change anywhere (every request that isn't a read) throws them away
+app.use((req, _res, next) => { if (req.method !== "GET" && req.method !== "HEAD") forgetPayroll(); next(); });
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
 // the company the page is showing, for logins held to some companies (access.ts)
@@ -95,9 +96,7 @@ app.use("/dash/bids", requireAuth, bidsRouter); // the bid schedule and job pack
 app.use("/dash/inbox", requireAuth, inboxRouter);
 app.use("/dash/approval", requireAuth, approvalRouter);
 app.use("/dash/day-marks", requireAuth, marksRouter);
-// FORWARD_TO (the old Railway server after the move to Azure): pass every request to the new server, see forward.ts
-const forwardTo = process.env.FORWARD_TO;
-if (!readOnly && !forwardTo) { resumePending(); startMailAgent(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); } // the Major St. as-built on its job's map, once (2026-11-10)
+if (!readOnly) { resumePending(); startMailAgent(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); } // the Major St. as-built on its job's map, once (2026-11-10)
 app.use("/dash/payroll", requireAuth, payrollRouter);
 app.use("/dash/time-dupes", requireAuth, timeDupesRouter);
 app.use("/dash/fleet", requireAuth, fleetRouter);
@@ -188,7 +187,6 @@ if (process.env.PROVISION_ADMIN) {
 }
 
 const PORT = Number(process.env.PORT) || 4000;
-if (forwardTo) startForwarding(forwardTo);
-else app.listen(PORT, "0.0.0.0", () => {
+app.listen(PORT, "0.0.0.0", () => {
   console.log(`Time entry API listening on http://0.0.0.0:${PORT}`);
 });
