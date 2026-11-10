@@ -3,6 +3,7 @@ import * as XLSX from "xlsx";
 import { db } from "../db";
 import { whoIs, positionsOf, splitAreas, Who, can, deniedMessage, Level } from "../access";
 import { isIsnExport, importIsn, taskData, taskLog, setRole, setPosMerge, setRankTasks, reprintDone, TaskError } from "../oqIsn";
+import { HttpError } from "../shared";
 
 /*
   OQs (the OQs company's pages): operator qualifications, from the OQ Department's "Bobcat Master OQ Tracker" workbook. The workbook stays
@@ -52,7 +53,6 @@ db.exec(`
 
 export const oqRouter = Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {
     if (e instanceof HttpError || e instanceof TaskError) return res.status(e.status).json({ error: e.message });

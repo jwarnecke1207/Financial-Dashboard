@@ -9,8 +9,9 @@ import { permitBefore, permitAlert } from "../permitAlerts";
 import { whoIs, can, unlimited, deniedMessage, Who, savedAccess } from "../access";
 import { lineupAreas, lineupSeen, lineupCityAreas } from "./lineup";
 import { addrKey, splitAddr, cityName, EXPIRY } from "../addr";
-import { fuzzy } from "../fuzzy";
+import { fuzzy, lev } from "../fuzzy";
 import { mapsOn, permitPoints, geocodePermits, tilePass, DATED } from "../maps";
+import { HttpError } from "../shared";
 import "../permitCo"; // in_co() / cur_co(): each company's own permits
 
 /*
@@ -24,7 +25,6 @@ import "../permitCo"; // in_co() / cur_co(): each company's own permits
 */
 export const permitsRouter = Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
@@ -292,7 +292,6 @@ const RUSH = /\b(expedite|asap|priority|rush)\b/i;
 /** Words that mean an FCC cell holds a note, not a name ("not submitted", "O&M Finished w cut", "Complete"). */
 const NOT_NAME = new Set(["not", "no", "done", "complete", "completed", "waiting", "wait", "none", "tbd", "stared", "started", "finished", "check", "sent", "submitted", "cut", "permit", "with", "guess", "so", "is"]);
 const nameToks = (s: string) => s.toLowerCase().replace(/[^a-z ]+/g, " ").split(" ").filter((t) => t.length > 1 && t !== "cs");
-function lev(a: string, b: string) { const d = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; }
 /** The permit # without notes typed after it ("UT26-00850 EX: 3/20" → "UT26-00850"), for matching. */
 const permitKey = (p: string) => String(p || "").replace(EXPIRY, " ").trim().split(/\s+/)[0]?.toUpperCase() ?? "";
 

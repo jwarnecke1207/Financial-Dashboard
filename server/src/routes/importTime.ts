@@ -6,6 +6,7 @@ import { whoIs, can, unlimited, deniedMessage, PAGE_LABEL, Level, splitAreas } f
 import { hashPassword } from "../auth";
 import { uniqueUsername } from "../usernames";
 import { fuzzy } from "../fuzzy";
+import { HttpError } from "../shared";
 
 /*
   Admin-only import of a time export (Excel or CSV). Expected columns, any order, names not case sensitive:
@@ -20,7 +21,6 @@ import { fuzzy } from "../fuzzy";
 */
 export const importTimeRouter = Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });

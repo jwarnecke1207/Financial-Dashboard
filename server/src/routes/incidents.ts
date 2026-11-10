@@ -7,6 +7,7 @@ import { findJobs } from "../jobSearch";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { readFirstCall } from "../firstCall";
 import { incidentPdf } from "../incidentPdf";
+import { HttpError } from "../shared";
 
 /*
   Incident reports: the Safety department's "First Call for Incident/Accident Reporting" form, filled in on the dashboard instead of
@@ -16,7 +17,6 @@ import { incidentPdf } from "../incidentPdf";
 */
 export const incidentsRouter = Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });

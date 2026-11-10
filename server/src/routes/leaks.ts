@@ -9,6 +9,7 @@ import { whoIs, can, unlimited, allAreas, Who, jobAllowed } from "../access";
 import { addrKey, cityName } from "../addr";
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
+import { HttpError } from "../shared";
 // pdf-parse's index runs a self-test when loaded directly; its library file doesn't
 const pdfParse = require("pdf-parse/lib/pdf-parse.js") as (buf: Buffer, o?: { pagerender?: (p: any) => Promise<string> }) => Promise<{ numpages: number; text: string }>;
 
@@ -21,7 +22,6 @@ const pdfParse = require("pdf-parse/lib/pdf-parse.js") as (buf: Buffer, o?: { pa
   Leak job on Permits. Office only: change access to Jobs and every company.
 */
 export const leaksRouter = Router();
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => async (req: Request, res: any) => {
   try { res.json(await fn(req)); } catch (e) { if (e instanceof HttpError) return res.status(e.status).json({ error: e.message }); console.error(e); res.status(500).json({ error: "Server error" }); }
 };

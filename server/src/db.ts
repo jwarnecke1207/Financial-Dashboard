@@ -160,11 +160,6 @@ if (!jobsColumnsForSubsidiary.some((c) => c.name === "subsidiary_id")) {
 }
 db.exec("CREATE INDEX IF NOT EXISTS idx_jobs_subsidiary ON jobs(subsidiary_id)");
 db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)");
-// One-time backfill for jobs created before subsidiaries existed. Later, jobs that deliberately have no company stay that way.
-if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'jobs_backfilled'").get()) {
-  db.prepare("UPDATE jobs SET subsidiary_id = ? WHERE subsidiary_id IS NULL").run(defaultSubsidiaryId);
-  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('jobs_backfilled', datetime('now'))").run();
-}
 
 // Guards against duplicate historical-timesheet imports (re-running the same weekly
 // export file, or overlapping weeks, would otherwise double-insert). Wrapped because
@@ -343,25 +338,6 @@ export const jobArea = (jobNumber: string, override?: string | null) => {
   const p = jobNumber.split("-");
   return (p.length >= 3 && /^\d+$/.test(p[0]) ? p[1] : p[0]).toUpperCase();
 };
-if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'poly_areas_v1'").get()) {
-  const poly = db.prepare("SELECT id FROM subsidiaries WHERE name = 'Poly Distribution' COLLATE NOCASE").get() as { id: number } | undefined;
-  const pipe = db.prepare("SELECT id FROM subsidiaries WHERE name = 'Pipeline' COLLATE NOCASE").get() as { id: number } | undefined;
-  if (poly && pipe) {
-    let movedJobs = 0, movedCosts = 0;
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      const upd = db.prepare("UPDATE jobs SET subsidiary_id = ? WHERE id = ?");
-      for (const r of db.prepare("SELECT id, job_number, cust FROM jobs WHERE subsidiary_id = ?").all(poly.id) as unknown as { id: number; job_number: string; cust: string | null }[])
-        if (!POLY_AREAS.has(jobArea(r.job_number, r.cust))) { upd.run(pipe.id, r.id); movedJobs++; }
-      const updC = db.prepare("UPDATE job_costs SET company = 'Pipeline' WHERE project_number = ?");
-      for (const r of db.prepare("SELECT project_number AS n FROM job_costs WHERE company = 'Poly Distribution'").all() as unknown as { n: string }[])
-        if (!POLY_AREAS.has(jobArea(r.n))) { updC.run(r.n); movedCosts++; }
-      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('poly_areas_v1', ?)").run(JSON.stringify({ at: new Date().toISOString(), movedJobs, movedCosts }));
-      db.exec("COMMIT");
-      console.log(`Poly areas applied: ${movedJobs} jobs and ${movedCosts} costing rows moved to Pipeline.`);
-    } catch (e) { db.exec("ROLLBACK"); throw e; }
-  }
-}
 
 // Jobs an admin has switched out of the job-costing calculations. Kept separately so a new NetSuite upload does not clear it.
 db.exec(`
@@ -411,12 +387,6 @@ db.exec(`
 // every weekday even with no time entered; job_number is the job it is shown on when there is no time that day.
 addColumn("per_diem_standing", "always", "INTEGER NOT NULL DEFAULT 0");
 addColumn("per_diem_standing", "job_number", "TEXT");
-// Amarillo jobs pay $140 a day (seen in the payroll workbook).
-if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'per_diem_amarillo'").get()) {
-  if (!db.prepare("SELECT 1 AS x FROM per_diem_rules WHERE kind = 'text' AND pattern = 'Amarillo' COLLATE NOCASE").get())
-    db.prepare("INSERT INTO per_diem_rules (kind, pattern, amount) VALUES ('text', 'Amarillo', 140)").run();
-  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('per_diem_amarillo', datetime('now'))").run();
-}
 
 // Corrections from the Payroll page keep the original times so nothing is lost.
 addColumn("time_entries", "orig_start", "TEXT");
@@ -904,16 +874,6 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'customer_areas_seeded'").g
 }
 /* Areas can sit inside other areas (2026-11-04, the user asked): Atmos Energy > Atmos Distribution (ATMOS-DIST, a heading, not a job code) >
    the Poly Distribution areas: ATD (the general code before the split into areas, now called "Poly"), D01-D06, DRL, NCH, FTW. */
-if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'customer_areas_nested'").get()) {
-  if (db.prepare("SELECT 1 AS x FROM customers WHERE code = 'ATMOS'").get()) {
-    const atd = db.prepare("SELECT contact, phone, email, address FROM customers WHERE code = 'ATD'").get() as { contact: string; phone: string; email: string; address: string } | undefined;
-    db.prepare("INSERT INTO customers (code, name, contact, phone, email, address, notes, parent) VALUES ('ATMOS-DIST', 'Atmos Distribution', ?, ?, ?, ?, 'The Atmos Distribution areas (a heading, not a job code)', 'ATMOS') ON CONFLICT(code) DO NOTHING")
-      .run(atd?.contact ?? "", atd?.phone ?? "", atd?.email ?? "", atd?.address ?? "");
-    db.prepare("UPDATE customers SET name = 'Poly' WHERE code = 'ATD'").run();
-    db.prepare("UPDATE customers SET parent = 'ATMOS-DIST' WHERE code IN ('ATD', 'D01', 'D02', 'D03', 'D04', 'D05', 'D06', 'DRL', 'NCH', 'FTW')").run();
-  }
-  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('customer_areas_nested', datetime('now'))").run();
-}
 /** The codes above this one, nearest first (D02 -> ATMOS-DIST, ATMOS). */
 export function customerChain(code: string): { code: string; name: string }[] {
   const out: { code: string; name: string }[] = []; let cur = code;

@@ -13,6 +13,7 @@ import { db, dataDir } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Level } from "../access";
 import { addrKey, splitAddr, cityName } from "../addr";
 import { fuzzy } from "../fuzzy";
+import { HttpError, addDays } from "../shared";
 
 /*
   The document inbox agent. PDFs come in by email (agent/mail.ts) or are dropped on the Document Inbox page. Each one is read:
@@ -25,7 +26,6 @@ import { fuzzy } from "../fuzzy";
   Anything it isn't sure of waits on the Document Inbox page with its best guess, for someone to file by hand.
 */
 export const inboxRouter = Router();
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => async (req: Request, res: any) => {
   try { res.json(await fn(req)); } catch (e) {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
@@ -44,7 +44,6 @@ const MAX = 25 * 1024 * 1024;
 const today = () => new Date().toISOString().slice(0, 10);
 const isIso = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const monday = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
-const addDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const money = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /* ---- what was read from a PDF ---- */

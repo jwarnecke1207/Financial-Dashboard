@@ -7,6 +7,7 @@ import { db, dataDir } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { fuzzy } from "../fuzzy";
 import { isHoursList, importHours, hoursData, setInterval_, assetHours, addService, removeService, HoursError, isIdleReport, importIdle, idleData, setFuelPrice, isFuelReport, importFuel, fuelData, isMilesReport, importMiles, assetMiles, removePeriod, isPmReport, importPm, isWoReport, importWo, assetWos, setOfficeStatus, statusLog, EMP_NO_SQL, setOfficeYard, setOfficeAssign, fleetPeople } from "../fleetHours";
+import { HttpError } from "../shared";
 
 /*
   Fleet assets (the Fleet company's page), loaded from Tenna exports until Tenna's API is connected. Two reports are read:
@@ -19,7 +20,6 @@ import { isHoursList, importHours, hoursData, setInterval_, assetHours, addServi
 */
 export const fleetRouter = Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {
     if (e instanceof HttpError || e instanceof HoursError) return res.status(e.status).json({ error: e.message });

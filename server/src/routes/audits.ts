@@ -8,6 +8,7 @@ import { whoIs, can, deniedMessage, Who } from "../access";
 import { AUDIT_SECTIONS, AUDIT_ITEMS, AUDIT_REV, AUDIT_GOAL, auditScore, Marks } from "../auditForm";
 import { auditPdf } from "../auditPdf";
 import { readAuditPdf } from "../auditPdfRead";
+import { HttpError } from "../shared";
 
 /*
   Daily safety audits (the Safety company): the Daily Safety Inspection Form filled in on the dashboard, scored as the form says
@@ -16,7 +17,6 @@ import { readAuditPdf } from "../auditPdfRead";
 */
 export const auditsRouter = Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });

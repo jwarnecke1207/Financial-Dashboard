@@ -262,16 +262,6 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'access_positions_seeded'")
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
 }
-/* 2026-11-04: a login can be in more than one position. The single position each login had (users.access_pos) moves to user_positions. */
-if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'user_positions_moved'").get()) {
-  db.exec("BEGIN");
-  try {
-    db.exec("INSERT OR IGNORE INTO user_positions (user_id, pos_id) SELECT u.id, u.access_pos FROM users u JOIN access_positions p ON p.id = u.access_pos WHERE u.access_pos IS NOT NULL");
-    db.exec("UPDATE users SET access_pos = NULL WHERE access_pos IS NOT NULL");
-    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('user_positions_moved', datetime('now'))").run();
-    db.exec("COMMIT");
-  } catch (e) { db.exec("ROLLBACK"); throw e; }
-}
 /* 2026-11-04: a Foreman position (the user asked), with a starting set of pages; changed on the Logins page like any other. */
 if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'pos_foreman_added'").get()) {
   if (!db.prepare("SELECT 1 AS x FROM access_positions WHERE name = 'Foreman' COLLATE NOCASE").get()) {

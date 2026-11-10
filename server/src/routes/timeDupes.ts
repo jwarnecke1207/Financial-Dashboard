@@ -1,6 +1,8 @@
 import express, { Request, Response } from "express";
 import { db } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
+import { HttpError } from "../shared";
+import { lev } from "../fuzzy";
 
 /*
   Find duplicates (Payroll and Time History): time that would be paid twice.
@@ -14,7 +16,6 @@ import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 */
 export const timeDupesRouter = express.Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const wrap = (fn: (req: Request) => unknown) => (req: Request, res: Response) => {
   try { res.json(fn(req)); } catch (e) {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
@@ -35,14 +36,6 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** "Elder F. Pérez Torres" → ["elder", "perez", "torres"] (single letters dropped) */
 const tokens = (n: string) => String(n || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z ]/g, " ").split(/\s+/).filter((t) => t.length > 1);
-function lev(a: string, b: string) {
-  const d = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    let prev = d[0]; d[0] = i;
-    for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
-  }
-  return d[b.length];
-}
 /** How alike two names are, 0 to 1. Two names count when they're the same, one's words are all in the other (2+ words), or they're spelled almost the same. */
 export function nameAlike(a: string, b: string): number {
   const ta = tokens(a), tb = tokens(b); if (!ta.length || !tb.length) return 0;

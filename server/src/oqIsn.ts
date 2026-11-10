@@ -51,17 +51,6 @@ export function isIsnExport(wb: XLSX.WorkBook) {
 /** an ISN Owner Client to the name the OQ pages use and the workbook column it stands for (Energy Transfer is ETC on the workbook) */
 export const CLIENTS: [RegExp, string, string][] = [[/atmos/i, "Atmos", "atmos"], [/enterprise/i, "Enterprise", "enterprise"], [/energy transfer|\betc\b|sunoco|panhandle/i, "ETC", "etc"], [/oneok/i, "OneOK", "oneok"], [/explorer/i, "Explorer", ""]];
 export const clientOf = (name: string) => { const c = CLIENTS.find(([re]) => re.test(name)); return c ? { key: c[1], col: c[2] || null } : { key: name.replace(/\s+/g, " ").trim().slice(0, 60) || "Unknown", col: null as string | null }; };
-// 2026-11-04: "Explorer Pipeline" (ISN's name, loaded before it was in CLIENTS) becomes Explorer
-if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'oq_explorer_renamed'").get()) {
-  db.exec("BEGIN");
-  try {
-    for (const t of ["oq_tasks", "oq_task_people", "oq_task_log"]) db.prepare(`UPDATE ${t} SET client = 'Explorer' WHERE client = 'Explorer Pipeline'`).run();
-    const m = db.prepare("SELECT value FROM meta WHERE key = 'oq_tasks_ISN_Explorer Pipeline'").get() as { value: string } | undefined;
-    if (m) { const v = JSON.parse(m.value); v.client = "Explorer"; db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('oq_tasks_ISN_Explorer', ?)").run(JSON.stringify(v)); db.prepare("DELETE FROM meta WHERE key = 'oq_tasks_ISN_Explorer Pipeline'").run(); }
-    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('oq_explorer_renamed', datetime('now'))").run();
-    db.exec("COMMIT");
-  } catch (e) { db.exec("ROLLBACK"); throw e; }
-}
 type Row = { ext: string; name: string; location: string; qualified: string; tasksText: string; tasks: Map<string, string> };
 function readIsn(wb: XLSX.WorkBook) {
   const rows = XLSX.utils.sheet_to_json<Cell[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: null, raw: true });

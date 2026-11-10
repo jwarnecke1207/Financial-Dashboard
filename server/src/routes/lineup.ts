@@ -4,6 +4,7 @@ import { db } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { addrKey, cityName } from "../addr";
 import { mapsOn, lineupPoints, geocodePermits, tilePass } from "../maps";
+import { HttpError, addDays } from "../shared";
 
 /*
   The daily lineup (what the "Distribution Lineup" workbook held). Each day has area sections (D01, D02... with the area's
@@ -21,7 +22,6 @@ import { mapsOn, lineupPoints, geocodePermits, tilePass } from "../maps";
 */
 export const lineupRouter = Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
@@ -46,7 +46,6 @@ const mine = (w: Who, s: { area: string }, areas: Set<string>) => unlimited(w) |
 /** A new section a superintendent adds lists them. */
 const keepSelf = (w: Who, s: { supers: Super[] }) => { if (!unlimited(w) && !s.supers.some((p) => isMe(w, p))) s.supers.unshift({ name: w.name, cell: "", emp: w.ext }); };
 const isDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
-const addDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const monday = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); return addDays(iso, -((d.getUTCDay() + 6) % 7)); };
 const str = (v: unknown, n = 200) => (v == null ? "" : String(v)).replace(/\s+/g, " ").trim().slice(0, n);
 
@@ -472,12 +471,6 @@ function rememberPhones(secs: { supers: Super[]; crews: Crew[] }[], by: string) 
 }
 /** every remembered phone (who -> phone): small (one row per foreman and superintendent), and a row can be given anyone */
 const phonesAll = () => Object.fromEntries((db.prepare("SELECT who, phone FROM lineup_phones").all() as { who: string; phone: string }[]).map((r) => [r.who, r.phone]));
-if (!(db.prepare("SELECT 1 AS x FROM meta WHERE key = 'lineup_phones_seeded'").get())) {
-  const rows = db.prepare("SELECT supers, crews FROM lineup_sections ORDER BY date, id").all() as unknown as { supers: string; crews: string }[];
-  db.exec("BEGIN");
-  try { for (const r of rows) rememberPhones([{ supers: JSON.parse(r.supers), crews: JSON.parse(r.crews) }], "lineup history"); db.prepare("INSERT INTO meta (key, value) VALUES ('lineup_phones_seeded', datetime('now'))").run(); db.exec("COMMIT"); }
-  catch (e) { db.exec("ROLLBACK"); console.error("Remembering lineup phones failed", e); }
-}
 
 /** A login's areas for other pages (Permits): its job codes, plus the areas it was listed as a superintendent on in the last 30 days. */
 export function lineupAreas(w: Who): Set<string> {

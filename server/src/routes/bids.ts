@@ -9,6 +9,7 @@ import { db, dataDir } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { addDocRoutes, DocError } from "../docFiles";
 import { bidSchedulePdf, BidRow } from "../bidSchedulePdf";
+import { HttpError } from "../shared";
 
 /*
   Bids (the owner, 2026-11-10: "for the bid jobs, we are given job packets and a schedule of when the bids are due. Id like to create
@@ -69,7 +70,6 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'bids_purge_pre_2025_07_04'
   } catch (e) { db.exec("ROLLBACK"); console.error("Bids: the old bids were not erased", e); }
 }
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => async (req: Request, res: any) => {
   try { res.json(await fn(req)); } catch (e) {
     const err = e as { status?: number; message?: string };

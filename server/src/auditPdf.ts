@@ -2,13 +2,13 @@ import PDFDocument from "pdfkit";
 import path from "path";
 import fs from "fs";
 import { AUDIT_SECTIONS, AUDIT_ITEMS, AUDIT_GOAL } from "./auditForm";
+import { LOGO } from "./shared";
 
 /* A daily safety audit as a PDF laid out like the Daily Safety Inspection Form: the header, each item's mark and comment (LC items marked),
    job notes, the score, the signature, then the photos (JPG and PNG) one to a page. */
 type A = Record<string, any>;
 const INK = "#17140e", MUTE = "#6b665a", GOLD = "#b6934a", RULE = "#d9d4c5", BAD = "#b42318", GOOD = "#2b7a3d", BAND = "#f3eee2";
 const PAGE = { w: 612, h: 792, m: 36 };
-const LOGO = [path.join(__dirname, "../web/logo.png"), path.join(__dirname, "../../web/logo.png"), path.join(process.cwd(), "web/logo.png")].find((p) => fs.existsSync(p));
 const md = (iso?: string | null) => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-"); return `${+m}/${+d}/${y}`; };
 const PHOTO = /\.(jpe?g|png)$/i;
 

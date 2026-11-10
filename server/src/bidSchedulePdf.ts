@@ -1,6 +1,7 @@
 import PDFDocument from "pdfkit";
 import fs from "fs";
 import path from "path";
+import { addDays, LOGO } from "./shared";
 
 /*
   Upcoming bids on one page (the owner, 2026-11-10: "i just want a one page print out of upcoming bids"). Letter, landscape: the open bids
@@ -8,7 +9,6 @@ import path from "path";
   scope / prints in hand, location, analyst, start / in service, drill bid, estimator. The type gets smaller to fit everything on the
   page; if it still can't, the last line says how many more are on the dashboard.
 */
-const LOGO = [path.join(__dirname, "../web/logo.png"), path.join(__dirname, "../../web/logo.png"), path.join(process.cwd(), "web/logo.png")].find((p) => fs.existsSync(p));
 const INK = "#14172b", MUTE = "#5b6170", LINE = "#d0d5dd", HEAD = "#1f2a44", BAND = "#dce4f2", RED = "#b42318", GREEN = "#1e7b3a", AMBER = "#9a5b00";
 export type BidRow = {
   id: number; customer: string; name: string; work: string; location: string; analyst: string; estimator: string; bid_date: string | null; bid_time: string;
@@ -17,7 +17,6 @@ export type BidRow = {
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const md = (iso: string) => `${+iso.slice(5, 7)}/${+iso.slice(8, 10)}`;
 const dayOf = (iso: string) => DOW[new Date(iso + "T12:00:00Z").getUTCDay()];
-const addDays = (iso: string, n: number) => new Date(Date.parse(iso + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 
 type Col = { h: string; w: number; v: (b: BidRow) => string; bold?: boolean; sub?: (b: BidRow) => string; color?: (b: BidRow) => string | undefined };
 

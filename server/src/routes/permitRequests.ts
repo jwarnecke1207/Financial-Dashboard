@@ -4,6 +4,7 @@ import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { lineupAreas } from "./lineup";
 import { permitFileCounts } from "./permits";
 import { addrKey, splitAddr, cityName } from "../addr";
+import { HttpError } from "../shared";
 
 /*
   Permit requests: the page where superintendents send in addresses that need a permit. Each address becomes a permit on the
@@ -15,7 +16,6 @@ import { addrKey, splitAddr, cityName } from "../addr";
 */
 export const permitRequestsRouter = Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });

@@ -2,6 +2,7 @@ import PDFDocument from "pdfkit";
 import path from "path";
 import fs from "fs";
 import type { Line } from "./routes/payroll";
+import { addDays, LOGO } from "./shared";
 
 /*
   One PDF for a pay period, with a section for each area (D01, D02, ...). Each section holds what the payroll workbook holds
@@ -23,11 +24,9 @@ const INK = "#17140e", MUTE = "#6b665a", GOLD = "#b6934a", RULE = "#d9d4c5", ZEB
 const PAGE = { w: 792, h: 612, m: 36 };
 const f1 = (n: number) => (Math.round(n * 100) / 100).toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 const usd = (n: number) => (n ? "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "");
-const addDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const md = (iso: string) => { const [y, m, d] = iso.split("-"); return `${+m}/${+d}/${y}`; };
 
 interface Col { key: string; label: string; w: number; align?: "left" | "right"; tint?: [string, string]; } // tint = [background, text colour] for non-empty cells
-const LOGO = [path.join(__dirname, "../web/logo.png"), path.join(__dirname, "../../web/logo.png"), path.join(process.cwd(), "web/logo.png")].find((p) => fs.existsSync(p));
 
 export function areaPdf(sections: AreaSection[], from: string, to: string, companyLabel: string): InstanceType<typeof PDFDocument> {
   const doc = new PDFDocument({ size: [PAGE.w, PAGE.h], margin: PAGE.m, bufferPages: true, info: { Title: `Payroll ${md(from)} to ${md(to)}`, Author: "Bobcat Contracting LLC" } });

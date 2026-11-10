@@ -2,11 +2,11 @@ import express, { Router, Request } from "express";
 import * as XLSX from "xlsx";
 import { whoIs, can, unlimited, deniedMessage, PAGE_LABEL, Level, Who } from "../access";
 import { db, POLY_AREAS, jobArea } from "../db";
+import { HttpError } from "../shared";
 
 /* Admin-only job costing, fed by the NetSuite "Job Profit" report (Excel or CSV). */
 export const jobCostsRouter = Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 function needAdmin(req: Request, page: string, level: Level = "view") {
   const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
   if (!can(w, page, level)) throw new HttpError(403, deniedMessage(page, level));

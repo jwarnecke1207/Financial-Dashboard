@@ -7,6 +7,7 @@ import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { addDocRoutes, DocError } from "../docFiles";
 import { lineupAreas } from "./lineup";
 import { logAccess } from "../accessLog";
+import { HttpError } from "../shared";
 
 /*
   Job requests (the owner, 2026-11-10: "a job request form that has a drag and drop upload function and gives the admin entering jobs the
@@ -72,7 +73,6 @@ try { db.exec("ALTER TABLE job_request_files ADD COLUMN job_file_id INTEGER"); }
 db.exec("UPDATE job_requests SET status = 'new', needs_info = 1 WHERE status = 'missing'");
 db.exec("UPDATE job_request_files SET job_file_id = 0 WHERE job_file_id IS NULL AND request_id IN (SELECT id FROM job_requests WHERE status = 'entered')"); // copied before job_file_id was kept
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => async (req: Request, res: any) => {
   try { res.json(await fn(req)); } catch (e) {
     const err = e as { status?: number; message?: string };

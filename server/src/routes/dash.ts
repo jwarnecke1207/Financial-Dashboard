@@ -11,6 +11,7 @@ import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Lev
 import { accessSnap, accessDiff, logAccess, logAccessChange, Snap } from "../accessLog";
 import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
 import { canInvoice } from "./invoices";
+import { HttpError } from "../shared";
 
 /*
   API behind the web dashboard. Every request is scoped on the server by the caller's data limit (see access.ts):
@@ -52,9 +53,6 @@ function ctxOf(req: Request): Ctx {
   return { id: w.id, name: w.name, kind: "employee", subsidiaryId: w.subsidiaryId, codes: null, scopeCompany: w.subsidiaryId, w };
 }
 
-class HttpError extends Error {
-  constructor(public status: number, message: string) { super(message); }
-}
 const wrap = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); }
   catch (e) {
@@ -618,40 +616,6 @@ dashRouter.post("/employees-salaried", wrap((req) => {
   return { ok: true, changed: n };
 }));
 
-/* One time (the user said yes 2026-11-05): GL and LAB both meant General Labor; everyone ranked GL becomes LAB, so there's one General Labor.
-   (Time entries keep the rank they were entered with; no Payroll rule uses GL.) */
-if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'rank_gl_to_lab'").get()) {
-  const n = db.prepare("UPDATE users SET rank = 'LAB' WHERE upper(trim(rank)) = 'GL'").run().changes;
-  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('rank_gl_to_lab', ?)").run(JSON.stringify({ at: new Date().toISOString(), changed: n }));
-  if (n) console.log(`Ranks: ${n} people ranked GL are now LAB (General Labor)`);
-}
-/* One time (the user, 2026-11-05: "Poly Org Chart 11-2-26", the list of foremen and their areas): each foreman on the chart, found by
-   employee number in Poly Distribution, is ranked FOR with that area as their area. Only the 7 who differed are changed (the other 44
-   were already right); each change goes in the access change log. */
-if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'poly_foremen_2026_11_02'").get()) {
-  const chart: [string, string][] = [["3648", "D01"], ["4527", "D04"], ["4353", "D04"], ["4660", "D06"], ["4927", "D06"], ["4773", "DRL"], ["4559", "DRL"]];
-  const find = db.prepare("SELECT u.id, u.name, u.rank, u.areas FROM users u JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.external_id = ? AND s.name = 'Poly Distribution' AND u.merged_into IS NULL ORDER BY u.active DESC LIMIT 1");
-  const set = db.prepare("UPDATE users SET rank = 'FOR', areas = ? WHERE id = ?"), done: string[] = [];
-  db.exec("BEGIN");
-  try {
-    for (const [no, area] of chart) {
-      const u = find.get(no) as { id: number; name: string; rank: string | null; areas: string | null } | undefined; if (!u) continue;
-      if (String(u.rank || "").toUpperCase() === "FOR" && String(u.areas || "").toUpperCase() === area) continue;
-      set.run(area, u.id); done.push(`${no} ${u.name}`);
-      logAccess({ id: null, name: "Poly Org Chart 11-2-26" } as never, u.id, "Rank and area from the Poly org chart", `Rank ${u.rank || "none"} -> FOR; area ${u.areas || "none"} -> ${area}`);
-    }
-    // ranked Foreman but not on the chart (the user: "Ramon to super and the rest to skilled labor"); their areas stay
-    const setRank = db.prepare("UPDATE users SET rank = ? WHERE id = ?");
-    for (const [no, rank] of [["4031", "SUPERINTENDENT"], ["4843", "SL"], ["4517", "SL"], ["3943", "SL"], ["3974", "SL"], ["4533", "SL"]] as [string, string][]) {
-      const u = find.get(no) as { id: number; name: string; rank: string | null } | undefined; if (!u || String(u.rank || "").toUpperCase() !== "FOR") continue;
-      setRank.run(rank, u.id); done.push(`${no} ${u.name} (${rank})`);
-      logAccess({ id: null, name: "Poly Org Chart 11-2-26" } as never, u.id, "Rank from the Poly org chart", `Rank FOR -> ${rank} (not a foreman on the chart)`);
-    }
-    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('poly_foremen_2026_11_02', ?)").run(JSON.stringify({ at: new Date().toISOString(), changed: done }));
-    db.exec("COMMIT");
-  } catch (e) { db.exec("ROLLBACK"); throw e; }
-  if (done.length) console.log(`Poly org chart: ${done.length} foremen updated (${done.join(", ")})`);
-}
 /** Give several people a rank (Employees, the user asked 2026-11-05). The rank is kept as its code (FOR, SL, OP, LAB, WR...) because Payroll
     goes by the codes (the welder per diem and the Welders area). A login held to a company changes only its own company's people. */
 dashRouter.post("/employees-rank", wrap((req) => {

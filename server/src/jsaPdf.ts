@@ -2,13 +2,13 @@ import PDFDocument from "pdfkit";
 import path from "path";
 import fs from "fs";
 import { JSA_PERMITS, JSA_HAZARDS } from "./jsaForm";
+import { LOGO } from "./shared";
 
 /* A JSA as a PDF laid out like the Job Safety Analysis form: the job, conditions, permits, the 27-hazard assessment, tasks, the crew's
    drawn signatures and the competent person's, then the photos (JPG and PNG) one to a page. */
 type J = Record<string, any>;
 const INK = "#17140e", MUTE = "#6b665a", RULE = "#d9d4c5", BAND = "#e9e4d6";
 const PAGE = { w: 612, h: 792, m: 34 };
-const LOGO = [path.join(__dirname, "../web/logo.png"), path.join(__dirname, "../../web/logo.png"), path.join(process.cwd(), "web/logo.png")].find((p) => fs.existsSync(p));
 const md = (iso?: string | null) => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-"); return `${+m}/${+d}/${y}`; };
 const PHOTO = /\.(jpe?g|png)$/i;
 const png = (s: unknown) => (typeof s === "string" && s.startsWith("data:image/png;base64,") ? Buffer.from(s.split(",")[1], "base64") : null);

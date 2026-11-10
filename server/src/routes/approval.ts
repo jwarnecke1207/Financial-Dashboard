@@ -4,6 +4,7 @@ import { db, jobArea } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who, splitAreas } from "../access";
 import { lineupAreas } from "./lineup";
 import { payFor } from "./payroll";
+import { HttpError, addDays } from "../shared";
 
 /*
   Payroll approval. Every weekday, everyone expected in an area has either time or a 0 ("didn't work", with a reason) that their
@@ -19,7 +20,6 @@ import { payFor } from "./payroll";
   assigned areas, Lineup); a login that sees every company sees them all.
 */
 export const approvalRouter = Router();
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
@@ -32,7 +32,6 @@ const who = (req: Request, edit = false): Who => {
   return w;
 };
 const isIso = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
-const addDays = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 export const monday = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); return addDays(iso, -((d.getUTCDay() + 6) % 7)); };
 const today = () => new Date().toISOString().slice(0, 10);
 export const REASONS = ["Off", "Rain day", "Sick", "No show", "Vacation", "Holiday", "Other"];

@@ -5,6 +5,7 @@ import { db, jobArea } from "../db";
 import { approvedKeys, monday, weekData } from "./approval";
 import { whoIs, can, unlimited, deniedMessage, splitAreas, allAreas } from "../access";
 import { lineupAreas } from "./lineup";
+import { HttpError } from "../shared";
 /** An employee search that names one person by number: "4865", or a name with the number after it ("Juan Garcia #4865"). */
 const exactNo = (q: string) => (q.match(/^\s*(\d+)\s*$/) || q.match(/#\s*([a-z0-9-]+)\s*$/i) || [])[1] ?? "";
 
@@ -28,7 +29,6 @@ const exactNo = (q: string) => (q.match(/^\s*(\d+)\s*$/) || q.match(/#\s*([a-z0-
 */
 export const payrollRouter = Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 /** Payroll settings and fixes (per diem rules, amounts, special areas, editing entries) need change access to Payroll and no data limit. */
 function needAdmin(req: Request) {
   const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");

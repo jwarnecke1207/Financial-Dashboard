@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import { db, dataDir } from "../db";
 import { whoIs, can, jobAllowed, deniedMessage, Level } from "../access";
+import { HttpError } from "../shared";
 
 /*
   Files kept with a job (invoices, contracts, permits, photos...). Logins with Job files access (change access to upload or remove), on jobs inside their company and job codes.
@@ -12,7 +13,6 @@ import { whoIs, can, jobAllowed, deniedMessage, Level } from "../access";
 */
 export const jobFilesRouter = Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 function needAdmin(req: Request, jobId: number, level: Level = "view") {
   const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
   if (!can(w, "jobfiles", level)) throw new HttpError(403, deniedMessage("jobfiles", level));

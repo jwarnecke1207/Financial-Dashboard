@@ -2,6 +2,8 @@ import express, { Router, Request } from "express";
 import * as XLSX from "xlsx";
 import { db } from "../db";
 import { whoIs, can, unlimited, deniedMessage } from "../access";
+import { HttpError } from "../shared";
+import { lev } from "../fuzzy";
 
 /*
   The crew lineup (the "Distribution Lineup" workbook). Each day's sheet (Monday ... Sunday) lists crews as rows:
@@ -12,7 +14,6 @@ import { whoIs, can, unlimited, deniedMessage } from "../access";
 */
 export const crewLineupRouter = Router();
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
@@ -30,11 +31,6 @@ const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday"
 const text = (v: unknown) => (v == null ? "" : String(v).replace(/\s+/g, " ").trim());
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
 const title = (s: string) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
-function lev(a: string, b: string): number {
-  const d = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } }
-  return d[b.length];
-}
 
 type Emp = { id: number; name: string; rank: string | null; active: number; n: number };
 /** Best employee for a name from the sheet: every word of the sheet's name must be close to a word of the employee's name. */

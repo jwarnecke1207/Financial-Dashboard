@@ -72,19 +72,6 @@ function nearOn(p: number[], cs: number[][]) {
   }
   return best;
 }
-/* one time: events already on the maps belong to the line they sit on (within 30 ft) */
-if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'jobmap_line_link'").get()) {
-  const lines = db.prepare("SELECT id, job_id, coords FROM job_map_items WHERE kind = 'line' AND removed_at IS NULL").all() as { id: number; job_id: number; coords: string }[];
-  const set = db.prepare("UPDATE job_map_items SET line_id = ? WHERE id = ?");
-  let n = 0;
-  for (const e of db.prepare("SELECT id, job_id, coords FROM job_map_items WHERE kind = 'event' AND line_id IS NULL AND removed_at IS NULL").all() as { id: number; job_id: number; coords: string }[]) {
-    let best: { id: number; dist: number } | null = null;
-    for (const l of lines.filter((x) => x.job_id === e.job_id)) { const h = nearOn(JSON.parse(e.coords), JSON.parse(l.coords)); if (h && (!best || h.dist < best.dist)) best = { id: l.id, dist: h.dist }; }
-    if (best && best.dist <= 30) { set.run(best.id, e.id); n++; }
-  }
-  console.log(`Job maps: ${n} events tied to the line they sit on`);
-  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('jobmap_line_link', ?)").run(`${n} events, ${new Date().toISOString()}`);
-}
 
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {

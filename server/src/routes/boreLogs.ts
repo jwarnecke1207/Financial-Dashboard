@@ -11,6 +11,7 @@ import { addDocRoutes, DocError } from "../docFiles";
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
 import { canInvoice, billedBoreLogs } from "./invoices";
+import { LOGO } from "../shared";
 
 /*
   Bore Logs (the user asked 2026-11-06: "We have a drilling team that inputs logs formatted like this. On Poly Distribution, I would like an
@@ -353,7 +354,6 @@ boreLogsRouter.post("/read", express.raw({ type: () => true, limit: "20mb" }), a
 /* ---- the PDF, laid out like the paper BORE LOG: the header, 75 rods in three columns of 25 (another page for more), the signature ---- */
 const INK = "#17140e", MUTE = "#6b665a", RULE = "#9c978a", HEAD = "#e9e4d6";
 const PAGE = { w: 612, h: 792, m: 34 };
-const LOGO = [path.join(__dirname, "../../web/logo.png"), path.join(__dirname, "../web/logo.png"), path.join(process.cwd(), "web/logo.png")].find((p) => fs.existsSync(p));
 const md = (iso?: string | null) => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-"); return `${+m}/${+d}/${y}`; };
 const PHOTO = /\.(jpe?g|png)$/i;
 function borePdf(b: Record<string, any>, files: { name: string; size: number; path: string }[], by: string) {
@@ -531,40 +531,3 @@ setTimeout(async () => {
   for (const id of ids) await fileBoreLog(id, "Bore Logs");
   if (ids.length) console.log(`Bore logs: ${ids.length} put into their jobs' Files`);
 }, 5000);
-
-/* ---- One-time load of the drilling team's paper bore logs, July–October 2026 (the user asked 2026-11-06: "go back to July"). The scans
-   were read by hand-off (Claude in Claude Code, no API key) into seed/bore-import/logs.json; each becomes a submitted bore log in Poly
-   Distribution with its scan attached, marked "Imported paper log" so they're easy to find and check. Runs once (meta bore_import_2026);
-   take seed/bore-import out of the code after it has run. ---- */
-type Imported = { pdf: string; file: string; folder: string; week: string; log: Record<string, any> };
-(function importPaperLogs() {
-  const dir = path.join(__dirname, "..", "..", "seed", "bore-import"), list = path.join(dir, "logs.json");
-  if (!fs.existsSync(list) || db.prepare("SELECT 1 AS x FROM meta WHERE key = 'bore_import_2026'").get()) return;
-  const rows = JSON.parse(fs.readFileSync(list, "utf8")) as Imported[];
-  const root = path.join(dataDir, "bore-files"), BY = "Imported paper log";
-  const insFile = db.prepare("INSERT INTO bore_log_files (bore_log_id, name, stored, size, uploaded_by) VALUES (?, ?, ?, ?, ?)");
-  let n = 0, files = 0;
-  db.exec("BEGIN");
-  try {
-    for (const r of rows) {
-      const L = { ...r.log }; if (!/^\d{4}-\d{2}-\d{2}$/.test(String(L.log_date || ""))) L.log_date = r.week; // no date on the paper: the week it was filed under
-      const job = String(L.job_no || "").trim().toUpperCase().replace(/\s+/g, ""); // the paper's D02-00398 is the dashboard's 01-D02-00398
-      if (job) { const hit = findJobs(job, 5).find((j) => j.job === job || j.job.endsWith("-" + job)); L.job_no = hit ? hit.job : job; }
-      const o: Record<string, string | number | null> = clean(L);
-      o.signature = null; o.comments = [L.comments, `Imported from the paper log "${r.folder}/${r.file}".`].filter(Boolean).join(" ").slice(0, 3000);
-      Object.assign(o, { subsidiary_id: POLY, status: "submitted", created_by: BY, updated_by: BY, submitted_by: BY });
-      const cols = Object.keys(o);
-      const id = Number(db.prepare(`INSERT INTO bore_logs (${cols.join(", ")}, updated_at, submitted_at) VALUES (${cols.map(() => "?").join(", ")}, datetime('now'), datetime('now'))`).run(...cols.map((k) => o[k])).lastInsertRowid);
-      const src = path.join(dir, r.pdf);
-      if (fs.existsSync(src)) {
-        const to = path.join(root, String(id)); fs.mkdirSync(to, { recursive: true });
-        const stored = crypto.randomUUID(); fs.copyFileSync(src, path.join(to, stored));
-        insFile.run(id, r.file, stored, fs.statSync(src).size, BY); files++;
-      }
-      n++;
-    }
-    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('bore_import_2026', ?)").run(JSON.stringify({ at: new Date().toISOString(), logs: n, files }));
-    db.exec("COMMIT");
-    console.log(`Bore logs: imported ${n} paper logs (${files} scans attached)`);
-  } catch (e) { db.exec("ROLLBACK"); console.error("Bore log import failed:", e); }
-})();

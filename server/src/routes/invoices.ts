@@ -11,6 +11,7 @@ import { addrKey } from "../addr";
 import { norm, lev } from "../fuzzy";
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
+import { HttpError, LOGO } from "../shared";
 
 /*
   Invoices (the owner asked 2026-11-06: "build something just for me to see... If i give you the rates that we charge and what is included
@@ -41,7 +42,6 @@ db.exec(`
   );
 `);
 
-class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const handle = (fn: (req: Request) => unknown) => async (req: Request, res: any) => {
   try { res.json(await fn(req)); } catch (e) {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
@@ -964,7 +964,6 @@ invoicesRouter.delete("/:id(\\d+)", handle(async (req) => { const w = who(req), 
 
 /* ---- the PDF: Summary, Crew, Materials (when there are any), Details; then the attachments ---- */
 const INK = "#17140e", MUTE = "#6b665a", RULE = "#9c978a", HEAD = "#d9d9d9";
-const LOGO = [path.join(__dirname, "../../web/logo.png"), path.join(__dirname, "../web/logo.png"), path.join(process.cwd(), "web/logo.png")].find((p) => fs.existsSync(p));
 const md = (s: string) => { if (!s) return ""; const [y, m, d] = s.slice(0, 10).split("-"); return `${+m}/${+d}/${y}`; };
 const money = (v: number) => "$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const hm = (t: string) => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ""); if (!m) return t || ""; let h = +m[1]; const ap = h >= 12 ? "PM" : "AM"; h = h % 12 || 12; return `${h}:${m[2]} ${ap}`; };

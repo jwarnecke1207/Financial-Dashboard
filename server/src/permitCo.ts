@@ -14,11 +14,6 @@ try { db.exec("ALTER TABLE permits ADD COLUMN subsidiary_id INTEGER"); } catch {
 db.exec("CREATE INDEX IF NOT EXISTS idx_permits_co ON permits(subsidiary_id)");
 const coId = (name: string) => (name ? (db.prepare("SELECT id FROM subsidiaries WHERE name = ? COLLATE NOCASE").get(name) as { id: number } | undefined)?.id ?? null : null);
 export const POLY_ID = coId("Poly Distribution");
-if (POLY_ID != null && !db.prepare("SELECT 1 AS x FROM meta WHERE key = 'permits_co_set'").get()) {
-  const n = db.prepare("UPDATE permits SET subsidiary_id = ? WHERE subsidiary_id IS NULL").run(POLY_ID).changes;
-  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('permits_co_set', ?)").run(JSON.stringify({ at: new Date().toISOString(), poly: n }));
-  console.log(`Permits: ${n} existing permits set to Poly Distribution`);
-}
 
 const store = new AsyncLocalStorage<{ co: number | null }>();
 /** in_co(sid): the permit is in the company this request is for (no company: every one) */

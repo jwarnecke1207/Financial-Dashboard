@@ -1,6 +1,7 @@
 import PDFDocument from "pdfkit";
 import path from "path";
 import fs from "fs";
+import { LOGO } from "./shared";
 
 /*
   One incident report as a PDF: the First Call for Incident / Accident Reporting form (the current layout, with the first form's answers
@@ -12,7 +13,6 @@ export interface PdfFile { name: string; category: string | null; size: number; 
 
 const INK = "#17140e", MUTE = "#6b665a", GOLD = "#b6934a", RULE = "#d9d4c5";
 const PAGE = { w: 612, h: 792, m: 46 };
-const LOGO = [path.join(__dirname, "../web/logo.png"), path.join(__dirname, "../../web/logo.png"), path.join(process.cwd(), "web/logo.png")].find((p) => fs.existsSync(p));
 const md = (iso?: string | null) => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-"); return `${+m}/${+d}/${y}`; };
 const time = (t?: string | null) => { if (!t) return ""; const [h, m] = t.split(":").map(Number); return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`; };
 const box = (on: boolean) => (on ? "[X]" : "[  ]");

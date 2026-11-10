@@ -44,6 +44,9 @@ the technical background for working on the code.
 - `backup/` — nightly copy scripts (run on a PC by the user).
 
 ## Conventions
+- Shared helpers (don't copy them into new files): server `src/shared.ts` (`HttpError`, `addDays`, `LOGO` for PDFs),
+  `src/fuzzy.ts` (`lev`, `fuzzy`, `norm`); front end `saveBlob(blob, name)` to save a file. Small saves call `reloadLists()`,
+  imports/merges/deletes `reloadAll()`. Payroll builds are reused 20 s (`forgetPayroll` on every write, index.ts).
 - New page: add a `MODULES` entry, an access page id in `PAGE_IDS` (access.ts) + `ACCESS_PAGES` (index.html) or reuse
   one via `page:`, and enforce it server-side with `can()`. Pages that belong to Fleet/Safety/OQs set `cos: [...]`.
 - Match/link people by employee number (`users.external_id`); show names prominently.
