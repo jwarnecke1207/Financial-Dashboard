@@ -223,6 +223,9 @@ mark.lc-chg{background:color-mix(in srgb,#f59f00 45%,transparent);color:inherit;
 @media (max-width:520px){.kpis>[style*="span 2"]{grid-column:auto!important}}
 .map-full{position:fixed!important;inset:0;margin:0!important;z-index:56!important;height:100vh!important;height:100dvh!important;border-radius:0!important;border:0!important}
 .jm-map{height:min(560px,62vh);border-radius:var(--r-sm);border:1px solid var(--line);position:relative;z-index:0;background:#e9eef2;margin-top:8px}
+.jm-home{width:30px;height:30px;border-radius:50% 50% 50% 0;background:#d62d20;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.45);transform:rotate(-45deg);display:flex;align-items:center;justify-content:center;box-sizing:border-box}
+.jm-home span{transform:rotate(45deg);color:#fff;font:700 15px/1 Arial,sans-serif}
+.jm-home-key{color:#d62d20}
 .jm-ev{width:22px;height:22px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.45);color:#fff;font:800 10px/22px Arial,sans-serif;text-align:center;box-sizing:content-box;white-space:nowrap;letter-spacing:-.5px}
 .jm-ev.sm{display:inline-block;width:16px;height:16px;font-size:8px;line-height:16px;border-width:1px;vertical-align:middle;box-shadow:none}
 .jm-ev.jm-moving{width:26px;height:26px;line-height:26px;outline:3px solid #ffd400}
@@ -2024,7 +2027,7 @@ MODULES.push({
     $('#head-actions').innerHTML = `<button class="btn" id="jp-back">← Back</button> <button class="btn" id="jp-csv">Export CSV</button>${may('jobs', 'edit') ? ' <button class="btn pri" id="jp-edit">Edit details</button>' + (j.closed ? ' <button class="btn" id="jp-open">Reopen job</button>' : ' <button class="btn" id="jp-close" title="Archive this job: it keeps its time and files but leaves Time Entry">Close job</button>') : ''}`;
     root.innerHTML = `<div id="jp-leak"></div><div class="kpis" id="jp-k"></div>
       <div class="charts"><div class="card cbox"><h2>Job details</h2><div id="jp-det"></div></div><div class="card cbox"><h2>Hours by week</h2><div class="csub">The last 12 weeks with time on this job.</div><div id="jp-wk"></div></div></div>
-      <div class="card" style="margin:14px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Map: pipe route and events</h2><span id="jm-head"></span></div><div class="csub" id="jm-sub"></div><div id="jm-map" class="jm-map"></div><div id="jm-list"></div></div>
+      <div class="card" style="margin:14px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Map: pipe route and events</h2><span id="jm-head"></span></div><div class="csub" id="jm-sub"></div><div id="jm-map" class="jm-map"></div><div id="jm-where" class="small mute" style="margin-top:6px"></div><div id="jm-list"></div></div>
       <div class="card" style="margin:14px 0"><h2>Crew</h2><div class="csub" id="jp-csub"></div><div class="tablewrap" id="jp-crew"></div></div>
       ${may('costing') ? '<div class="card" style="margin-bottom:14px"><h2>Job costing</h2><div id="jp-cost"><div class="empty small">Loading…</div></div></div>' : ''}
       <div class="card" style="margin-bottom:14px"><h2>Daily notes</h2><div class="csub" id="jp-nsub"></div><div class="tablewrap" id="jp-notes"></div></div>
@@ -2273,6 +2276,11 @@ async function jmLoad(fit) {
     JM.map.addControl(new Bar());
   }
   jmSrcDraw(); jmDraw(); jmPre(); jmBarDraw(); jmList();
+  const wh = $('#jm-where'); if (wh) wh.innerHTML = d.center ? `<span class="jm-home-key">●</span> The red pin is the job's address${d.place ? `: ${esc(d.place)}` : ''}${d.center[2] ? '' : ' (placed by the street or town only, so it may be off)'}.`
+    : ({ noPlace: "No pin for the job's address: its description has no street and town the map can find (like \"1100 W Richardson St, Longview, TX\").",
+         missing: `No pin for the job's address: ${d.place ? esc(d.place) : 'it'} couldn't be found on the map.`,
+         waiting: "The job's address is being looked up; its pin shows within about 10 minutes.",
+         old: "No pin for the job's address: addresses are looked up for jobs worked or added in the last 90 days." })[d.where] || '';
   if (fit) {
     const all = d.items.flatMap(x => x.kind === 'line' ? x.coords : [x.coords]);
     if (all.length) JM.map.fitBounds(all, { padding: [30, 30], maxZoom: 18 }); else if (d.center) JM.map.setView([d.center[0], d.center[1]], 16);
@@ -2292,6 +2300,10 @@ function jmSpread() {
 }
 function jmDraw() {
   const L = window.L, st = JM.st, live = !st; JM.dots.clearLayers(); JM.layers = new Map();
+  if (JM.home) { JM.home.remove(); JM.home = null; }
+  const c = JM.d?.center; // where the job is supposed to be (its address): a red pin, behind the drawings
+  if (c) JM.home = L.marker([c[0], c[1]], { icon: L.divIcon({ className: '', html: '<div class="jm-home"><span>⌂</span></div>', iconSize: [30, 40], iconAnchor: [15, 38], popupAnchor: [0, -34] }), interactive: live, keyboard: false, zIndexOffset: -1000 })
+    .bindPopup(`<b>Job address</b><br>${esc(JM.d.place || JM.job?.id || '')}${c[2] ? '' : '<br><span class="small mute">Placed by the street or town only, so it may be off.</span>'}`).addTo(JM.map);
   const off = jmSpread(); JM.spreadSig = JSON.stringify([...off]);
   for (const x of JM.d.items) {
     if (st?.item?.id === x.id) continue; // the one being changed is drawn by the editor

@@ -7,7 +7,7 @@ import { readWdr, isoOf, Wdr, Asset, Joint, Gps } from "../wdr";
 import { whoIs, can, jobAllowed, deniedMessage, Who } from "../access";
 import { addDocRoutes, DocError } from "../docFiles";
 import { logAccess } from "../accessLog";
-import { mapsOn, jobPoints, tilePass } from "../maps";
+import { mapsOn, jobPoints, jobPlace, tilePass } from "../maps";
 import { ownBoreLogsOnly } from "./boreLogs";
 
 /*
@@ -126,8 +126,11 @@ jobMapsRouter.get("/job/:jobId(\\d+)", handle((req) => {
   const bores = can(w, "borelogs", "view") ? db.prepare(`SELECT id, log_date, address, bore_no, footage, foreman FROM bore_logs WHERE job_no = ? COLLATE NOCASE AND status <> 'void'${ownBoreLogsOnly(w) ? ` AND created_by_id = ${Number(w.id)}` : ""} ORDER BY log_date DESC LIMIT 200`).all(job.job_number) : []; // a DRL foreman: only the ones they entered
   const edit = can(w, "jobmap", "edit");
   if (!mapsOn()) return { on: false, items, files, bores, edit };
-  const p = jobPoints([job]);
-  return { on: true, pass: tilePass(w.id), center: p.pts[job.job_number] ?? null, items, files, bores, edit };
+  const p = jobPoints([job]), n = job.job_number;
+  // where the job is supposed to be: the address in its description, looked up once (the owner, 2026-11-10: "put a marker on the map where
+  // the job is supposed to be"); when there's no point, why: no address in the description, not found, waiting, or not looked up (old job)
+  const where = p.pts[n] ? "found" : p.noPlace.includes(n) ? "noPlace" : p.missing.includes(n) ? "missing" : p.waiting.includes(n) ? "waiting" : "old";
+  return { on: true, pass: tilePass(w.id), center: p.pts[n] ?? null, place: jobPlace(job.description), where, items, files, bores, edit };
 }));
 
 jobMapsRouter.post("/job/:jobId(\\d+)", express.json({ limit: "2mb" }), handle((req) => {
