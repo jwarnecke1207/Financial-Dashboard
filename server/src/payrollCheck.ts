@@ -81,6 +81,7 @@ Flag only notes a payroll clerk should look at before the week is approved:
 Ignore ordinary descriptions of the work. Most weeks have nothing to flag: then return an empty list.
 For each flag give the reference and why, in plain words, under 20 words, without names.`;
 
+const BATCH = 80, PER_BATCH = 12;
 /** Read one area-week's notes (when not read yet, or changed) */
 async function readNotes(area: string, week: string, wd: ReturnType<typeof weekData>) {
   const { list, hash } = noteEntries(area, wd);
@@ -90,13 +91,18 @@ async function readNotes(area: string, week: string, wd: ReturnType<typeof weekD
   if (list.length) {
     const code = new Map<number, string>(); for (const e of list) if (e.uid && !code.has(e.uid)) code.set(e.uid, "P" + (code.size + 1));
     const lines = list.map((e) => `${e.ref} | ${e.uid ? code.get(e.uid) : `the whole crew (${e.crew})`} | ${dn(e.date)} | ${e.s || "?"}–${e.f || "?"} | ${e.h != null ? r1(e.h) + " h" : "hours not given"} | ${e.jn} ${String(e.job || "").slice(0, 60)} | ${String(e.note).replace(/\s+/g, " ").slice(0, 400)}`);
-    const msg = await new Anthropic().messages.parse({
-      model: process.env.PAYCHECK_MODEL || "claude-haiku-5-5", max_tokens: 2000,
-      output_config: { format: jsonSchemaOutputFormat(SCHEMA) },
-      messages: [{ role: "user", content: `${PROMPT}\n\n${lines.join("\n")}` }],
-    });
-    if (msg.stop_reason === "refusal" || msg.stop_reason === "max_tokens") { console.error(`Payroll notes ${area} ${week}: stopped (${msg.stop_reason})`); return false; }
-    const flags = ((msg.parsed_output as { flags?: { ref: string; why: string }[] } | null)?.flags ?? []);
+    /* a big area's week in batches of 80 notes, each asked for its most important flags only (2026-11-11: D02, D03 and D04 ran past the
+       answer's length in one go and nothing was saved). One batch that doesn't finish: nothing is saved, so the week is read again tonight. */
+    const client = new Anthropic(), flags: { ref: string; why: string }[] = [];
+    for (let i = 0; i < lines.length; i += BATCH) {
+      const msg = await client.messages.parse({
+        model: process.env.PAYCHECK_MODEL || "claude-haiku-5-5", max_tokens: 6000,
+        output_config: { format: jsonSchemaOutputFormat(SCHEMA) },
+        messages: [{ role: "user", content: `${PROMPT}\nFlag at most ${PER_BATCH} notes here, the ones that matter most for paying people right.\n\n${lines.slice(i, i + BATCH).join("\n")}` }],
+      });
+      if (msg.stop_reason === "refusal" || msg.stop_reason === "max_tokens") { console.error(`Payroll notes ${area} ${week}: stopped (${msg.stop_reason}) on notes ${i + 1}–${Math.min(i + BATCH, lines.length)} of ${lines.length}`); return false; }
+      flags.push(...((msg.parsed_output as { flags?: { ref: string; why: string }[] } | null)?.flags ?? []).slice(0, PER_BATCH));
+    }
     const byRef = new Map(list.map((e) => [e.ref, e])), names = new Map([...wd.people.values()].map((p) => [p.id, p.name]));
     findings = flags.filter((f) => byRef.has(String(f.ref).trim())).slice(0, 30).map((f) => { const e = byRef.get(String(f.ref).trim())!;
       return { uid: e.uid, name: e.uid ? names.get(e.uid) ?? "" : `Crew on ${e.jn}`, date: e.date, kind: "note", tone: "info" as const, text: `${e.uid ? "Note" : "Crew note"} on ${dn(e.date)} (${e.jn}${e.s ? ` ${e.s}–${e.f}` : ""}): “${String(e.note).replace(/\s+/g, " ").slice(0, 120)}” · ${String(f.why).slice(0, 160)}` }; });
@@ -124,8 +130,8 @@ export function startPayrollChecker() {
   let busy = false;
   const run = async () => { if (busy) return; busy = true; try { const r = await checkAllNotes(); db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('payroll_notes_day', ?)").run(day()); console.log(`Payroll week checker: read the notes of ${r.read} area-weeks`); } finally { busy = false; } };
   setInterval(() => { const last = (db.prepare("SELECT value FROM meta WHERE key = 'payroll_notes_day'").get() as { value: string } | undefined)?.value; if (hour() === 2 && last !== day()) void run(); }, 15 * 60e3).unref();
-  // the first start, and once after the crew notes (FileMaker's) were added to what's read (2026-11-11)
-  if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'payroll_notes_day'").get() || !db.prepare("SELECT 1 AS x FROM meta WHERE key = 'payroll_notes_crew'").get())
-    setTimeout(() => { db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('payroll_notes_crew', datetime('now'))").run(); void run(); }, 3 * 60e3).unref();
+  // the first start, and once after a change to how notes are read (crew notes, then batches: 2026-11-11)
+  if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'payroll_notes_day'").get() || !db.prepare("SELECT 1 AS x FROM meta WHERE key = 'payroll_notes_batched'").get())
+    setTimeout(() => { db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('payroll_notes_batched', datetime('now'))").run(); void run(); }, 3 * 60e3).unref();
   console.log("Payroll week checker: reads the time notes nightly at 2 AM Central");
 }
