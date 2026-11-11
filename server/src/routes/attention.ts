@@ -1,6 +1,6 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { db } from "../db";
-import { whoIs, can, unlimited, seesMoney, Who } from "../access";
+import { whoIs, can, unlimited, seesMoney, Who, requestCompanyName } from "../access";
 import { approvalNeeds } from "./approval";
 import { permitSummary } from "./permits";
 import { isBoreApprover } from "./boreLogs";
@@ -16,7 +16,16 @@ import "../permitCo"; // in_co(): the page's company (mounted behind permitCoSco
   fails is left out rather than failing the whole box.
 */
 export const attentionRouter = Router();
-type Item = { key: string; n: number; text: string; go: string; tone: "bad" | "warn" | "info"; set?: Record<string, unknown> };
+type Item = { key: string; n: number; text: string; go: string; tone: "bad" | "warn" | "info"; set?: Record<string, unknown>; sig?: string; hidden?: boolean };
+/* Hiding a line (the owner, 2026-11-11: "if its something im aware of, i can click a box and get rid of it"): each person hides their own
+   lines, per company they're looking from. A hidden line stays hidden while its count stays the same or goes down, and comes back by itself
+   when something new comes in (the count goes up) or, for Payroll Approval, a new week starts (sig). Unticking it shows it again. */
+db.exec(`CREATE TABLE IF NOT EXISTS attention_hidden (
+  user_id INTEGER NOT NULL, co TEXT NOT NULL DEFAULT '', key TEXT NOT NULL,
+  n INTEGER NOT NULL,            -- the count when hidden (lowered when the count drops, so a later rise shows it again)
+  sig TEXT NOT NULL DEFAULT '',  -- what else must stay the same (Payroll Approval: the week)
+  at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, co, key))`);
 const iso = () => new Date().toISOString().slice(0, 10);
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const fmt = (d: string) => { const [y, m, dd] = d.split("-"); return `${+m}/${+dd}`; };
@@ -28,7 +37,7 @@ function itemsFor(w: Who): Item[] {
   if (can(w, "approval", "edit")) add(() => {
     const a = approvalNeeds(w); if (!a.open.length) return;
     const many = a.open.length > 4 ? plural(a.open.length, "area") : a.open.join(", ");
-    out.push({ key: "approval", n: a.open.length, go: "approval", tone: "bad",
+    out.push({ key: "approval", n: a.open.length, sig: a.week, go: "approval", tone: "bad",
       text: `Week of ${fmt(a.week)} isn't approved for ${many}${a.missing ? ` (${plural(a.missing, "day")} still missing time or a 0)` : ""}${a.changed ? `; ${plural(a.changed, "approval")} undone by a later change` : ""}${a.checks ? `; ${plural(a.checks, "thing")} to check` : ""}.` });
   });
 
@@ -120,5 +129,27 @@ function itemsFor(w: Who): Item[] {
 
 attentionRouter.get("/", (req, res) => {
   const w = whoIs(req.user!.id); if (!w) return res.status(401).json({ error: "Account is inactive" });
-  res.json({ items: itemsFor(w) });
+  const co = requestCompanyName(), hid = new Map((db.prepare("SELECT key, n, sig FROM attention_hidden WHERE user_id = ? AND co = ?").all(w.id, co) as { key: string; n: number; sig: string }[]).map((h) => [h.key, h]));
+  const items = itemsFor(w), seen = new Set<string>();
+  for (const it of items) {
+    const h = hid.get(it.key); seen.add(it.key); if (!h) continue;
+    if (h.sig !== (it.sig ?? "") || it.n > h.n) { db.prepare("DELETE FROM attention_hidden WHERE user_id = ? AND co = ? AND key = ?").run(w.id, co, it.key); continue; } // something new: back it comes
+    it.hidden = true;
+    if (it.n < h.n) db.prepare("UPDATE attention_hidden SET n = ? WHERE user_id = ? AND co = ? AND key = ?").run(it.n, w.id, co, it.key); // fewer now: the next one in shows it again
+  }
+  // a hidden line that's gone (nothing waiting any more) is forgotten, so the next time it comes up it shows
+  for (const k of hid.keys()) if (!seen.has(k)) db.prepare("DELETE FROM attention_hidden WHERE user_id = ? AND co = ? AND key = ?").run(w.id, co, k);
+  res.json({ items });
+});
+/** Hide a line ({key, n, sig} as the box showed it), or show it again ({key, show: true}) */
+attentionRouter.post("/hide", express.json(), (req, res) => {
+  const w = whoIs(req.user!.id); if (!w) return res.status(401).json({ error: "Account is inactive" });
+  const key = String(req.body?.key ?? "").slice(0, 40), co = requestCompanyName();
+  if (!/^[a-z]+$/i.test(key)) return res.status(400).json({ error: "Which line?" });
+  if (req.body?.show === true) db.prepare("DELETE FROM attention_hidden WHERE user_id = ? AND co = ? AND key = ?").run(w.id, co, key);
+  else {
+    const n = Math.max(0, Math.floor(Number(req.body?.n) || 0)), sig = String(req.body?.sig ?? "").slice(0, 40);
+    db.prepare("INSERT INTO attention_hidden (user_id, co, key, n, sig) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, co, key) DO UPDATE SET n = excluded.n, sig = excluded.sig, at = datetime('now')").run(w.id, co, key, n, sig);
+  }
+  res.json({ ok: true });
 });

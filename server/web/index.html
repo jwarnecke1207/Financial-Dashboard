@@ -5137,23 +5137,38 @@ const jrChartHtml = list => {
 /* "Needs your attention" (the owner, 2026-11-11: "lets just do the needs your attention box ... Everyone should get one"): above every
    Home, a short list of what's waiting on this person, worked out on the server for what they can open (routes/attention.ts). A line
    opens its page; a page that lives in another company (Fleet, Safety, OQs, Poly's Bore Logs) switches to that company first. */
+let attShowHidden = false; // Needs your attention: show the lines hidden with their box
 function attHomeBox() {
   const body = $('#body'); if (!body) return;
   let el = $('#home-att'); if (!el) { body.insertAdjacentHTML('beforebegin', '<div id="home-att"></div>'); el = $('#home-att'); }
   api('/dash/attention').then(d => {
     if (!el.isConnected) return;
-    const items = d.items || [], tone = t => (t === 'bad' ? 'var(--bad)' : t === 'warn' ? 'var(--warn)' : 'var(--info)');
+    const all = d.items || [], tone = t => (t === 'bad' ? 'var(--bad)' : t === 'warn' ? 'var(--warn)' : 'var(--info)');
+    const items = all.filter(i => !i.hidden), nHid = all.length - items.length, shown = attShowHidden ? all : items;
     const where = it => { if (allowedModules().includes(it.go)) return { here: true }; const co = MODULES.find(m => m.id === it.go)?.cos?.[0]; return co && co !== S.company ? { co } : {}; };
     const worst = items.some(i => i.tone === 'bad') ? 'var(--bad)' : items.length ? 'var(--warn)' : 'var(--good)';
+    // the box in front of a line hides it (it comes back when something new comes in); a hidden line shown again has its box ticked: untick to bring it back
     el.innerHTML = `<div class="card" style="margin-bottom:14px;padding:12px 14px;border-left:4px solid ${worst}">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap"><h2 style="margin:0;font-size:16px">Needs your attention</h2>
-        <span class="small mute">${items.length ? `${items.length} thing${items.length === 1 ? '' : 's'}` : ''}</span></div>
-      ${items.length ? `<div style="margin-top:6px">${items.map((it, i) => { const w = where(it);
-        return `<a href="#" data-att="${i}" style="display:flex;gap:10px;align-items:flex-start;padding:7px 2px;border-top:1px solid var(--line);color:inherit;text-decoration:none">
+        <span class="small mute">${items.length ? `${items.length} thing${items.length === 1 ? '' : 's'}` : ''}${nHid ? `${items.length ? ' · ' : ''}<a href="#" id="att-hid">${attShowHidden ? 'Hide the ones you ticked' : `${nHid} hidden: show`}</a>` : ''}</span></div>
+      ${shown.length ? `<div style="margin-top:6px">${shown.map(it => { const w = where(it), i = all.indexOf(it);
+        return `<div style="display:flex;gap:10px;align-items:flex-start;padding:7px 2px;border-top:1px solid var(--line);${it.hidden ? 'opacity:.55' : ''}">
+          <input type="checkbox" data-atthide="${i}" ${it.hidden ? 'checked' : ''} title="${it.hidden ? 'Untick to show it again' : 'I know about this: hide it until something new comes in'}" aria-label="Hide this line" style="flex:none;margin-top:4px;cursor:pointer">
+          <a href="#" data-att="${i}" style="flex:1;display:flex;gap:10px;align-items:flex-start;color:inherit;text-decoration:none">
           <span style="flex:none;width:9px;height:9px;border-radius:50%;margin-top:6px;background:${tone(it.tone)}"></span>
-          <span style="flex:1">${esc(it.text)}${w.co ? ` <span class="small mute">(in ${esc(w.co)})</span>` : ''}</span><span class="mute" aria-hidden="true">›</span></a>`; }).join('')}</div>`
-        : '<div class="small mute" style="margin-top:4px">Nothing needs you right now.</div>'}</div>`;
+          <span style="flex:1">${esc(it.text)}${w.co ? ` <span class="small mute">(in ${esc(w.co)})</span>` : ''}</span><span class="mute" aria-hidden="true">›</span></a></div>`; }).join('')}</div>`
+        : `<div class="small mute" style="margin-top:4px">${nHid ? 'Nothing new needs you.' : 'Nothing needs you right now.'}</div>`}
+      ${items.length && !attShowHidden ? '<div class="small mute" style="margin-top:6px">Tick a box to hide a line you already know about. It comes back when something new comes in.</div>' : ''}</div>`;
+    el.onchange = async e => {
+      const c = e.target.closest('[data-atthide]'); if (!c) return;
+      const it = all[+c.dataset.atthide]; c.disabled = true;
+      try { await api('/dash/attention/hide', { method: 'POST', body: c.checked ? { key: it.key, n: it.n, sig: it.sig || '' } : { key: it.key, show: true } });
+        if (c.checked) toast('Hidden. It comes back when something new comes in.'); }
+      catch (er) { toast(er.message); }
+      attHomeBox();
+    };
     el.onclick = e => {
+      if (e.target.closest('#att-hid')) { e.preventDefault(); attShowHidden = !attShowHidden; return attHomeBox(); }
       const a = e.target.closest('[data-att]'); if (!a) return; e.preventDefault();
       const it = items[+a.dataset.att], w = where(it);
       if (it.go === 'permits') { pq.view = 'open'; pq.stage = ''; pq.q = ''; }
