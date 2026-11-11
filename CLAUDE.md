@@ -67,6 +67,13 @@ the technical background for working on the code.
   API call must be added to the CSP there or the browser blocks it. No CORS (only the site's own pages call the server).
 - The server refuses to start in production without its own `JWT_SECRET` (auth.ts); never set it to the dev key.
 
+## Enforced by hooks (`.claude/settings.json`, scripts in `.claude/hooks/`)
+- `guard.js` (PreToolUse) refuses: anything on X:, `SELECT * FROM users` in a command, printing or reading secrets
+  (env, `.env`, `docker inspect`), running `set-secret.ps1`, and `deploy.ps1` unless the owner's own message said "go" in
+  the last 2 hours (`go.js`, UserPromptSubmit, records it in `.claude/state/`). Don't work around a block; ask the owner.
+- `checks.js` (Stop) runs the checks below whenever server code or index.html changed, and sends Claude back until they pass.
+- Skills: `/deploy` (deploy, confirm, push) and `/test-copy` (local server on a copy of test data, test logins).
+
 ## Editing and checking
 - Edits to the big files are usually small exact-string patches (a Python script with `assert s.count(a) == 1`,
   preserving the file's line endings). Shell heredocs can turn `\b` into a literal backspace — after any shell-written

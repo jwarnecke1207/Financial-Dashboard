@@ -1,0 +1,24 @@
+---
+name: deploy
+description: Put the dashboard live on the Azure server and confirm it took, then save it to GitHub. Use only after the owner has said "go" for the changes (the project guard refuses deploy.ps1 otherwise).
+---
+
+# Deploy the dashboard
+
+Only after the owner said **"go"** in their own message for these changes. The guard hook (`.claude/hooks/guard.js`) refuses
+`deploy.ps1` unless they did within the last 2 hours; never try to get around it.
+
+1. **Checks pass.** The Stop hook runs them, but run them now if code changed since: `cd server && npx tsc --noEmit`, and
+   `node --check` on the largest `<script>` of `server/web/index.html`.
+2. **Deploy** with the PowerShell tool (not Bash: Git Bash's tar reads `C:` as a remote host):
+   `Set-Location "<project folder>"; powershell -ExecutionPolicy Bypass -File .\azure\deploy.ps1`
+   It must end with `Dashboard is up` and `/health -> ok=True`. If it errors, read the error and run it once more; don't
+   change anything on the server by hand.
+3. **Confirm it's live:** `curl -s https://bobcat-dashboard.southcentralus.cloudapp.azure.com/version` (a new hash when
+   index.html changed), and grep the live HTML for something the change added. For a server-only change, look at the
+   start-up log: `ssh -i <azure/vm.json sshKey> <adminUser>@<host> "sudo docker logs --since 10m bobcat-app-1 2>&1 | tail"`
+   (it should show `Time entry API listening` and no errors). Never `docker inspect` (shows secrets).
+4. **Save to GitHub:** `git add` only the files this change touched (never `*.db`, `*.xlsx`, employee files), commit with a
+   plain-words message ending with the Co-Authored-By line, `git push`.
+5. **Tell the owner** in plain words: it's live, what they'll notice, and anything they need to do. Then update
+   HANDOFF.md / memory if a business rule changed.

@@ -80,13 +80,19 @@ const knownEmp = () => new Set((db.prepare("SELECT external_id AS e FROM users W
 /** Load a Tenna report. ?dry=1 only says what would change. */
 fleetRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), handle((req) => {
   const w = who(req, true); if (!unlimited(w)) throw new HttpError(403, "Loading Tenna reports needs a login that sees every company");
-  const { kind, rows } = readReport(req.body);
-  if (kind === "wo") { const r = importWo(rows, w.name, req.query.dry === "1", fileName(req)); return req.query.dry === "1" ? { dry: true, ...r } : r; }
-  if (kind === "pm") { const r = importPm(rows, w.name, req.query.dry === "1", fileName(req)); return req.query.dry === "1" ? { dry: true, ...r } : r; }
-  if (kind === "miles") { const r = importMiles(rows, w.name, req.query.dry === "1", fileName(req)); return req.query.dry === "1" ? { dry: true, ...r } : r; }
-  if (kind === "fuel") { const r = importFuel(rows, w.name, req.query.dry === "1", fileName(req), req.query.from, req.query.to); return req.query.dry === "1" ? { dry: true, ...r } : r; }
-  if (kind === "idle") { const r = importIdle(rows, w.name, req.query.dry === "1", fileName(req), req.query.from, req.query.to); return req.query.dry === "1" ? { dry: true, ...r } : r; }
-  if (kind === "hours") { const r = importHours(rows, w.name, req.query.dry === "1", fileName(req)); return req.query.dry === "1" ? { dry: true, ...r } : r; }
+  return loadTennaReport(req.body, fileName(req), w.name, req.query.dry === "1", req.query.from, req.query.to);
+}));
+/** Which Tenna report a file is ("hours", "wo", "history"...), or null when it isn't one we read (a report emailed to the Document Inbox) */
+export const tennaKind = (buf: unknown): string | null => { try { return readReport(buf).kind; } catch { return null; } };
+/** Load a Tenna report: the Fleet page's Load, or one emailed to the Document Inbox (agent/reports.ts). dry: only say what would change. */
+export function loadTennaReport(buf: unknown, file: string, by: string, dry: boolean, from?: unknown, to?: unknown): Record<string, unknown> {
+  const { kind, rows } = readReport(buf);
+  if (kind === "wo") { const r = importWo(rows, by, dry, file); return dry ? { dry: true, ...r } : r; }
+  if (kind === "pm") { const r = importPm(rows, by, dry, file); return dry ? { dry: true, ...r } : r; }
+  if (kind === "miles") { const r = importMiles(rows, by, dry, file); return dry ? { dry: true, ...r } : r; }
+  if (kind === "fuel") { const r = importFuel(rows, by, dry, file, from, to); return dry ? { dry: true, ...r } : r; }
+  if (kind === "idle") { const r = importIdle(rows, by, dry, file, from, to); return dry ? { dry: true, ...r } : r; }
+  if (kind === "hours") { const r = importHours(rows, by, dry, file); return dry ? { dry: true, ...r } : r; }
   const now = new Date().toISOString().slice(0, 19).replace("T", " "), have = assetsByRef(), emps = knownEmp();
   const byRef = new Map<string, Row[]>(); for (const r of rows) { const k = refOf(str(r["Asset Reference"])); (byRef.get(k) ?? byRef.set(k, []).get(k)!).push(r); }
   const people = new Set(rows.map((r) => str(r["Employee ID"])).filter(Boolean)), unknown = [...people].filter((e) => !emps.has(e));
@@ -101,7 +107,7 @@ fleetRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), ha
     }
     const st = new Map<string, number>(); for (const list of byRef.values()) { const s = str(list[0]["Asset Status"]) || "(none)"; st.set(s, (st.get(s) ?? 0) + 1); }
     Object.assign(summary, { assignments: rows.length, assignedNow: open, statuses: [...st].sort((a, b) => b[1] - a[1]) });
-    if (req.query.dry === "1") return { dry: true, ...summary };
+    if (dry) return { dry: true, ...summary };
     db.exec("BEGIN");
     try {
       const up = db.prepare(`INSERT INTO fleet_assets (ref, name, designation, status, category, sub1, sub2, org_sub, org_div, org_dept, emp_no, emp_name, emp_title, assigned_at, seen_at, updated_at)
@@ -123,7 +129,7 @@ fleetRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), ha
           if (Number(asg.run(id, str(a["Employee ID"], 20), str(a["Full Name"], 80), str(a["Employee Title"], 60), str(a["Subsidiary"], 80), str(a["Division"], 80), str(a["Department"], 80), start, when(a["Assignment End (CST)"]) || null).changes)) added++;
         }
       }
-      db.prepare("INSERT INTO fleet_imports (by, file, kind, summary) VALUES (?, ?, ?, ?)").run(w.name, fileName(req), kind, JSON.stringify(summary));
+      db.prepare("INSERT INTO fleet_imports (by, file, kind, summary) VALUES (?, ?, ?, ?)").run(by, file, kind, JSON.stringify(summary));
       db.exec("COMMIT");
     } catch (e) { db.exec("ROLLBACK"); throw e; }
     return { ok: true, ...summary };
@@ -138,7 +144,7 @@ fleetRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), ha
   const today = now.slice(0, 10), in30 = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), titles = new Map<string, number>();
   for (const d of docs.values()) titles.set(d.title, (titles.get(d.title) ?? 0) + 1);
   Object.assign(summary, { documents: docs.size, expired: [...docs.values()].filter((d) => d.expires < today).length, due30: [...docs.values()].filter((d) => d.expires >= today && d.expires <= in30).length, titles: [...titles].sort((a, b) => b[1] - a[1]) });
-  if (req.query.dry === "1") return { dry: true, ...summary };
+  if (dry) return { dry: true, ...summary };
   db.exec("BEGIN");
   try {
     const hasHist = new Set((db.prepare("SELECT DISTINCT asset_id AS a FROM fleet_assignments").all() as { a: number }[]).map((r) => r.a));
@@ -155,11 +161,11 @@ fleetRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), ha
       if (!hasHist.has(id)) who1.run(str(r["Employee ID"], 20) || null, str(r["Full Name"], 80) || null, str(r["Employee Title"], 60) || null, id);
       for (const t of new Set(list.map((x) => docTitle(x["Registration Title"])))) { const d = docs.get(ref + "|" + t); if (d) doc.run(id, t, d.expires, now); }
     }
-    db.prepare("INSERT INTO fleet_imports (by, file, kind, summary) VALUES (?, ?, ?, ?)").run(w.name, fileName(req), kind, JSON.stringify(summary));
+    db.prepare("INSERT INTO fleet_imports (by, file, kind, summary) VALUES (?, ?, ?, ?)").run(by, file, kind, JSON.stringify(summary));
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { ok: true, ...summary };
-}));
+}
 
 /** Every asset with its documents, and the dashboard's name for whoever has it */
 fleetRouter.get("/", handle((req) => {

@@ -1460,7 +1460,8 @@ MODULES.push({
       };
     }
     if ($('#home-kind')) $('#home-kind').onchange = async e => { S.home = e.target.value; try { await api('/dash/me/home', { method: 'PUT', body: { home: S.home } }); } catch {} this.mount(root); };
-    if (may('jobrequests')) jrHomeBox(); // Missing Info job requests (the requester) and requests waiting (the office), above every Home
+    attHomeBox(); // "Needs your attention": what's waiting on this person, above every Home (routes/attention.ts)
+    if (may('jobrequests')) jrHomeBox(); // the requester's Job Requests chart (Missing Info and the jobs entered from them)
     root.onclick = null;
     if (k !== 'general') {
       root.onclick = e => {
@@ -5101,14 +5102,43 @@ const jrChartHtml = list => {
     <td style="text-align:right">${r.needs_info ? `<button class="btn sm pri" data-jrfix="${r.id}">Fix it</button>` : `<button class="btn sm" data-jrfix="${r.id}" data-jrlook="1">Open</button>`}</td></tr>`; }).join('')}</tbody></table></div></div>`;
 };
 /** Home: the Job Requests chart of the person who sent them, and for the office how many requests are waiting */
+/* "Needs your attention" (the owner, 2026-11-11: "lets just do the needs your attention box ... Everyone should get one"): above every
+   Home, a short list of what's waiting on this person, worked out on the server for what they can open (routes/attention.ts). A line
+   opens its page; a page that lives in another company (Fleet, Safety, OQs, Poly's Bore Logs) switches to that company first. */
+function attHomeBox() {
+  const body = $('#body'); if (!body) return;
+  let el = $('#home-att'); if (!el) { body.insertAdjacentHTML('beforebegin', '<div id="home-att"></div>'); el = $('#home-att'); }
+  api('/dash/attention').then(d => {
+    if (!el.isConnected) return;
+    const items = d.items || [], tone = t => (t === 'bad' ? 'var(--bad)' : t === 'warn' ? 'var(--warn)' : 'var(--info)');
+    const where = it => { if (allowedModules().includes(it.go)) return { here: true }; const co = MODULES.find(m => m.id === it.go)?.cos?.[0]; return co && co !== S.company ? { co } : {}; };
+    const worst = items.some(i => i.tone === 'bad') ? 'var(--bad)' : items.length ? 'var(--warn)' : 'var(--good)';
+    el.innerHTML = `<div class="card" style="margin-bottom:14px;padding:12px 14px;border-left:4px solid ${worst}">
+      <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap"><h2 style="margin:0;font-size:16px">Needs your attention</h2>
+        <span class="small mute">${items.length ? `${items.length} thing${items.length === 1 ? '' : 's'}` : ''}</span></div>
+      ${items.length ? `<div style="margin-top:6px">${items.map((it, i) => { const w = where(it);
+        return `<a href="#" data-att="${i}" style="display:flex;gap:10px;align-items:flex-start;padding:7px 2px;border-top:1px solid var(--line);color:inherit;text-decoration:none">
+          <span style="flex:none;width:9px;height:9px;border-radius:50%;margin-top:6px;background:${tone(it.tone)}"></span>
+          <span style="flex:1">${esc(it.text)}${w.co ? ` <span class="small mute">(in ${esc(w.co)})</span>` : ''}</span><span class="mute" aria-hidden="true">›</span></a>`; }).join('')}</div>`
+        : '<div class="small mute" style="margin-top:4px">Nothing needs you right now.</div>'}</div>`;
+    el.onclick = e => {
+      const a = e.target.closest('[data-att]'); if (!a) return; e.preventDefault();
+      const it = items[+a.dataset.att], w = where(it);
+      if (it.go === 'permits') { pq.view = 'open'; pq.stage = ''; pq.q = ''; }
+      if (it.set?.importKind) { const m = MODULES.find(x => x.id === 'import'); if (m) m.kind = it.set.importKind; }
+      if (w.here) return go(it.go);
+      if (w.co) { S.startPage = it.go; return chooseCompany(w.co); }
+      toast('That page opens from another company: switch company first.');
+    };
+  }).catch(() => {});
+}
 function jrHomeBox() {
   const body = $('#body'); if (!body) return;
   let el = $('#home-jr'); if (!el) { body.insertAdjacentHTML('beforebegin', '<div id="home-jr"></div>'); el = $('#home-jr'); }
   api('/dash/job-requests/home').then(h => {
     if (!el.isConnected) return;
-    el.innerHTML = (h.waiting || h.infoBack ? `<div class="notice" style="margin-bottom:14px;display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;border-color:var(--info)">
-      <span>${h.waiting ? `<b>${h.waiting} job request${h.waiting === 1 ? '' : 's'}</b> waiting to be entered${h.updated ? ` (${h.updated} with info sent back)` : ''}.` : ''}${h.infoBack ? ` <b>${h.infoBack}</b> entered job${h.infoBack === 1 ? '' : 's'} with the missing info sent in.` : ''}</span><button class="btn sm pri" data-jrgo="${h.waiting ? 'new' : 'back'}">Open Job Requests</button></div>` : '')
-      + (S.unlimited && !h.mine.some(r => r.needs_info) ? '' : jrChartHtml(h.mine)); // the office: only when it sent some itself and they wait on info
+    // (requests waiting to be entered and info sent back are lines in "Needs your attention" now)
+    el.innerHTML = S.unlimited && !h.mine.some(r => r.needs_info) ? '' : jrChartHtml(h.mine); // the office: only when it sent some itself and they wait on info
     el.onclick = e => {
       const f = e.target.closest('[data-jrfix]'); if (f) { jr.open = +f.dataset.jrfix; jr.fix = true; return go('jobrequests'); }
       const j = e.target.closest('[data-job]'); if (j) { e.preventDefault(); return openJob(j.dataset.job); }
@@ -7600,7 +7630,12 @@ MODULES.push({
   shell(root) {
     this.buf = null; this.tm = { matches: {}, cands: {} }; const t = this.kind === 'time';
     root = root || $('#body');
-    const tabs = `<div class="att-ctl" style="margin-bottom:14px"><button class="btn ${this.kind === 'time' ? 'pri' : ''}" data-kind="time">Time entries</button><button class="btn ${this.kind === 'jobs' ? 'pri' : ''}" data-kind="jobs">Jobs</button><button class="btn ${this.kind === 'team' ? 'pri' : ''}" data-kind="team">Team members</button></div>`;
+    const tabs = `<div class="att-ctl" style="margin-bottom:14px"><button class="btn ${this.kind === 'time' ? 'pri' : ''}" data-kind="time">Time entries</button><button class="btn ${this.kind === 'jobs' ? 'pri' : ''}" data-kind="jobs">Jobs</button><button class="btn ${this.kind === 'team' ? 'pri' : ''}" data-kind="team">Team members</button><button class="btn ${this.kind === 'email' ? 'pri' : ''}" data-kind="email">Reports by email</button></div>`;
+    if (this.kind === 'email') { // scheduled reports emailed to the Document Inbox (agent/reports.ts, 2026-11-11)
+      root.innerHTML = tabs + '<div id="irep"><div class="empty small">Loading…</div></div>';
+      root.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { this.kind = b.dataset.kind; this.shell(); });
+      return this.reports();
+    }
     /* Team members: one update screen for the whole app, the Employees page's "Update from file" window (teamUpdateDrawer). This tab
        used to have its own copy with different defaults (efficiency audit, 2026-11-10: "yes start on it"). */
     if (this.kind === 'team') {
@@ -7634,6 +7669,44 @@ MODULES.push({
     if (this.kind === 'time') { if ($('#iaj').checked) q.set('addJobs', '1'); if ($('#iae').checked) q.set('addEmployees', '1'); if (Object.keys(this.tm.matches).length) q.set('matches', JSON.stringify(this.tm.matches)); } else if ($('#iup').checked) q.set('update', '1');
     const r = await fetch(`/dash/import/${this.kind}?` + q, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent($('#ifile')?.files?.[0]?.name || '') }, body: this.buf });
     const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Upload failed'); return j;
+  },
+  /* Reports by email: Tenna's and NetSuite's scheduled reports sent to the Document Inbox. The ones from a listed sender that Gmail confirmed
+     load by themselves; the rest (and fuel / idling reports, which need their dates) wait here to Load or Ignore. */
+  async reports() {
+    const el = $('#irep'); if (!el) return;
+    let d; try { d = await api('/dash/email-reports'); } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    const pill = (t, c) => `<span class="pill" style="color:${c};border-color:transparent;background:color-mix(in srgb,${c} 14%,transparent)">${t}</span>`;
+    const st = r => r.status === 'loaded' ? pill('Loaded', 'var(--good)') : r.status === 'waiting' ? pill('Waiting', 'var(--warn)') : r.status === 'failed' ? pill('Couldn\'t load', 'var(--bad)')
+      : r.status === 'ignored' ? pill('Ignored', 'var(--muted, #888)') : r.status === 'unknown' ? pill('Not a report', 'var(--muted, #888)') : pill(esc(r.status), 'var(--info)');
+    const KEYS = [['projects', 'projects'], ['assets', 'assets'], ['plans', 'service plans'], ['workOrders', 'work orders'], ['added', 'new'], ['updated', 'updated'], ['rows', 'rows']];
+    const sum = x => x ? KEYS.filter(([k]) => typeof x[k] === 'number').slice(0, 3).map(([k, l]) => `${Number(x[k]).toLocaleString()} ${l}`).join(' · ') : '';
+    const open = d.rows.filter(r => r.status === 'waiting' || r.status === 'failed');
+    el.innerHTML = `<div class="notice small" style="margin-bottom:12px">Scheduled reports emailed to the Document Inbox's address load here on their own: Tenna's hours, mileage, service (PM), work orders,
+      assignee history and registrations go to Fleet, and NetSuite's Job Profit report to Job Costing, the same as loading the file by hand. A report loads by itself only
+      when it comes from a sender listed below <b>and</b> Gmail confirms it really came from them. Anything else waits here. Fuel and idling reports always wait: pick the dates they cover.</div>
+      <div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 4px">Report senders</h2><div class="csub">The email addresses (or @domains) reports may load from by themselves, one per line. For example <span class="mono">reports@tenna.com</span> or <span class="mono">@tenna.com</span>.</div>
+        <textarea id="irep-snd" class="in" rows="3" style="width:100%;max-width:520px;font-family:inherit" ${d.edit ? '' : 'disabled'} placeholder="reports@tenna.com">${esc((d.senders || []).join('\n'))}</textarea>
+        ${d.edit ? '<div style="margin-top:8px"><button class="btn pri" id="irep-save">Save senders</button></div>' : ''}</div>
+      <div class="card"><h2 style="margin:0 0 4px">Reports received</h2><div class="csub">${open.length ? `<b>${open.length}</b> waiting for you.` : 'Nothing waiting.'} The newest 150.</div>
+        ${d.rows.length ? `<div class="tablewrap"><table><thead><tr><th>Received</th><th>Report</th><th>From</th><th>Status</th><th></th></tr></thead><tbody>${d.rows.map(r => `<tr>
+          <td class="small" style="white-space:nowrap">${r.received ? fmtD(r.received.slice(0, 10)) : ''}</td>
+          <td><b>${esc(r.label)}</b><div class="small mute">${esc(r.file)}</div></td>
+          <td class="small">${esc(r.from_ || '')}${r.subject ? `<div class="mute">${esc(r.subject)}</div>` : ''}</td>
+          <td class="small">${st(r)}${r.why ? `<div class="mute" style="margin-top:3px">${esc(r.why)}</div>` : ''}${r.status === 'loaded' ? `<div class="mute" style="margin-top:3px">${esc(sum(r.summary))}${r.by ? ` · ${esc(r.by)}` : ''}</div>` : ''}</td>
+          <td class="num" style="white-space:nowrap">${d.edit && (r.status === 'waiting' || r.status === 'failed') && r.kind ? `${r.dates ? `<input type="date" class="in" data-irf="${r.id}" style="width:auto;padding:4px 6px" title="From"> <input type="date" class="in" data-irt="${r.id}" style="width:auto;padding:4px 6px" title="To"> ` : ''}<button class="btn sm pri" data-irload="${r.id}">Load</button> <button class="btn sm" data-irign="${r.id}">Ignore</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+          : '<div class="empty small">No reports have come in by email yet. Once Tenna or NetSuite are set to email reports to the Document Inbox, they show up here.</div>'}</div>`;
+    const save = $('#irep-save', el);
+    if (save) save.onclick = async () => { try { await api('/dash/email-reports/senders', { method: 'PUT', body: { senders: $('#irep-snd', el).value.split(/[\n,;]+/).map(x => x.trim()).filter(Boolean) } }); toast('Report senders saved'); this.reports(); } catch (e) { toast(e.message); } };
+    el.onclick = async e => {
+      const l = e.target.closest('[data-irload]'), g = e.target.closest('[data-irign]'); if (!l && !g) return;
+      const id = (l || g).dataset[l ? 'irload' : 'irign'], b = l || g; b.disabled = true;
+      try {
+        if (g) { await api(`/dash/email-reports/${id}/ignore`, { method: 'POST', body: {} }); toast('Ignored'); }
+        else { const body = { from: $(`[data-irf="${id}"]`, el)?.value || undefined, to: $(`[data-irt="${id}"]`, el)?.value || undefined };
+          const x = await api(`/dash/email-reports/${id}/load`, { method: 'POST', body }); toast(`Loaded${sum(x.summary) ? ': ' + sum(x.summary) : ''}`); reloadAll?.(); }
+        this.reports();
+      } catch (er) { toast(er.message); b.disabled = false; }
+    };
   },
   /* People in a time file or team file the app doesn't know: pick who each one is (someone already in the app, a new employee, or skip them).
      Time files: a match is remembered and used on every later file. Team files: the person picked is updated from the file and gets its

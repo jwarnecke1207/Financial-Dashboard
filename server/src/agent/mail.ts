@@ -1,9 +1,11 @@
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { addDoc, enqueue, mailState } from "./inbox";
+import { takeReport, isSpreadsheet } from "./reports";
 
 /*
-  Checks the documents Gmail account every few minutes for new mail and hands each PDF attachment to the inbox agent.
+  Checks the documents Gmail account every few minutes for new mail and hands each PDF attachment to the inbox agent, and each
+  spreadsheet (a scheduled Tenna or NetSuite report) to the reports reader (reports.ts, 2026-11-11).
   Off until these are set on the server (Railway variables; never in the code):
     INBOX_EMAIL         the Gmail address, e.g. bobcat.documents@gmail.com
     INBOX_APP_PASSWORD  a Gmail "app password" for it (Google Account → Security → 2-Step Verification → App passwords)
@@ -27,7 +29,15 @@ async function check() {
         if (!m || !m.source) continue;
         const mail = await simpleParser(m.source);
         const meta = { from: mail.from?.text ?? "", subject: mail.subject ?? "", received: (mail.date ?? new Date()).toISOString(), msgId: mail.messageId ?? "" };
+        // the sender's address and the topmost Authentication-Results (Gmail's own check of who really sent it)
+        const ar = mail.headers.get("authentication-results"), auth = String(Array.isArray(ar) ? ar[0] ?? "" : ar ?? "");
+        const fromAddr = mail.from?.value?.[0]?.address ?? "";
         for (const a of mail.attachments || []) {
+          if (a.content?.length && isSpreadsheet(a.filename || "", a.contentType || "")) {
+            try { takeReport(a.content, a.filename || "report.xlsx", { from: fromAddr, subject: meta.subject, received: meta.received, auth }); }
+            catch (e) { console.error("Inbox: couldn't take the report", a.filename, (e as Error).message); }
+            continue;
+          }
           const isPdf = /pdf/i.test(a.contentType || "") || /\.pdf$/i.test(a.filename || "");
           if (!isPdf || !a.content?.length) continue;
           try { const id = addDoc(a.content, a.filename || "attachment.pdf", meta); if (id != null) enqueue(id); }

@@ -140,6 +140,15 @@ function withLines(cur: ReturnType<typeof areaWeek>, wd: ReturnType<typeof weekD
 }
 const areasWithTime = (week: string) => [...new Set((db.prepare("SELECT DISTINCT j.job_number AS jn FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.date BETWEEN ? AND ?").all(week, addDays(week, 6)) as unknown as { jn: string }[]).map((r) => jobArea(r.jn)))].sort();
 
+/** Last week's areas for this login (its own areas, or every area with time): which aren't approved yet and how many days are missing.
+    For Home's "Needs your attention" (2026-11-11). */
+export function approvalNeeds(w: Who) {
+  const week = monday(addDays(today(), -7)), A = areasFor(w), wd = weekData(week);
+  const list = (A ? [...A] : areasWithTime(week)).sort().map((a) => { const x = areaWeek(a, week, wd), ap = approvalOf(a, week, x.fp, wd); return { area: a, people: x.rows.length, hours: x.hours, missing: x.missing, approved: !!ap?.valid, changed: !!ap && !ap.valid }; })
+    .filter((x) => x.people || x.hours);
+  const open = list.filter((x) => !x.approved);
+  return { week, open: open.map((x) => x.area), changed: open.filter((x) => x.changed).length, missing: open.reduce((a, x) => a + x.missing, 0) };
+}
 approvalRouter.get("/", handle((req) => {
   const w = who(req), A = areasFor(w), week = monday(isIso(req.query.week) ? req.query.week : addDays(today(), -7));
   const list = (A ? [...A].sort() : [...new Set([...areasWithTime(week), ...((db.prepare("SELECT DISTINCT area FROM payroll_approvals WHERE week = ?").all(week) as unknown as { area: string }[]).map((x) => x.area))])].sort());

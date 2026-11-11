@@ -53,7 +53,9 @@ interface Rec { n: string; desc: string; last: string; rev: number; cost: number
 
 jobCostsRouter.post("/upload", express.raw({ type: () => true, limit: "30mb" }), handle((req) => {
   needAdmin(req, "costing", "edit");
-  const buf = req.body as Buffer;
+  return loadJobProfit(req.body, String(req.headers["x-file-name"] || ""), req.user!.name);
+}));
+const readJobProfit = (buf: unknown) => {
   if (!Buffer.isBuffer(buf) || !buf.length) throw new HttpError(400, "No file received");
   let rows: Record<string, unknown>[];
   try {
@@ -64,6 +66,17 @@ jobCostsRouter.post("/upload", express.raw({ type: () => true, limit: "30mb" }),
   const col = (r: Record<string, unknown>, name: string) => { const k = Object.keys(r).find((x) => x.trim().toLowerCase() === name); return k ? r[k] : undefined; };
   if (col(rows[0], "project number") === undefined || col(rows[0], "jtd revenue") === undefined || col(rows[0], "jtd costs") === undefined)
     throw new HttpError(400, "This doesn't look like the Job Profit report. It needs the columns Project Number, JTD Revenue and JTD Costs.");
+  return { rows, col };
+};
+/** Is this the NetSuite Job Profit report? (a report emailed to the Document Inbox) */
+export const isJobProfit = (buf: unknown) => { try { readJobProfit(buf); return true; } catch { return false; } };
+/** How many projects a Job Profit report file has (the same rows the loader takes) */
+export const jobProfitProjects = (buf: unknown) => { const { rows, col } = readJobProfit(buf); return new Set(rows.map((r) => text(col(r, "project number"))).filter((n) => n && !/total/i.test(n))).size; };
+/** How many projects the last Job Profit report loaded had (a much smaller emailed one waits for a person) */
+export const jobProfitCount = () => (db.prepare("SELECT COUNT(*) AS n FROM job_costs").get() as { n: number }).n;
+/** Load the NetSuite Job Profit report: Job Costing's Upload, or one emailed to the Document Inbox (agent/reports.ts). It replaces the last one. */
+export function loadJobProfit(buf: unknown, file: string, by: string) {
+  const { rows, col } = readJobProfit(buf);
 
   // company for each project: the app's own assignment when the job exists there, else by number prefix / department
   const known = new Map<string, string>();
@@ -101,12 +114,12 @@ jobCostsRouter.post("/upload", express.raw({ type: () => true, limit: "30mb" }),
       ins.run(r.n, r.desc, r.last || null, Math.round(r.rev * 100) / 100, Math.round(r.cost * 100) / 100, Math.round(r.profit * 100) / 100, r.pm, r.wo, r.dept, r.inactive, r.state, r.cls, comp);
     }
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('job_costs_uploaded', ?)").run(
-      JSON.stringify({ at: new Date().toISOString(), file: String(req.headers["x-file-name"] || ""), by: req.user!.name, count: byNum.size })
+      JSON.stringify({ at: new Date().toISOString(), file, by, count: byNum.size })
     );
     db.exec("COMMIT");
     return { projects: byNum.size, matchedToAppJobs: matched, skippedRows: skipped, mergedDuplicates: merged, revenue, costs, profit: revenue - costs };
   } catch (e) { db.exec("ROLLBACK"); throw e; }
-}));
+}
 
 /** Invoices recorded from the document inbox since the last NetSuite report was loaded, by job: revenue the report doesn't have yet.
  *  Once a newer report is loaded it has them, so they stop being added. */

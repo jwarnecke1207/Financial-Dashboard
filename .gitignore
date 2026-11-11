@@ -32,3 +32,6 @@ backup/*.log
 *.pem
 *.key
 id_*
+
+# Claude Code hook state (the owner's last "go", when the checks last passed)
+.claude/state/

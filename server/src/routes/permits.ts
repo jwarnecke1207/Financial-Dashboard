@@ -518,8 +518,8 @@ permitsRouter.get("/search", handle((req) => {
 
 /** The Permits home screen: counts by stage, and the jobs that need something done (expedite, new requests, old locate tickets,
  *  permits about to expire, the ones assigned to you), in the areas this login sees. */
-permitsRouter.get("/summary", handle((req) => {
-  const w = who(req), A = areasOf(w), today = new Date().toISOString().slice(0, 10);
+export function permitSummary(w: Who) {
+  const A = areasOf(w), today = new Date().toISOString().slice(0, 10);
   const add = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const open = (db.prepare("SELECT id, area, list, kind, address, city, fcc, permit_no, submitted, issued, locate_no, locate_date, expires, rush, reviewed, assignee, contact, action, req_date, req_by, req_at, need_by FROM permits WHERE in_co(subsidiary_id) AND status = 'open'").all() as unknown as Record<string, any>[])
     .filter((p) => !A || A.has(String(p.area).toUpperCase()));
@@ -534,10 +534,12 @@ permitsRouter.get("/summary", handle((req) => {
     newReq: can(w, "permits", "edit") ? pick((p) => !p.reviewed, (a, b) => String(a.req_at || "").localeCompare(String(b.req_at || ""))) : { count: 0, list: [] },
     staleLocates: pick((p) => stage(p) === "ready" && !!p.locate_date && p.locate_date < add(today, -14), (a, b) => String(a.locate_date).localeCompare(String(b.locate_date)), 8),
     expiring: pick((p) => !!p.expires && p.expires <= add(today, 14), (a, b) => String(a.expires).localeCompare(String(b.expires)), 8),
+    expSoon: open.filter((p) => !!p.expires && p.expires >= today && p.expires <= add(today, 14)).length, // not yet expired (Home's "Needs your attention")
     waitingLong: pick((p) => stage(p) === "city" && !!p.req_date && p.req_date < add(today, -21), (a, b) => String(a.req_date).localeCompare(String(b.req_date)), 8),
     mine: pick((p) => { const a = String(p.assignee || "").toLowerCase(); return !!a && (a === me || a === first); }, (a, b) => Number(b.rush) - Number(a.rush) || String(a.req_date).localeCompare(String(b.req_date)), 20),
   };
-}));
+}
+permitsRouter.get("/summary", handle((req) => permitSummary(who(req))));
 
 /** A person's permits, for their Employee page: the jobs assigned to them, the ones they're the superintendent on, and the ones they
  *  asked for. Assigned to / Superintendent are typed names ("Jared", "Tapia", "Ramon Carmona"), so their full name, first name or
