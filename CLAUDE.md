@@ -23,7 +23,9 @@ the technical background for working on the code.
   `can(w, page, level)`, `unlimited(w)`. Positions (`access_positions`, `user_positions`, `combine()` = union of pages,
   widest limit). `requestCompanyName()` = the page's company (X-Bobcat-Company, AsyncLocalStorage). OQ reach: inside the
   OQs company a login with the `oq` page sees only oq/jobs/employees, for every company. Time Entry roll-out pause
-  (`meta entry_rollout`). Every access change → `accessLog.ts` (`logAccess`/`logAccessChange`).
+  (`meta entry_rollout`). Every access change → `accessLog.ts` (`logAccess`/`logAccessChange`), and a restorable copy:
+  dash.ts `accessCopy(uid)` before, `keepCopy(c, uid, copy, why)` after (table `access_copies`; put back from a person's History).
+  One role per login. Bore-log approval is the `boreapprove` page tag, never a role name.
 - `server/src/routes/*.ts` — one router per area (dash, payroll, approval, lineup, permits, permitRequests, leaks, fleet,
   incidents, audits, jsas, oq, jobCosts, importTime, timeDupes, backup, auth, boreLogs, jobMaps...).
   `jobMaps.ts`: lines/events on a job's map (`job_map_items`, photos in `job_map_files` via `docFiles.ts`); view = Jobs page +
