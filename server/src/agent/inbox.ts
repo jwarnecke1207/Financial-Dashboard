@@ -359,6 +359,17 @@ let queue: Promise<unknown> = Promise.resolve();
 export const enqueue = (id: number) => { queue = queue.then(() => processDoc(id)).catch((e) => { console.error("Inbox agent", e); db.prepare("UPDATE inbox_docs SET status = 'review', note = ? WHERE id = ?").run(`Couldn't be read: ${(e as Error).message.slice(0, 200)}`, id); }); return queue; };
 
 /* ======== the Document Inbox page ======== */
+/** Refresh: check the Gmail mailbox now instead of waiting for the next 5-minute check (the owner, 2026-11-11). At most every 20 seconds. */
+let lastAsk = 0;
+inboxRouter.post("/check", handle(async (req) => {
+  who(req);
+  if (!mailState.configured) return { checked: false, why: "The mailbox isn't set up" };
+  if (Date.now() - lastAsk < 20e3) return { checked: false, why: "Checked a moment ago" };
+  lastAsk = Date.now();
+  const { checkNow } = await import("./mail"); // (mail.ts imports this file)
+  await checkNow();
+  return { checked: true, lastCheck: mailState.lastCheck, error: mailState.lastError || "" };
+}));
 export const mailState = { configured: false, account: "", lastCheck: "", lastError: "" };
 inboxRouter.get("/", handle((req) => {
   who(req);

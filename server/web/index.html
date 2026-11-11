@@ -5650,10 +5650,17 @@ MODULES.push({
     const edit = may('inbox', 'edit');
     $('#head-actions').innerHTML = edit ? '<input type="file" id="ib-file" accept=".pdf,application/pdf" multiple hidden><button class="btn pri" id="ib-up">Upload PDFs</button>' : '';
     root.innerHTML = `<div id="ib-state"></div>${edit ? '<div id="ib-drop" style="border:2px dashed var(--line);border-radius:10px;padding:14px;text-align:center;margin-bottom:14px" class="small mute">Drop invoice or permit PDFs here to have them read and filed</div>' : ''}
-      <div class="bar">${[['review', 'Needs review'], ['filed', 'Filed'], ['ignored', 'Ignored'], ['deleted', 'Deleted']].map(([v, l]) => `<button class="btn" data-is="${v}">${l} <b data-isn="${v}"></b></button>`).join('')}<span style="flex:1"></span>${edit ? '<button class="btn sm danger" id="ib-all" hidden></button>' : ''}<button class="btn sm" id="ib-refresh">Refresh</button></div>
+      <div class="bar">${[['review', 'Needs review'], ['filed', 'Filed'], ['ignored', 'Ignored'], ['deleted', 'Deleted']].map(([v, l]) => `<button class="btn" data-is="${v}">${l} <b data-isn="${v}"></b></button>`).join('')}<span style="flex:1"></span>${edit ? '<button class="btn sm danger" id="ib-all" hidden></button>' : ''}<button class="btn sm" id="ib-refresh" title="Check the email now and show anything new (it also checks by itself every 5 minutes)">Refresh</button></div>
       <div id="ib-list"><div class="empty small">Loading…</div></div>`;
     root.querySelectorAll('[data-is]').forEach(b => b.onclick = () => { iq.status = b.dataset.is; this.load(); });
-    $('#ib-refresh').onclick = () => this.load();
+    // Refresh: check the mailbox now, then show what came in (the server checks it every 5 minutes by itself too)
+    $('#ib-refresh').onclick = async e => {
+      const b = e.currentTarget; b.disabled = true; const was = b.textContent; b.textContent = 'Checking email…';
+      try { const r = await api('/dash/inbox/check', { method: 'POST', body: {} }); if (r.error) toast('Gmail: ' + r.error); }
+      catch (er) { toast(er.message); }
+      finally { b.disabled = false; b.textContent = was; }
+      this.load();
+    };
     // Delete all on this tab (two clicks; Deleted brings them back), or Restore all on the Deleted tab
     if (edit) $('#ib-all').onclick = async e => {
       const b = e.currentTarget, n = this.d?.counts?.[iq.status] || 0, back = iq.status === 'deleted';
