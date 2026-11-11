@@ -47,6 +47,9 @@ the technical background for working on the code.
 - Shared helpers (don't copy them into new files): server `src/shared.ts` (`HttpError`, `addDays`, `LOGO` for PDFs),
   `src/fuzzy.ts` (`lev`, `fuzzy`, `norm`); front end `saveBlob(blob, name)` to save a file. Small saves call `reloadLists()`,
   imports/merges/deletes `reloadAll()`. Payroll builds are reused 20 s (`forgetPayroll` on every write, index.ts).
+- Money (owner rule, 2026-11-11): any dollar amount (costs, pay, rates, per diem, invoices, bid prices, fuel cost) is only for full
+  access and roles with the `money` page: check `seesMoney(w)` on the server (refuse or null the fields) and `seesMoney()` on the page.
+  A section borrowed from another page (Job files' bore logs, an employee's trucks, lineup crews...) needs that page's access too.
 - New page: add a `MODULES` entry, an access page id in `PAGE_IDS` (access.ts) + `ACCESS_PAGES` (index.html) or reuse
   one via `page:`, and enforce it server-side with `can()`. Pages that belong to Fleet/Safety/OQs set `cos: [...]`.
 - Match/link people by employee number (`users.external_id`); show names prominently.
