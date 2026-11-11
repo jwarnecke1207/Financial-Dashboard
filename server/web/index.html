@@ -7694,9 +7694,9 @@ MODULES.push({
     el.innerHTML = `<div class="notice small" style="margin-bottom:12px">Scheduled reports emailed to the Document Inbox's address load here on their own: Tenna's hours, mileage, service (PM), work orders,
       assignee history and registrations go to Fleet, and NetSuite's Job Profit report to Job Costing, the same as loading the file by hand. A report loads by itself only
       when it comes from a sender listed below <b>and</b> Gmail confirms it really came from them. Anything else waits here. Fuel and idling reports always wait: pick the dates they cover.</div>
-      <div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 4px">Report senders</h2><div class="csub">The email addresses (or @domains) reports may load from by themselves, one per line. For example <span class="mono">reports@tenna.com</span> or <span class="mono">@tenna.com</span>.</div>
-        <textarea id="irep-snd" class="in" rows="3" style="width:100%;max-width:520px;font-family:inherit" ${d.edit ? '' : 'disabled'} placeholder="reports@tenna.com">${esc((d.senders || []).join('\n'))}</textarea>
-        ${d.edit ? '<div style="margin-top:8px"><button class="btn pri" id="irep-save">Save senders</button></div>' : ''}</div>
+      <div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 4px">Report senders</h2><div class="csub">The email addresses (or @domains) reports may load from by themselves. For example <span class="mono">reports@tenna.com</span> or <span class="mono">@tenna.com</span>.</div>
+        ${d.edit ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:620px"><input id="irep-snd" class="in" style="flex:1 1 260px" placeholder="Add a sender: reports@tenna.com (several: separate with commas)" autocomplete="off" spellcheck="false"><button class="btn pri" id="irep-save">Save</button></div>` : ''}
+        <div style="margin-top:10px">${(d.senders || []).length ? `<div class="small mute" style="margin-bottom:4px">Saved senders (${d.senders.length})</div><div class="tablewrap"><table><tbody>${d.senders.map(x => `<tr><td class="mono small">${esc(x)}</td><td class="num">${d.edit ? `<button class="btn sm" data-irdel="${esc(x)}" title="Take this sender off the list">${this.sndArm === x ? 'Click again to take off' : '✕'}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small mute">No senders saved yet: every emailed report waits here for Load.</div>'}</div></div>
       <div class="card"><h2 style="margin:0 0 4px">Reports received</h2><div class="csub">${open.length ? `<b>${open.length}</b> waiting for you.` : 'Nothing waiting.'} The newest 150.</div>
         ${d.rows.length ? `<div class="tablewrap"><table><thead><tr><th>Received</th><th>Report</th><th>From</th><th>Status</th><th></th></tr></thead><tbody>${d.rows.map(r => `<tr>
           <td class="small" style="white-space:nowrap">${r.received ? fmtD(r.received.slice(0, 10)) : ''}</td>
@@ -7705,9 +7705,23 @@ MODULES.push({
           <td class="small">${st(r)}${r.why ? `<div class="mute" style="margin-top:3px">${esc(r.why)}</div>` : ''}${r.status === 'loaded' ? `<div class="mute" style="margin-top:3px">${esc(sum(r.summary))}${r.by ? ` · ${esc(r.by)}` : ''}</div>` : ''}</td>
           <td class="num" style="white-space:nowrap">${d.edit && (r.status === 'waiting' || r.status === 'failed') && r.kind ? `${r.dates ? `<input type="date" class="in" data-irf="${r.id}" style="width:auto;padding:4px 6px" title="From"> <input type="date" class="in" data-irt="${r.id}" style="width:auto;padding:4px 6px" title="To"> ` : ''}<button class="btn sm pri" data-irload="${r.id}">Load</button> <button class="btn sm" data-irign="${r.id}">Ignore</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
           : '<div class="empty small">No reports have come in by email yet. Once Tenna or NetSuite are set to email reports to the Document Inbox, they show up here.</div>'}</div>`;
-    const save = $('#irep-save', el);
-    if (save) save.onclick = async () => { try { await api('/dash/email-reports/senders', { method: 'PUT', body: { senders: $('#irep-snd', el).value.split(/[\n,;]+/).map(x => x.trim()).filter(Boolean) } }); toast('Report senders saved'); this.reports(); } catch (e) { toast(e.message); } };
+    // Save adds what's typed to the saved list and empties the box; ✕ (twice) takes one off
+    const putSenders = list => api('/dash/email-reports/senders', { method: 'PUT', body: { senders: list } });
+    const save = $('#irep-save', el), box = $('#irep-snd', el);
+    if (save) save.onclick = async () => {
+      const add = box.value.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean); if (!add.length) return toast('Type a sender first');
+      const fresh = add.filter(x => !(d.senders || []).includes(x)); if (!fresh.length) { box.value = ''; return toast('Already on the list'); }
+      save.disabled = true;
+      try { await putSenders([...(d.senders || []), ...fresh]); toast(`Added ${fresh.join(', ')}`); this.sndArm = null; this.reports(); }
+      catch (er) { toast(er.message); save.disabled = false; } // a bad address: it stays in the box to fix
+    };
+    if (box) box.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); save.click(); } };
     el.onclick = async e => {
+      const del = e.target.closest('[data-irdel]');
+      if (del) { const x = del.dataset.irdel;
+        if (this.sndArm !== x) { this.sndArm = x; return this.reports(); }
+        try { await putSenders((d.senders || []).filter(y => y !== x)); toast(`${x} taken off`); } catch (er) { toast(er.message); }
+        this.sndArm = null; return this.reports(); }
       const l = e.target.closest('[data-irload]'), g = e.target.closest('[data-irign]'); if (!l && !g) return;
       const id = (l || g).dataset[l ? 'irload' : 'irign'], b = l || g; b.disabled = true;
       try {
