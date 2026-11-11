@@ -789,6 +789,35 @@ const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMo
   .filter(id => !NOT_ROLLED_OUT.has(id))
   .filter(id => OWN_PAGES_CO.includes(S.company) ? ownsPage(id) || id === 'logins' || id === 'backup' || (S.company === OQ_CO && OQ_SHARED.includes(id)) : !(S.company && cosOf(id) && !cosOf(id).includes(S.company)))
   .sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b) - ownsPage(a) : 0); // Fleet and Safety open on their own first page
+/* ============ Access tiers, step 1 (Logins, the Architect, 2026-11-11): everyone's access today in the new form, checked to be the same.
+   Read only. The new form: whose data for View / Edit / Approve (own time > own crew > own area > own company > all companies), the page
+   boxes (View / Edit / Approve), Money, extra companies. Server: access2.ts, GET /dash/access-tiers/check. ============ */
+async function tiersCheckDrawer() {
+  const d = openDrawer('<div class="empty small">Checking everyone in every company… (a few seconds)</div>');
+  let r; try { r = await api('/dash/access-tiers/check'); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const st = { q: '', only: false }, n = v => Number(v || 0).toLocaleString();
+  const diff = r.people.filter(p => !p.same).length;
+  const after = a => `<div class="small"><b>Whose data:</b> ${esc(a.reach)}</div>${a.pages ? `<div class="small mute" style="margin-top:2px"><b>Pages:</b> ${esc(a.pages)}</div>` : ''}${a.money ? '<div class="small" style="margin-top:2px"><span class="pill">Money</span></div>' : ''}${a.extras.length ? `<div class="small mute" style="margin-top:2px">${a.extras.map(x => esc(x)).join('<br>')}</div>` : ''}`;
+  const draw = () => {
+    const q = st.q.toLowerCase(), rows = r.people.filter(p => (!st.only || !p.same) && (!q || `${p.name} ${p.ext} ${p.today}`.toLowerCase().includes(q)));
+    d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><h3 style="margin:0">New access setup: before and after</h3>
+        <div class="small mute">Step 1: nothing is changed or saved. Each person's access today, written the new way, then checked page by page in every company.</div></div><button class="btn" data-close>Close</button></div>
+      <div class="notice small" style="margin:12px 0">${diff ? `<b>${n(diff)} of ${n(r.people.length)}</b> would come out different. They're marked below; nobody will be switched until each one is sorted out.` : `<b>All ${n(r.people.length)}</b> logins with a setup come out exactly the same in the new form, in every company.`}
+        ${n(r.employees)} more are on the Employee card (their own time only): the same too.</div>
+      <div class="bar" style="margin-bottom:10px"><label class="f" style="flex:2 1 220px">Search<input id="tc-q" type="search" placeholder="Name or employee number" value="${esc(st.q)}" autocomplete="off"></label>
+        <label class="small" style="align-self:end;display:flex;gap:6px;align-items:center"><input type="checkbox" id="tc-only" ${st.only ? 'checked' : ''}> Only the ones that differ</label></div>
+      <div class="tablewrap"><table><thead><tr><th>Person</th><th>Today</th><th>The new way</th><th>Same?</th></tr></thead><tbody>
+        ${rows.map(p => `<tr><td><b>${esc(p.name)}</b>${p.ext ? `<div class="small mute">#${esc(p.ext)}${p.rank ? ' · ' + esc(rankWord(p.rank)) : ''}</div>` : ''}</td><td class="small">${esc(p.today)}</td><td style="min-width:260px">${after(p.after)}</td>
+          <td>${p.same ? '<span class="pill on">Same</span>' : `<span class="pill warn">Different</span><div class="small mute">in ${esc(p.diffs.join(', '))}</div>`}</td></tr>`).join('') || '<tr><td colspan="4" class="mute small">Nobody matches.</td></tr>'}
+      </tbody></table></div>
+      <h3 style="margin:18px 0 4px">Roles become starting points</h3><div class="small mute" style="margin-bottom:8px">Picking a role fills a person's boxes with these; you can then change any box for that person. Changing a role later won't change people already set.</div>
+      <div class="tablewrap"><table><thead><tr><th>Role</th><th>People</th><th>Fills in</th></tr></thead><tbody>
+        ${r.roles.map(x => `<tr><td><b>${esc(x.name)}</b></td><td class="num">${n(x.people)}</td><td style="min-width:260px">${after(x.start)}</td></tr>`).join('')}</tbody></table></div>`;
+    $('#tc-q', d).oninput = debounce(e => { st.q = e.target.value.trim(); const y = d.scrollTop; draw(); d.scrollTop = y; const i = $('#tc-q', d); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 200);
+    $('#tc-only', d).onchange = e => { st.only = e.target.checked; draw(); };
+  };
+  draw();
+}
 /* ============ Access clean-up: roles, the switch-over, and changing roles in place (Logins, the Architect, 2026-11-11) ============
    Every role card: tap a page tag (off → opens it → changes it → off), then Save (nothing is saved until then); search to add someone; ✕ to
    take someone out (they become an Employee: their own time only). Full access always has every page (people only). Employee is everyone
@@ -6171,6 +6200,7 @@ MODULES.push({
     this.f = this.f || { q: '', status: 'on', kind: '', page: '', level: 'view', company: '', rank: '' }; this.edit = null; this.sel = new Set();
     root.innerHTML = `<div class="notice small">Every person has <b>one role</b>: <b>Full access</b>, a role from the <b>Roles</b> card (Superintendent, Permits team…), or <b>Employee</b> (their own time only). The role decides the pages they open (<b>View</b>) and change (<b>Change</b>). People in a role held to one company also get their own company and areas. To set many people at once, tick them in the list. Changes apply the next time that person opens or refreshes the page.</div>
       <div class="card" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap"><div><b>Roles and access</b><div class="small mute">Every role on one screen: tap its pages and Save, search to add people, ✕ to take someone out. Also the switch-over to one role per person.</div></div><button class="btn" id="l-acu">Open roles and access</button></div>
+      <div class="card" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap"><div><b>New access setup: before and after</b><div class="small mute">Step 1 of the new access tiers: everyone's access today written the new way (whose data for View, Edit and Approve, the page boxes, Money), checked to be exactly the same. Nothing changes yet.</div></div><button class="btn" id="l-tiers">See before and after</button></div>
       <div id="l-sec"></div><div id="l-fix"></div><div id="l-entry"></div><div id="l-pos"></div><div id="l-edit"></div>
       <div class="card"><div class="bar" style="margin-bottom:10px">
         <label class="f" style="flex:2 1 220px">Search<input id="l-q" type="search" placeholder="Name, username or employee number" autocomplete="off"></label>
@@ -6190,6 +6220,7 @@ MODULES.push({
     ['l-st', 'l-k', 'l-pg', 'l-lv', 'l-co-f', 'l-rk', 'l-mfa'].forEach(i => $('#' + i).onchange = set);
     $('#l-clear').onclick = () => { this.f = { q: '', status: 'on', kind: '', page: '', level: 'view', company: '', rank: '' }; go('logins'); };
     $('#l-acu').onclick = accessCleanupDrawer;
+    $('#l-tiers').onclick = tiersCheckDrawer;
     $('#l-drl').onclick = () => { // the drillers: Payroll's Drilling list, or DRL as their area / job code (logins that are on)
       const d = (this.rows || []).filter(r => r.active && !r.loginOff && (r.drl || [...(r.areas || []), ...(r.codes || [])].some(a => String(a).toUpperCase() === 'DRL')));
       d.forEach(r => this.sel.add(r.id)); this.draw(); toast(d.length ? `${d.length} driller${d.length === 1 ? '' : 's'} ticked. Press Set access to put them in the Drilling position.` : 'No drillers found (Payroll settings → Special areas → Drilling, or DRL as their area).');

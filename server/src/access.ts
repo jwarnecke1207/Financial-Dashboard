@@ -61,6 +61,11 @@ export const requestCompanyName = () => requestCo.getStore() || "";
 export type PreviewAccess = { full?: boolean; pages?: Record<string, unknown>; limit?: string; companies?: string[]; mva?: boolean; company?: string; codes?: string[]; fullCos?: string[] };
 const previewStore = new AsyncLocalStorage<{ uid: number; access?: PreviewAccess }>();
 export const withPreview = (o: { uid: number; access?: PreviewAccess }, next: () => void) => previewStore.run(o, next);
+/* Access tiers check (access2.ts, 2026-11-11): someone's access settings as given instead of what's saved, in the saved shape (no roles: the
+   boxes as ticked). Used only to check that the new form gives exactly the same access; nothing is saved. */
+export type LegacyRec = { role: string; access: string | null; full_cos: string | null; own_co: number | null; co_grants: string | null; scope: { subsidiary_id: number; codes: string } | null };
+const legacyStore = new AsyncLocalStorage<{ uid: number; rec: LegacyRec }>();
+export const withLegacy = <T>(o: { uid: number; rec: LegacyRec }, next: () => T): T => legacyStore.run(o, next);
 
 /** Saved access, cleaned: only known pages and levels. null when nothing is saved. */
 export function cleanAccess(raw: unknown): { pages: Record<string, Level>; limit: Limit; companies?: number[]; mva?: true; ownCo?: true } | null {
@@ -94,8 +99,12 @@ export const OQ_REACH = ["oq", "jobs", "employees"];
    it is one of their own companies), its whole company's data; the Choose a company screen lists their own companies and the granted ones. ---- */
 export type Grant = { c: number; pages: Record<string, Level> };
 export function grantsOf(userId: number): Grant[] {
-  const r = db.prepare("SELECT co_grants AS g FROM users WHERE id = ?").get(userId) as { g: string | null } | undefined;
-  let raw: unknown = []; try { raw = JSON.parse(r?.g || "[]"); } catch { raw = []; }
+  const lg = legacyStore.getStore(), r = lg && lg.uid === userId ? { g: lg.rec.co_grants } : db.prepare("SELECT co_grants AS g FROM users WHERE id = ?").get(userId) as { g: string | null } | undefined;
+  return grantsFrom(r?.g ?? null);
+}
+/** users.co_grants as saved → the grants (active companies with pages only) */
+export function grantsFrom(g: string | null): Grant[] {
+  let raw: unknown = []; try { raw = JSON.parse(g || "[]"); } catch { raw = []; }
   return (Array.isArray(raw) ? raw : []).map((x: any) => ({ c: Number(x?.c), pages: cleanAccess({ pages: x?.pages ?? {} })?.pages ?? {} }))
     .filter((g) => Number.isInteger(g.c) && Object.keys(g.pages).length && db.prepare("SELECT 1 AS x FROM subsidiaries WHERE id = ? AND active = 1").get(g.c));
 }
@@ -148,6 +157,8 @@ function whoIsSaved(userId: number): Who | null {
   const u = db.prepare("SELECT id, name, external_id AS ext, role, position, subsidiary_id, access, areas, own_co, full_cos FROM users WHERE id = ? AND active = 1").get(userId) as
     | { id: number; name: string; ext: string | null; role: string; position: string | null; subsidiary_id: number | null; access: string | null; areas: string | null; own_co: number | null; full_cos: string | null } | undefined;
   if (!u) return null;
+  const lg = legacyStore.getStore(), lr = lg && lg.uid === userId ? lg.rec : null; // the access tiers check: these settings instead
+  if (lr) Object.assign(u, { role: lr.role, access: lr.access, full_cos: lr.full_cos, own_co: lr.own_co });
   // preview with unsaved access: that access instead of what's saved (company names to ids, a company limit as its scopes row)
   const pv = previewStore.getStore(), ov = pv && pv.uid === userId && pv.access ? pv.access : null;
   let ovScope: { subsidiary_id: number; codes: string } | undefined;
@@ -168,8 +179,8 @@ function whoIsSaved(userId: number): Who | null {
     return { ...b0, limit: "company", company: picked != null && ok.includes(picked) ? picked : ok[0], codes: [], allowed: ok };
   }
   if (u.role === "admin") return { id: u.id, name: u.name, ext: u.ext ?? "", subsidiaryId: u.subsidiary_id, areas: splitAreas(u.areas), full: true, pm: u.position === "PM", pages: {}, limit: "none", company: null, codes: [] };
-  let sc = ov ? ovScope : (db.prepare("SELECT subsidiary_id, codes FROM scopes WHERE user_id = ?").get(u.id) as { subsidiary_id: number; codes: string } | undefined);
-  const saved = ov ? cleanAccess(u.access) : savedAccess(u); // a preview sends the boxes as ticked (a position's too)
+  let sc = ov ? ovScope : lr ? lr.scope ?? undefined : (db.prepare("SELECT subsidiary_id, codes FROM scopes WHERE user_id = ?").get(u.id) as { subsidiary_id: number; codes: string } | undefined);
+  const saved = ov || lr ? cleanAccess(u.access) : savedAccess(u); // a preview sends the boxes as ticked (a position's too)
   if (saved && "positions" in saved && saved.limit === "company" && !sc && u.subsidiary_id != null) sc = { subsidiary_id: u.subsidiary_id, codes: "[]" };
   // "Only their own company" (the owner, 2026-11-09): the whole company on their employee record, whatever areas they have
   if (saved && (("wholeCo" in saved && saved.wholeCo) || ("ownCo" in saved && saved.ownCo && !("positions" in saved)))) { sc = u.subsidiary_id != null ? { subsidiary_id: u.subsidiary_id, codes: "[]" } : undefined; saved.limit = "company"; } // positions held to their company: no areas set yet = their whole company

@@ -9,6 +9,7 @@ import { uniqueUsername } from "../usernames";
 import { splitIntoBillingSegments } from "../hours";
 import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, employeePages, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, combine, seesMoney, moneyText, EMPLOYEE_NEVER, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf, reachKey } from "../access";
 import { accessSnap, accessDiff, logAccess, logAccessChange, Snap } from "../accessLog";
+import { toV2, checkSame, v2Words, roleStart } from "../access2";
 import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
 import { canInvoice, invoiceUsers } from "./invoices";
 import { HttpError } from "../shared";
@@ -1032,6 +1033,21 @@ dashRouter.post("/access-cleanup/undo", wrap((req) => {
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   const empty = u.created.filter((id) => !db.prepare("SELECT 1 AS x FROM user_positions WHERE pos_id = ?").get(id)).map((id) => positionOf(id)?.name).filter(Boolean);
   return { ok: true, people: u.people.length, emptyRoles: empty };
+}));
+/** Access tiers, step 1 (the owner, 2026-11-11): everyone's access today in the new form (whose data for View / Edit / Approve, the page
+    boxes, Money, extra companies), checked to give exactly the same access on every page in every company. Read only: nothing is saved. */
+dashRouter.get("/access-tiers/check", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  const rows = db.prepare("SELECT id, name, external_id AS ext, rank FROM users WHERE active = 1 AND COALESCE(login_off, 0) = 0 AND merged_into IS NULL ORDER BY name").all() as { id: number; name: string; ext: string | null; rank: string | null }[];
+  const ctx = ["", ...(db.prepare("SELECT name FROM subsidiaries ORDER BY name").all() as { name: string }[]).map((s) => s.name)];
+  let employees = 0; const people: unknown[] = [];
+  for (const u of rows) {
+    const a = toV2(u.id), diffs = checkSame(u.id, a, ctx);
+    if (a?.card === "employee" && !a.extraCos.length && !diffs.length) { employees++; continue; } // the Employee card, as today: counted, not listed
+    people.push({ id: u.id, name: u.name, ext: u.ext || "", rank: u.rank || "", today: (() => { const x = accessCopy(u.id); return x ? copyText(x) : ""; })(), after: v2Words(a), same: !diffs.length, diffs });
+  }
+  const inRole = new Map((db.prepare("SELECT pos_id AS p, COUNT(*) AS n FROM user_positions GROUP BY pos_id").all() as { p: number; n: number }[]).map((x) => [x.p, x.n]));
+  return { employees, people, roles: positions().map((p) => ({ name: p.name, people: inRole.get(p.id) ?? 0, start: roleStart(p) })) };
 }));
 /** The Employee pages: what everyone with no role opens (their own time only). */
 dashRouter.get("/employee-pages", wrap((req) => { const c = ctxOf(req); needArchitect(c); return { pages: employeePages() }; }));
