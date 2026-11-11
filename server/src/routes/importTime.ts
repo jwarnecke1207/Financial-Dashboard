@@ -2,7 +2,7 @@ import express, { Router, Request } from "express";
 import crypto from "crypto";
 import * as XLSX from "xlsx";
 import { db, POLY_AREAS, jobArea } from "../db";
-import { whoIs, can, unlimited, deniedMessage, PAGE_LABEL, Level, splitAreas } from "../access";
+import { whoIs, can, unlimited, deniedMessage, PAGE_LABEL, Level, splitAreas, seesMoney, moneyText } from "../access";
 import { hashPassword } from "../auth";
 import { uniqueUsername } from "../usernames";
 import { fuzzy } from "../fuzzy";
@@ -437,10 +437,13 @@ importTimeRouter.post("/jobs", express.raw({ type: () => true, limit: "40mb" }),
   if (!byNum.size) throw new HttpError(400, "No usable rows were found in the file");
 
   const newJobs: (JRow & { comp: string })[] = []; const changed: JRow[] = []; const dated: JRow[] = []; let same = 0;
+  // a contract written as a price is money: a login without the Money tag never saw it, so its file can't replace it (2026-11-11)
+  const money = seesMoney(whoIs(req.user!.id)), hidden = (e: { contract?: string | null }) => !money && moneyText(e.contract);
   for (const r of byNum.values()) {
     const e = existing.get(r.n);
     if (!e) { newJobs.push({ ...r, comp: companyOf(r.n) }); continue; }
     if (r.opened && (!e.opened || (update && r.opened !== e.opened))) dated.push(r); // a created date to fill in (or, updating, to correct)
+    if (hidden(e)) r.contract = "";
     const diff = (r.desc && r.desc !== e.description) || (r.contract && r.contract !== (e.contract ?? "")) || (r.contact && r.contact !== (e.contact ?? "")) || (r.afe && r.afe !== (e.afe ?? ""));
     if (diff) changed.push(r); else same++;
   }

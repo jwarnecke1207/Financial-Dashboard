@@ -18,16 +18,16 @@ import { db } from "./db";
 */
 export type Level = "view" | "edit";
 export type Limit = "none" | "company" | "own" | "companies";
-export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "permits", "requests", "customers", "costing", "jobfiles", "employees", "import", "inbox", "fleet", "incidents", "audits", "jsas", "oq", "borelogs", "jobmap", "jobrequests", "bids", "money"] as const;
+export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "permits", "requests", "customers", "costing", "jobfiles", "employees", "import", "inbox", "fleet", "incidents", "audits", "jsas", "oq", "borelogs", "jobmap", "jobrequests", "bids", "money", "boreapprove"] as const;
 export const PAGE_LABEL: Record<string, string> = {
   overview: "Home", entry: "Time Entry", history: "Time History", approval: "Payroll Approval", crews: "Crews", lineup: "Lineup", permits: "Permits", requests: "Permit Requests", jobrequests: "Job Requests", bids: "Bids", payroll: "Payroll", jobs: "Jobs", customers: "Customers",
   costing: "Job Costing", jobfiles: "Job files", employees: "Employees", import: "Import", inbox: "Document Inbox", fleet: "Fleet Assets", incidents: "Incident Reports", audits: "Daily Safety Audits", jsas: "JSAs", oq: "OQs", borelogs: "Bore Logs", jobmap: "Job maps",
-  money: "Money",
+  money: "Money", boreapprove: "Approve bore logs",
 };
 export const EMPLOYEE_DEFAULT: Record<string, Level> = { entry: "edit", history: "edit" };
 /** Pages the Employee card (everyone with no role) can never give: money, the every-company office pages, and OQs (OQ records for
     every company and every person, whatever a login's limit). */
-export const EMPLOYEE_NEVER = ["money", "costing", "inbox", "import", "payroll", "bids", "oq"];
+export const EMPLOYEE_NEVER = ["money", "costing", "inbox", "import", "payroll", "bids", "oq", "boreapprove"];
 /** What everyone with no role opens: their own time only (the Employee card on Logins' access clean-up, 2026-11-11; meta employee_pages).
     Never set: Time Entry and Time History, as it always was. Their data is always their own time, whatever pages. */
 export function employeePages(): Record<string, Level> {
@@ -355,4 +355,24 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'pos_drilling_added'").get(
       } catch (e) { db.exec("ROLLBACK"); throw e; }
     } else console.log("Drilling position not made: Rodolfo Lira's login has full access or no pages ticked");
   } else if (u) db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('pos_drilling_added', datetime('now'))").run(); // already there
+}
+
+/** What a login can open and whose data it sees, the way whoIs works it out (not as saved): the access switch-over checks it is the same
+    before and after moving someone, so a saved setting read differently (own company only, a company limit with no company) can't widen it. */
+export function reachKey(uid: number): string {
+  const w = whoIsSaved(uid); if (!w) return "";
+  return JSON.stringify([w.full, Object.keys(w.pages).sort().map((k) => `${k}:${w.pages[k]}`), w.limit, w.company, [...w.codes].sort(), [...(w.allowed ?? [])].sort((a, b) => a - b), !!w.mvaOnly]);
+}
+/* 2026-11-11 (code review): approving bore logs went by the role's name ("Bore Superintendent"), so renaming the role or moving people
+   between roles with the same pages added or took it away without anyone seeing. Now it's a tag on the role, like Money: "Approve bore
+   logs". The Bore Superintendent role gets it once, so nobody's approval changes. */
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'bore_approve_tag'").get()) {
+  const rows = db.prepare("SELECT id, name, access FROM access_positions WHERE lower(trim(name)) = 'bore superintendent'").all() as { id: number; name: string; access: string }[];
+  for (const p of rows) {
+    let a: { pages?: Record<string, string> }; try { a = JSON.parse(p.access); } catch { continue; }
+    a.pages = { ...(a.pages ?? {}), boreapprove: "view" };
+    db.prepare("UPDATE access_positions SET access = ? WHERE id = ?").run(JSON.stringify(a), p.id);
+    db.prepare("INSERT INTO access_log (by_name, user_name, what, detail) VALUES ('Dashboard update', '', ?, ?)").run(`Role changed: ${p.name}`, "Approve bore logs: added (it went by the role's name before; now it's a tag on the role)");
+  }
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('bore_approve_tag', datetime('now'))").run();
 }

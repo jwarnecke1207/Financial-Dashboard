@@ -815,6 +815,14 @@ db.exec(`
     what TEXT NOT NULL, detail TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_access_log_user ON access_log(user_id, id);
+  -- what a login's access settings were before each change (role, pages, company and areas, full access companies, extras), so nothing
+  -- is lost for good: put back from their History on Logins (dash.ts accessCopy / keepCopy, 2026-11-11)
+  CREATE TABLE IF NOT EXISTS access_copies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL DEFAULT (datetime('now')),
+    user_id INTEGER NOT NULL, by_name TEXT, why TEXT, snap TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_access_copies_user ON access_copies(user_id, id);
   -- updates for the person who sent a permit request in (permitAlerts.ts)
   CREATE TABLE IF NOT EXISTS permit_alerts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

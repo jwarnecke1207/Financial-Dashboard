@@ -755,7 +755,7 @@ function renderLanding() {
     const b = e.target.closest('[data-co]'); if (b) chooseCompany(b.dataset.co || null);
   };
 }
-function showLanding() { S.chosen = false; S.company = null; S.crew = []; S.view = null; S.hist = null; navReset(); closeDrawer(); renderLanding(); }
+function showLanding() { if (!drawerMayClose()) return; S.chosen = false; S.company = null; S.crew = []; S.view = null; S.hist = null; navReset(); closeDrawer(); renderLanding(); }
 async function chooseCompany(name) {
   S.company = name; S.chosen = true; S.crew = []; S.jobQ.page = 0; S.hf = { from: '', to: '', emp: '', job: '', rank: '', fresh: 1 }; S.sel.clear();
   $('#main').onclick = null; $('.app').classList.remove('landing'); $('#rail').hidden = true;
@@ -798,15 +798,16 @@ async function accessCleanupDrawer() {
   const st = { q: '', only: '', names: {}, pending: null, armed: null, dirty: new Set(), closeArmed: false };
   let r, POS = new Map(), PEOPLE = [], EMP = {};
   const loadAll = async (fresh = false) => {
-    const keep = new Map([...st.dirty].filter(k => k !== 'emp').map(k => [k, POS.get(k)?.pages])), keepEmp = st.dirty.has('emp') ? EMP : null;
     const [a, b, c, e] = await Promise.all([api('/dash/access-cleanup'), api('/dash/positions'), PEOPLE.length && !fresh ? null : api('/dash/logins'), api('/dash/employee-pages')]);
+    // read the unsaved taps now, after the wait: one made while this was loading is kept too
+    const keep = new Map([...st.dirty].filter(k => k !== 'emp').map(k => [k, POS.get(k)?.pages && { ...POS.get(k).pages }])), keepEmp = st.dirty.has('emp') ? { ...EMP } : null;
     r = a; POS = new Map(b.map(p => [String(p.id), p])); if (c) PEOPLE = c.filter(x => x.active && !x.loginOff); EMP = e.pages || {};
     for (const [k, pg] of keep) if (POS.get(k) && pg) POS.get(k).pages = pg; else st.dirty.delete(k); // unsaved taps on other roles stay
     if (keepEmp) EMP = keepEmp;
   };
   try { await loadAll(); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const n = v => Number(v || 0).toLocaleString(), L = MODULES.find(m => m.id === 'logins');
-  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id)), EMP_NEVER = ['money', 'costing', 'inbox', 'import', 'payroll', 'bids', 'oq']; // (server: access.ts EMPLOYEE_NEVER)
+  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id)), EMP_NEVER = ['money', 'costing', 'inbox', 'import', 'payroll', 'bids', 'oq', 'boreapprove']; // (server: access.ts EMPLOYEE_NEVER)
   const chip = pg => `<span class="pill" style="margin:2px 3px 2px 0;${pg.edit ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : ''}">${esc(pg.label)}${pg.edit ? ' ✎' : ''}</span>`;
   const tag = (id, pg, lv) => `<button type="button" class="pill" data-acupg="${esc(pg.id)}" data-pos="${esc(id)}" title="${lv === 'edit' ? 'Opens and changes it: tap to take it off' : lv === 'view' ? (pg.edit ? 'Opens it: tap so they can change it too' : 'Opens it: tap to take it off') : 'Not in this role: tap to add it'}"
       style="cursor:pointer;margin:2px 3px 2px 0;font:inherit;font-size:12px;${lv === 'edit' ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : lv === 'view' ? '' : 'opacity:.5;border-style:dashed'}">${esc(pg.label)}${lv === 'edit' ? ' ✎' : ''}</button>`;
@@ -920,7 +921,7 @@ async function accessCleanupDrawer() {
         await reload(true); } catch (er) { toast(er.message); b.disabled = false; b.textContent = 'Try again'; } };
     if ($('#acu-undo', d)) $('#acu-undo', d).onclick = async e => { const b = e.target;
       if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to put it back'; return; }
-      try { const x = await api('/dash/access-cleanup/undo', { method: 'POST', body: {} }); toast(`Put back: ${n(x.people)} ${x.people === 1 ? 'person has' : 'people have'} what they had before.`); await reload(true); } catch (er) { toast(er.message); } };
+      try { const x = await api('/dash/access-cleanup/undo', { method: 'POST', body: {} }); toast(`Put back: ${n(x.people)} ${x.people === 1 ? 'person has' : 'people have'} what they had before.${x.emptyRoles?.length ? ` The roles it made are kept, now empty: ${x.emptyRoles.join(', ')} (delete them on the Roles card if you don't want them).` : ''}`); await reload(true); } catch (er) { toast(er.message); } };
     if ($('#acu-keep', d)) $('#acu-keep', d).onclick = async () => { try { await api('/dash/access-cleanup/keep', { method: 'POST', body: {} }); toast('Kept.'); await reload(); } catch (er) { toast(er.message); } };
     $('#acu-csv', d).onclick = () => { const qq = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
       const rows = [['Name', 'Employee #', 'Set up today as', 'Role', 'Moves', 'Whose data', 'Areas', 'Needs a decision', 'Notes'], ...r.people.map(p => [p.name, p.ext, p.today, p.role, p.kind === 'move' ? 'yes' : '', p.reach, p.areas.join(' '), p.decide.join(' | '), p.notes.join('; ')])];
@@ -962,6 +963,7 @@ function navGoBack() {
 document.addEventListener('click', e => { if (e.target.closest('#navback')) navBack(); });
 new MutationObserver(() => navDraw()).observe(document.getElementById('layer') || document.body, { childList: true });
 function go(id, back) {
+  if (!drawerMayClose()) return; // a panel with unsaved changes (Roles and access): warned once, the next try goes ahead
   if (id === 'access') id = 'logins'; // the Access page was folded into Logins (2026-11-10): old links and bookmarks
   const ok = allowedModules(); if (!ok.includes(id)) id = ok[0];
   // remember where you were before going somewhere else (the same page, job or person again isn't a new place)
@@ -985,6 +987,8 @@ function go(id, back) {
 
 /* ============ drawer ============ */
 function openDrawer(html, redraw) {
+  const cur = $('#drawer');
+  if (cur) { if (!drawerMayClose()) return document.createElement('aside'); cur._onClose?.(); } // unsaved changes: this panel stays (the new one isn't shown)
   const layer = $('#layer');
   layer.innerHTML = `<div class="scrim" id="scrim"></div><aside class="drawer" id="drawer" role="dialog" aria-modal="true"></aside><button class="btn sm dr-max" id="dr-max" type="button"></button>`;
   const d = $('#drawer'); d.innerHTML = html;
@@ -1003,7 +1007,9 @@ function drawerBtn() {
 }
 window.addEventListener('resize', drawerBtn);
 function bindDrawer(d) { d.querySelector('[data-close]')?.addEventListener('click', closeDrawer); d._bind?.(d); }
-function closeDrawer(force) { const d = $('#drawer'); if (force !== true && d?._canClose && !d._canClose()) return; const after = d?._onClose; $('#layer').innerHTML = ''; after?.(); }
+function closeDrawer(force) { const d = $('#drawer'); if (force !== true && d?._canClose && !d._canClose()) return false; const after = d?._onClose; $('#layer').innerHTML = ''; after?.(); return true; }
+/** may the open panel go? (it can hold unsaved changes: the first try warns, the next one goes ahead) */
+function drawerMayClose() { const d = $('#drawer'); return !d?._canClose || d._canClose(); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 document.addEventListener('click', e => { document.querySelectorAll('.apick[open],.dlm[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; }); });
 /* A new version (the user asked 2026-11-05): the server writes the page's version in below and answers /version with the one it has now.
@@ -6039,6 +6045,7 @@ const ACCESS_PAGES = [
   { id: 'audits', g: 'Safety', label: 'Daily Safety Audits', edit: 'fill in and change audits, close follow-up, and add their photos and documents' },
   { id: 'jsas', g: 'Safety', label: 'JSAs', edit: 'fill in and sign JSAs, void them, and add their photos and documents' },
   { id: 'oq', g: 'OQs', label: 'OQs', edit: 'upload the OQ tracker workbook and ISN exports, set the Matrix roles', note: 'every OQ page, everyone\'s OQs' },
+  { id: 'boreapprove', g: 'Jobs', label: 'Approve bore logs', edit: '', note: 'a tag: approve, change, void and send back submitted bore logs (with Change on Bore Logs); the Bore Superintendent role has it' },
   { id: 'money', g: 'Money', label: 'Money', edit: '', note: 'costs, revenue, pay amounts and rates, per diem, invoice and bid amounts, fuel cost: off for everyone but full access unless ticked' },
 ];
 /** Sees money anywhere (costs, pay, invoices, bid amounts): full access, or a role with the Money tag (server: access.ts seesMoney) */
@@ -6223,18 +6230,26 @@ MODULES.push({
   },
   /* the access change log: who changed whose access, when, and what (everyone, or one person's history) */
   async accessLog(person) {
-    let rows; try { rows = await api('/dash/access-log' + (person ? '?user=' + person.id : '')); } catch (e) { return toast(e.message); }
+    let rows, copies = []; try { [rows, copies] = await Promise.all([api('/dash/access-log' + (person ? '?user=' + person.id : '')), person ? api(`/dash/logins/${person.id}/access-copies`) : []]); } catch (e) { return toast(e.message); }
     const st = { q: '' };
     const html = () => {
       const q = st.q.toLowerCase(), list = rows.filter(a => !q || [a.name, a.by, a.what, a.detail].some(v => String(v || '').toLowerCase().includes(q)));
       return `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${person ? 'Access history: ' + esc(person.name) : 'Access change log'}</h3><div class="small mute">Who changed ${person ? 'this login' : 'whose access'}, when, and what. Kept for good${person ? '' : '; the newest 2,000 are shown'}.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+        ${copies.length ? `<h4 style="margin:12px 0 4px">Earlier settings</h4><div class="small mute" style="margin-bottom:6px">What they had before each change, kept so it can be put back (what they have now is kept too).</div>
+          <div class="tablewrap" style="max-height:260px"><table><thead><tr><th>Until</th><th>They had</th><th>Changed by</th><th></th></tr></thead><tbody>${copies.map(x => `<tr><td class="small" style="white-space:nowrap">${utcWhen(x.at)}</td><td class="small"><b>${esc(x.text)}</b><div class="mute">${esc(x.why || '')}</div></td><td class="small">${esc(x.by || '')}</td>
+            <td class="num"><button class="btn sm" data-alput="${x.id}">${st.arm === x.id ? 'Click again to put it back' : 'Put back'}</button></td></tr>`).join('')}</tbody></table></div>` : ''}
         <div class="bar" style="margin-top:10px"><label class="f" style="flex:2 1 200px">Search<input id="al-q" type="search" value="${esc(st.q)}" placeholder="Name, who changed it, what changed" autocomplete="off"></label></div>
         <div class="tablewrap" style="max-height:none"><table><thead><tr><th>When</th>${person ? '' : '<th>Login</th>'}<th>What changed</th><th>By</th></tr></thead><tbody>${list.map(a => `<tr><td class="small" style="white-space:nowrap">${utcWhen(a.at)}</td>${person ? '' : `<td><b>${esc(a.name || 'Everyone')}</b></td>`}
           <td class="small"><b>${esc(a.what)}</b>${a.detail ? `<div class="mute">${esc(a.detail)}</div>` : ''}</td><td class="small">${esc(a.by || '')}</td></tr>`).join('') || `<tr><td colspan="4" class="mute">${rows.length ? 'Nothing matches.' : 'No changes recorded yet. Changes made from now on show here.'}</td></tr>`}</tbody></table></div>`;
     };
     const d = openDrawer(html()); d.style.width = 'min(900px, 100%)';
     const draw = () => { const f = document.activeElement?.id === 'al-q'; d.innerHTML = html(); if (f) { const i = $('#al-q', d); i.focus(); i.setSelectionRange(i.value.length, i.value.length); } d.querySelector('[data-close]').onclick = closeDrawer; wire(); };
-    const wire = () => { $('#al-q', d).oninput = e => { st.q = e.target.value; draw(); }; };
+    const wire = () => { $('#al-q', d).oninput = e => { st.q = e.target.value; draw(); };
+      d.querySelectorAll('[data-alput]').forEach(b => b.onclick = async () => { const id = +b.dataset.alput;
+        if (st.arm !== id) { st.arm = id; return draw(); }
+        b.disabled = true;
+        try { const x = await api(`/dash/logins/${person.id}/access-copies/${id}/restore`, { method: 'POST', body: {} }); toast(`${person.name} has what they had then.${x.missingRoles ? ' A role they were in has since been deleted, so it was left out.' : ''}`);
+          closeDrawer(); await this.update(); } catch (e) { toast(e.message); b.disabled = false; } }); };
     wire();
   },
   signInLog(failedOnly) {
@@ -6317,7 +6332,7 @@ MODULES.push({
         <td><a href="#" data-emp="${x.id}" style="color:inherit;font-weight:600">${esc(x.name)}</a><div class="mute small">${esc(x.username)}${x.ext ? ' · #' + esc(x.ext) : ''}${x.rank ? ' · ' + esc(x.rank) : ''}${x.on ? '' : ' · login off'}</div>${x.also ? `<div class="small" style="color:var(--accent-text)">Also: ${esc(x.also)}</div>` : ''}</td>
         ${p.limit === 'company' ? `<td><select class="in" data-lpc="${x.id}" style="width:auto;padding:5px 8px">${[...new Set([...COMPANIES, ...(x.company ? [x.company] : [])])].map(c => `<option${c === x.company ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></td>
         <td><input class="in" data-lpa="${x.id}" value="${esc(x.codes.join(', '))}" placeholder="blank = whole company" style="width:190px;padding:5px 8px"></td><td><button class="btn sm" data-lparea="${x.id}">Save</button></td>` : ''}
-        <td class="num" style="white-space:nowrap"><button class="btn sm" data-lpperson="${x.id}" title="Their login: username, password, two-step, or role">Change</button> <button class="btn sm" data-lprm="${x.id}" title="Take them out of ${esc(p.name)}${x.also ? '' : '; they keep the same pages, set by hand'}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty small">No one in this role yet.</div>'}`}</div>`;
+        <td class="num" style="white-space:nowrap"><button class="btn sm" data-lpperson="${x.id}" title="Their login: username, password, two-step, or role">Change</button> <button class="btn sm" data-lprm="${x.id}" title="Take them out of ${esc(p.name)}${x.also ? '' : '; they become an Employee (their own time only)'}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty small">No one in this role yet.</div>'}`}</div>`;
     const add = $('#lp-add');
     if (add) combo(add, async q => q.trim().length < 2 ? [] : (await api('/dash/users?q=' + encodeURIComponent(q))).map(u => ({ value: u, label: u.name, sub: `${u.username} · ${u.company || 'no company'}${u.role === 'admin' ? ' · full access' : ''}` })), async it => {
       const u = it.value; add.value = '';
@@ -6363,7 +6378,7 @@ MODULES.push({
     if (rm && p) {
       const x = p.people.find(y => String(y.id) === rm.dataset.lprm); if (!x) return;
       if (rm.dataset.armed !== '1') { rm.dataset.armed = '1'; rm.textContent = 'Click again'; setTimeout(() => { if (rm.isConnected) { rm.dataset.armed = ''; rm.textContent = 'Remove'; } }, 3000); return; }
-      return guard(async () => { await api(`/dash/positions/${p.id}/people/${x.id}`, { method: 'DELETE' }); toast(`${x.name} is out of ${p.name}.${x.also ? ` Still in ${x.also}.` : ' They keep the same pages, set by hand.'}`); await this.update(); });
+      return guard(async () => { await api(`/dash/positions/${p.id}/people/${x.id}`, { method: 'DELETE' }); toast(`${x.name} is out of ${p.name}.${x.also ? ` Still in ${x.also}.` : ' They are an Employee now (their own time only). What they had is kept in their History.'}`); await this.update(); });
     }
     const pp = t.closest('[data-lpperson]');
     if (pp) { this.edit = (this.rows || []).find(r => String(r.id) === pp.dataset.lpperson) || null; this.drawEdit(); $('#l-edit').scrollIntoView({ block: 'start', behavior: 'smooth' }); }
@@ -6416,7 +6431,8 @@ MODULES.push({
     return `<label class="f" style="max-width:420px;margin:6px 0 4px">Role<select id="l-role">${opts.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
       <div class="small mute" style="margin-bottom:8px">A role decides the pages they open and change. Change a role's pages in the <b>Roles</b> card above; it changes for everyone in it.</div>
       <div id="l-rolebox">${this.roleBox(cur)}</div>
-      ${bulk ? '' : `<label style="display:flex;gap:8px;align-items:center;margin:10px 0 0" class="small"><input type="checkbox" id="l-pm" ${a.pm ? 'checked' : ''}> Project manager <span class="mute">(a label only; it doesn't change what they see)</span></label>`}
+      ${bulk ? '' : `<label class="f" style="max-width:420px;margin:10px 0 0">Home screen<select id="l-home">${[['', "Automatic (the role's home screen)"], ...HOME_KINDS.map(([k, l]) => [k, l])].map(([k, l]) => `<option value="${k}"${(home === '-' ? '' : home || '') === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+      <label style="display:flex;gap:8px;align-items:center;margin:10px 0 0" class="small"><input type="checkbox" id="l-pm" ${a.pm ? 'checked' : ''}> Project manager <span class="mute">(a label only; it doesn't change what they see)</span></label>`}
       ${!bulk && (a.grants || []).length ? `<div class="notice small" style="margin-top:10px;border-color:var(--warn)"><b>Old setting:</b> extra pages in ${esc(a.grants.map(g => g.company).join(', '))}. Roles don't do per-person extras.
         <label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="l-grm"> Take these extra pages off when I save</label></div>` : ''}`;
   },
@@ -6425,7 +6441,7 @@ MODULES.push({
     const a = this.formA || {}, bulk = this.formBulk, co = this.formCo;
     if (!v) return '';
     if (v === 'keep') { const mine = (a.pos || []).map(x => posById(x.id)).filter(Boolean);
-      return `<div class="notice small">${mine.length > 1 ? `In ${esc(mine.map(x => x.name).join(' + '))} at once (their pages are merged)` : 'Pages ticked by hand for this person'}: ${esc(posPagesText({ pages: a.pages || {} }))}. Whose data: <b>${esc(POS_LIMIT[a.limit] || '')}</b>. Pick a role to change it; until then it stays as it is.</div>`; }
+      return `<div class="notice small">${mine.length > 1 ? `In ${esc(mine.map(x => x.name).join(' + '))} at once (their pages are merged)` : 'Pages ticked by hand for this person'}: ${esc(posPagesText({ pages: a.pages || {} }))}. Whose data: <b>${esc(POS_LIMIT[a.limit] || '')}</b>. Pick a role to change it; until then it stays as it is (Save access still saves the home screen and project manager below).</div>`; }
     if (v === 'emp') return '<div class="notice small">Only their own time: the <b>Employee</b> pages, the same as everyone with no role (change them on the Employee card in Roles and access).</div>';
     if (v === 'full') { const fc = a.full ? (a.fullCos || []) : [];
       return `<div class="notice small">Every page, with changes (except Logins, which is only the Architect's).
@@ -6440,17 +6456,19 @@ MODULES.push({
     return `<div class="notice small"><b>${esc(p.name)}</b> opens: ${esc(posPagesText(p))}${p.mva ? ' · incident reports: car accidents only' : ''}.${area}
       <div style="margin-top:8px"><button class="btn sm" type="button" data-lposopen="${p.id}">Change the ${esc(p.name)} role</button></div></div>`;
   },
-  /* read it back: null while "keep what they have" (or nothing picked) is chosen */
+  /* read it back: null while nothing is picked; "keep what they have" sends only the project manager label, home screen and extras */
   readAccess() {
     const v = $('#l-role')?.value || '', pm = $('#l-pm') ? { pm: $('#l-pm').checked } : {}, grants = $('#l-grm')?.checked ? { grants: [] } : {};
-    if (!v || v === 'keep') return null;
+    const home = $('#l-home') ? { home: $('#l-home').value } : {};
+    if (!v) return null;
+    if (v === 'keep') return { keep: true, ...pm, ...home, ...grants };
     if (v === 'full') { const some = (document.querySelector('#l-edit input[name="lfull"]:checked') || {}).value === 'some';
-      return { ...pm, full: true, fullCos: some ? [...document.querySelectorAll('#l-fcos [data-lfco]:checked')].map(c => c.dataset.lfco) : [], someCos: some }; }
-    if (v === 'emp') return { ...pm, employee: true, full: false, pages: { ...(S.empPages || { entry: 'edit', history: 'edit' }) }, limit: 'own', companies: [], mva: false };
+      return { ...pm, ...home, ...grants, full: true, fullCos: some ? [...document.querySelectorAll('#l-fcos [data-lfco]:checked')].map(c => c.dataset.lfco) : [], someCos: some }; }
+    if (v === 'emp') return { ...pm, ...home, employee: true, full: false, pages: { ...(S.empPages || { entry: 'edit', history: 'edit' }) }, limit: 'own', companies: [], mva: false };
     const p = posById(v); if (!p) return null;
     const keep = $('#l-pkeep')?.checked, area = $('#l-pco') && !keep ? { company: $('#l-pco').value, codes: codesIn($('#l-pcodes').value) } : {};
     const c = posCombine([p], area.company || this.formCo);
-    return { ...pm, ...grants, full: false, positions: [p.id], pages: c.pages, limit: c.limit, companies: c.companies, mva: c.mva, ...area };
+    return { ...pm, ...home, ...grants, full: false, positions: [p.id], pages: c.pages, limit: c.limit, companies: c.companies, mva: c.mva, ...area };
   },
   chosenPos() { const v = $('#l-role')?.value; const p = v && posById(v); return p ? [p] : []; },
   accessChange(e) {
@@ -6504,8 +6522,9 @@ MODULES.push({
       ACCESS_PAGES.forEach(p => { const v = b.querySelector(`[data-pv="${p.id}"]`), c = b.querySelector(`[data-pe="${p.id}"]`); if (v) v.checked = k !== 'none'; if (c) c.checked = k === 'all'; });
       const n = Object.keys(readPages(b)).length; b.querySelector('[data-gcount]').textContent = n ? `${n} page${n === 1 ? '' : 's'}` : 'no pages yet'; return; }
     if (e.target.closest('[data-lprev]')) {
-      const v = this.readAccess(), name = r.bulk ? 'these people' : r.name;
-      if (!v) return toast('Pick a role to preview.');
+      const v0 = this.readAccess(), name = r.bulk ? 'these people' : r.name;
+      if (!v0) return toast('Pick a role to preview.');
+      const v = v0.keep ? { full: false, pages: this.formA?.pages || {}, limit: this.formA?.limit || 'own', companies: this.formA?.companies || [], mva: !!this.formA?.mva, company: this.formCo, codes: codesIn(this.formCodes || '') } : v0;
       if (v.full) return toast(`${name} has Full access: the same as what you see.`);
       if (!Object.keys(v.pages).length) return toast('Tick at least one page to preview.');
       if (!r.bulk) return startPreview(null, [], { uid: r.id, who: name, back: 'logins', access: { full: false, pages: v.pages, limit: v.limit, companies: v.companies, mva: v.mva, company: v.company, codes: v.codes } });
@@ -6523,8 +6542,8 @@ MODULES.push({
     if (e.target.closest('[data-lsave]')) {
       const body = this.readAccess();
       if (!body) return toast('Pick a role to change their access. Until then it stays as it is.');
-      if (!body.full && !Object.keys(body.pages).length) return toast('Tick at least one page, or Full access.');
-      return guard(async () => { await api(`/dash/logins/${r.id}/access`, { method: 'PUT', body }); toast(body.positions ? `${r.name}: ${body.positions.map(id => posById(id)?.name).filter(Boolean).join(' + ')}.` : `Access saved for ${r.name}.`); await this.update(); });
+      if (!body.keep && !body.full && !Object.keys(body.pages).length) return toast('Tick at least one page, or Full access.');
+      return guard(async () => { await api(`/dash/logins/${r.id}/access`, { method: 'PUT', body }); toast(body.keep ? `Saved for ${r.name}. Their pages stay as they are.` : body.positions ? `${r.name}: ${body.positions.map(id => posById(id)?.name).filter(Boolean).join(' + ')}.` : `Access saved for ${r.name}.`); await this.update(); });
     }
     if (!e.target.closest('[data-lpw]') && this.pwArmed) { this.pwArmed = null; const pb = $('#l-edit [data-lpw]'); if (pb) pb.textContent = 'Reset password'; }
     const mb = e.target.closest('[data-lmfa]');

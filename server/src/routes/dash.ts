@@ -7,7 +7,7 @@ import { hashPassword, verifyPassword } from "../auth";
 import { lockedFor, logAttempt } from "../mfa";
 import { uniqueUsername } from "../usernames";
 import { splitIntoBillingSegments } from "../hours";
-import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, employeePages, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, combine, seesMoney, moneyText, EMPLOYEE_NEVER, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf } from "../access";
+import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, employeePages, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, combine, seesMoney, moneyText, EMPLOYEE_NEVER, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf, reachKey } from "../access";
 import { accessSnap, accessDiff, logAccess, logAccessChange, Snap } from "../accessLog";
 import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
 import { canInvoice, invoiceUsers } from "./invoices";
@@ -687,7 +687,7 @@ dashRouter.post("/employees/merge", wrap((req) => {
   if (drop === c.id) throw new HttpError(400, "You cannot merge away your own login");
   /* Taking the removed record's login also takes its role and pages: that is an access change, so only the Architect (the owner,
      like on Logins); anyone else can merge only when it leaves the kept record's access as it is. */
-  const before = accessSnap(keep), theirs = accessSnap(drop); // (the home screen doesn't move over)
+  const before = accessSnap(keep), theirs = accessSnap(drop), keptCopy = accessCopy(keep); // (the home screen doesn't move over)
   const gains = useLogin === "remove" && K.role !== "admin" && theirs ? accessDiff(before, { ...theirs, home: before?.home ?? "" }) : [];
   if (gains.length && !isArchitect(c.id)) throw new HttpError(403, `Taking ${R.name}'s login would change ${K.name}'s access (${gains.join("; ")}). Only the Architect changes access: keep ${K.name}'s login, or ask the Architect to merge.`);
   const mine =db.prepare("SELECT * FROM time_entries WHERE user_id = ?").all(drop) as unknown as { id: number; job_id: number; date: string; start_time: string; end_time: string }[];
@@ -738,7 +738,7 @@ dashRouter.post("/employees/merge", wrap((req) => {
     db.prepare("UPDATE users SET active = 0, role = 'employee', position = NULL, access = NULL, merged_into = ?, external_id = ? WHERE id = ?").run(keep, moveExt ? null : R.ext, drop);
     db.prepare("DELETE FROM user_positions WHERE user_id = ?").run(drop);
     db.prepare("INSERT INTO employee_merges (kept, removed, removed_name, removed_ext, moved, dropped, by) VALUES (?, ?, ?, ?, ?, ?, ?)").run(keep, drop, R.name, R.ext, counts.move, counts.dropSame, c.name);
-    if (useLogin === "remove") { logAccess(c, keep, "Login taken from a merged record (Employees page)", `${R.name}'s username and password`); logAccessChange(c, keep, before, "Access taken from a merged record (Employees page)"); }
+    if (useLogin === "remove") { keepCopy(c, keep, keptCopy, "Before taking a merged record's login"); logAccess(c, keep, "Login taken from a merged record (Employees page)", `${R.name}'s username and password`); logAccessChange(c, keep, before, "Access taken from a merged record (Employees page)"); }
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { ok: true, ...counts };
@@ -869,8 +869,17 @@ const cuKey = (c: CuCfg) => JSON.stringify([cuSig(c.pages), c.limit, [...c.compa
 const cuPosCfg = (p: Position): CuCfg => { const x = combine([p], null) as { pages: Record<string, Level>; limit: string; companies?: number[]; mva?: boolean; wholeCo?: boolean }; return { pages: x.pages, limit: x.limit, companies: x.companies ?? [], mva: !!x.mva, wholeCo: !!x.wholeCo }; };
 /** what a (non full access) login can open and whose data it sees, as saved: its positions, its own boxes, or the old defaults */
 function cuPersonCfg(u: { id: number; access: string | null; subsidiary_id: number | null }): CuCfg {
-  const saved = savedAccess(u) as (ReturnType<typeof savedAccess> & { wholeCo?: boolean }) | null;
-  if (saved) return { pages: saved.pages, limit: saved.limit, companies: saved.companies ?? [], mva: !!saved.mva, wholeCo: !!saved.wholeCo };
+  const saved = savedAccess(u) as (ReturnType<typeof savedAccess> & { wholeCo?: boolean; ownCo?: boolean }) | null;
+  if (saved) { // as whoIs reads it: "only their own company" ticked by hand is their whole company; a company limit with no company is their own time
+    const byHand = !saved.positions, wholeCo = !!saved.wholeCo || (byHand && !!saved.ownCo);
+    let limit: string = wholeCo ? "company" : saved.limit;
+    if (limit === "company") {
+      const scope = !!db.prepare("SELECT 1 AS x FROM scopes WHERE user_id = ?").get(u.id);
+      const hasCo = wholeCo ? u.subsidiary_id != null : byHand ? scope : scope || u.subsidiary_id != null; // (whoIsSaved)
+      if (!hasCo) limit = "own";
+    }
+    return { pages: saved.pages, limit, companies: saved.companies ?? [], mva: !!saved.mva, wholeCo: limit === "company" && wholeCo };
+  }
   const sc = db.prepare("SELECT 1 AS x FROM scopes WHERE user_id = ?").get(u.id);
   return sc ? { pages: { ...SUPER_DEFAULT }, limit: "company", companies: [], mva: false, wholeCo: false } : { pages: employeePages(), limit: "own", companies: [], mva: false, wholeCo: false };
 }
@@ -910,7 +919,7 @@ function cleanupPlan() {
     if (G.length) decide.push(`Extra pages in another company: ${G.map((g) => `${coName.get(g.c) ?? "?"}: ${Object.keys(g.pages).map((p) => PAGE_LABEL[p] ?? p).join(", ")}`).join("; ")}. The simple setup has no per-person extras: give them a role that includes these pages, or take it off.`);
     if (inv.has(u.id)) notes.push("opens Invoices (a separate list)");
     if (u.architect) notes.push("the Architect");
-    if (ps.some((p) => /bore superintendent/i.test(p.name))) notes.push("approves bore logs (by the position's name)");
+    if (u.role !== "admin" && cfg.pages.boreapprove) notes.push("approves bore logs");
     const own = ps.length === 1 && posKey.get(ps[0].id) === key ? ps[0] : null;
     return [{ id: u.id, name: u.name, ext: u.ext || "", rank: u.rank || "", today, cfg, key, kind, own: own ? own.id : null, multi: ps.length > 1, reach, areas: ar, notes, decide }];
   });
@@ -937,7 +946,7 @@ function cleanupPlan() {
   const roleOf = new Map<number, string>(); for (const r of roles) for (const id of r.people) roleOf.set(id, r.name);
   const findings: string[] = [];
   for (let i = 0; i < pos.length; i++) for (let j = i + 1; j < pos.length; j++)
-    if (posKey.get(pos[i].id) === posKey.get(pos[j].id)) findings.push(`${pos[i].name} and ${pos[j].name} open exactly the same pages and see the same data${[pos[i].name, pos[j].name].some((x) => /bore superintendent/i.test(x)) ? ". The only difference is approving bore logs, which the dashboard decides by the position's name" : ""}.`);
+    if (posKey.get(pos[i].id) === posKey.get(pos[j].id)) findings.push(`${pos[i].name} and ${pos[j].name} open exactly the same pages and see the same data.`);
   const inPos = new Set((db.prepare("SELECT DISTINCT pos_id AS p FROM user_positions").all() as { p: number }[]).map((x) => x.p));
   for (const p of pos) if (!inPos.has(p.id)) findings.push(`Nobody is in ${p.name}. It could be deleted, or kept for later.`);
   return { people, roles, roleOf, findings, plainEmployees };
@@ -984,14 +993,14 @@ dashRouter.post("/access-cleanup/apply", wrap((req) => {
         }
       }
       const was = getU.get(p.id) as { id: number; access: string | null; subsidiary_id: number | null };
-      const before = cuKey(cuPersonCfg(was)), ps = (db.prepare("SELECT pos_id AS p FROM user_positions WHERE user_id = ?").all(p.id) as { p: number }[]).map((x) => x.p);
+      const before = cuKey(cuPersonCfg(was)) + reachKey(p.id), copy = accessCopy(p.id), ps = (db.prepare("SELECT pos_id AS p FROM user_positions WHERE user_id = ?").all(p.id) as { p: number }[]).map((x) => x.p);
       db.exec("SAVEPOINT cu");
       db.prepare("DELETE FROM user_positions WHERE user_id = ?").run(p.id);
       if (posId != null) db.prepare("INSERT INTO user_positions (user_id, pos_id) VALUES (?, ?)").run(p.id, posId);
       else db.prepare("UPDATE users SET access = NULL WHERE id = ?").run(p.id); // their own time only: no boxes needed
-      const after = cuKey(cuPersonCfg(getU.get(p.id) as { id: number; access: string | null; subsidiary_id: number | null }));
+      const after = cuKey(cuPersonCfg(getU.get(p.id) as { id: number; access: string | null; subsidiary_id: number | null })) + reachKey(p.id); // what whoIs gives, too
       if (after !== before) { db.exec("ROLLBACK TO cu"); db.exec("RELEASE cu"); skipped.push(p.name); continue; }
-      db.exec("RELEASE cu");
+      db.exec("RELEASE cu"); keepCopy(c, p.id, copy, "Before the access clean-up switch-over");
       snap.push({ id: p.id, name: p.name, positions: ps, access: was.access }); moved.push(p.name);
       const rn = posId != null ? (positionOf(posId)?.name ?? "") : "Employee (their own time)";
       logAccess(c, p.id, `Access clean-up: one role, ${rn}`, `Was: ${p.today}. What they can open is the same.`);
@@ -1003,23 +1012,26 @@ dashRouter.post("/access-cleanup/apply", wrap((req) => {
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { ok: true, moved: moved.length, skipped, created: created.map((id) => positionOf(id)?.name ?? "") };
 }));
-/** Put back the switch-over: each person moved gets the positions and boxes they had; roles it made are deleted when nobody else is in them. */
+/** Put back the switch-over: each person moved gets the positions and boxes they had (a copy of what they had is kept). The roles it made
+    are kept, even if nobody is in them now: they may have been named or changed since (delete an empty one on the Roles card). */
 dashRouter.post("/access-cleanup/undo", wrap((req) => {
   const c = ctxOf(req); needArchitect(c);
   const u = cuUndo(); if (!u) throw new HttpError(409, "There's no switch-over to put back.");
   db.exec("BEGIN IMMEDIATE");
   try {
     for (const p of u.people) {
+      const copy = accessCopy(p.id);
       db.prepare("DELETE FROM user_positions WHERE user_id = ?").run(p.id);
       for (const id of p.positions) db.prepare("INSERT OR IGNORE INTO user_positions (user_id, pos_id) SELECT ?, id FROM access_positions WHERE id = ?").run(p.id, id);
       db.prepare("UPDATE users SET access = ? WHERE id = ?").run(p.access, p.id);
+      keepCopy(c, p.id, copy, "Before the switch-over was put back");
       logAccess(c, p.id, "Access clean-up put back", "Their positions and pages are as before the switch-over.");
     }
-    for (const id of u.created) if (!db.prepare("SELECT 1 AS x FROM user_positions WHERE pos_id = ?").get(id)) db.prepare("DELETE FROM access_positions WHERE id = ?").run(id);
     db.prepare("DELETE FROM meta WHERE key = 'access_cleanup_undo'").run();
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
-  return { ok: true, people: u.people.length };
+  const empty = u.created.filter((id) => !db.prepare("SELECT 1 AS x FROM user_positions WHERE pos_id = ?").get(id)).map((id) => positionOf(id)?.name).filter(Boolean);
+  return { ok: true, people: u.people.length, emptyRoles: empty };
 }));
 /** The Employee pages: what everyone with no role opens (their own time only). */
 dashRouter.get("/employee-pages", wrap((req) => { const c = ctxOf(req); needArchitect(c); return { pages: employeePages() }; }));
@@ -1137,6 +1149,59 @@ function accessBody(body: any) {
   }
   return { full, pm, fullCos, a, sub, codes, home, pos: null as Position[] | null, grants };
 }
+/* A copy of someone's access settings (2026-11-11, code review: changing a role, making someone an Employee or putting the switch-over back
+   erased their areas, full access companies or extras for good; CLAUDE.md: "No permanent deletes ... prefer restorable copies").
+   keepCopy saves what they had when a change altered it; their History on Logins lists the copies and puts one back. */
+type AccessCopy = { role: string; position: string | null; access: string | null; full_cos: string | null; own_co: number | null; co_grants: string | null; home: string | null;
+  subsidiary_id: number | null; scope: { subsidiary_id: number; codes: string } | null; positions: number[] };
+function accessCopy(uid: number): AccessCopy | null {
+  const u = db.prepare("SELECT role, position, access, full_cos, own_co, co_grants, home, subsidiary_id FROM users WHERE id = ?").get(uid) as Omit<AccessCopy, "scope" | "positions"> | undefined;
+  if (!u) return null;
+  const scope = (db.prepare("SELECT subsidiary_id, codes FROM scopes WHERE user_id = ?").get(uid) as { subsidiary_id: number; codes: string } | undefined) ?? null;
+  const positions = (db.prepare("SELECT pos_id AS p FROM user_positions WHERE user_id = ? ORDER BY pos_id").all(uid) as { p: number }[]).map((x) => x.p);
+  return { ...u, scope: scope ? { subsidiary_id: scope.subsidiary_id, codes: scope.codes } : null, positions };
+}
+function keepCopy(c: { name: string }, uid: number, before: AccessCopy | null, why: string) {
+  if (!before || JSON.stringify(accessCopy(uid)) === JSON.stringify(before)) return;
+  db.prepare("INSERT INTO access_copies (user_id, by_name, why, snap) VALUES (?, ?, ?, ?)").run(uid, c.name, why, JSON.stringify(before));
+}
+/** In words: "Superintendent · Poly Distribution (D04, D03)", "Full access in Pipeline", "Employee" */
+function copyText(x: AccessCopy): string {
+  const co = (id: number | null | undefined) => id == null ? "" : (db.prepare("SELECT name FROM subsidiaries WHERE id = ?").get(id) as { name: string } | undefined)?.name ?? `#${id}`;
+  const area = x.scope ? ` · ${co(x.scope.subsidiary_id)}${(() => { try { const k = JSON.parse(x.scope!.codes) as string[]; return k.length ? ` (${k.join(", ")})` : " (whole company)"; } catch { return ""; } })()}` : "";
+  let fc: number[] = []; try { fc = x.full_cos ? JSON.parse(x.full_cos) : []; } catch { /* none */ }
+  const who = x.role === "admin" ? `Full access${fc.length ? ` in ${fc.map(co).join(", ")}` : ""}`
+    : x.positions.length ? x.positions.map((id) => positionOf(id)?.name ?? "a role since deleted").join(" + ") : x.access ? "Pages ticked by hand" : x.scope ? "Superintendent (the old default)" : "Employee";
+  let extras = ""; try { const g = x.co_grants ? JSON.parse(x.co_grants) as { c: number }[] : []; if (g.length) extras = ` · extra pages in ${g.map((y) => co(y.c)).join(", ")}`; } catch { /* none */ }
+  return `${who}${x.role === "admin" ? "" : area}${extras}${x.position === "PM" ? " · project manager" : ""}`;
+}
+dashRouter.get("/logins/:id/access-copies", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  return (db.prepare("SELECT id, at, by_name AS by, why, snap FROM access_copies WHERE user_id = ? ORDER BY id DESC LIMIT 60").all(Number(req.params.id)) as { id: number; at: string; by: string; why: string; snap: string }[])
+    .map(({ snap, ...r }) => { let t = ""; try { t = copyText(JSON.parse(snap)); } catch { t = "?"; } return { ...r, text: t }; });
+}));
+/** Put back an earlier copy: their role, pages, company and areas, full access companies and extras as they were (what they have now is kept as a copy too) */
+dashRouter.post("/logins/:id/access-copies/:cid/restore", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  const uid = Number(req.params.id), row = db.prepare("SELECT snap FROM access_copies WHERE id = ? AND user_id = ?").get(Number(req.params.cid), uid) as { snap: string } | undefined;
+  if (!row) throw new HttpError(404, "That earlier setting isn't there. Refresh the page.");
+  const x = JSON.parse(row.snap) as AccessCopy;
+  if (uid === c.id && x.role !== "admin") throw new HttpError(400, "You cannot take full access away from your own login.");
+  const before = accessSnap(uid), copy = accessCopy(uid), gone: number[] = [];
+  db.exec("BEGIN");
+  try {
+    db.prepare("UPDATE users SET role = ?, position = ?, access = ?, full_cos = ?, own_co = ?, co_grants = ?, home = ?, subsidiary_id = COALESCE(?, subsidiary_id) WHERE id = ?")
+      .run(x.role, x.position, x.access, x.full_cos, x.own_co, x.co_grants, x.home, x.subsidiary_id, uid);
+    db.prepare("DELETE FROM user_positions WHERE user_id = ?").run(uid); // (what they had now is in the copy just below)
+    for (const id of x.positions) { if (positionOf(id)) db.prepare("INSERT OR IGNORE INTO user_positions (user_id, pos_id) VALUES (?, ?)").run(uid, id); else gone.push(id); }
+    if (x.scope) db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET subsidiary_id = excluded.subsidiary_id, codes = excluded.codes").run(uid, x.scope.subsidiary_id, x.scope.codes);
+    else db.prepare("DELETE FROM scopes WHERE user_id = ?").run(uid);
+    keepCopy(c, uid, copy, "Before an earlier setting was put back");
+    logAccessChange(c, uid, before, "Earlier access setting put back");
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { ok: true, missingRoles: gone.length };
+}));
 /** Employee: their own time only, with the Employee pages (no role, no pages of their own, no company limit, no extras) */
 function toEmployee(uid: number, pm?: boolean) {
   db.prepare("DELETE FROM user_positions WHERE user_id = ?").run(uid); db.prepare("DELETE FROM scopes WHERE user_id = ?").run(uid);
@@ -1247,12 +1312,12 @@ dashRouter.post("/positions/:id/people", wrap((req) => {
   const p = positionOf(Number(req.params.id)), uid = Number(req.body?.id); if (!p) throw new HttpError(404, "That position is no longer there. Refresh the page.");
   const u = db.prepare("SELECT role FROM users WHERE id = ?").get(uid) as { role: string } | undefined; if (!u) throw new HttpError(404, "User not found");
   if (u.role === "admin") throw new HttpError(409, "That login has full access. Open their Change panel and untick Full access to put them in positions.");
-  const before = accessSnap(uid), was = positionsOf(uid).filter((x) => x.id !== p.id).map((x) => x.name);
+  const before = accessSnap(uid), copy = accessCopy(uid), was = positionsOf(uid).filter((x) => x.id !== p.id).map((x) => x.name);
   db.exec("BEGIN");
   try {
     db.prepare("DELETE FROM user_positions WHERE user_id = ? AND pos_id <> ?").run(uid, p.id);
     db.prepare("INSERT OR IGNORE INTO user_positions (user_id, pos_id) VALUES (?, ?)").run(uid, p.id);
-    logAccessChange(c, uid, before, was.length ? `Moved to ${p.name} (was ${was.join(", ")})` : `Put in ${p.name}`);
+    keepCopy(c, uid, copy, `Before being put in ${p.name}`); logAccessChange(c, uid, before, was.length ? `Moved to ${p.name} (was ${was.join(", ")})` : `Put in ${p.name}`);
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { ok: true, was };
@@ -1260,9 +1325,10 @@ dashRouter.post("/positions/:id/people", wrap((req) => {
 dashRouter.delete("/positions/:id/people/:uid", wrap((req) => {
   const c = ctxOf(req); needArchitect(c);
   const p = positionOf(Number(req.params.id)), uid = Number(req.params.uid); if (!p) throw new HttpError(404, "That position is no longer there. Refresh the page.");
-  const before = accessSnap(uid);
-  db.exec("BEGIN"); try { leavePosition(uid, p.id); logAccessChange(c, uid, before, `Taken out of ${p.name}`); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
-  return { ok: true };
+  const before = accessSnap(uid), copy = accessCopy(uid), others = positionsOf(uid).filter((x) => x.id !== p.id);
+  // one role each (2026-11-11): taken out of their only role, they're an Employee (their own time); a copy of what they had is kept
+  db.exec("BEGIN"); try { if (others.length) leavePosition(uid, p.id); else toEmployee(uid); keepCopy(c, uid, copy, `Before being taken out of ${p.name}`); logAccessChange(c, uid, before, `Taken out of ${p.name}`); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { ok: true, employee: !others.length };
 }));
 /** Delete a position: its people keep their other positions; anyone for whom it was the only one keeps the same boxes, set by hand. */
 dashRouter.delete("/positions/:id", wrap((req) => {
@@ -1293,11 +1359,24 @@ dashRouter.put("/logins/:id/area", wrap((req) => {
 
 dashRouter.put("/logins/:id/access", wrap((req) => {
   const c = ctxOf(req); needArchitect(c);
-  const uid = Number(req.params.id), emp = req.body?.employee === true, v = emp ? null : accessBody(req.body);
+  const uid = Number(req.params.id);
   if (!db.prepare("SELECT 1 AS x FROM users WHERE id = ?").get(uid)) throw new HttpError(404, "User not found");
+  if (req.body?.keep === true) { // "Keep what they have now" (set up the old way): their pages stay; only the project manager label, home screen and extras
+    const pm = req.body.pm === undefined ? undefined : req.body.pm === true, home = HOMES.includes(req.body?.home) ? (req.body.home as string) : undefined, dropGrants = Array.isArray(req.body?.grants) && !req.body.grants.length;
+    const before = accessSnap(uid), copy = accessCopy(uid);
+    db.exec("BEGIN");
+    try {
+      if (pm !== undefined) db.prepare("UPDATE users SET position = ? WHERE id = ?").run(pm ? "PM" : null, uid);
+      if (home !== undefined) db.prepare("UPDATE users SET home = ? WHERE id = ?").run(home, uid);
+      if (dropGrants) db.prepare("UPDATE users SET co_grants = NULL WHERE id = ?").run(uid);
+      keepCopy(c, uid, copy, "Before access was changed on Logins"); logAccessChange(c, uid, before); db.exec("COMMIT");
+    } catch (e) { db.exec("ROLLBACK"); throw e; }
+    return { ok: true };
+  }
+  const emp = req.body?.employee === true, v = emp ? null : accessBody(req.body);
   if (uid === c.id && !v?.full) throw new HttpError(400, "You cannot take full access away from your own login. Ask another full-access person to do it.");
-  const before = accessSnap(uid);
-  db.exec("BEGIN"); try { if (v) applyAccess(uid, v); else toEmployee(uid, req.body?.pm === undefined ? undefined : req.body.pm === true); logAccessChange(c, uid, before); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
+  const before = accessSnap(uid), copy = accessCopy(uid);
+  db.exec("BEGIN"); try { if (v) applyAccess(uid, v); else toEmployee(uid, req.body?.pm === undefined ? undefined : req.body.pm === true); keepCopy(c, uid, copy, "Before access was changed on Logins"); logAccessChange(c, uid, before); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { ok: true };
 }));
 dashRouter.post("/logins-access", wrap((req) => {
@@ -1305,7 +1384,7 @@ dashRouter.post("/logins-access", wrap((req) => {
   const ids = idList(req.body?.ids), emp = req.body?.employee === true, v = emp ? null : accessBody(req.body);
   const todo = ids.filter((id) => v?.full || id !== c.id), skippedSelf = todo.length < ids.length;
   db.exec("BEGIN");
-  try { for (const id of todo) if (db.prepare("SELECT 1 AS x FROM users WHERE id = ?").get(id)) { const before = accessSnap(id); if (v) applyAccess(id, v); else toEmployee(id); logAccessChange(c, id, before, "Access changed (several at once)"); } db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
+  try { for (const id of todo) if (db.prepare("SELECT 1 AS x FROM users WHERE id = ?").get(id)) { const before = accessSnap(id), copy = accessCopy(id); if (v) applyAccess(id, v); else toEmployee(id); keepCopy(c, id, copy, "Before access was set for several at once"); logAccessChange(c, id, before, "Access changed (several at once)"); } db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { ok: true, changed: todo.length, skippedSelf };
 }));
 

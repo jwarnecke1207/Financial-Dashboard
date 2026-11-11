@@ -56,8 +56,9 @@ for (const c of ["approved_by TEXT", "approved_at TEXT", "sent_back TEXT"]) { tr
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('bore_approval_start', ?)").run(JSON.stringify({ at: new Date().toISOString(), approved: n }));
   console.log(`Bore logs: approvals started; ${n} logs already submitted count as approved`);
 })();
-/** the Bore Superintendent position (or full access): approves, changes and sends back submitted bore logs */
-export const isBoreApprover = (w: Who) => w.full || !!db.prepare("SELECT 1 AS x FROM user_positions up JOIN access_positions p ON p.id = up.pos_id WHERE up.user_id = ? AND lower(p.name) = 'bore superintendent'").get(w.id);
+/** full access, or a role with the "Approve bore logs" tag (the Bore Superintendent role has it): approves, changes and sends back submitted
+    bore logs. It used to go by the role's name (2026-11-11: now a tag, access.ts bore_approve_tag). */
+export const isBoreApprover = (w: Who) => w.full || can(w, "boreapprove");
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {
     if (e instanceof DocError) return res.status(e.status).json({ error: e.message });
