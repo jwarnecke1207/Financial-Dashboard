@@ -54,6 +54,7 @@ main{padding:28px 32px 84px;min-width:0}
 h1{font:800 26px/1.15 var(--f-display);letter-spacing:-.025em;margin:0;text-wrap:balance}
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px}
 .head p{margin:4px 0 0;color:var(--mute);max-width:70ch}
+@media (max-width:760px){#pop-out{display:none}}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:18px}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;box-shadow:var(--shadow)}
 .kpi b{display:block;font:800 30px/1.1 var(--f-display);letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:2px 0}
@@ -756,6 +757,18 @@ function renderLanding() {
   };
 }
 function showLanding() { if (!drawerMayClose()) return; S.chosen = false; S.company = null; S.crew = []; S.view = null; S.hist = null; navReset(); closeDrawer(); renderLanding(); }
+/* Pop out (the owner, 2026-11-11: "a pop out window so that we can use multiple monitors"): the page you're on opens in its own window,
+   in the same company (and the same job or person), to drag to another monitor. The sign-in is shared, so it opens straight in. Each
+   window then works on its own; a popped-out window doesn't change where the dashboard opens next time. */
+document.addEventListener('click', e => { if (e.target.closest('[data-popout]')) popOut(); });
+function popOut() {
+  const q = new URLSearchParams({ pop: '1', page: S.view.id, co: S.company || '' });
+  if (S.view.id === 'job' && S.jobPage != null) q.set('job', S.jobPage);
+  if (S.view.id === 'employee' && S.empPage != null) q.set('emp', S.empPage);
+  const sw = screen.availWidth || 1600, sh = screen.availHeight || 1000, w = Math.round(Math.max(800, Math.min(sw * 0.7, 1400))), h = Math.round(Math.max(600, sh * 0.85));
+  const win = window.open(location.pathname + '?' + q + '#' + S.view.id, 'bobcat-' + Date.now(), `popup,width=${w},height=${h}`);
+  if (!win) toast('The browser blocked the new window: allow pop-ups for this site, then try again.');
+}
 async function chooseCompany(name) {
   S.company = name; S.chosen = true; S.crew = []; S.jobQ.page = 0; S.hf = { from: '', to: '', emp: '', job: '', rank: '', fresh: 1 }; S.sel.clear();
   $('#main').onclick = null; $('.app').classList.remove('landing'); $('#rail').hidden = true;
@@ -1012,7 +1025,8 @@ function go(id, back) {
   S.view.mount($('#body'));
   try { if (moved) history.pushState({ bobcat: 1 }, '', '#' + S.view.id); else history.replaceState({ bobcat: 1 }, '', '#' + S.view.id); } catch {}
   NAV.cur = { id: S.view.id, job: S.jobPage, emp: S.empPage }; navDraw();
-  if (!S.previewing && S.uid) lsSet('bobcat-last', { u: S.uid, co: S.company, page: PAGE_OF[S.view.id] || S.view.id }); // opening the dashboard again comes back here
+  if (S.popped) try { sessionStorage.setItem('bobcat-pop', JSON.stringify({ co: S.company || '', page: S.view.id, job: S.jobPage ?? '', emp: S.empPage ?? '' })); } catch { /* fine */ } // this window comes back here on refresh
+  if (!S.previewing && !S.popped && S.uid) lsSet('bobcat-last', { u: S.uid, co: S.company, page: PAGE_OF[S.view.id] || S.view.id }); // opening the dashboard again comes back here
 }
 
 /* ============ drawer ============ */
@@ -11817,7 +11831,7 @@ function railCurrent() {
 function buildRail() {
   const sub = (S.company || 'ALL COMPANIES').toUpperCase() + (S.myScope && S.myScope.codes && S.myScope.codes.length ? ' · ' + S.myScope.codes.join(', ').toUpperCase() : '');
   const canSwitch = (S.full || S.multi) && !S.previewing;
-  $('#rail').innerHTML = `<div class="brand"><img src="logo.png" alt="Bobcat Contracting L.L.C."><small>${esc(sub)}</small></div><div class="gsearch"><input id="gs" type="search" placeholder="Search everything" aria-label="Search everything (Ctrl+K)" title="Ctrl+K or / to search from anywhere" autocomplete="off"></div>${canSwitch ? '<button data-switch class="switch">← Switch company</button>' : ''}${S.company === FLEET_CO ? flYardSel() : '<button data-jsanew class="switch" title="Fill in and submit a Job Safety Analysis">+ New JSA</button>'}` +
+  $('#rail').innerHTML = `<div class="brand"><img src="logo.png" alt="Bobcat Contracting L.L.C."><small>${esc(sub)}</small></div><div class="gsearch"><input id="gs" type="search" placeholder="Search everything" aria-label="Search everything (Ctrl+K)" title="Ctrl+K or / to search from anywhere" autocomplete="off"></div>${canSwitch ? '<button data-switch class="switch">← Switch company</button>' : ''}${S.company === FLEET_CO ? flYardSel() : '<button data-jsanew class="switch" title="Fill in and submit a Job Safety Analysis">+ New JSA</button>'}${S.previewing ? '' : '<button data-popout id="pop-out" class="switch" title="Open the page you\'re on in its own window, to drag to another monitor">⧉ Pop out this page</button>'}` +
     railMenu() +
     `<div class="foot">${archBox()}</div><div class="foot" id="foot" style="margin-top:0">${esc(S.userName)} · <a href="#" data-signout style="color:inherit">Sign out</a></div>`;
   $('#rail').onclick = e => { if (e.target.closest('[data-signout]')) { e.preventDefault(); return signOut(); } if (e.target.closest('[data-switch]')) return showLanding(); const g = e.target.closest('button[data-grp]'); if (g) return railGroup(g.dataset.grp, g.getAttribute('aria-expanded') !== 'true'); const b = e.target.closest('button[data-id]'); if (b) go(b.dataset.id); };
@@ -11948,7 +11962,17 @@ async function start() {
   if (me.companies?.length) COMPANIES = me.companies;
   try { S.favs = new Set((await api('/favorites')).map(u => String(u.id))); } catch {}
   S.multi = !!me.multi; // held to some companies: they choose between theirs
-  const L = lsGet('bobcat-last', null), mine = L && L.u === S.uid ? L : null; if (mine) S.startPage = mine.page || null;
+  const L = lsGet('bobcat-last', null); let mine = L && L.u === S.uid ? L : null; if (mine) S.startPage = mine.page || null;
+  // a popped-out window (popOut): its own page and company, from its address the first time, then from this window's own memory (refresh)
+  const PQ = new URLSearchParams(location.search);
+  let pop = PQ.get('pop') === '1' && PQ.get('page') ? { co: PQ.get('co') || '', page: PQ.get('page'), job: PQ.get('job') || '', emp: PQ.get('emp') || '' } : null;
+  if (pop) try { history.replaceState(null, '', location.pathname + location.hash); } catch {}
+  else try { pop = JSON.parse(sessionStorage.getItem('bobcat-pop') || 'null'); } catch { pop = null; }
+  if (pop?.page) {
+    S.popped = true; mine = { u: S.uid, co: pop.co || null, page: pop.page }; S.startPage = pop.page;
+    if (pop.job) S.jobPage = pop.job; // the job number (S.JOBS key)
+    if (pop.emp) S.empPage = pop.emp;
+  }
   if (S.full || S.multi) {
     if (mine && (mine.co ? COMPANIES.includes(mine.co) : S.full)) return chooseCompany(mine.co || null); // last company (null: All companies)
     S.startPage = null; showLanding();
