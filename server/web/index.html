@@ -964,6 +964,7 @@ document.addEventListener('click', e => { if (e.target.closest('#navback')) navB
 new MutationObserver(() => navDraw()).observe(document.getElementById('layer') || document.body, { childList: true });
 function go(id, back) {
   if (!drawerMayClose()) return; // a panel with unsaved changes (Roles and access): warned once, the next try goes ahead
+  S.navBack = !!back; // going back to a page keeps the filters it had (the owner, 2026-11-11); opening it fresh sets them as usual
   if (id === 'access') id = 'logins'; // the Access page was folded into Logins (2026-11-10): old links and bookmarks
   const ok = allowedModules(); if (!ok.includes(id)) id = ok[0];
   // remember where you were before going somewhere else (the same page, job or person again isn't a new place)
@@ -2171,7 +2172,8 @@ MODULES.push({
   mount(root) {
     const j = S.JOBS.get(S.jobPage);
     if (!j) { root.innerHTML = '<div class="empty">That job is not in the list you are looking at. Try another company, or tick Include archive.</div>'; return; }
-    this.jid = j.id; this.f = { from: '', to: '', emp: '' }; this.sort = { key: 'date', dir: 'desc' }; this.csort = { key: 'hours', dir: 'desc' }; this.page = 0; this.allNotes = false; this.pending = [];
+    if (!(S.navBack && this.jid === j.id)) { this.f = { from: '', to: '', emp: '' }; this.sort = { key: 'date', dir: 'desc' }; this.csort = { key: 'hours', dir: 'desc' }; this.page = 0; this.allNotes = false; } // back to the same job: as it was
+    this.jid = j.id; this.pending = [];
     const cs = custOf(j.cust);
     const h1 = $('#main h1'); if (h1) { h1.textContent = j.id; if (jobTags(j)) h1.insertAdjacentHTML('beforeend', ` <span class="jk h">${jobTags(j)}</span>`); }
     const sub = $('#main .head p'); if (sub) sub.textContent = [jobDesc(j), j.comp, j.status ? (j.status === 'open' ? 'Open' : 'Closed') : ''].filter(Boolean).join(' · ');
@@ -2187,7 +2189,7 @@ MODULES.push({
         <div class="row" style="align-items:end"><label class="f">Type<select id="jf-cat">${jfCats().map(c => `<option${c === (seesMoney() ? 'Invoice' : 'Other') ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
           <label class="f" style="flex:3 1 220px">Description (optional)<input id="jf-desc" placeholder="${seesMoney() ? 'Invoice #, week, who it came from...' : 'What it is, week, who it came from...'}"></label><button class="btn pri" id="jf-up" disabled>Upload</button></div>
         <div class="tablewrap" id="jf-list" style="margin-top:12px"></div></div>` : ''}
-      <div class="card"><h2>Time entries</h2><div class="bar"><label class="f">From<input type="date" id="jp-from"></label><label class="f">To<input type="date" id="jp-to"></label><label class="f" style="flex:2 1 200px">Employee<input id="jp-emp" placeholder="Name or employee #"></label><button class="btn" id="jp-clear">Clear</button></div>
+      <div class="card"><h2>Time entries</h2><div class="bar"><label class="f">From<input type="date" id="jp-from" value="${esc(this.f.from)}"></label><label class="f">To<input type="date" id="jp-to" value="${esc(this.f.to)}"></label><label class="f" style="flex:2 1 200px">Employee<input id="jp-emp" placeholder="Name or employee #" value="${esc(this.f.emp)}"></label><button class="btn" id="jp-clear">Clear</button></div>
         <div class="csub" id="jp-tsub"></div><div class="tablewrap" id="jp-t"></div><div class="pager" id="jp-pg"></div></div>`;
     $('#jp-back').onclick = () => go(S.jobBack && S.jobBack !== 'job' ? S.jobBack : 'jobs');
     if ($('#jp-edit')) $('#jp-edit').onclick = () => openJobDrawer(j.id);
@@ -3720,7 +3722,8 @@ MODULES.push({
   mount(root) {
     const e = S.EMPS.get(S.empPage);
     if (!e) { root.innerHTML = '<div class="empty">That employee is not in the list you are looking at. Try another company, or tick Include archive.</div>'; return; }
-    this.eid = e.id; this.f = { from: '', to: '', job: '' }; this.sort = { key: 'date', dir: 'desc' }; this.jsort = { key: 'hours', dir: 'desc' }; this.page = 0;
+    if (!(S.navBack && this.eid === e.id)) { this.f = { from: '', to: '', job: '' }; this.sort = { key: 'date', dir: 'desc' }; this.jsort = { key: 'hours', dir: 'desc' }; this.page = 0; } // back to the same person: as it was
+    this.eid = e.id;
     const h1 = $('#main h1'); if (h1) h1.textContent = e.name;
     const sub = $('#main .head p'); if (sub) sub.textContent = [e.comp, e.rank ? 'Rank ' + e.rank : '', e.term ? 'Dismissed' + (e.dis ? ' ' + fmtD(e.dis) : '') : 'Active'].filter(Boolean).join(' · ');
     $('#head-actions').innerHTML = `<button class="btn" id="ep-back">← Back</button> <button class="btn" id="ep-csv">Export CSV</button> ${may('entry') ? '<button class="btn" id="ep-log">Log time</button>' : ''}${allowedModules().includes('payroll') ? ' <button class="btn" id="ep-pay">Open in Payroll</button>' : ''}${may('employees', 'edit') ? ' <button class="btn pri" id="ep-edit">Edit details</button>' : ''}`;
@@ -3728,7 +3731,7 @@ MODULES.push({
       <div class="charts"><div class="card cbox"><h2>Profile</h2><div id="ep-prof"></div></div><div class="card cbox"><h2>Hours by week</h2><div class="csub">The last 12 weeks they worked.</div><div id="ep-wk"></div></div></div>
       <div id="ep-oq"></div><div id="ep-fleet"></div><div id="ep-permits"></div>
       <div class="card" style="margin:14px 0"><h2>Jobs worked</h2><div class="csub" id="ep-jsub"></div><div class="tablewrap" id="ep-jobs"></div></div>
-      <div class="card"><h2>Time entries</h2><div class="bar"><label class="f">From<input type="date" id="ep-from"></label><label class="f">To<input type="date" id="ep-to"></label><label class="f" style="flex:2 1 200px">Job<input id="ep-job" placeholder="Job # or description"></label><button class="btn" id="ep-clear">Clear</button></div>
+      <div class="card"><h2>Time entries</h2><div class="bar"><label class="f">From<input type="date" id="ep-from" value="${esc(this.f.from)}"></label><label class="f">To<input type="date" id="ep-to" value="${esc(this.f.to)}"></label><label class="f" style="flex:2 1 200px">Job<input id="ep-job" placeholder="Job # or description" value="${esc(this.f.job)}"></label><button class="btn" id="ep-clear">Clear</button></div>
         <div class="csub" id="ep-tsub"></div><div class="tablewrap" id="ep-t"></div><div class="pager" id="ep-pg"></div></div>`;
     $('#ep-back').onclick = () => go(S.empBack && S.empBack !== 'employee' ? S.empBack : 'employees');
     if ($('#ep-log')) $('#ep-log').onclick = () => { S.crew = [{ id: e.id, name: e.name }]; go('entry'); };
@@ -6741,7 +6744,7 @@ MODULES.push({
       <button class="btn sm" id="cu30" style="margin:0 0 8px 12px" title="Jobs whose profit is under 30% of revenue, including jobs with costs and no revenue yet">Under 30% profit</button></div>
       <div class="kpis" id="ck"></div><div class="charts" id="cch"></div><div id="cvw"></div><div class="tablewrap" id="ctb"></div><div class="pager" id="cpg"></div>`;
     $('#cvw').onclick = e => { if (e.target.closest('[data-cvjobs]')) { cf.ovh = false; cf.page = 0; this.update(); } };
-cf.company = S.company || ''; cf.area = '';
+if (!S.navBack) { cf.company = S.company || ''; cf.area = ''; } // back: keep the company and area picked
     $('#cs').value = cf.status; $('#cx').value = cf.counted; $('#cd').value = cf.since; $('#cl').checked = cf.loss;
     const set = () => { cf.q = $('#cq').value; cf.status = $('#cs').value; cf.counted = $('#cx').value; cf.since = $('#cd').value; cf.cls = $('#cc').value; cf.pm = $('#cm').value; cf.loss = $('#cl').checked; cf.page = 0; this.update(); };
     $('#cq').oninput = debounce(set, 200); ['cs', 'cx', 'cd', 'cc', 'cm', 'cl'].forEach(i => $('#' + i).onchange = set);
@@ -7877,7 +7880,7 @@ MODULES.push({
   id: 'payroll', admin: 1, label: 'Payroll', title: 'Payroll', sub: 'Pay lines like your payroll workbook: regular and double-time hours, per diem and rig reimbursement. Admins only.',
   async mount(root) {
     if (!pf.from) { pf.from = addDays(weekStart(TODAY), -7); pf.to = addDays(pf.from, 6); }
-    pf.company = S.company || pf.company; pf.page = 0;
+    if (!S.navBack) { pf.company = S.company || pf.company; pf.page = 0; } // back: keep the company picked and the page of lines
     const admin = S.unlimited, pedit = may('payroll', 'edit') && S.unlimited; // every company: the company filter; change access: rules, amounts, special areas
     $('#head-actions').innerHTML = `<button class="btn" id="pcmp" title="These dates next to the same number of days just before: hours, per diem and rig, in total and for each person or area">Compare to week before</button> ${admin && !pedit ? '<button class="btn" id="pdupes" title="Time that would be paid twice: overlapping entries, and the same entry on look-alike names">Find duplicates</button> ' : ''}${pedit ? '<button class="btn" id="pset-b" title="Per diem rules, one-off amounts and special areas">Payroll settings</button> ' : ''}<details class="dlm"><summary class="btn pri">Download ▾</summary><div class="dlm-p">
       <button class="btn" id="pxl">Excel <span class="mute small">every sheet</span></button><button class="btn" id="ppdf" title="One section per job area, then Welders and Drilling. Follows the Area filter: leave it on All areas for everything, or tick the areas you want">PDF <span class="mute small">by area</span></button><button class="btn" id="pcsv">CSV <span class="mute small">pay lines</span></button>
