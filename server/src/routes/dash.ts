@@ -7,7 +7,7 @@ import { hashPassword, verifyPassword } from "../auth";
 import { lockedFor, logAttempt } from "../mfa";
 import { uniqueUsername } from "../usernames";
 import { splitIntoBillingSegments } from "../hours";
-import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, EMPLOYEE_DEFAULT, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, combine, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf } from "../access";
+import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, employeePages, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, combine, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf } from "../access";
 import { accessSnap, accessDiff, logAccess, logAccessChange, Snap } from "../accessLog";
 import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
 import { canInvoice, invoiceUsers } from "./invoices";
@@ -822,7 +822,7 @@ function accessOfRow0(r: LoginRow) {
     return { full: true, pm: r.position === "PM", fullCos: fc.map((id) => (db.prepare("SELECT name FROM subsidiaries WHERE id = ?").get(id) as { name: string } | undefined)?.name ?? "").filter(Boolean), pages: {}, limit: "none" as const };
   }
   const saved = savedAccess(r), pos = saved?.positions?.length ? saved.positions.map((p) => ({ id: p.id, name: p.name })) : null;
-  const pages = saved ? saved.pages : r.codes != null ? SUPER_DEFAULT : EMPLOYEE_DEFAULT;
+  const pages = saved ? saved.pages : r.codes != null ? SUPER_DEFAULT : employeePages();
   if (saved?.limit === "companies") return { full: false, pm: r.position === "PM", pages, limit: "companies" as const, saved: true, mva: !!saved.mva, pos, companies: (saved.companies ?? []).map((id) => (db.prepare("SELECT name FROM subsidiaries WHERE id = ?").get(id) as { name: string } | undefined)?.name).filter(Boolean) };
   let limit = saved ? saved.limit : r.codes != null ? "company" : "own"; if (limit === "company" && r.codes == null && !(pos && r.company)) limit = "own";
   return { full: false, pm: r.position === "PM", pages, limit, saved: !!saved, mva: !!saved?.mva, pos };
@@ -860,9 +860,9 @@ function cuPersonCfg(u: { id: number; access: string | null; subsidiary_id: numb
   const saved = savedAccess(u) as (ReturnType<typeof savedAccess> & { wholeCo?: boolean }) | null;
   if (saved) return { pages: saved.pages, limit: saved.limit, companies: saved.companies ?? [], mva: !!saved.mva, wholeCo: !!saved.wholeCo };
   const sc = db.prepare("SELECT 1 AS x FROM scopes WHERE user_id = ?").get(u.id);
-  return sc ? { pages: { ...SUPER_DEFAULT }, limit: "company", companies: [], mva: false, wholeCo: false } : { pages: { ...EMPLOYEE_DEFAULT }, limit: "own", companies: [], mva: false, wholeCo: false };
+  return sc ? { pages: { ...SUPER_DEFAULT }, limit: "company", companies: [], mva: false, wholeCo: false } : { pages: employeePages(), limit: "own", companies: [], mva: false, wholeCo: false };
 }
-const CU_EMPLOYEE = cuKey({ pages: { ...EMPLOYEE_DEFAULT }, limit: "own", companies: [], mva: false, wholeCo: false });
+const cuEmployee = () => cuKey({ pages: employeePages(), limit: "own", companies: [], mva: false, wholeCo: false });
 function cleanupPlan() {
   const coName = new Map((db.prepare("SELECT id, name FROM subsidiaries").all() as { id: number; name: string }[]).map((s) => [s.id, s.name]));
   const inv = new Set(invoiceUsers()), pos = positions(), posKey = new Map(pos.map((p) => [p.id, cuKey(cuPosCfg(p))]));
@@ -915,7 +915,7 @@ function cleanupPlan() {
   let n = 0;
   const roles = [...groups.values()].map((g) => {
     const p0 = g[0];
-    const match = p0.key === "full" ? { id: 0, name: "Full access" } : p0.own ? pos.find((p) => p.id === p0.own)! : pos.find((p) => posKey.get(p.id) === p0.key) ?? (p0.key === CU_EMPLOYEE ? { id: -1, name: "Employee (their own time)" } : null);
+    const match = p0.key === "full" ? { id: 0, name: "Full access" } : p0.own ? pos.find((p) => p.id === p0.own)! : pos.find((p) => posKey.get(p.id) === p0.key) ?? (p0.key === cuEmployee() ? { id: -1, name: "Employee (their own time)" } : null);
     const near = match ? null : pos.map((r) => ({ name: r.name, ...diff(p0.cfg.pages, r.pages) })).sort((a, b) => a.gain.length + a.lose.length - (b.gain.length + b.lose.length))[0] ?? null;
     return { key: p0.key, name: match ? match.name : `New role ${String.fromCharCode(65 + n++)}`, posId: match && match.id > 0 ? match.id : null, existing: !!match, from: [...new Set(g.map((x) => x.today))],
       pages: PAGE_IDS.filter((k) => p0.cfg.pages[k]).map((k) => ({ id: k, label: PAGE_LABEL[k] ?? k, edit: p0.cfg.pages[k] === "edit" })), mva: p0.cfg.mva,
@@ -959,7 +959,7 @@ dashRouter.post("/access-cleanup/apply", wrap((req) => {
     for (const p of movers) {
       const role = roles.find((r) => r.key === p.key && (r.posId == null || r.people.includes(p.id))) ?? roles.find((r) => r.key === p.key)!;
       let posId: number | null = role.posId;
-      if (posId == null && p.key !== CU_EMPLOYEE) { // a new role: made once, with the name given
+      if (posId == null && p.key !== cuEmployee()) { // a new role: made once, with the name given
         posId = made.get(p.key) ?? null;
         if (posId == null) {
           let nm = String(names[p.key] ?? role.name).replace(/\s+/g, " ").trim().slice(0, 60) || role.name;
@@ -1008,6 +1008,17 @@ dashRouter.post("/access-cleanup/undo", wrap((req) => {
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { ok: true, people: u.people.length };
+}));
+/** The Employee pages: what everyone with no role opens (their own time only). */
+dashRouter.get("/employee-pages", wrap((req) => { const c = ctxOf(req); needArchitect(c); return { pages: employeePages() }; }));
+dashRouter.put("/employee-pages", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  const a = cleanAccess({ pages: req.body?.pages ?? {} }); if (!a || !Object.keys(a.pages).length) throw new HttpError(400, "Leave at least one page on (Time Entry or Time History)");
+  const before = employeePages();
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('employee_pages', ?)").run(JSON.stringify(a.pages));
+  const said = PAGE_IDS.filter((k) => before[k] !== a.pages[k]).map((k) => `${PAGE_LABEL[k] ?? k}: ${before[k] === "edit" ? "change" : before[k] === "view" ? "view" : "off"} → ${a.pages[k] === "edit" ? "change" : a.pages[k] === "view" ? "view" : "off"}`);
+  if (said.length) logAccess(c, null, "Employee pages changed (everyone with no role)", said.join("; "));
+  return { ok: true, pages: a.pages };
 }));
 /** Keep the switch-over (forget what it would put back). */
 dashRouter.post("/access-cleanup/keep", wrap((req) => {
@@ -1112,6 +1123,12 @@ function accessBody(body: any) {
     codes = Array.isArray(body?.codes) ? (body.codes as unknown[]).map((x) => String(x).trim().toUpperCase()).filter(Boolean) : [];
   }
   return { full, pm, fullCos, a, sub, codes, home, pos: null as Position[] | null, grants };
+}
+/** Employee: their own time only, with the Employee pages (no role, no pages of their own, no company limit, no extras) */
+function toEmployee(uid: number, pm?: boolean) {
+  db.prepare("DELETE FROM user_positions WHERE user_id = ?").run(uid); db.prepare("DELETE FROM scopes WHERE user_id = ?").run(uid);
+  db.prepare("UPDATE users SET role = 'employee', access = NULL, full_cos = NULL, own_co = NULL, co_grants = NULL WHERE id = ?").run(uid);
+  if (pm !== undefined) db.prepare("UPDATE users SET position = ? WHERE id = ?").run(pm ? "PM" : null, uid);
 }
 function applyAccess(uid: number, v: ReturnType<typeof accessBody>) {
   if (v.home !== undefined) db.prepare("UPDATE users SET home = ? WHERE id = ?").run(v.home, uid);
@@ -1258,19 +1275,19 @@ dashRouter.put("/logins/:id/area", wrap((req) => {
 
 dashRouter.put("/logins/:id/access", wrap((req) => {
   const c = ctxOf(req); needArchitect(c);
-  const uid = Number(req.params.id), v = accessBody(req.body);
+  const uid = Number(req.params.id), emp = req.body?.employee === true, v = emp ? null : accessBody(req.body);
   if (!db.prepare("SELECT 1 AS x FROM users WHERE id = ?").get(uid)) throw new HttpError(404, "User not found");
-  if (uid === c.id && !v.full) throw new HttpError(400, "You cannot take full access away from your own login. Ask another full-access person to do it.");
+  if (uid === c.id && !v?.full) throw new HttpError(400, "You cannot take full access away from your own login. Ask another full-access person to do it.");
   const before = accessSnap(uid);
-  db.exec("BEGIN"); try { applyAccess(uid, v); logAccessChange(c, uid, before); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
+  db.exec("BEGIN"); try { if (v) applyAccess(uid, v); else toEmployee(uid, req.body?.pm === undefined ? undefined : req.body.pm === true); logAccessChange(c, uid, before); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { ok: true };
 }));
 dashRouter.post("/logins-access", wrap((req) => {
   const c = ctxOf(req); needArchitect(c);
-  const ids = idList(req.body?.ids), v = accessBody(req.body);
-  const todo = ids.filter((id) => v.full || id !== c.id), skippedSelf = todo.length < ids.length;
+  const ids = idList(req.body?.ids), emp = req.body?.employee === true, v = emp ? null : accessBody(req.body);
+  const todo = ids.filter((id) => v?.full || id !== c.id), skippedSelf = todo.length < ids.length;
   db.exec("BEGIN");
-  try { for (const id of todo) if (db.prepare("SELECT 1 AS x FROM users WHERE id = ?").get(id)) { const before = accessSnap(id); applyAccess(id, v); logAccessChange(c, id, before, "Access changed (several at once)"); } db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
+  try { for (const id of todo) if (db.prepare("SELECT 1 AS x FROM users WHERE id = ?").get(id)) { const before = accessSnap(id); if (v) applyAccess(id, v); else toEmployee(id); logAccessChange(c, id, before, "Access changed (several at once)"); } db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { ok: true, changed: todo.length, skippedSelf };
 }));
 

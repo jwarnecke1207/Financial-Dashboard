@@ -24,6 +24,15 @@ export const PAGE_LABEL: Record<string, string> = {
   costing: "Job Costing", jobfiles: "Job files", employees: "Employees", import: "Import", inbox: "Document Inbox", fleet: "Fleet Assets", incidents: "Incident Reports", audits: "Daily Safety Audits", jsas: "JSAs", oq: "OQs", borelogs: "Bore Logs", jobmap: "Job maps",
 };
 export const EMPLOYEE_DEFAULT: Record<string, Level> = { entry: "edit", history: "edit" };
+/** What everyone with no role opens: their own time only (the Employee card on Logins' access clean-up, 2026-11-11; meta employee_pages).
+    Never set: Time Entry and Time History, as it always was. Their data is always their own time, whatever pages. */
+export function employeePages(): Record<string, Level> {
+  try {
+    const r = db.prepare("SELECT value FROM meta WHERE key = 'employee_pages'").get() as { value: string } | undefined;
+    const p = r ? cleanAccess({ pages: JSON.parse(r.value) })?.pages : null;
+    return p && Object.keys(p).length ? p : { ...EMPLOYEE_DEFAULT };
+  } catch { return { ...EMPLOYEE_DEFAULT }; }
+}
 export const SUPER_DEFAULT: Record<string, Level> = { overview: "view", entry: "edit", jobs: "view", history: "edit", crews: "view", lineup: "edit", requests: "edit", approval: "edit", payroll: "view", jobmap: "edit", jobrequests: "edit" };
 
 export interface Who {
@@ -163,7 +172,7 @@ function whoIsSaved(userId: number): Who | null {
   let pages: Record<string, Level>, limit: Limit;
   if (saved) ({ pages, limit } = saved);
   else if (sc) { pages = { ...SUPER_DEFAULT }; limit = "company"; }
-  else { pages = { ...EMPLOYEE_DEFAULT }; limit = "own"; }
+  else { pages = employeePages(); limit = "own"; }
   if (limit === "companies") { // some companies: held to the one they're in now
     const ok = (saved?.companies ?? []).filter((id) => db.prepare("SELECT 1 AS x FROM subsidiaries WHERE id = ? AND active = 1").get(id));
     if (!ok.length) return { ...base, full: false, pm: u.position === "PM", pages, limit: "own", company: u.subsidiary_id, codes: [] };
@@ -310,7 +319,7 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'pos_drilling_added'").get(
   if (u && !db.prepare("SELECT 1 AS x FROM access_positions WHERE name = 'Drilling' COLLATE NOCASE").get()) {
     // nothing ticked for him: what he gets now (the old defaults: a superintendent's pages when held to an area, else an employee's)
     const sc = db.prepare("SELECT 1 AS x FROM scopes WHERE user_id = ?").get(u.id);
-    const a = u.role === "admin" ? null : savedAccess(u) ?? { pages: sc ? { ...SUPER_DEFAULT } : { ...EMPLOYEE_DEFAULT }, limit: (sc ? "company" : "own") as Limit, companies: undefined, mva: false, positions: undefined };
+    const a = u.role === "admin" ? null : savedAccess(u) ?? { pages: sc ? { ...SUPER_DEFAULT } : employeePages(), limit: (sc ? "company" : "own") as Limit, companies: undefined, mva: false, positions: undefined };
     if (a && Object.keys(a.pages).length) {
       const access = { pages: a.pages, limit: a.limit, ...(a.companies?.length ? { companies: a.companies } : {}), ...(a.mva ? { mva: true } : {}) };
       const home = u.home || (a.positions || []).find((p) => p.home)?.home || "";

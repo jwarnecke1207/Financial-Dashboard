@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { savedAccess, PAGE_LABEL, SUPER_DEFAULT, EMPLOYEE_DEFAULT, grantsOf, fullCosOf } from "./access";
+import { savedAccess, PAGE_LABEL, SUPER_DEFAULT, employeePages, grantsOf, fullCosOf } from "./access";
 
 /*
   The access change log: who changed whose access, when, and from what to what. Kept for good (access_log). Written by the Logins and
@@ -21,7 +21,7 @@ export function accessSnap(uid: number): Snap | null {
   const grants = grantsOf(uid).map((g) => `${coName(g.c)}: ${pagesText({ pages: g.pages } as Snap)}`).join("; ");
   if (u.role === "admin") { const fc = fullCosOf(u as { full_cos?: string | null; own_co?: number | null; subsidiary_id: number | null }); return { full: true, pm: u.position === "PM", pages: {}, limit: "none", companies: fc.map(coName), company: "", codes: [], mva: false, home, ...(fc.length ? { grants } : {}) }; }
   const saved = savedAccess(u), pos = saved?.positions?.length ? saved.positions : null, hasScope = u.codes != null;
-  const pages = saved ? saved.pages : hasScope ? SUPER_DEFAULT : EMPLOYEE_DEFAULT;
+  const pages = saved ? saved.pages : hasScope ? SUPER_DEFAULT : employeePages();
   let limit: string = saved ? saved.limit : hasScope ? "company" : "own"; if (limit === "company" && !hasScope && !(pos && u.ucomp)) limit = "own";
   const companies = (saved?.companies ?? []).map((id) => (db.prepare("SELECT name FROM subsidiaries WHERE id = ?").get(id) as { name: string } | undefined)?.name ?? `#${id}`);
   return { grants, full: false, pm: u.position === "PM", pages: { ...pages }, limit, companies, company: u.scomp ?? (pos ? u.ucomp ?? "" : ""), codes: hasScope ? (JSON.parse(u.codes!) as string[]) : [], mva: !!saved?.mva, home, position: pos ? pos.map((p) => p.name).join(", ") : "" };
