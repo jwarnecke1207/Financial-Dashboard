@@ -791,13 +791,24 @@ const allowedModules = () => MODULES.filter(m => m.id === 'invoices' ? !!S.canIn
 /* ============ Access clean-up: before and after, and the switch-over (Logins, the Architect, 2026-11-11) ============ */
 async function accessCleanupDrawer() {
   const d = openDrawer('<div class="empty small">Working it out…</div>');
-  let r; try { r = await api('/dash/access-cleanup'); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  let r, POS = new Map(), PEOPLE = [];
+  const loadAll = async () => { const [a, b, c] = await Promise.all([api('/dash/access-cleanup'), api('/dash/positions'), PEOPLE.length ? null : api('/dash/logins')]); r = a; POS = new Map(b.map(p => [String(p.id), p])); if (c) PEOPLE = c.filter(x => x.active && !x.loginOff); };
+  try { await loadAll(); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const P = new Map(r.people.map(p => [p.id, p])), n = v => Number(v || 0).toLocaleString(), s = r.summary;
   const chip = pg => `<span class="pill" style="margin:2px 3px 2px 0;${pg.edit ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : ''}" title="${pg.edit ? 'Open and change' : 'Open only'}">${esc(pg.label)}${pg.edit ? ' ✎' : ''}</span>`;
-  const st = { q: '', only: '', names: {} };
+  const st = { q: '', only: '', names: {}, pending: null, armed: null };
+  /* tap a page tag on a role: off -> opens it -> changes it -> off (a page with nothing to change: off <-> opens it); saved a moment later */
+  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id)), timers = {};
+  const tag = (posId, pg, lv) => `<button type="button" class="pill" data-acupg="${esc(pg.id)}" data-pos="${posId}" title="${lv === 'edit' ? 'Opens and changes it: tap to take it off' : lv === 'view' ? (pg.edit ? 'Opens it: tap so they can change it too' : 'Opens it: tap to take it off') : 'Not in this role: tap to add it'}"
+      style="cursor:pointer;margin:2px 3px 2px 0;font:inherit;font-size:12px;${lv === 'edit' ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : lv === 'view' ? '' : 'opacity:.5;border-style:dashed'}">${esc(pg.label)}${lv === 'edit' ? ' ✎' : ''}</button>`;
+  const savePos = posId => { clearTimeout(timers[posId]); timers[posId] = setTimeout(async () => { const p = POS.get(String(posId)); if (!p) return;
+    try { await api('/dash/positions/' + p.id, { method: 'PUT', body: { name: p.name, home: p.home || '', pages: p.pages, limit: p.limit, companies: p.companies || [], mva: !!p.mva && !!p.pages.incidents, ownCo: !!p.ownCo } });
+      toast(`${p.name} saved: ${Object.keys(p.pages).length} page${Object.keys(p.pages).length === 1 ? '' : 's'}, for everyone in it.`); await reload(); }
+    catch (er) { toast(er.message); await reload(); } }, 900); };
+  const who = v => { v = String(v || '').trim(); const no = (v.match(/#\s*(\S+)$/) || [])[1]; return PEOPLE.find(x => no ? String(x.empNo) === no : x.name.toLowerCase() === v.toLowerCase()); };
   const L = MODULES.find(m => m.id === 'logins');
   const editRole = id => { closeDrawer(); if (S.view?.id !== 'logins') go('logins'); setTimeout(() => { L.openPos(String(id)); $('#l-pos')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 700); };
-  const reload = async () => { try { r = await api('/dash/access-cleanup'); } catch (e) { return toast(e.message); } draw(); if (S.view?.id === 'logins') L.update(); };
+  const reload = async () => { const y = d.scrollTop; try { await loadAll(); } catch (e) { return toast(e.message); } draw(); d.scrollTop = y; if (S.view?.id === 'logins') L.update(); };
   const draw = () => {
     const s = r.summary, q = st.q.toLowerCase(), list = r.people.filter(p => (!q || (p.name + ' ' + p.ext + ' ' + p.role + ' ' + p.today).toLowerCase().includes(q)) && (st.only !== 'decide' || p.decide.length) && (st.only !== 'move' || p.kind === 'move'));
     const action = r.undo ? `<div class="notice small" style="margin:10px 0;border-color:var(--good)"><b>Switched over</b> ${esc(utcWhen(r.undo.at))} by ${esc(r.undo.by)}: ${n(r.undo.people)} ${r.undo.people === 1 ? 'person' : 'people'} put in one role${r.undo.created ? `, ${n(r.undo.created)} new role${r.undo.created === 1 ? '' : 's'} made` : ''}.
@@ -821,10 +832,16 @@ async function accessCleanupDrawer() {
         <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">${ro.existing ? `<b>${esc(ro.name)}</b>` : `<label class="f" style="margin:0;max-width:280px"><span>New role: name it</span><input data-acuname="${esc(ro.key)}" value="${esc(st.names[ro.key] ?? ro.name)}" maxlength="60"></label>`}
           <span class="small mute">${n(ro.people.length)} ${ro.people.length === 1 ? 'person' : 'people'} · sees ${esc(ro.reach)}${ro.moving ? ` · ${n(ro.moving)} to move in` : ''}</span>
           ${ro.posId ? `<button class="btn sm" data-acuedit="${ro.posId}">Change its pages</button>` : ''}</div>
-        <div style="margin:6px 0">${ro.pages.map(chip).join('') || '<span class="mute small">No pages</span>'}${ro.mva ? ' <span class="small mute">· incident reports: car accidents only</span>' : ''}</div>
+        ${ro.posId && POS.get(String(ro.posId)) ? (p => `<div style="margin:6px 0">${PG.map(pg => tag(ro.posId, pg, p.pages[pg.id])).join('')}</div><div class="small mute" style="margin:-2px 0 6px">Tap a page: off → opens it → changes it (✎) → off. It's saved for everyone in ${esc(p.name)}.</div>`)(POS.get(String(ro.posId)))
+          : `<div style="margin:6px 0">${ro.pages.map(chip).join('') || '<span class="mute small">No pages</span>'}${ro.mva ? ' <span class="small mute">· incident reports: car accidents only</span>' : ''}</div>${ro.existing ? '' : "<div class=\"small mute\">You can tap these pages once it's a role (after Switch over).</div>"}`}
         ${!ro.existing ? `<div class="small mute">Set up today as: ${esc(ro.from.join('; '))}</div>` : ''}
         ${ro.near ? `<div class="small" style="margin:4px 0">Close to <b>${esc(ro.near.name)}</b>: in it they'd ${ro.near.gain.length ? `gain ${esc(ro.near.gain.join(', '))}` : ''}${ro.near.gain.length && ro.near.lose.length ? ' and ' : ''}${ro.near.lose.length ? `lose ${esc(ro.near.lose.join(', '))}` : ''}.</div>` : ''}
-        <div class="small mute">${ro.people.slice(0, 40).map(id => esc(P.get(id)?.name || '')).join(', ')}${ro.people.length > 40 ? ` and ${n(ro.people.length - 40)} more` : ''}</div></div>`).join('')}
+        ${ro.posId ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${ro.people.map(id => `<span class="pill small" style="display:inline-flex;gap:4px;align-items:center">${esc(P.get(id)?.name || '')}<button type="button" data-acurm="${id}" data-pos="${ro.posId}" title="Take them out of ${esc(ro.name)}: they'd only see their own time" style="border:0;background:none;cursor:pointer;color:inherit;padding:0 2px;font:inherit">${st.armed === id + ':' + ro.posId ? 'take out?' : '✕'}</button></span>`).join('')}</div>
+          <div style="margin-top:8px">${st.pending && st.pending.pos === ro.posId ? (x => `<div class="notice small" style="margin:0">${x.full ? `<b>${esc(x.name)}</b> has <b>full access</b> now; this takes it away and gives them ${esc(ro.name)} instead.` : `Put <b>${esc(x.name)}</b> in ${esc(ro.name)}${x.inRole ? ` (instead of ${esc(x.inRole)})` : ''}? They keep their own company and areas.`}
+              <div style="margin-top:6px;display:flex;gap:6px"><button class="btn sm pri" data-acuaddgo="${ro.posId}">${x.full ? 'Switch them to ' : 'Add to '}${esc(ro.name)}</button><button class="btn sm" data-acuaddno>Cancel</button></div></div>`)(st.pending)
+            : `<input class="in" list="acu-emps" data-acuadd="${ro.posId}" placeholder="Add someone: type a name or employee #" style="max-width:340px;padding:5px 8px">`}</div>`
+          : `<div class="small mute">${ro.people.slice(0, 40).map(id => esc(P.get(id)?.name || '')).join(', ')}${ro.people.length > 40 ? ` and ${n(ro.people.length - 40)} more` : ''}</div>`}</div>`).join('')}
+      <datalist id="acu-emps">${PEOPLE.map(x => `<option value="${esc(x.name)}${x.empNo ? ' #' + esc(x.empNo) : ''}">`).join('')}</datalist>
       <h4 style="margin:18px 0 6px">Everyone</h4>
       <div class="bar"><label class="f" style="flex:2 1 220px">Search<input id="acu-q" type="search" value="${esc(st.q)}" placeholder="Name, employee #, role"></label>
         <label class="f">Show<select id="acu-only"><option value="">Everyone</option><option value="move"${st.only === 'move' ? ' selected' : ''}>Not in one role yet</option><option value="decide"${st.only === 'decide' ? ' selected' : ''}>Needs a decision</option></select></label></div>
@@ -834,6 +851,22 @@ async function accessCleanupDrawer() {
         <td class="small">${p.decide.map(x => `<div style="color:var(--warn)">⚠ ${esc(x)}</div>`).join('')}${p.notes.length ? `<div class="mute">${esc(p.notes.join('; '))}</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="empty small">Nobody matches.</td></tr>'}</tbody></table></div>`;
     d.querySelectorAll('[data-acuname]').forEach(i => i.oninput = () => { st.names[i.dataset.acuname] = i.value; });
     d.querySelectorAll('[data-acuedit]').forEach(b => b.onclick = () => editRole(b.dataset.acuedit));
+    const redraw = () => { const y = d.scrollTop; draw(); d.scrollTop = y; };
+    d.querySelectorAll('[data-acupg]').forEach(b => b.onclick = () => { const p = POS.get(b.dataset.pos); if (!p) return; const pg = PG.find(x => x.id === b.dataset.acupg), cur = p.pages[pg.id];
+      const next = !cur ? 'view' : cur === 'view' && pg.edit ? 'edit' : null; if (next) p.pages[pg.id] = next; else delete p.pages[pg.id];
+      redraw(); savePos(p.id); });
+    d.querySelectorAll('[data-acuadd]').forEach(i => i.onchange = () => { const x = who(i.value); if (!x) return toast('Pick a name from the list'); const pos = Number(i.dataset.acuadd);
+      if ((x.access?.pos || []).length === 1 && x.access.pos[0].id === pos) { i.value = ''; return toast(`${x.name} is already in it.`); }
+      st.pending = { pos, id: x.id, name: x.name, full: !!x.access?.full, inRole: (x.access?.pos || []).map(q => q.name).join(' + ') }; redraw(); });
+    d.querySelectorAll('[data-acuaddno]').forEach(b => b.onclick = () => { st.pending = null; redraw(); });
+    d.querySelectorAll('[data-acuaddgo]').forEach(b => b.onclick = async () => { const x = st.pending; if (!x) return; b.disabled = true;
+      try { await api(`/dash/logins/${x.id}/access`, { method: 'PUT', body: { full: false, positions: [x.pos] } }); toast(`${x.name} is now in ${POS.get(String(x.pos))?.name || 'the role'}.`); st.pending = null; PEOPLE = []; await reload(); }
+      catch (er) { toast(er.message); b.disabled = false; } });
+    d.querySelectorAll('[data-acurm]').forEach(b => b.onclick = async () => { const k = b.dataset.acurm + ':' + b.dataset.pos;
+      if (st.armed !== k) { st.armed = k; return redraw(); }
+      st.armed = null; const nm = P.get(+b.dataset.acurm)?.name || 'They';
+      try { await api(`/dash/logins/${b.dataset.acurm}/access`, { method: 'PUT', body: { full: false, pages: { entry: 'edit', history: 'edit' }, limit: 'own', companies: [], mva: false } }); toast(`${nm} is out of the role: they only see their own time now.`); PEOPLE = []; await reload(); }
+      catch (er) { toast(er.message); } });
     $('#acu-q', d).oninput = debounce(e => { st.q = e.target.value; const y = d.scrollTop; draw(); d.scrollTop = y; const i = $('#acu-q', d); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250);
     $('#acu-only', d).onchange = e => { st.only = e.target.value; const y = d.scrollTop; draw(); d.scrollTop = y; };
     if ($('#acu-go', d)) $('#acu-go', d).onclick = async e => { const b = e.target;
