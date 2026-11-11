@@ -119,7 +119,7 @@ function splitEntry(s: number, f: number, paidMin: number): Seg[] {
   return segs;
 }
 
-export interface Line { date: string; empNo: string; employee: string; company: string; job: string; jobDesc: string; area: string; payId: string; units: number | null; amount: number | null; sections?: string[]; why?: string; always?: boolean; zero?: boolean }
+export interface Line { date: string; empNo: string; employee: string; company: string; job: string; jobDesc: string; area: string; payId: string; units: number | null; amount: number | null; rigHours?: number; sections?: string[]; why?: string; always?: boolean; zero?: boolean }
 
 type RowT = { id: number; date: string; s: string; f: string; h: number; rank: string | null; uid: number; name: string; ext: string | null; urank: string | null; comp: string; jn: string; jd: string };
 const ROWS_SQL = `SELECT te.id AS id, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, te.rank AS rank, u.id AS uid, u.name AS name, u.external_id AS ext, u.rank AS urank,
@@ -277,7 +277,7 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
       const uid = k.split("|")[0];
       if (!days.get(uid + "|" + l.date)?.welder) continue;
       const amount = r2((l.reg + l.dbl) * rigRate);
-      if (amount > 0) lines.push({ ...l, payId: "Welders Rig Reimbursement", units: null, amount, why: `${r2(l.reg + l.dbl)} hrs × $${rigRate} an hour` });
+      if (amount > 0) lines.push({ ...l, payId: "Welders Rig Reimbursement", units: null, amount, rigHours: r2(l.reg + l.dbl), why: `${r2(l.reg + l.dbl)} hrs × $${rigRate} an hour` });
     }
   }
   const firstJob = new Map<string, { jn: string; jd: string }>();

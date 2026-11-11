@@ -118,17 +118,20 @@ function withLines(cur: ReturnType<typeof areaWeek>, wd: ReturnType<typeof weekD
   const r2 = (n: number) => Math.round(n * 100) / 100;
   return { ...cur, fp: undefined, rows: cur.rows.map((r0) => {
     const pk = (r0.ext || String(r0.id)) + "|" + r0.name, pl = (payBy.get(pk) ?? []).sort((a, b) => a.date.localeCompare(b.date) || a.job.localeCompare(b.job) || a.payId.localeCompare(b.payId));
-    const tot = { dbl: 0, pd: 0, rig: 0, ot: 0, dt: 0 };
+    const tot = { dbl: 0, pd: 0, rig: 0, ot: 0, dt: 0, pdDays: 0, rigH: 0 };
     // each day, for this area: Grade 1 double time, per diem, rig, and overtime (1.5x past 40 in the week; no double time for long weeks)
     const cells = r0.cells.map((c) => {
       const here = pl.filter((l) => l.date === c.date && String(l.area).toUpperCase() === area), o = otBy.get(pk + "|" + c.date);
       const dbl = r2(here.reduce((a, l) => a + (l.payId === "Double Time" ? l.units ?? 0 : 0), 0)), pd = r2(here.reduce((a, l) => a + (l.payId === "Per Diem" ? l.amount ?? 0 : 0), 0));
       const rig = r2(here.reduce((a, l) => a + (l.payId === "Welders Rig Reimbursement" ? l.amount ?? 0 : 0), 0)), ot = r2(o?.ot ?? 0), dt = r2(o?.dt ?? 0);
-      tot.dbl += dbl; tot.pd += pd; tot.rig += rig; tot.ot += ot; tot.dt += dt;
-      return { ...c, dbl, pd: money ? pd : null, rig: money ? rig : null, ot, dt };
+      // the same without money (supers, the owner 2026-11-11: "days of per diem and hours of Rig pay instead of the monetary numbers")
+      const pdDay = here.some((l) => l.payId === "Per Diem" && (l.amount ?? 0) > 0) ? 1 : 0, rigH = r2(here.reduce((a, l) => a + (l.payId === "Welders Rig Reimbursement" ? l.rigHours ?? 0 : 0), 0));
+      tot.dbl += dbl; tot.pd += pd; tot.rig += rig; tot.ot += ot; tot.dt += dt; tot.pdDays += pdDay; tot.rigH += rigH;
+      return { ...c, dbl, pd: money ? pd : null, rig: money ? rig : null, pdDay, rigH, ot, dt };
     });
-    const r = { ...r0, cells, pay: { dbl: r2(tot.dbl), pd: money ? r2(tot.pd) : null, rig: money ? r2(tot.rig) : null, ot: r2(tot.ot), dt: r2(tot.dt) },
-      payLines: pl.filter((l) => money || l.amount == null || l.units != null).map((l) => ({ date: l.date, jn: l.job, job: l.jobDesc.replace(l.job, "").trim(), area: String(l.area).toUpperCase(), payId: l.payId, units: l.units, amount: money ? l.amount : null })) };
+    const r = { ...r0, cells, pay: { dbl: r2(tot.dbl), pd: money ? r2(tot.pd) : null, rig: money ? r2(tot.rig) : null, pdDays: tot.pdDays, rigH: r2(tot.rigH), ot: r2(tot.ot), dt: r2(tot.dt) },
+      payLines: pl.filter((l, i) => money || l.payId !== "Per Diem" || !pl.slice(0, i).some((x) => x.payId === "Per Diem" && x.date === l.date)).map((l) => ({ date: l.date, jn: l.job, job: l.jobDesc.replace(l.job, "").trim(), area: String(l.area).toUpperCase(), payId: l.payId,
+        units: money ? l.units : l.payId === "Welders Rig Reimbursement" ? l.rigHours ?? null : l.units, amount: money ? l.amount : null, ...(money ? {} : { days: l.payId === "Per Diem" ? 1 : undefined }) })) };
     const lines = mine.filter((e) => e.uid === r.id).sort((a, b) => a.date.localeCompare(b.date) || a.s.localeCompare(b.s))
       .map((e) => ({ id: e.id, date: e.date, jn: e.jn, area: e.area!, s: e.s, f: e.f, h: e.h, ...(info.get(e.id) ?? { job: "", notes: "", by: "", equip: "" }) }));
     const zeros = wd.days.flatMap((d) => { const m = wd.marks.get(r.id + "|" + d); return m ? [{ date: d, reason: m.reason, by: m.by ?? "" }] : []; });
