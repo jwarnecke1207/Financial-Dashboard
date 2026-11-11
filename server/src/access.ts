@@ -202,8 +202,13 @@ export const unlimited = (w: Who) => w.full || w.limit === "none";
     accounting roles"): costs, revenue, profit, pay amounts and rates, per diem amounts, invoice amounts, bid amounts, fuel cost. Full access
     always; any other role only with the Money tag ticked. Every screen, export and API that shows money checks this. */
 export const seesMoney = (w: Who | null | undefined) => !!w && can(w, "money");
-/** A job's Contract written as a price ("$123,456", from a won bid) is money; a contract number (080.90016) isn't. */
-export const moneyText = (v: unknown) => /\$/.test(String(v ?? ""));
+/** A job's Contract written as a price is money; a contract number (080.90016), PO, work order or town isn't. A price: "$" or USD/dollars,
+    "125,000" or "1,250,000.00" (grouped by commas), "98000.00" (two decimals), "125k" / "1.2M". A bare "125000" can't be told from a PO
+    number, so it shows. (Checked against every contract on file, 2026-11-11: none of them is taken for a price.) */
+export const moneyText = (v: unknown) => {
+  const s = String(v ?? "").trim();
+  return /\$|\b(usd|dollars?)\b/i.test(s) || /^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(s) || /^\d+\.\d{2}$/.test(s) || /^\d+(\.\d+)?\s*[km]$/i.test(s);
+};
 /** A job's files: needs access to Job files, and the job inside the login's company and job codes (a login held to its own time has none). */
 export function jobAllowed(w: Who, jobId: number): boolean {
   if (unlimited(w)) return true;
