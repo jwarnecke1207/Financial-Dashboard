@@ -4052,7 +4052,7 @@ function findCrews(from) {
   for (const members of cl.values()) {
     const ck = crewKeyOf.get(members);
     if (!ck) { if (members.length === 2) members.forEach((m, i) => partner.set(m, S.EMPS.get(members[1 - i])?.name || '')); continue; }
-    if (!members.length) continue; members.forEach(m => placed.add(m));
+    if (!members.length && !LU) continue; members.forEach(m => placed.add(m)); // a BC number on the Lineup is a crew even with no time that week
     const set = new Set(members), jobs = new Map(), leads = new Map(); let hours = 0;
     const mem = members.map(id => {
       const ents = byEmp.get(id), h = sum(ents), dset = new Set(ents.map(x => x.d));
@@ -4061,7 +4061,7 @@ function findCrews(from) {
       hours += h; return { id, name: S.EMPS.get(id)?.name || 'Unknown', rank: S.EMPS.get(id)?.rank || '', ext: S.EMPS.get(id)?.ext || '', hours: h, days: dset.size, withCrew, ents, moved: movedIds.has(id) };
     }).sort((a, b) => (LU ? (String(defOf.get(ck)?.userId) === a.id ? 0 : 1) - (String(defOf.get(ck)?.userId) === b.id ? 0 : 1) : 0) || (a.rank === 'FOR' ? 0 : 1) - (b.rank === 'FOR' ? 0 : 1) || b.hours - a.hours);
     const lead = [...leads].sort((a, b) => b[1] - a[1])[0], def = defOf.get(ck);
-    crews.push({ key: ck, code: def?.code || '', area: def?.area || '', members: mem, jobs: [...jobs].map(([j, v]) => ({ j, h: v.h, d: v.days.size })).sort((a, b) => b.h - a.h), hours, lead: lead ? lead[0] : '', foreman: def ? (def.match || def.foreman + ' (not matched)') : mem.find(m => m.rank === 'FOR')?.name || '' });
+    crews.push({ key: ck, code: def?.code || '', area: def?.area || '', members: mem, jobs: [...jobs].map(([j, v]) => ({ j, h: v.h, d: v.days.size })).sort((a, b) => b.h - a.h), hours, lead: lead ? lead[0] : '', foreman: def ? (def.match || def.foreman + ' (not matched)') : mem.find(m => m.rank === 'FOR')?.name || '', noMatch: !!def && def.userId == null, also: def?.also || '', luForeman: def?.foreman || '' });
   }
   crews.sort((a, b) => order.get(b.key)[0] - order.get(a.key)[0] || order.get(b.key)[1] - order.get(a.key)[1]);
   const alone = [...byEmp].filter(([id]) => !placed.has(id)).map(([id, ents]) => ({ id, name: S.EMPS.get(id)?.name || 'Unknown', rank: S.EMPS.get(id)?.rank || '', hours: sum(ents), days: new Set(ents.map(x => x.d)).size, jobs: [...new Set(ents.map(x => x.j))], partner: partner.get(id) || '', ents, moved: movedIds.has(id) })).sort((a, b) => b.hours - a.hours);
@@ -4069,7 +4069,7 @@ function findCrews(from) {
   return { from, to, crews, idle, lineup: !!LU, alone, drivers: solo('drivers'), welders: solo('welders'), people: new Set(all.map(x => x.e)).size, hours: sum(all) };
 }
 MODULES.push({
-  id: 'crews', label: 'Crews', title: 'Crews', sub: 'Who worked in each crew this week. With the crew lineup loaded, each crew (LV #) is its foreman plus the people who worked alongside them; without it, crews of 3 or 4 are guessed from the times. Truck drivers and welders are listed on their own.',
+  id: 'crews', label: 'Crews', title: 'Crews', sub: 'Who worked in each crew this week. Every BC number on that week\'s Lineup is a crew: its foreman plus the people who worked alongside them. Weeks with no Lineup use the crew lineup workbook, or guess crews of 3 or 4 from the times. Truck drivers and welders are listed on their own.',
   mount(root) {
     const lastD = S.ENT.reduce((m, x) => x.d > m ? x.d : m, ''); if (!cq.week) cq.week = weekStart(lastD || TODAY);
     $('#head-actions').innerHTML = '<button class="btn" id="cr-csv">Download CSV</button>';
@@ -4101,10 +4101,20 @@ MODULES.push({
     api('/dash/crew-names').then(d => { cq.names = d.names || {}; this.update(); }).catch(() => { });
     this.update();
   },
-  async loadLineup() { try { const d = await api('/dash/crew-lineup'); cq.lineup = d.crews || []; cq.loaded = d.loaded; } catch { cq.lineup = []; } this.update(); },
+  async loadLineup() {
+    const wk = cq.week; cq.luWeek = wk;
+    try { const d = await api('/dash/crew-lineup?week=' + wk); if (cq.week !== wk) return; cq.lineup = d.crews || []; cq.loaded = d.loaded; cq.luSource = d.source || ''; }
+    catch { cq.lineup = []; cq.luSource = ''; }
+    this.update();
+  },
   /* the crew lineup card: what is loaded, uploading a new one, and matching each foreman to an employee */
   drawLineup() {
     const el = $('#cr-lu'); if (!el) return; $('#cr-sens').closest('label').hidden = !!cq.lineup.length;
+    if (cq.luSource === 'lineup') { // the crews come from the Lineup page for this week: foremen are fixed there (the employee on the row)
+      const un = cq.lineup.filter(c => c.userId == null && !c.also);
+      el.innerHTML = `<div class="notice small" style="margin-bottom:14px">Crews come from the <b>Lineup</b> page: ${cq.lineup.length} BC number${cq.lineup.length === 1 ? '' : 's'} the week of ${fmtD(cq.week)}. Each one is its foreman plus the people who worked alongside them (same job, overlapping time) or whose time they entered.${un.length ? ` <b>Foreman not matched to an employee:</b> ${un.map(c => `${esc(c.code)} ${esc(c.foreman || '(no foreman)')}`).join(', ')}. Pick the employee on that Lineup row so the crew fills in.` : ''}</div>`;
+      return;
+    }
     const L = cq.loaded, n = cq.lineup.length, unmatched = cq.lineup.filter(c => c.userId == null);
     if (!(may('crews', 'edit') && S.unlimited)) { el.innerHTML = n ? `<div class="mute small" style="margin:0 0 10px">Crews and foremen from the crew lineup${L ? ` loaded ${fmtD(L.at.slice(0, 10))}` : ''}.</div>` : ''; return; }
     if (!this.empOpts) { const act = [...S.EMPS.values()].filter(e => !e.term).sort((a, b) => a.name.localeCompare(b.name)); this.empIds = new Set(act.map(e => String(e.id)));
@@ -4153,6 +4163,7 @@ MODULES.push({
       const wk = cq.week; cq.movesWeek = wk; cq.moves = {};
       api('/dash/crew-moves?week=' + wk).then(d => { if (cq.movesWeek === wk) { cq.moves = d.moves || {}; this.update(); } }).catch(() => { });
     }
+    if (cq.luWeek !== cq.week) this.loadLineup(); // each week has its own Lineup crews
     const r = this.r = findCrews(cq.week), q = cq.q.toLowerCase(); this.drawLineup();
     $('#cr-idle').innerHTML = r.idle.length ? `<div class="mute small" style="margin:0 0 14px">No time this week for: ${r.idle.map(c => `${esc(c.code)} (${esc(c.match || c.foreman)})`).join(', ')}.</div>` : '';
     const crewOpts = r.crews.map(c => ({ key: c.key, label: `${crewName(c)} (${c.members.length})` }));
@@ -4170,7 +4181,7 @@ MODULES.push({
       const cell = (m, d) => { const es = m.ents.filter(x => x.d === d); if (!es.length) return '<td></td>'; const byJ = new Map(); es.forEach(x => byJ.set(x.j, (byJ.get(x.j) || 0) + x.h)); return `<td class="num" title="${esc([...byJ].map(([j, h]) => `${j}: ${fmtH(h)} hrs`).join('\n'))}"><b>${fmtH(sum(es))}</b><div class="mute small">${esc([...byJ.keys()].map(jobShort).join(', '))}</div></td>`; };
       return `<div class="card" style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><h2 style="margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap">${cq.editing === c.key ? `<input id="cr-ed" maxlength="60" value="${esc(crewName(c))}" style="font:inherit;min-width:200px"><button class="btn sm pri" data-cn-save="${esc(c.key)}">Save</button><button class="btn sm" data-cn-cancel>Cancel</button>` : `<span>${esc(crewName(c))}</span>${c.area ? ` <span class="pill">${esc(c.area)}</span>` : ''}${may('crews', 'edit') ? `<button class="btn sm" data-cn-edit="${esc(c.key)}" title="Rename this crew. The name stays with the crew from week to week.">Rename</button>` : ''}`} <span class="mute" style="font-weight:400">· ${c.members.length} people · ${fmtH(c.hours)} hrs</span></h2><div class="mute small">${c.lead ? `Time entered by <b>${esc(c.lead)}</b>` : ''}${c.lead && c.foreman ? ' · ' : ''}${c.foreman ? `Foreman <b>${esc(c.foreman)}</b>` : ''}</div></div>
         <div class="csub">Jobs: ${c.jobs.slice(0, 6).map(j => `<a href="#" data-job="${esc(j.j)}" class="mono">${esc(j.j)}</a> (${fmtH(j.h)} hrs, ${j.d} day${j.d === 1 ? '' : 's'})`).join(' · ')}${c.jobs.length > 6 ? ` · and ${c.jobs.length - 6} more` : ''}</div>
-        <div class="tablewrap"><table><thead><tr><th>Employee</th><th>Rank</th>${days.map((d, k) => `<th class="num">${dn[k]} ${+d.slice(5, 7)}/${+d.slice(8)}</th>`).join('')}<th class="num">Hours</th><th class="num">Days with crew</th>${may('crews', 'edit') ? '<th></th>' : ''}</tr></thead><tbody>${c.members.map(m => `<tr><td><a href="#" data-emp="${esc(m.id)}">${esc(m.name)}</a>${movedPill(m)}</td><td>${esc(m.rank)}</td>${days.map(d => cell(m, d)).join('')}<td class="num">${fmtH(m.hours)}</td><td class="num">${m.withCrew} of ${m.days}</td>${may('crews', 'edit') ? `<td>${mvSel(m.id, c.key, m.moved, true)}</td>` : ''}</tr>`).join('')}</tbody></table></div></div>`;
+        ${!c.members.length ? `<div class="small mute" style="margin-top:6px">${c.also ? esc(c.also) + '.' : c.noMatch ? `Foreman ${esc(c.luForeman || '(none on the Lineup)')} isn't matched to an employee: pick the employee on the Lineup row.` : `No time this week for ${esc(c.foreman)}.`}${may('crews', 'edit') ? ' Use “Move to…” on anyone below to put them in this crew.' : ''}</div>` : `<div class="tablewrap"><table><thead><tr><th>Employee</th><th>Rank</th>${days.map((d, k) => `<th class="num">${dn[k]} ${+d.slice(5, 7)}/${+d.slice(8)}</th>`).join('')}<th class="num">Hours</th><th class="num">Days with crew</th>${may('crews', 'edit') ? '<th></th>' : ''}</tr></thead><tbody>${c.members.map(m => `<tr><td><a href="#" data-emp="${esc(m.id)}">${esc(m.name)}</a>${movedPill(m)}</td><td>${esc(m.rank)}</td>${days.map(d => cell(m, d)).join('')}<td class="num">${fmtH(m.hours)}</td><td class="num">${m.withCrew} of ${m.days}</td>${may('crews', 'edit') ? `<td>${mvSel(m.id, c.key, m.moved, true)}</td>` : ''}</tr>`).join('')}</tbody></table></div>`}</div>`;
     }).join('') : `<div class="empty">${r.crews.length ? 'No crew matches that search.' : 'No crews found for this week. Try another week, or a looser grouping.'}</div>`;
     const al = r.alone.filter(a => !q || a.name.toLowerCase().includes(q) || a.jobs.some(j => j.toLowerCase().includes(q)));
     this.mvSel = mvSel; this.movedPill = movedPill;

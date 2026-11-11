@@ -2,7 +2,7 @@ import express, { Router, Request } from "express";
 import * as XLSX from "xlsx";
 import { db } from "../db";
 import { whoIs, can, unlimited, deniedMessage } from "../access";
-import { HttpError } from "../shared";
+import { HttpError, addDays } from "../shared";
 import { lev } from "../fuzzy";
 
 /*
@@ -86,11 +86,49 @@ function readLineup(buf: Buffer) {
   return { crews, sheets, unlabeled: [...unlabeled], dupes };
 }
 
+/* The Lineup page's crews for a week (the owner, 2026-11-11: "there should be a crew on the crews page associated with every BC number on the
+   lineup. Use the lineup to place the foremen and then work from there. The BC number is tied to the foreman"). Every BC number (LV #) on
+   that week's Lineup is a crew; its foreman is the one it has on most days that week, matched by the employee # the Lineup row is linked to
+   (else by name). The Crews page then adds the people who worked alongside that foreman. A foreman under two BC numbers that week leads the
+   one with more days; the other still shows, without him. */
+type LuRow = { lv?: string; foreman?: string; emp?: string };
+export function weekLineupCrews(week: string) {
+  const rows = db.prepare("SELECT date, area, sort, crews FROM lineup_sections WHERE date BETWEEN ? AND ? ORDER BY date, sort").all(week, addDays(week, 6)) as { date: string; area: string; sort: number; crews: string }[];
+  const seen = new Map<string, { area: Map<string, number>; who: Map<string, { name: string; emp: string; n: number }>; first: number }>();
+  let i = 0;
+  for (const r of rows) {
+    let list: LuRow[] = []; try { list = JSON.parse(r.crews); } catch { list = []; }
+    for (const c of list) {
+      const code = text(c.lv).toUpperCase().replace(/\s+/g, ""); if (!/^[A-Z]{2,6}-?\d{1,4}$/.test(code)) continue; // BC37, BC-07 ... (not rigs or notes)
+      const x = seen.get(code) ?? seen.set(code, { area: new Map(), who: new Map(), first: i++ }).get(code)!;
+      if (r.area) x.area.set(r.area.toUpperCase(), (x.area.get(r.area.toUpperCase()) ?? 0) + 1);
+      const name = title(text(c.foreman).split(/\s+-\s+/)[0].trim()), emp = text(c.emp); if (!name && !emp) continue; // "Osvaldo - DW21" is Osvaldo on rig DW21
+      const k = emp ? "e:" + emp : "n:" + norm(name), w = x.who.get(k) ?? x.who.set(k, { name, emp, n: 0 }).get(k)!; w.n++; if (name) w.name = name;
+    }
+  }
+  if (!seen.size) return null;
+  const emps = (db.prepare("SELECT u.id, u.name, u.rank, u.active, (SELECT COUNT(*) FROM time_entries te WHERE te.user_id = u.id) AS n FROM users u WHERE (u.role <> 'admin' OR u.position = 'PM') AND u.merged_into IS NULL").all() as unknown as Emp[]).map((e) => ({ e, toks: norm(e.name).split(" ").filter((t) => t.length > 1) }));
+  const byNo = db.prepare("SELECT id, name FROM users WHERE external_id = ? AND merged_into IS NULL ORDER BY active DESC, id LIMIT 1");
+  const list = [...seen].map(([code, x]) => {
+    const f = [...x.who.values()].sort((a, b) => b.n - a.n)[0], area = [...x.area].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+    const u = f?.emp ? byNo.get(f.emp) as { id: number; name: string } | undefined : undefined, m = u ? { id: u.id, name: u.name, exact: true } : f?.name ? matchName(f.name, emps) : null;
+    return { code, area, foreman: f?.name || "", days: f?.n ?? 0, userId: m?.id ?? null, match: m?.name ?? "", exact: !!m?.exact, first: x.first };
+  });
+  // a foreman leads one crew a week: the BC number he's on most days (ties: the first on the lineup)
+  const lead = new Map<number, (typeof list)[number]>();
+  for (const c of list) if (c.userId != null) { const o = lead.get(c.userId); if (!o || c.days > o.days || (c.days === o.days && c.first < o.first)) lead.set(c.userId, c); }
+  for (const c of list) { const L = c.userId != null ? lead.get(c.userId) : undefined; if (L && L !== c) { (c as { also?: string }).also = `${c.match || c.foreman} leads ${L.code} more days this week`; c.userId = null; c.match = ""; } }
+  return list.sort((a, b) => a.area.localeCompare(b.area) || a.code.localeCompare(b.code, undefined, { numeric: true })).map(({ first: _f, ...c }) => c);
+}
+
 crewLineupRouter.get("/", handle((req) => {
   needCrews(req);
+  // a week asked for that has Lineup crews: those (the Lineup page); otherwise the crew lineup workbook loaded here
+  const week = String(req.query.week ?? ""), fromLineup = /^\d{4}-\d{2}-\d{2}$/.test(week) ? weekLineupCrews(week) : null;
+  if (fromLineup) return { crews: fromLineup, source: "lineup", week, loaded: null };
   const crews = db.prepare("SELECT d.code, d.area, d.foreman_name AS foreman, d.user_id AS userId, u.name AS match FROM crew_defs d LEFT JOIN users u ON u.id = d.user_id ORDER BY d.sort").all();
   const meta = db.prepare("SELECT value FROM meta WHERE key = 'crew_lineup_loaded'").get() as { value: string } | undefined;
-  return { crews, loaded: meta ? JSON.parse(meta.value) : null };
+  return { crews, source: crews.length ? "workbook" : "", week, loaded: meta ? JSON.parse(meta.value) : null };
 }));
 
 crewLineupRouter.post("/", express.raw({ type: () => true, limit: "20mb" }), handle((req) => {
