@@ -4,7 +4,19 @@ import { whoIs, can, unlimited, deniedMessage, PAGE_LABEL, Level, Who, seesMoney
 import { db, POLY_AREAS, jobArea } from "../db";
 import { HttpError } from "../shared";
 
-/* Admin-only job costing, fed by the NetSuite "Job Profit" report (Excel or CSV). */
+/* Admin-only job costing, fed by the NetSuite "Job Profit" report (Excel or CSV).
+   A report UPDATES the projects it has; projects it doesn't have keep their numbers from the report they last came in (2026-11-11, the
+   owner: NetSuite emails at most 10,000 rows, so the emailed report is filtered to recent projects). report_at = when each project's
+   numbers were loaded: the Inbox invoices recorded after that are added on top (pendingInvoices). */
+try { db.exec("ALTER TABLE job_costs ADD COLUMN report_at TEXT"); } catch { /* already there */ }
+// once: the projects already loaded came from the last report, so they get its date (else they'd take the next load's date)
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'job_costs_report_at'").get()) {
+  const m = db.prepare("SELECT value FROM meta WHERE key = 'job_costs_uploaded'").get() as { value: string } | undefined;
+  const at = m ? String(JSON.parse(m.value).at || "").replace("T", " ").slice(0, 19) : "";
+  const n = at ? Number(db.prepare("UPDATE job_costs SET report_at = ? WHERE report_at IS NULL").run(at).changes) : 0;
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('job_costs_report_at', ?)").run(JSON.stringify({ at: new Date().toISOString(), rows: n, reportAt: at }));
+  if (n) console.log(`Job Costing: ${n} projects dated to the report they came from (${at})`);
+}
 export const jobCostsRouter = Router();
 
 function needAdmin(req: Request, page: string, level: Level = "view") {
@@ -70,11 +82,14 @@ const readJobProfit = (buf: unknown) => {
 };
 /** Is this the NetSuite Job Profit report? (a report emailed to the Document Inbox) */
 export const isJobProfit = (buf: unknown) => { try { readJobProfit(buf); return true; } catch { return false; } };
+/** How many rows a Job Profit report file has, before any are skipped (NetSuite's emails stop at 10,000) */
+export const jobProfitRows = (buf: unknown) => readJobProfit(buf).rows.length;
 /** How many projects a Job Profit report file has (the same rows the loader takes) */
 export const jobProfitProjects = (buf: unknown) => { const { rows, col } = readJobProfit(buf); return new Set(rows.map((r) => text(col(r, "project number"))).filter((n) => n && !/total/i.test(n))).size; };
 /** How many projects the last Job Profit report loaded had (a much smaller emailed one waits for a person) */
 export const jobProfitCount = () => (db.prepare("SELECT COUNT(*) AS n FROM job_costs").get() as { n: number }).n;
-/** Load the NetSuite Job Profit report: Job Costing's Upload, or one emailed to the Document Inbox (agent/reports.ts). It replaces the last one. */
+/** Load the NetSuite Job Profit report: Job Costing's Upload, or one emailed to the Document Inbox (agent/reports.ts). It updates the
+    projects in the file and keeps the others as they were. */
 export function loadJobProfit(buf: unknown, file: string, by: string) {
   const { rows, col } = readJobProfit(buf);
 
@@ -101,33 +116,40 @@ export function loadJobProfit(buf: unknown, file: string, by: string) {
 
   db.exec("BEGIN IMMEDIATE");
   try {
-    db.exec("DELETE FROM job_costs");
+    const at = new Date().toISOString().replace("T", " ").slice(0, 19), before = jobProfitCount();
     const ins = db.prepare(
-      "INSERT INTO job_costs (project_number, description, last_update, revenue, costs, profit, manager, work_order, department, inactive, state, class, company) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      `INSERT INTO job_costs (project_number, description, last_update, revenue, costs, profit, manager, work_order, department, inactive, state, class, company, report_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(project_number) DO UPDATE SET description = excluded.description, last_update = excluded.last_update, revenue = excluded.revenue, costs = excluded.costs,
+         profit = excluded.profit, manager = excluded.manager, work_order = excluded.work_order, department = excluded.department, inactive = excluded.inactive,
+         state = excluded.state, class = excluded.class, company = excluded.company, report_at = excluded.report_at`
     );
+    let added = 0;
     let matched = 0, revenue = 0, costs = 0;
     for (const r of byNum.values()) {
       const pfx = r.n.split("-")[0];
       const comp = known.get(r.n) ?? PREFIX_COMPANY[pfx] ?? (pfx === "01" ? (POLY_AREAS.has(jobArea(r.n)) ? "Poly Distribution" : "Pipeline") : "");
       if (known.has(r.n)) matched++;
       revenue += r.rev; costs += r.cost;
-      ins.run(r.n, r.desc, r.last || null, Math.round(r.rev * 100) / 100, Math.round(r.cost * 100) / 100, Math.round(r.profit * 100) / 100, r.pm, r.wo, r.dept, r.inactive, r.state, r.cls, comp);
+      ins.run(r.n, r.desc, r.last || null, Math.round(r.rev * 100) / 100, Math.round(r.cost * 100) / 100, Math.round(r.profit * 100) / 100, r.pm, r.wo, r.dept, r.inactive, r.state, r.cls, comp, at);
     }
+    added = jobProfitCount() - before;
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('job_costs_uploaded', ?)").run(
-      JSON.stringify({ at: new Date().toISOString(), file, by, count: byNum.size })
+      JSON.stringify({ at: new Date().toISOString(), file, by, count: byNum.size, added, kept: before + added - byNum.size })
     );
     db.exec("COMMIT");
-    return { projects: byNum.size, matchedToAppJobs: matched, skippedRows: skipped, mergedDuplicates: merged, revenue, costs, profit: revenue - costs };
+    return { projects: byNum.size, added, kept: before + added - byNum.size, matchedToAppJobs: matched, skippedRows: skipped, mergedDuplicates: merged, revenue, costs, profit: revenue - costs };
   } catch (e) { db.exec("ROLLBACK"); throw e; }
 }
 
-/** Invoices recorded from the document inbox since the last NetSuite report was loaded, by job: revenue the report doesn't have yet.
- *  Once a newer report is loaded it has them, so they stop being added. */
+/** Invoices recorded from the document inbox since the job's numbers came in from NetSuite, by job: revenue the report doesn't have yet.
+ *  Once a newer report with that job is loaded it has them, so they stop being added. (Each job's own report date: a job a filtered
+ *  report left out keeps its older numbers, so the invoices since then still count.) */
 function pendingInvoices() {
   const meta = db.prepare("SELECT value FROM meta WHERE key = 'job_costs_uploaded'").get() as { value: string } | undefined;
   const at = meta ? String(JSON.parse(meta.value).at || "").replace("T", " ").slice(0, 19) : "";
   const out = new Map<string, { amount: number; list: { no: string; date: string; amount: number }[] }>();
-  for (const r of db.prepare("SELECT job_number AS n, invoice_no AS no, invoice_date AS d, amount FROM invoices WHERE removed_at IS NULL AND created_at > ? ORDER BY invoice_date").all(at) as unknown as { n: string; no: string; d: string; amount: number }[]) {
+  for (const r of db.prepare(`SELECT i.job_number AS n, i.invoice_no AS no, i.invoice_date AS d, i.amount FROM invoices i LEFT JOIN job_costs c ON c.project_number = i.job_number
+      WHERE i.removed_at IS NULL AND i.created_at > COALESCE(c.report_at, ?) ORDER BY i.invoice_date`).all(at) as unknown as { n: string; no: string; d: string; amount: number }[]) {
     const x = out.get(r.n) ?? out.set(r.n, { amount: 0, list: [] }).get(r.n)!; x.amount = Math.round((x.amount + r.amount) * 100) / 100; x.list.push({ no: r.no, date: r.d, amount: r.amount });
   }
   return out;

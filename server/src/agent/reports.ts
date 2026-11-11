@@ -5,16 +5,18 @@ import path from "path";
 import { db, dataDir } from "../db";
 import { whoIs, can, unlimited, seesMoney } from "../access";
 import { tennaKind, loadTennaReport } from "../routes/fleet";
-import { isJobProfit, loadJobProfit, jobProfitCount, jobProfitProjects } from "../routes/jobCosts";
+import { isJobProfit, loadJobProfit, jobProfitRows } from "../routes/jobCosts";
 import { HttpError } from "../shared";
 
 /*
   Reports emailed to the Document Inbox (the owner, 2026-11-11: "proceed with building the inbox to be able to read the reports"):
   Tenna's scheduled reports (hours, miles, service, work orders, fuel, idling, assignee history, registrations) load into Fleet, and
-  NetSuite's Job Profit report into Job Costing, exactly as if someone had loaded the file by hand (the same loaders).
+  NetSuite's Job Profit report into Job Costing, exactly as if someone had loaded the file by hand (the same loaders; a Job Profit report
+  updates the projects it has and keeps the rest).
   A report loads by itself only when (1) the sender is on the list the office keeps on the Import page, and (2) Gmail confirmed the
   mail really came from that sender's domain (its Authentication-Results: DMARC, DKIM or SPF pass), since a From line can be faked.
-  A Job Profit report with far fewer projects than the last one (it replaces the last one) also waits. Anything that waits is kept
+  A report NetSuite cut off also waits: its email says "TRUNCATED - LIMIT REACHED", or it stops at exactly 10,000 rows (NetSuite's cap
+  for emailed searches: 10,000 rows or 5 MB). Anything that waits is kept
   on the Import page (Reports by email) for a person to Load or Ignore. Every file is kept (data/email-reports), nothing is deleted.
   No AI reads these: they are spreadsheets with known columns.
 */
@@ -61,14 +63,16 @@ function load(row: { id: number; sha: string; file: string; kind: string | null 
 }
 
 /** A spreadsheet attachment from the mailbox (agent/mail.ts). The same file twice is only taken once. */
-export function takeReport(buf: Buffer, file: string, meta: { from: string; subject: string; received: string; auth?: string }) {
+export function takeReport(buf: Buffer, file: string, meta: { from: string; subject: string; received: string; auth?: string; truncated?: boolean }) {
   const sha = crypto.createHash("sha256").update(buf).digest("hex");
   if (db.prepare("SELECT 1 AS x FROM email_reports WHERE sha = ?").get(sha)) return;
   fs.mkdirSync(DIR, { recursive: true }); fs.writeFileSync(fileOf(sha, file), buf);
   const tk = tennaKind(buf), kind = tk ? "tenna:" + tk : isJobProfit(buf) ? "jobprofit" : null;
   const from = meta.from.toLowerCase().trim();
   let why = !kind ? "" : NEEDS_DATES.has(kind) ? "Fuel and idling reports load for the dates they cover: pick them, then Load" : !onList(from) ? `${from || "The sender"} isn't on the list of report senders` : !gmailConfirmed(from, meta.auth) ? `Gmail couldn't confirm it really came from ${from}` : "";
-  if (kind === "jobprofit" && !why) { const before = jobProfitCount(), now = jobProfitProjects(buf); if (before > 20 && now < before * 0.6) why = `It has ${now} projects; the last report had ${before}. Loading it replaces the last one`; }
+  const cut = "NetSuite cut this report off (an emailed search stops at 10,000 rows), so some projects are missing from it. Loading it updates the ones it has and keeps the rest";
+  if (kind && meta.truncated) why = cut;
+  else if (kind === "jobprofit") { try { if (jobProfitRows(buf) === 10000) why = cut; } catch { /* read again when it loads */ } }
   const id = Number(db.prepare("INSERT INTO email_reports (sha, received, from_addr, subject, file, kind, status, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run(sha, meta.received, from, meta.subject.slice(0, 200), file.slice(0, 200), kind, !kind ? "unknown" : why ? "waiting" : "loading", why || null).lastInsertRowid);
   if (!kind || why) { console.log(`Inbox report: ${file} ${!kind ? "isn't a report the dashboard reads" : "waits: " + why}`); return; }

@@ -34,7 +34,8 @@ async function check() {
         const fromAddr = mail.from?.value?.[0]?.address ?? "";
         for (const a of mail.attachments || []) {
           if (a.content?.length && isSpreadsheet(a.filename || "", a.contentType || "")) {
-            try { takeReport(a.content, a.filename || "report.xlsx", { from: fromAddr, subject: meta.subject, received: meta.received, auth }); }
+            const truncated = /TRUNCATED\s*-\s*LIMIT REACHED/i.test(`${mail.text ?? ""} ${typeof mail.html === "string" ? mail.html : ""}`); // NetSuite's note on a cut-off search
+            try { takeReport(a.content, a.filename || "report.xlsx", { from: fromAddr, subject: meta.subject, received: meta.received, auth, truncated }); }
             catch (e) { console.error("Inbox: couldn't take the report", a.filename, (e as Error).message); }
             continue;
           }
