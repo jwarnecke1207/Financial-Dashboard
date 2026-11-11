@@ -788,6 +788,46 @@ const allowedModules = () => MODULES.filter(m => m.id === 'invoices' ? !!S.canIn
   .filter(id => !NOT_ROLLED_OUT.has(id))
   .filter(id => OWN_PAGES_CO.includes(S.company) ? ownsPage(id) || id === 'logins' || id === 'backup' || (S.company === OQ_CO && OQ_SHARED.includes(id)) : !(S.company && cosOf(id) && !cosOf(id).includes(S.company)))
   .sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b) - ownsPage(a) : 0); // Fleet and Safety open on their own first page
+/* ============ Access clean-up: before and after (Logins, the Architect; read only, 2026-11-11) ============ */
+async function accessCleanupDrawer() {
+  const d = openDrawer('<div class="empty small">Working it out…</div>');
+  let r; try { r = await api('/dash/access-cleanup'); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const P = new Map(r.people.map(p => [p.id, p])), n = v => Number(v || 0).toLocaleString(), s = r.summary;
+  const chip = pg => `<span class="pill" style="margin:2px 3px 2px 0;${pg.edit ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : ''}" title="${pg.edit ? 'Open and change' : 'Open only'}">${esc(pg.label)}${pg.edit ? ' ✎' : ''}</span>`;
+  const st = { q: '', only: '' };
+  const draw = () => {
+    const q = st.q.toLowerCase(), list = r.people.filter(p => (!q || (p.name + ' ' + p.ext + ' ' + p.role + ' ' + p.today).toLowerCase().includes(q)) && (st.only !== 'decide' || p.decide.length) && (st.only !== 'new' || /^New role/.test(p.role)));
+    d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><h3 style="margin:0">Access clean-up: before and after</h3>
+        <div class="mute small" style="margin-top:4px">Nothing here changes anyone's access. It shows what the clean-up would mean for each person: <b>one role</b> (the pages they open and change) plus <b>their reach</b> (which companies and, for field roles, which areas).</div></div>
+        <div style="display:flex;gap:6px"><button class="btn sm" id="acu-csv">Download CSV</button><button class="btn sm" data-close>Close</button></div></div>
+      <div class="kpis" style="margin:12px 0">
+        <div class="kpi"><span>Logins with access set</span><b>${n(s.logins)}</b><i>plus ${n(s.plainEmployees)} employees who only see their own time</i></div>
+        <div class="kpi"><span>Roles it would take</span><b>${n(s.roles)}</b><i>${n(s.existing)} you have now · ${n(s.newRoles)} new</i></div>
+        <div class="kpi"><span>Needs a decision</span><b style="${s.decide ? 'color:var(--warn)' : ''}">${n(s.decide)}</b><i>people the plan has no exact place for</i></div>
+        <div class="kpi"><span>Set up today as</span><b>${n(s.sources.full)}</b><i>full access · ${n(s.sources.byHand)} ticked by hand · ${n(s.sources.multi)} in 2+ positions</i></div></div>
+      ${r.findings?.length ? `<h4 style="margin:16px 0 6px">Things I noticed</h4><ul class="small" style="margin:0 0 8px 18px;padding:0">${r.findings.map(x => `<li style="margin:3px 0">${esc(x)}</li>`).join('')}</ul>` : ''}
+      <h4 style="margin:16px 0 6px">The roles</h4>
+      <div class="small mute" style="margin-bottom:8px">Everyone who opens exactly the same pages today is grouped. A group matching a position you have keeps it as their role. Any other set of pages would be a new role (you'd name it), or they could go in the closest role instead. Highlighted pages can be changed, not just opened.</div>
+      ${r.roles.map(ro => `<div class="card" style="padding:12px;margin:8px 0;${ro.existing ? '' : 'border-color:var(--warn)'}">
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${esc(ro.name)}${ro.existing ? '' : ' <span class="pill" style="border-color:var(--warn);color:var(--warn)">new</span>'}</b><span class="small mute">${n(ro.people.length)} ${ro.people.length === 1 ? 'person' : 'people'}${ro.existing ? '' : ' · set up today as ' + esc(ro.from.join('; '))}</span></div>
+        <div style="margin:6px 0">${ro.pages.map(chip).join('') || '<span class="mute small">No pages</span>'}${ro.mva ? ' <span class="small mute">· incident reports: car accidents only</span>' : ''}</div>
+        ${ro.near ? `<div class="small" style="margin:4px 0">Or put them in <b>${esc(ro.near.name)}</b>: ${ro.near.gain.length ? `they'd gain ${esc(ro.near.gain.join(', '))}` : ''}${ro.near.gain.length && ro.near.lose.length ? '; ' : ''}${ro.near.lose.length ? `they'd lose ${esc(ro.near.lose.join(', '))}` : ''}.</div>` : ''}
+        <div class="small mute">${ro.people.slice(0, 40).map(id => esc(P.get(id)?.name || '')).join(', ')}${ro.people.length > 40 ? ` and ${n(ro.people.length - 40)} more` : ''}</div></div>`).join('')}
+      <h4 style="margin:18px 0 6px">Everyone</h4>
+      <div class="bar"><label class="f" style="flex:2 1 220px">Search<input id="acu-q" type="search" value="${esc(st.q)}" placeholder="Name, employee #, role"></label>
+        <label class="f">Show<select id="acu-only"><option value="">Everyone</option><option value="decide"${st.only === 'decide' ? ' selected' : ''}>Needs a decision</option><option value="new"${st.only === 'new' ? ' selected' : ''}>Going to a new role</option></select></label></div>
+      <div class="tablewrap"><table><thead><tr><th>Person</th><th>Set up today as</th><th>Role under the plan</th><th>Reach</th><th>Notes</th></tr></thead><tbody>${list.map(p => `<tr>
+        <td><b>${esc(p.name)}</b>${p.ext ? ` <span class="mono mute small">#${esc(p.ext)}</span>` : ''}</td><td class="small">${esc(p.today)}</td><td class="small"><b>${esc(p.role)}</b></td>
+        <td class="small">${esc(p.reach)}${p.areas.length ? `<div class="mute">areas ${esc(p.areas.join(', '))}</div>` : ''}</td>
+        <td class="small">${p.decide.map(x => `<div style="color:var(--warn)">⚠ ${esc(x)}</div>`).join('')}${p.notes.length ? `<div class="mute">${esc(p.notes.join('; '))}</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="empty small">Nobody matches.</td></tr>'}</tbody></table></div>`;
+    $('#acu-q', d).oninput = debounce(e => { st.q = e.target.value; const y = d.scrollTop; draw(); d.scrollTop = y; const i = $('#acu-q', d); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250);
+    $('#acu-only', d).onchange = e => { st.only = e.target.value; const y = d.scrollTop; draw(); d.scrollTop = y; };
+    $('#acu-csv', d).onclick = () => { const qq = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = [['Name', 'Employee #', 'Set up today as', 'Role under the plan', 'Reach', 'Areas', 'Needs a decision', 'Notes'], ...r.people.map(p => [p.name, p.ext, p.today, p.role, p.reach, p.areas.join(' '), p.decide.join(' | '), p.notes.join('; ')])];
+      saveBlob(new Blob(['﻿' + rows.map(x => x.map(qq).join(',')).join('\r\n')], { type: 'text/csv' }), `access-clean-up-${TODAY}.csv`); };
+  };
+  draw();
+}
 /* ============ Back: the places you've been (page, the job or person open there, and how far down you were) ============ */
 const NAV = { stack: [], cur: null };
 function navReset() { NAV.stack = []; NAV.cur = null; navDraw(); }
@@ -5970,6 +6010,7 @@ MODULES.push({
   mount(root) {
     this.f = this.f || { q: '', status: 'on', kind: '', page: '', level: 'view', company: '', rank: '' }; this.edit = null; this.sel = new Set();
     root.innerHTML = `<div class="notice small">Put people in a <b>Position</b> (Superintendent, Permits team…) to give them that position's pages, with their own company and areas; or give a login <b>Full access</b> (everything except this page: only the <b>Architect</b> opens Logins) or tick its pages by hand. <b>View</b> lets them open and look at a page; <b>Change</b> also lets them add, edit or delete there. Then pick whose data they see: every company, one company (and job codes), or only their own time. To set many people at once, tick them in the list. Changes apply the next time that person opens or refreshes the page.</div>
+      <div class="card" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap"><div><b>Access clean-up</b><div class="small mute">See what one role + reach per person would mean for everyone. Changes nothing.</div></div><button class="btn" id="l-acu">See the before and after</button></div>
       <div id="l-sec"></div><div id="l-fix"></div><div id="l-entry"></div><div id="l-pos"></div><div id="l-edit"></div>
       <div class="card"><div class="bar" style="margin-bottom:10px">
         <label class="f" style="flex:2 1 220px">Search<input id="l-q" type="search" placeholder="Name, username or employee number" autocomplete="off"></label>
@@ -5988,6 +6029,7 @@ MODULES.push({
     $('#l-mfa').value = f.mfa || '';
     ['l-st', 'l-k', 'l-pg', 'l-lv', 'l-co-f', 'l-rk', 'l-mfa'].forEach(i => $('#' + i).onchange = set);
     $('#l-clear').onclick = () => { this.f = { q: '', status: 'on', kind: '', page: '', level: 'view', company: '', rank: '' }; go('logins'); };
+    $('#l-acu').onclick = accessCleanupDrawer;
     $('#l-drl').onclick = () => { // the drillers: Payroll's Drilling list, or DRL as their area / job code (logins that are on)
       const d = (this.rows || []).filter(r => r.active && !r.loginOff && (r.drl || [...(r.areas || []), ...(r.codes || [])].some(a => String(a).toUpperCase() === 'DRL')));
       d.forEach(r => this.sel.add(r.id)); this.draw(); toast(d.length ? `${d.length} driller${d.length === 1 ? '' : 's'} ticked. Press Set access to put them in the Drilling position.` : 'No drillers found (Payroll settings → Special areas → Drilling, or DRL as their area).');
