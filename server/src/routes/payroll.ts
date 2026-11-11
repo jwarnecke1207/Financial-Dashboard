@@ -3,6 +3,7 @@ import { areaPdf, AreaSection } from "../payrollPdf";
 import * as XLSX from "xlsx";
 import { db, jobArea } from "../db";
 import { approvedKeys, monday, weekData } from "./approval";
+import { payTabber } from "../payTab";
 import { whoIs, can, unlimited, deniedMessage, splitAreas, allAreas, seesMoney } from "../access";
 import { lineupAreas } from "./lineup";
 import { HttpError } from "../shared";
@@ -119,7 +120,7 @@ function splitEntry(s: number, f: number, paidMin: number): Seg[] {
   return segs;
 }
 
-export interface Line { date: string; empNo: string; employee: string; company: string; job: string; jobDesc: string; area: string; payId: string; units: number | null; amount: number | null; rigHours?: number; sections?: string[]; why?: string; always?: boolean; zero?: boolean }
+export interface Line { date: string; empNo: string; employee: string; company: string; job: string; jobDesc: string; area: string; tab?: string; payId: string; units: number | null; amount: number | null; rigHours?: number; sections?: string[]; why?: string; always?: boolean; zero?: boolean }
 
 type RowT = { id: number; date: string; s: string; f: string; h: number; rank: string | null; uid: number; name: string; ext: string | null; urank: string | null; comp: string; jn: string; jd: string };
 const ROWS_SQL = `SELECT te.id AS id, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, te.rank AS rank, u.id AS uid, u.name AS name, u.external_id AS ext, u.rank AS urank,
@@ -356,6 +357,8 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
     if (!g) { const h = l.zero ? l.area : homeOf.get(key) ?? assigned.get(key) ?? String(l.area || "").toUpperCase(); l.sections = [ok(h) ? h : ""]; continue; } // a 0 stays in the area it was entered for
     const set = new Set(g); if (ok(l.area)) set.add(l.area); l.sections = [...set];
   }
+  // the pay area each line goes under: the job's area, except ATM is Poly Distribution's people only and their other-company hours (payTab.ts)
+  const tb = payTabber(); for (const l of lines) l.tab = tb.forKey(l.empNo + "|" + l.employee, l.area, l.date);
   const nameOfCode = new Map(groupDefs.map((g) => [g.code, g.name]));
   const areaPeople = new Map<string, Set<string>>();
   for (const l of lines) for (const c of l.sections!) { if (!c) continue; (areaPeople.get(c) ?? areaPeople.set(c, new Set()).get(c)!).add(l.empNo + "|" + l.employee); }
@@ -365,11 +368,11 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
   // ---- filters (job and employee) ----
   // The Area filter: a code in a job number (D01) shows pay lines on those jobs; a special area (Welders, Drilling) shows its members on every job.
   const jobAreaCount = new Map<string, Set<string>>();
-  for (const l of scoped) if (l.area && l.job && !special.has(l.area.toUpperCase())) (jobAreaCount.get(l.area) ?? jobAreaCount.set(l.area, new Set()).get(l.area)!).add(l.job);
+  for (const l of scoped) { const t = l.tab ?? l.area; if (t && l.job && !special.has(t.toUpperCase())) (jobAreaCount.get(t) ?? jobAreaCount.set(t, new Set()).get(t)!).add(l.job); }
   const jobAreas = [...jobAreaCount].sort((a, b) => a[0].localeCompare(b[0])).map(([area, js]) => ({ area, jobs: js.size }));
   const jobAreaGroups = groupDefs.map((g) => ({ area: g.code, name: g.name, people: new Set(scoped.filter((l) => groupsOfKey.get(l.empNo + "|" + l.employee)?.has(g.code)).map((l) => l.empNo + "|" + l.employee)).size })).filter((g) => g.people);
   const jaGroups = jaSet ? [...jaSet].filter((c) => special.has(c)) : [], jaJobs = jaSet ? new Set([...jaSet].filter((c) => !special.has(c))) : null;
-  const jaPass = (l: Line) => !jaSet || jaJobs!.has(String(l.area).toUpperCase()) || jaGroups.some((c) => !!groupsOfKey.get(l.empNo + "|" + l.employee)?.has(c));
+  const jaPass = (l: Line) => !jaSet || jaJobs!.has(String(l.tab ?? l.area).toUpperCase()) || jaGroups.some((c) => !!groupsOfKey.get(l.empNo + "|" + l.employee)?.has(c));
   const ownNo = w.own == null ? null : (() => { const u = db.prepare("SELECT external_id AS ext FROM users WHERE id = ?").get(w.own) as { ext: string | null } | undefined; return u?.ext || String(w.own); })();
   const keep = scoped.filter((l) => (ownNo == null || l.empNo === ownNo) && jaPass(l) && (!jobQ || l.jobDesc.toLowerCase().includes(jobQ)) && (!empQ || (empNoQ ? String(l.empNo).toLowerCase() === empNoQ : l.employee.toLowerCase().includes(empQ) || String(l.empNo).toLowerCase().includes(empQ))));
   keep.sort((a, b) => (a.job || "￿").localeCompare(b.job || "￿") || a.date.localeCompare(b.date) || a.employee.localeCompare(b.employee) || a.payId.localeCompare(b.payId));
@@ -398,9 +401,9 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
  *  members on every job), then "Other" for anything that fits none of those (like one-off amounts with no job). If areas are ticked, only those. */
 function byJobArea(b: { lines: Line[]; jobAreaCodes: string[] | null; groups: { code: string }[] }) {
   const out = new Map<string, Line[]>(), gset = new Set(b.groups.map((g) => g.code)), placed = new Set<Line>();
-  const codes = b.jobAreaCodes ? [...b.jobAreaCodes].sort() : [...new Set(b.lines.map((l) => String(l.area).toUpperCase()).filter((a) => a && !gset.has(a)))].sort().concat([...gset].sort());
+  const codes = b.jobAreaCodes ? [...b.jobAreaCodes].sort() : [...new Set(b.lines.map((l) => String(l.tab ?? l.area).toUpperCase()).filter((a) => a && !gset.has(a)))].sort().concat([...gset].sort());
   for (const code of codes) {
-    const ls = b.lines.filter((l) => (gset.has(code) ? (l.sections ?? []).includes(code) : String(l.area).toUpperCase() === code));
+    const ls = b.lines.filter((l) => (gset.has(code) ? (l.sections ?? []).includes(code) : String(l.tab ?? l.area).toUpperCase() === code));
     if (ls.length) { out.set(code, ls); ls.forEach((l) => placed.add(l)); }
   }
   if (!b.jobAreaCodes) { const rest = b.lines.filter((l) => !placed.has(l)); if (rest.length) out.set("Other", rest); }
@@ -527,12 +530,12 @@ const TIME_HEAD = ["Date", "Employee ID number", "Job code", "Cost code", "Earni
 const salariedKeys = () => new Set((db.prepare("SELECT id, external_id AS ext, name FROM users WHERE salaried = 1").all() as unknown as { id: number; ext: string | null; name: string }[]).map((u) => (u.ext || String(u.id)) + "|" + u.name));
 /** Pay lines in area-weeks a superintendent approved (the rest are left out unless ?unapproved=1). Salaried people aren't on
     Payroll Approval, so their lines don't wait for it. */
-function approvedOnly<T extends { date: string; area: string; empNo?: string; employee?: string }>(req: Request, lines: T[]): T[] {
+function approvedOnly<T extends { date: string; area: string; tab?: string; empNo?: string; employee?: string }>(req: Request, lines: T[]): T[] {
   // only the office (payroll change, every company) can take time that isn't approved
   const w = whoIs(req.user!.id);
   if (req.query.unapproved === "1" && w && can(w, "payroll", "edit") && unlimited(w)) return lines;
   const from = String(req.query.from ?? ""), to = String(req.query.to ?? ""), ok = approvedKeys(from, to), sal = salariedKeys();
-  return lines.filter((l) => ok.has(String(l.area).toUpperCase() + "|" + monday(l.date)) || sal.has(l.empNo + "|" + l.employee));
+  return lines.filter((l) => ok.has(String(l.tab ?? l.area).toUpperCase() + "|" + monday(l.date)) || sal.has(l.empNo + "|" + l.employee)); // the area it's approved under (payTab.ts)
 }
 payrollRouter.get("/export-time", (req, res) => {
   try {
@@ -717,7 +720,7 @@ payrollRouter.patch("/entries/:id", fixGuard((req, fx) => {
 payrollRouter.get("/approvals", (req, res) => {
   try {
     const b = build(req, false), ok = approvedKeys(b.from, b.to), seen = new Map<string, { area: string; week: string; hours: number }>();
-    for (const l of b.lines) { if (!l.units || !/Hourly|Double/.test(l.payId)) continue; const k = String(l.area).toUpperCase() + "|" + monday(l.date); const x = seen.get(k) ?? seen.set(k, { area: String(l.area).toUpperCase(), week: monday(l.date), hours: 0 }).get(k)!; x.hours += l.units; }
+    for (const l of b.lines) { if (!l.units || !/Hourly|Double/.test(l.payId)) continue; const k = String(l.tab ?? l.area).toUpperCase() + "|" + monday(l.date); const x = seen.get(k) ?? seen.set(k, { area: String(l.tab ?? l.area).toUpperCase(), week: monday(l.date), hours: 0 }).get(k)!; x.hours += l.units; }
     const rows = [...seen.values()].map((x) => { const a = db.prepare("SELECT approved_by AS by FROM payroll_approvals WHERE area = ? AND week = ?").get(x.area, x.week) as { by: string } | undefined; return { ...x, hours: Math.round(x.hours * 100) / 100, status: ok.has(x.area + "|" + x.week) ? "approved" : a ? "changed" : "no", by: a?.by ?? "" }; })
       .sort((a, c) => a.week.localeCompare(c.week) || a.area.localeCompare(c.area));
     res.json({ rows });

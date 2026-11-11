@@ -6,6 +6,7 @@ import { lineupAreas } from "./lineup";
 import { payFor } from "./payroll";
 import { HttpError, addDays } from "../shared";
 import { weekChecks } from "../payrollCheck";
+import { payTabber, ATM, PAY_TAB_FROM } from "../payTab";
 
 /*
   Payroll approval. Every weekday, everyone expected in an area has either time or a 0 ("didn't work", with a reason) that their
@@ -46,7 +47,8 @@ type Person = { id: number; name: string; ext: string | null; rank: string | nul
 export function weekData(week: string) {
   const days = Array.from({ length: 7 }, (_, i) => addDays(week, i)), end = days[6];
   const all = db.prepare("SELECT te.id, te.user_id AS uid, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, j.job_number AS jn FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.date BETWEEN ? AND ?").all(addDays(week, -28), end) as unknown as (Ent & { area?: string })[];
-  for (const e of all) e.area = jobArea(e.jn);
+  const tb = payTabber();
+  for (const e of all) e.area = tb.forId(e.uid, jobArea(e.jn), e.date); // the pay area: ATM is Poly Distribution's people only (payTab.ts), as on Payroll
   const inWeek = all.filter((e) => e.date >= week);
   const people = new Map((db.prepare("SELECT id, name, external_id AS ext, rank, areas, active, role, salaried FROM users WHERE merged_into IS NULL").all() as unknown as Person[]).map((p) => [p.id, p]));
   // home area from the 4 weeks before, for people with no assigned area (someone who hasn't worked in a month isn't expected)
@@ -59,7 +61,7 @@ export function weekData(week: string) {
   const areasOf = new Map([...people.values()].map((p) => [p.id, splitAreas(p.areas)]));
   // usual weekly hours, every area: the 4 weeks before, averaged (payroll week checker, payrollCheck.ts)
   const usual = new Map<number, number>(); for (const e of all) if (e.date < week && e.date >= since) usual.set(e.uid, (usual.get(e.uid) ?? 0) + e.h / 4);
-  return { week, days, inWeek, people, homes, marks, byUser, areasOf, usual };
+  return { week, days, inWeek, people, homes, marks, byUser, areasOf, usual, isPoly: tb.isPoly };
 }
 /** Everything about one area's week: who's expected, each day's hours or 0, what's missing, and a fingerprint of it all. */
 export function areaWeek(area: string, week: string, wd = weekData(week)) {
@@ -70,6 +72,7 @@ export function areaWeek(area: string, week: string, wd = weekData(week)) {
   for (const p of people.values()) {
     if (!p.active || p.role === "admin" || p.salaried) continue; // office logins are only expected where they put time in; salaried people never
     const as = areasOf.get(p.id) ?? [];
+    if (area === ATM && week >= PAY_TAB_FROM && !wd.isPoly(p.id)) continue; // ATM: Poly Distribution's people only (payTab.ts)
     if (as.includes(area) || (!as.length && home(p.id) === area)) ids.add(p.id);
   }
   const rows = [...ids].map((uid) => people.get(uid)).filter((p): p is Person => !!p).map((p) => {
@@ -117,14 +120,15 @@ function withLines(cur: ReturnType<typeof areaWeek>, wd: ReturnType<typeof weekD
   const pay = payFor(cur.week, cur.days[6]), area = cur.area;
   const payBy = new Map<string, typeof pay.lines>(); for (const l of pay.lines) { const k = l.empNo + "|" + l.employee; (payBy.get(k) ?? payBy.set(k, []).get(k)!).push(l); }
   const otBy = new Map<string, { ot: number; dt: number }>();
-  for (const [no, nm, job, date, ot, dt] of pay.overtime) { if (jobArea(job) !== area) continue; const k = no + "|" + nm + "|" + date, v = otBy.get(k) ?? otBy.set(k, { ot: 0, dt: 0 }).get(k)!; v.ot += ot; v.dt += dt; }
+  const tb = payTabber();
+  for (const [no, nm, job, date, ot, dt] of pay.overtime) { if (tb.forKey(no + "|" + nm, jobArea(job), date) !== area) continue; const k = no + "|" + nm + "|" + date, v = otBy.get(k) ?? otBy.set(k, { ot: 0, dt: 0 }).get(k)!; v.ot += ot; v.dt += dt; }
   const r2 = (n: number) => Math.round(n * 100) / 100;
   return { ...cur, fp: undefined, rows: cur.rows.map((r0) => {
     const pk = (r0.ext || String(r0.id)) + "|" + r0.name, pl = (payBy.get(pk) ?? []).sort((a, b) => a.date.localeCompare(b.date) || a.job.localeCompare(b.job) || a.payId.localeCompare(b.payId));
     const tot = { dbl: 0, pd: 0, rig: 0, ot: 0, dt: 0, pdDays: 0, rigH: 0 };
     // each day, for this area: Grade 1 double time, per diem, rig, and overtime (1.5x past 40 in the week; no double time for long weeks)
     const cells = r0.cells.map((c) => {
-      const here = pl.filter((l) => l.date === c.date && String(l.area).toUpperCase() === area), o = otBy.get(pk + "|" + c.date);
+      const here = pl.filter((l) => l.date === c.date && String(l.tab ?? l.area).toUpperCase() === area), o = otBy.get(pk + "|" + c.date);
       const dbl = r2(here.reduce((a, l) => a + (l.payId === "Double Time" ? l.units ?? 0 : 0), 0)), pd = r2(here.reduce((a, l) => a + (l.payId === "Per Diem" ? l.amount ?? 0 : 0), 0));
       const rig = r2(here.reduce((a, l) => a + (l.payId === "Welders Rig Reimbursement" ? l.amount ?? 0 : 0), 0)), ot = r2(o?.ot ?? 0), dt = r2(o?.dt ?? 0);
       // the same without money (supers, the owner 2026-11-11: "days of per diem and hours of Rig pay instead of the monetary numbers")
@@ -141,7 +145,7 @@ function withLines(cur: ReturnType<typeof areaWeek>, wd: ReturnType<typeof weekD
     return { ...r, lines, zeros };
   }) };
 }
-export const areasWithTime = (week: string) => [...new Set((db.prepare("SELECT DISTINCT j.job_number AS jn FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.date BETWEEN ? AND ?").all(week, addDays(week, 6)) as unknown as { jn: string }[]).map((r) => jobArea(r.jn)))].sort();
+export const areasWithTime = (week: string) => { const tb = payTabber(); return [...new Set((db.prepare("SELECT DISTINCT te.user_id AS uid, j.job_number AS jn FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.date BETWEEN ? AND ?").all(week, addDays(week, 6)) as unknown as { uid: number; jn: string }[]).map((r) => tb.forId(r.uid, jobArea(r.jn), week)))].sort(); };
 
 /** Last week's areas for this login (its own areas, or every area with time): which aren't approved yet and how many days are missing.
     For Home's "Needs your attention" (2026-11-11). */
