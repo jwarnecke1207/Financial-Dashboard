@@ -83,9 +83,9 @@ if (readOnly) app.use((req, res, next) => {
 app.use("/auth", authRouter);
 app.use("/backup", backupRouter); // checks its own sign-in: a full-access login, or the nightly copy's BACKUP_KEY
 app.use("/favorites", requireAuth, favoritesRouter);
-/* Job Costing, the Document Inbox and Invoices are all money: closed at the door for a login without the Money tag (full access or a role
+/* Job Costing, the Document Inbox, Invoices and Bids (prices; the owner, 2026-11-11: "If they dont have access to the money, they shouldnt see the bid page at all") are all money: closed at the door for a login without the Money tag (full access or a role
    with it), whatever each route checks (the owner, 2026-11-11: "The only people that should be able to see anything with money are full access,
-   estimator, and eventually accounting roles"). Areas with some money (Payroll, Payroll Approval, Bids, Fleet) check it per answer. */
+   estimator, and eventually accounting roles"). Areas with some money (Payroll, Payroll Approval, Fleet) check it per answer. */
 const requireMoney: express.RequestHandler = (req, res, next) => (seesMoney(req.user ? whoIs(req.user.id) : null) ? next()
   : res.status(403).json({ error: "This shows money (costs, pay, invoices or bid amounts). Only full access and roles with the Money tag see it." }));
 app.use("/dash/job-costs", requireAuth, requireMoney, jobCostsRouter);
@@ -97,7 +97,7 @@ app.use("/dash/permits", requireAuth, permitCoScope, permitsRouter); // each com
 app.use("/maps", mapsRouter); // map pictures for the Permits map: checks its own pass (see maps.ts)
 app.use("/dash/permit-requests", requireAuth, permitCoScope, permitRequestsRouter);
 app.use("/dash/job-requests", requireAuth, permitCoScope, jobRequestsRouter); // new jobs sent in by supers, entered by the office (2026-11-10)
-app.use("/dash/bids", requireAuth, bidsRouter); // the bid schedule and job packets (2026-11-10)
+app.use("/dash/bids", requireAuth, requireMoney, bidsRouter); // the bid schedule and job packets (2026-11-10)
 app.use("/dash/inbox", requireAuth, requireMoney, inboxRouter);
 app.use("/dash/approval", requireAuth, approvalRouter);
 app.use("/dash/day-marks", requireAuth, marksRouter);

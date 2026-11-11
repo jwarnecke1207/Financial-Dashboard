@@ -6,7 +6,7 @@ import * as XLSX from "xlsx";
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
 import { db, dataDir } from "../db";
-import { whoIs, can, unlimited, deniedMessage, Who, seesMoney } from "../access";
+import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { addDocRoutes, DocError } from "../docFiles";
 import { bidSchedulePdf, BidRow } from "../bidSchedulePdf";
 import { HttpError } from "../shared";
@@ -113,18 +113,12 @@ function fields(b: Record<string, unknown>) {
   return o;
 }
 
-/* Bid prices are money (the owner, 2026-11-11): our price and the low price, and the dollar amounts in a bid's history, only with the Money tag.
-   A login without it can still work a bid; the prices it can't see are kept as they are. */
-const noPrice = <T extends Record<string, unknown>>(b: T): T => ({ ...b, amount: null, low_amount: null });
-const notePrice = (n: unknown) => typeof n === "string" ? n.replace(/Our price \$[\d,.]+(\s*·\s*)?/g, "").replace(/\s*\$[\d,]+(\.\d+)?/g, "").trim() : n;
-
 /** The page: every bid (the history too), and the lists the boxes offer */
 bidsRouter.get("/", handle((req) => {
   const w = who(req);
-  const rows0 = db.prepare(`SELECT ${COLS} FROM bids b WHERE b.removed_at IS NULL ORDER BY COALESCE(b.bid_date, '9999') DESC, b.id DESC`).all() as Record<string, unknown>[];
-  const money = seesMoney(w), rows = money ? rows0 : rows0.map(noPrice);
+  const rows = db.prepare(`SELECT ${COLS} FROM bids b WHERE b.removed_at IS NULL ORDER BY COALESCE(b.bid_date, '9999') DESC, b.id DESC`).all();
   const list = (col: string) => (db.prepare(`SELECT ${col} AS v, COUNT(*) AS n FROM bids WHERE removed_at IS NULL AND TRIM(${col}) <> '' GROUP BY UPPER(TRIM(${col})) ORDER BY MAX(COALESCE(bid_date, '')) DESC LIMIT 60`).all() as { v: string }[]).map((r) => r.v.trim());
-  return { rows, money, edit: can(w, "bids", "edit"), makeJob: office(w), me: w.name, lists: { customer: list("customer"), analyst: list("analyst"), estimator: list("estimator"), drill_bid: list("drill_bid"), low_bidder: list("low_bidder"), location: list("location") } };
+  return { rows, edit: can(w, "bids", "edit"), makeJob: office(w), me: w.name, lists: { customer: list("customer"), analyst: list("analyst"), estimator: list("estimator"), drill_bid: list("drill_bid"), low_bidder: list("low_bidder"), location: list("location") } };
 }));
 
 /** Upcoming bids on one page, to print (open bids due from today on): see bidSchedulePdf.ts */
@@ -150,8 +144,8 @@ bidsRouter.get("/export.pdf", async (req, res) => {
 bidsRouter.get("/:id(\\d+)", handle((req) => {
   const w = who(req), b = getBid(Number(req.params.id));
   const files = db.prepare("SELECT id, name, size, uploaded_by, uploaded_at, job_file_id FROM bid_files WHERE bid_id = ? AND removed_at IS NULL ORDER BY id").all(b.id);
-  const events = db.prepare("SELECT at, by, what, note FROM bid_events WHERE bid_id = ? ORDER BY id").all(b.id) as { note: unknown }[], money = seesMoney(w);
-  return { ...(money ? b : noPrice(b)), files, events: money ? events : events.map((e) => ({ ...e, note: notePrice(e.note) })), money, edit: can(w, "bids", "edit"), makeJob: office(w) };
+  const events = db.prepare("SELECT at, by, what, note FROM bid_events WHERE bid_id = ? ORDER BY id").all(b.id);
+  return { ...b, files, events, edit: can(w, "bids", "edit"), makeJob: office(w) };
 }));
 
 /** A new bid (its packet is uploaded right after, to /:id/files) */
@@ -178,12 +172,12 @@ bidsRouter.post("/:id(\\d+)/status", express.json(), handle((req) => {
   const w = who(req, true), b = getBid(Number(req.params.id)), x = req.body ?? {}, st = str(x.status, 20);
   if (!STATUSES.includes(st)) throw new HttpError(400, "Unknown status");
   if (b.job_id && st !== "won") throw new HttpError(400, `This bid is job ${b.job_number || ""} now`);
-  const priced = seesMoney(w), amount = x.amount === undefined || !priced ? b.amount : money(x.amount); // no Money tag: the price stays as it is
-  if (st === "submitted" && amount == null && priced) throw new HttpError(400, "Enter our bid price");
+  const amount = x.amount === undefined ? b.amount : money(x.amount);
+  if (st === "submitted" && amount == null) throw new HttpError(400, "Enter our bid price");
   db.prepare(`UPDATE bids SET status = ?, amount = ?, low_bidder = ?, low_amount = ?, result_note = ?,
       submitted_at = CASE WHEN ? IN ('submitted', 'won', 'lost') THEN COALESCE(submitted_at, datetime('now')) ELSE submitted_at END,
       result_at = CASE WHEN ? IN ('won', 'lost', 'nobid') THEN datetime('now') ELSE NULL END WHERE id = ?`)
-    .run(st, amount, st === "lost" ? str(x.low_bidder, 80) : st === "won" ? "Bobcat" : "", st === "lost" || st === "won" ? (priced ? money(x.low_amount) : (b as unknown as { low_amount: number | null }).low_amount) ?? (st === "won" ? amount : null) : null, text(x.note, 500), st, st, b.id);
+    .run(st, amount, st === "lost" ? str(x.low_bidder, 80) : st === "won" ? "Bobcat" : "", st === "lost" || st === "won" ? money(x.low_amount) ?? (st === "won" ? amount : null) : null, text(x.note, 500), st, st, b.id);
   const word: Record<string, string> = { open: "Back on the board", submitted: "Turned in", won: "Won", lost: "Lost", nobid: "No bid" };
   touch(b.id, w.name);
   event(b.id, w.name, word[st], [amount != null && st !== "open" && st !== "nobid" ? `Our price $${amount.toLocaleString("en-US")}` : "", st === "lost" && str(x.low_bidder) ? `Low: ${str(x.low_bidder)}${money(x.low_amount) != null ? ` $${money(x.low_amount)!.toLocaleString("en-US")}` : ""}` : "", text(x.note, 500)].filter(Boolean).join(" · "));

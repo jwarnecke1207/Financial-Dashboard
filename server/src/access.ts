@@ -201,7 +201,7 @@ export const seesMoney = (w: Who | null | undefined) => !!w && can(w, "money");
 /** A job's Contract written as a price ("$123,456", from a won bid) is money; a contract number (080.90016) isn't. */
 export const moneyText = (v: unknown) => /\$/.test(String(v ?? ""));
 /** Pages the Employee card (everyone with no role) can never give: money, and the every-company office pages. */
-export const EMPLOYEE_NEVER = ["money", "costing", "inbox", "import", "payroll"];
+export const EMPLOYEE_NEVER = ["money", "costing", "inbox", "import", "payroll", "bids"];
 /** A job's files: needs access to Job files, and the job inside the login's company and job codes (a login held to its own time has none). */
 export function jobAllowed(w: Who, jobId: number): boolean {
   if (unlimited(w)) return true;

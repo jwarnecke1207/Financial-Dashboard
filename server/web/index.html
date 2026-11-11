@@ -784,7 +784,7 @@ const FLEET_CO = 'Fleet', SAFETY_CO = 'Safety', OQ_CO = 'OQs', OWN_PAGES_CO = [F
 const mvaLogin = () => S.previewing ? !!S.previewing.mva : !S.full && !!S.access?.mva;
 const cosOf = id => MODULES.find(m => m.id === id)?.cos, ownsPage = id => !!cosOf(id)?.includes(S.company);
 const OQ_SHARED = ['jobs', 'job', 'employees', 'employee', 'dupes']; // Jobs and Employees in OQs, every company's (the user asked 2026-11-05)
-const MONEY_MODS = new Set(['costing', 'inbox', 'invoices', 'payroll']); // money pages: full access or the Money tag (the owner, 2026-11-11)
+const MONEY_MODS = new Set(['costing', 'inbox', 'invoices', 'payroll', 'bids']); // money pages: full access or the Money tag (the owner, 2026-11-11)
 const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'invoices' ? !!S.canInvoice && !S.previewing : m.id === 'logins' ? !!S.architect && !S.previewing : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id)).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
   .filter(id => !NOT_ROLLED_OUT.has(id))
   .filter(id => OWN_PAGES_CO.includes(S.company) ? ownsPage(id) || id === 'logins' || id === 'backup' || (S.company === OQ_CO && OQ_SHARED.includes(id)) : !(S.company && cosOf(id) && !cosOf(id).includes(S.company)))
@@ -806,7 +806,7 @@ async function accessCleanupDrawer() {
   };
   try { await loadAll(); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const n = v => Number(v || 0).toLocaleString(), L = MODULES.find(m => m.id === 'logins');
-  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id)), EMP_NEVER = ['money', 'costing', 'inbox', 'import', 'payroll']; // (server: access.ts EMPLOYEE_NEVER)
+  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id)), EMP_NEVER = ['money', 'costing', 'inbox', 'import', 'payroll', 'bids']; // (server: access.ts EMPLOYEE_NEVER)
   const chip = pg => `<span class="pill" style="margin:2px 3px 2px 0;${pg.edit ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : ''}">${esc(pg.label)}${pg.edit ? ' ✎' : ''}</span>`;
   const tag = (id, pg, lv) => `<button type="button" class="pill" data-acupg="${esc(pg.id)}" data-pos="${esc(id)}" title="${lv === 'edit' ? 'Opens and changes it: tap to take it off' : lv === 'view' ? (pg.edit ? 'Opens it: tap so they can change it too' : 'Opens it: tap to take it off') : 'Not in this role: tap to add it'}"
       style="cursor:pointer;margin:2px 3px 2px 0;font:inherit;font-size:12px;${lv === 'edit' ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : lv === 'view' ? '' : 'opacity:.5;border-style:dashed'}">${esc(pg.label)}${lv === 'edit' ? ' ✎' : ''}</button>`;
@@ -833,7 +833,7 @@ async function accessCleanupDrawer() {
   const card = o => {
     const dirty = st.dirty.has(o.id);
     const tags = o.id === 'full' ? `<div style="margin:6px 0">${PG.map(pg => chip({ label: pg.label, edit: !!pg.edit })).join('')}</div><div class="small mute" style="margin:-2px 0 6px">Full access always opens and changes every page, in every company (or the companies ticked on their Change panel). Only who has it can change here.</div>`
-      : o.pages ? `<div style="margin:6px 0">${PG.filter(pg => o.id !== 'emp' || !EMP_NEVER.includes(pg.id)).map(pg => tag(o.id, pg, o.pages[pg.id])).join('')}</div>${o.id === 'emp' ? '<div class="small mute">Money, Job Costing, the Inbox, Import and Payroll are never for everyone: give them with a role.</div>' : ''}<div class="small mute" style="margin:-2px 0 6px">Tap a page: off → opens it → changes it (✎) → off. Then press <b>Save</b>.</div>`
+      : o.pages ? `<div style="margin:6px 0">${PG.filter(pg => o.id !== 'emp' || !EMP_NEVER.includes(pg.id)).map(pg => tag(o.id, pg, o.pages[pg.id])).join('')}</div>${o.id === 'emp' ? '<div class="small mute">Money, Job Costing, the Inbox, Import, Payroll and Bids are never for everyone: give them with a role.</div>' : ''}<div class="small mute" style="margin:-2px 0 6px">Tap a page: off → opens it → changes it (✎) → off. Then press <b>Save</b>.</div>`
       : `<div style="margin:6px 0">${(o.chips || []).map(chip).join('') || '<span class="mute small">No pages</span>'}</div>${o.note ? `<div class="small mute">${o.note}</div>` : ''}`;
     const save = dirty ? `<div class="notice small" style="margin:6px 0;border-color:var(--warn);display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Not saved yet.</b> <span class="mute">Saving changes it for everyone ${o.id === 'emp' ? 'with no role' : 'in ' + esc(o.name)}.</span><span style="flex:1"></span><button class="btn sm pri" data-acusave="${esc(o.id)}">Save ${esc(o.name)}</button><button class="btn sm" data-acucancel="${esc(o.id)}">Cancel</button></div>` : '';
     const ppl = o.people || [], Pm = P();
@@ -1240,7 +1240,7 @@ const HT = [
      last day worked, for leaks last worked in the 90 days; the rest is behind it (leakTiming) */
   { id: 'lk_days', g: 'Jobs', label: 'Days to finish a leak', ok: () => may('jobs'), src: 'lk', get: d => { const r = lkRecent(d); const a = lkAvg(r.map(x => x.ours)); return { v: a == null ? '—' : a.toFixed(1), sub: r.length ? `average, leak sheet to last day worked · ${r.length} leak${r.length === 1 ? '' : 's'}, last 90 days` : 'no leaks finished in the last 90 days' }; }, open: () => leakTiming() },
   /* upcoming bids (the owner, 2026-11-10): open bids due from today on, soonest first; tap one to open it on Bids */
-  { id: 'bid_up', g: 'Jobs', label: 'Upcoming bids', ok: () => may('bids'), src: 'bid', get: d => { const L = bidUpcoming(d), late = d.rows.filter(b => b.status === 'open' && b.bid_date && b.bid_date < TODAY).length, n = L[0];
+  { id: 'bid_up', g: 'Jobs', label: 'Upcoming bids', ok: () => may('bids') && seesMoney(), src: 'bid', get: d => { const L = bidUpcoming(d), late = d.rows.filter(b => b.status === 'open' && b.bid_date && b.bid_date < TODAY).length, n = L[0];
       return { v: L.length, sub: (n ? `next: ${n.name}, ${bidDay(n.bid_date)}${n.bid_time ? ' ' + n.bid_time : ''}` : 'none due') + (late ? ` · ${late} past due` : ''), tone: L.some(b => b.bid_date === TODAY) ? 'var(--warn)' : '' }; }, open: () => { bdq.view = 'board'; go('bids'); } }, // amber: one is due today
   { id: 'bl_week', g: 'Bore Logs', label: 'Bores this week', ok: () => may('borelogs'), src: 'bore', get: d => { const wk = blWeek(), l = d.logs.filter(b => b.status !== 'void' && (b.log_date || '') >= wk); return { v: l.length, sub: `${l.reduce((t, b) => t + boreFt(b), 0).toLocaleString()} ft` }; }, open: () => htIn('Poly Distribution', 'borelogs', () => Object.assign(bq, { when: 'week', status: '', q: '', foreman: '' })) },
   ...[['week', 'this week'], ['month', 'this month'], ['year', 'this year']].map(([p, l]) => ({ id: 'bl_ft_' + p, g: 'Bore Logs', label: `Bore footage ${l}`, ok: () => may('borelogs'), src: 'bore',
@@ -5434,11 +5434,11 @@ MODULES.push({
       nobid: [rows.filter(b => b.status === 'nobid'), 'No bid', 'Bids passed on or cancelled.'], all: [rows, 'Everything', 'Every bid, newest first (nothing before 7/4/2025).'] }[bdq.view] || [rows, 'Everything', ''];
     H.textContent = pick[1]; sub.textContent = pick[2];
     const L = pick[0].filter(hit), shown = L.slice(0, 400);
-    el.innerHTML = L.length ? `<div class="tablewrap"><table><thead><tr><th>Bid date</th><th>Job</th><th>Location</th>${seesMoney() ? '<th class="num">Our price</th>' : ''}<th>Low bidder</th>${seesMoney() ? '<th class="num">Low price</th><th class="num">% over low</th>' : ''}<th>Where it stands</th></tr></thead><tbody>${shown.map(b => {
+    el.innerHTML = L.length ? `<div class="tablewrap"><table><thead><tr><th>Bid date</th><th>Job</th><th>Location</th><th class="num">Our price</th><th>Low bidder</th><th class="num">Low price</th><th class="num">% over low</th><th>Where it stands</th></tr></thead><tbody>${shown.map(b => {
       const [l, c] = BID_ST[b.status] || [b.status, 'var(--mute)'], over = b.status === 'lost' && b.amount && b.low_amount ? Math.round(100 * (b.amount - b.low_amount) / b.low_amount) : null;
       return `<tr data-bid="${b.id}" style="cursor:pointer"><td class="mono small">${b.bid_date ? fmtD(b.bid_date) : esc(b.bid_when || '')}</td>
         <td><b>${esc(b.name)}</b><div class="small mute">${esc(b.customer || '')}${b.work ? ' · ' + esc(b.work.slice(0, 80)) : ''}</div></td><td class="small">${esc(b.location || '')}</td>
-        ${seesMoney() ? `<td class="num">${bidMoney(b.amount)}</td>` : ''}<td class="small">${esc(b.low_bidder || '')}</td>${seesMoney() ? `<td class="num">${bidMoney(b.low_amount)}</td><td class="num">${over != null ? over + '%' : ''}</td>` : ''}
+        <td class="num">${bidMoney(b.amount)}</td><td class="small">${esc(b.low_bidder || '')}</td><td class="num">${bidMoney(b.low_amount)}</td><td class="num">${over != null ? over + '%' : ''}</td>
         <td><b style="color:${c}">${l}</b>${b.job_number ? `<div class="small"><a href="#" data-job="${esc(b.job_number)}" class="mono">${esc(b.job_number)}</a></div>` : ''}${b.result_note ? `<div class="small mute">${esc(b.result_note)}</div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>${L.length > shown.length ? `<div class="small mute" style="margin-top:6px">Showing ${shown.length} of ${L.length}: search to narrow it down.</div>` : ''}`
       : '<div class="empty">Nothing here.</div>';
   },
@@ -5568,17 +5568,17 @@ MODULES.push({
       const s = e.target.closest('[data-bds]')?.dataset.bds;
       if (s === 'open' || s === 'nobid') return post({ status: s });
       if (s === 'submitted' || s === 'won') {
-        const p = panel(`<div class="row">${seesMoney() ? `<label class="f">Our bid price<input id="bd-amt" inputmode="decimal" value="${b.amount ?? ''}" placeholder="$"></label>` : ''}<label class="f" style="grid-column:span 2">Note <span class="mute">(optional)</span><input id="bd-nt"></label></div>
+        const p = panel(`<div class="row"><label class="f">Our bid price<input id="bd-amt" inputmode="decimal" value="${b.amount ?? ''}" placeholder="$"></label><label class="f" style="grid-column:span 2">Note <span class="mute">(optional)</span><input id="bd-nt"></label></div>
           <button class="btn pri" data-go>${s === 'won' ? 'Mark won' : 'Turned in'}</button>`);
-        ($('#bd-amt', p) || $('#bd-nt', p)).focus();
-        p.onclick = ev => { if (ev.target.closest('[data-go]')) post({ status: s, ...($('#bd-amt', p) ? { amount: $('#bd-amt', p).value } : {}), note: $('#bd-nt', p).value }); };
+        $('#bd-amt', p).focus();
+        p.onclick = ev => { if (ev.target.closest('[data-go]')) post({ status: s, amount: $('#bd-amt', p).value, note: $('#bd-nt', p).value }); };
         return;
       }
       if (s === 'lost') {
-        const p = panel(`<div class="row"><label class="f">Low bidder<input id="bd-lb" list="bd-l-low_bidder" placeholder="Who got it"></label>${seesMoney() ? `<label class="f">Their price<input id="bd-la" inputmode="decimal" placeholder="$ if known"></label><label class="f">Our price<input id="bd-amt" inputmode="decimal" value="${b.amount ?? ''}"></label>` : ''}</div>
+        const p = panel(`<div class="row"><label class="f">Low bidder<input id="bd-lb" list="bd-l-low_bidder" placeholder="Who got it"></label><label class="f">Their price<input id="bd-la" inputmode="decimal" placeholder="$ if known"></label><label class="f">Our price<input id="bd-amt" inputmode="decimal" value="${b.amount ?? ''}"></label></div>
           <label class="f" style="display:block;margin-bottom:10px">Note <span class="mute">(optional)</span><input id="bd-nt"></label><button class="btn pri" data-go style="background:var(--bad);border-color:var(--bad)">Mark lost</button>`);
         $('#bd-lb', p).focus();
-        p.onclick = ev => { if (ev.target.closest('[data-go]')) post({ status: 'lost', low_bidder: $('#bd-lb', p).value, ...($('#bd-amt', p) ? { low_amount: $('#bd-la', p).value, amount: $('#bd-amt', p).value } : {}), note: $('#bd-nt', p).value }); };
+        p.onclick = ev => { if (ev.target.closest('[data-go]')) post({ status: 'lost', low_bidder: $('#bd-lb', p).value, low_amount: $('#bd-la', p).value, amount: $('#bd-amt', p).value, note: $('#bd-nt', p).value }); };
         return;
       }
       if (e.target.closest('[data-bdmk]')) {
@@ -5947,7 +5947,7 @@ MODULES.push({
     const strip = dayMissing.some(Boolean) ? `<div class="small" style="display:flex;gap:6px 12px;flex-wrap:wrap;margin-bottom:10px">${x.days.map((dd, i) => dayMissing[i] ? `<span style="color:var(--bad);font-weight:600">${names[i]} ${+dd.slice(5, 7)}/${+dd.slice(8)}: ${dayMissing[i]} missing${ed ? ` · <a href="#" data-zday="${dd}">0 for all</a>` : ''}</span>` : '').join('')}</div>` : '';
     return `<div class="ap-cards">${strip}${x.rows.map(r => `<div class="ap-card" data-aopen="${r.id}"${r.missing ? ' style="border-color:color-mix(in srgb,var(--bad) 45%,var(--line))"' : ''}>
         <div style="display:flex;gap:10px;justify-content:space-between;align-items:flex-start"><div style="min-width:0"><span class="mute" aria-hidden="true">${aq.open.has(r.id) ? '▾' : '▸'}</span> <a href="#" data-emp="${r.id}" style="color:inherit;font-weight:700">${esc(r.name)}</a><div class="small mute">${r.ext ? '#' + esc(r.ext) : 'no #'}${r.rank ? ' · ' + esc(r.rank) : ''}</div></div>
-          <div style="text-align:right;white-space:nowrap"><b>${fmtH(r.total)} hrs</b>${r.missing ? `<div class="small" style="color:var(--bad);font-weight:600">${r.missing} missing</div>` : ''}<div class="small mute">${[r.pay.dbl ? '2× ' + fmtH(r.pay.dbl) : '', r.pay.ot + r.pay.dt ? 'OT ' + fmtH(r.pay.ot + r.pay.dt) : '', r.pay.pd ? 'PD ' + money(r.pay.pd) : '', r.pay.rig ? 'Rig ' + money(r.pay.rig) : '', d.money === false && r.pay.pdDays ? 'PD ' + (n => n + ' day' + (n === 1 ? '' : 's'))(r.pay.pdDays) : '', d.money === false && r.pay.rigH ? 'Rig ' + fmtH(r.pay.rigH) + ' h' : ''].filter(Boolean).join(' · ')}</div></div></div>
+          <div style="text-align:right;white-space:nowrap"><b>${fmtH(r.total)} hrs</b>${r.missing ? `<div class="small" style="color:var(--bad);font-weight:600">${r.missing} missing</div>` : ''}<div class="small mute">${[r.pay.dbl ? '2× ' + fmtH(r.pay.dbl) : '', r.pay.ot + r.pay.dt ? 'OT ' + fmtH(r.pay.ot + r.pay.dt) : '', r.pay.pd ? 'PD ' + money(r.pay.pd) : '', r.pay.rig ? 'Rig ' + money(r.pay.rig) : '', this.d.money === false && r.pay.pdDays ? 'PD ' + (n => n + ' day' + (n === 1 ? '' : 's'))(r.pay.pdDays) : '', this.d.money === false && r.pay.rigH ? 'Rig ' + fmtH(r.pay.rigH) + ' h' : ''].filter(Boolean).join(' · ')}</div></div></div>
         <div class="ap-days">${r.cells.map((c, i) => day(r, c, i)).join('')}</div>${aq.open.has(r.id) ? `<div class="ap-in">${inner(r)}</div>` : ''}</div>`).join('')}
       <div class="card" style="padding:10px 12px"><b>Area total: ${fmtH(x.rows.reduce((a, r) => a + r.total, 0))} hrs</b></div></div>`;
   },
@@ -6022,7 +6022,7 @@ const ACCESS_PAGES = [
   { id: 'jobs', g: 'Jobs', label: 'Jobs', edit: 'add, edit and close jobs' },
   { id: 'permits', g: 'Jobs', label: 'Permits', edit: 'update permits (only their own areas when limited)', note: 'the office page' },
   { id: 'requests', g: 'Jobs', label: 'Permit Requests', edit: 'send in addresses for permits' },
-  { id: 'bids', g: 'Jobs', label: 'Bids', edit: 'add bids and their packets, read packets with Claude, turn bids in and mark them won or lost (making the job from a won bid is for the office)' },
+  { id: 'bids', g: 'Jobs', label: 'Bids', note: 'needs the Money tag too (bid prices)', edit: 'add bids and their packets, read packets with Claude, turn bids in and mark them won or lost (making the job from a won bid is for the office)' },
   { id: 'jobrequests', g: 'Jobs', label: 'Job Requests', edit: 'send in new jobs with their files (the office, with full access and Change on Jobs, enters them or sends them back as Missing Info)' },
   { id: 'borelogs', g: 'Jobs', label: 'Bore Logs', edit: 'fill in, save and submit bore logs', note: 'Poly Distribution' },
   { id: 'customers', g: 'Jobs', label: 'Customers', edit: 'edit customer details' },
