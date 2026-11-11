@@ -29,7 +29,7 @@ function itemsFor(w: Who): Item[] {
     const a = approvalNeeds(w); if (!a.open.length) return;
     const many = a.open.length > 4 ? plural(a.open.length, "area") : a.open.join(", ");
     out.push({ key: "approval", n: a.open.length, go: "approval", tone: "bad",
-      text: `Week of ${fmt(a.week)} isn't approved for ${many}${a.missing ? ` (${plural(a.missing, "day")} still missing time or a 0)` : ""}${a.changed ? `; ${plural(a.changed, "approval")} undone by a later change` : ""}.` });
+      text: `Week of ${fmt(a.week)} isn't approved for ${many}${a.missing ? ` (${plural(a.missing, "day")} still missing time or a 0)` : ""}${a.changed ? `; ${plural(a.changed, "approval")} undone by a later change` : ""}${a.checks ? `; ${plural(a.checks, "thing")} to check` : ""}.` });
   });
 
   // Permits: expedites, new requests to look at, permits about to expire, the ones assigned to you (their areas)

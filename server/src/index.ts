@@ -24,6 +24,7 @@ import { reportsRouter } from "./agent/reports";
 import { bidsRouter } from "./routes/bids";
 import { inboxRouter, resumePending } from "./agent/inbox";
 import { startMailAgent } from "./agent/mail";
+import { startPayrollChecker } from "./payrollCheck";
 import { approvalRouter, marksRouter } from "./routes/approval";
 import { backupRouter } from "./routes/backup";
 import { timeDupesRouter } from "./routes/timeDupes";
@@ -105,7 +106,7 @@ app.use("/dash/bids", requireAuth, requireMoney, bidsRouter); // the bid schedul
 app.use("/dash/inbox", requireAuth, requireMoney, inboxRouter);
 app.use("/dash/approval", requireAuth, approvalRouter);
 app.use("/dash/day-marks", requireAuth, marksRouter);
-if (!readOnly) { resumePending(); startMailAgent(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); } // the Major St. as-built on its job's map, once (2026-11-10)
+if (!readOnly) { resumePending(); startMailAgent(); startPayrollChecker(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); } // the Major St. as-built on its job's map, once (2026-11-10)
 app.use("/dash/payroll", requireAuth, payrollRouter);
 app.use("/dash/time-dupes", requireAuth, timeDupesRouter);
 app.use("/dash/fleet", requireAuth, fleetRouter);

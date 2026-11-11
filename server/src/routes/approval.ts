@@ -5,6 +5,7 @@ import { whoIs, can, unlimited, deniedMessage, Who, splitAreas, seesMoney } from
 import { lineupAreas } from "./lineup";
 import { payFor } from "./payroll";
 import { HttpError, addDays } from "../shared";
+import { weekChecks } from "../payrollCheck";
 
 /*
   Payroll approval. Every weekday, everyone expected in an area has either time or a 0 ("didn't work", with a reason) that their
@@ -56,7 +57,9 @@ export function weekData(week: string) {
   // worked out once for the week, not again for every area (efficiency audit, 2026-11-10)
   const byUser = new Map<number, typeof inWeek>(); for (const e of inWeek) (byUser.get(e.uid) ?? byUser.set(e.uid, []).get(e.uid)!).push(e);
   const areasOf = new Map([...people.values()].map((p) => [p.id, splitAreas(p.areas)]));
-  return { week, days, inWeek, people, homes, marks, byUser, areasOf };
+  // usual weekly hours, every area: the 4 weeks before, averaged (payroll week checker, payrollCheck.ts)
+  const usual = new Map<number, number>(); for (const e of all) if (e.date < week && e.date >= since) usual.set(e.uid, (usual.get(e.uid) ?? 0) + e.h / 4);
+  return { week, days, inWeek, people, homes, marks, byUser, areasOf, usual };
 }
 /** Everything about one area's week: who's expected, each day's hours or 0, what's missing, and a fingerprint of it all. */
 export function areaWeek(area: string, week: string, wd = weekData(week)) {
@@ -138,7 +141,7 @@ function withLines(cur: ReturnType<typeof areaWeek>, wd: ReturnType<typeof weekD
     return { ...r, lines, zeros };
   }) };
 }
-const areasWithTime = (week: string) => [...new Set((db.prepare("SELECT DISTINCT j.job_number AS jn FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.date BETWEEN ? AND ?").all(week, addDays(week, 6)) as unknown as { jn: string }[]).map((r) => jobArea(r.jn)))].sort();
+export const areasWithTime = (week: string) => [...new Set((db.prepare("SELECT DISTINCT j.job_number AS jn FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.date BETWEEN ? AND ?").all(week, addDays(week, 6)) as unknown as { jn: string }[]).map((r) => jobArea(r.jn)))].sort();
 
 /** Last week's areas for this login (its own areas, or every area with time): which aren't approved yet and how many days are missing.
     For Home's "Needs your attention" (2026-11-11). */
@@ -147,7 +150,8 @@ export function approvalNeeds(w: Who) {
   const list = (A ? [...A] : areasWithTime(week)).sort().map((a) => { const x = areaWeek(a, week, wd), ap = approvalOf(a, week, x.fp, wd); return { area: a, people: x.rows.length, hours: x.hours, missing: x.missing, approved: !!ap?.valid, changed: !!ap && !ap.valid }; })
     .filter((x) => x.people || x.hours);
   const open = list.filter((x) => !x.approved);
-  return { week, open: open.map((x) => x.area), changed: open.filter((x) => x.changed).length, missing: open.reduce((a, x) => a + x.missing, 0) };
+  const checks = open.reduce((a, x) => a + weekChecks(x.area, week, wd).length, 0);
+  return { week, open: open.map((x) => x.area), changed: open.filter((x) => x.changed).length, missing: open.reduce((a, x) => a + x.missing, 0), checks };
 }
 approvalRouter.get("/", handle((req) => {
   const w = who(req), A = areasFor(w), week = monday(isIso(req.query.week) ? req.query.week : addDays(today(), -7));
@@ -161,6 +165,7 @@ approvalRouter.get("/", handle((req) => {
   const cur = area ? areaWeek(area, week, wd) : null, ap = cur ? approvalOf(area, week, cur.fp) : null;
   const friday = addDays(week, 4);
   return { week, area, areas: summary, data: cur ? withLines(cur, wd, seesMoney(w)) : null, money: seesMoney(w), approval: ap, reasons: REASONS, canEdit: can(w, "approval", "edit"),
+    checks: cur ? weekChecks(area, week, wd, cur) : [], // things to look at before approving (payrollCheck.ts)
     canApprove: !!cur && can(w, "approval", "edit") && cur.missing === 0 && today() >= friday, waitFriday: today() < friday };
 }));
 
