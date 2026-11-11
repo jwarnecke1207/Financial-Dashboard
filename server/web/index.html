@@ -5157,7 +5157,7 @@ function attHomeBox() {
       const a = e.target.closest('[data-att]'); if (!a) return; e.preventDefault();
       const it = items[+a.dataset.att], w = where(it);
       if (it.go === 'permits') { pq.view = 'open'; pq.stage = ''; pq.q = ''; }
-      if (it.set?.importKind) { const m = MODULES.find(x => x.id === 'import'); if (m) m.kind = it.set.importKind; }
+      if (it.set?.inboxTab) iq.status = it.set.inboxTab; // the Document Inbox's Reports tab
       if (w.here) return go(it.go);
       if (w.co) { S.startPage = it.go; return chooseCompany(w.co); }
       toast('That page opens from another company: switch company first.');
@@ -5682,7 +5682,7 @@ MODULES.push({
     const edit = may('inbox', 'edit');
     $('#head-actions').innerHTML = edit ? '<input type="file" id="ib-file" accept=".pdf,application/pdf" multiple hidden><button class="btn pri" id="ib-up">Upload PDFs</button>' : '';
     root.innerHTML = `<div id="ib-state"></div>${edit ? '<div id="ib-drop" style="border:2px dashed var(--line);border-radius:10px;padding:14px;text-align:center;margin-bottom:14px" class="small mute">Drop invoice or permit PDFs here to have them read and filed</div>' : ''}
-      <div class="bar">${[['review', 'Needs review'], ['filed', 'Filed'], ['ignored', 'Ignored'], ['deleted', 'Deleted']].map(([v, l]) => `<button class="btn" data-is="${v}">${l} <b data-isn="${v}"></b></button>`).join('')}<span style="flex:1"></span>${edit ? '<button class="btn sm danger" id="ib-all" hidden></button>' : ''}<button class="btn sm" id="ib-refresh" title="Check the email now and show anything new (it also checks by itself every 5 minutes)">Refresh</button></div>
+      <div class="bar">${[['review', 'Needs review'], ['filed', 'Filed'], ['ignored', 'Ignored'], ['deleted', 'Deleted'], ['reports', 'Reports']].map(([v, l]) => `<button class="btn" data-is="${v}">${l} <b data-isn="${v}"></b></button>`).join('')}<span style="flex:1"></span>${edit ? '<button class="btn sm danger" id="ib-all" hidden></button>' : ''}<button class="btn sm" id="ib-refresh" title="Check the email now and show anything new (it also checks by itself every 5 minutes)">Refresh</button></div>
       <div id="ib-list"><div class="empty small">Loading…</div></div>`;
     root.querySelectorAll('[data-is]').forEach(b => b.onclick = () => { iq.status = b.dataset.is; this.load(); });
     // Refresh: check the mailbox now, then show what came in (the server checks it every 5 minutes by itself too)
@@ -5715,9 +5715,67 @@ MODULES.push({
       const dz = $('#ib-drop'); dz.ondragover = e => { e.preventDefault(); dz.style.borderColor = 'var(--accent)'; }; dz.ondragleave = () => dz.style.borderColor = 'var(--line)';
       dz.ondrop = e => { e.preventDefault(); dz.style.borderColor = 'var(--line)'; const f = [...e.dataTransfer.files]; if (f.length) send(f); };
     }
-    $('#ib-list').addEventListener('click', e => this.click(e));
+    $('#ib-list').addEventListener('click', e => { if (iq.status !== 'reports') this.click(e); });
     this.load();
+    if (iq.status !== 'reports') api('/dash/email-reports').then(d => this.repBadge(d.rows.filter(r => r.status === 'waiting' || r.status === 'failed').length)).catch(() => {}); // the Reports count
   },
+  /* Reports tab: scheduled reports emailed in (Tenna, NetSuite Job Profit; agent/reports.ts), moved here from Import (the owner, 2026-11-11) */
+  async reports() {
+    const el = $('#ib-list'); if (!el || iq.status !== 'reports') return;
+    let d; try { d = await api('/dash/email-reports'); } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    const pill = (t, c) => `<span class="pill" style="color:${c};border-color:transparent;background:color-mix(in srgb,${c} 14%,transparent)">${t}</span>`;
+    const st = r => r.status === 'loaded' ? pill('Loaded', 'var(--good)') : r.status === 'waiting' ? pill('Waiting', 'var(--warn)') : r.status === 'failed' ? pill('Couldn\'t load', 'var(--bad)')
+      : r.status === 'ignored' ? pill('Ignored', 'var(--muted, #888)') : r.status === 'unknown' ? pill('Not a report', 'var(--muted, #888)') : pill(esc(r.status), 'var(--info)');
+    const KEYS = [['projects', 'projects'], ['assets', 'assets'], ['plans', 'service plans'], ['workOrders', 'work orders'], ['added', 'new'], ['updated', 'updated'], ['rows', 'rows']];
+    const sum = x => x ? KEYS.filter(([k]) => typeof x[k] === 'number').slice(0, 3).map(([k, l]) => `${Number(x[k]).toLocaleString()} ${l}`).join(' · ') : '';
+    const open = d.rows.filter(r => r.status === 'waiting' || r.status === 'failed'); this.repBadge(open.length);
+    el.innerHTML = `<div class="notice small" style="margin-bottom:12px">Scheduled reports emailed to this address load on their own: Tenna's hours, mileage, service (PM), work orders,
+      assignee history and registrations go to Fleet, and NetSuite's Job Profit report to Job Costing, the same as loading the file by hand. A report loads by itself only
+      when it comes from a sender listed below <b>and</b> Gmail confirms it really came from them. Anything else waits below for Load. Fuel and idling reports always wait: pick the dates they cover.</div>
+      <div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 4px">Report senders</h2><div class="csub">The email addresses (or @domains) reports may load from by themselves. For example <span class="mono">reports@tenna.com</span> or <span class="mono">@tenna.com</span>.</div>
+        ${d.edit ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:620px"><input id="irep-snd" class="in" style="flex:1 1 260px" placeholder="Add a sender: reports@tenna.com (several: separate with commas)" autocomplete="off" spellcheck="false"><button class="btn pri" id="irep-save">Save</button></div>` : ''}
+        <div style="margin-top:10px">${(d.senders || []).length ? `<div class="small mute" style="margin-bottom:4px">Saved senders (${d.senders.length})</div><div class="tablewrap"><table><tbody>${d.senders.map(x => `<tr><td class="mono small">${esc(x)}</td><td class="num">${d.edit ? `<button class="btn sm" data-irdel="${esc(x)}" title="Take this sender off the list">${this.sndArm === x ? 'Click again to take off' : '✕'}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small mute">No senders saved yet: every emailed report waits here for Load.</div>'}</div></div>
+      <div class="card"><h2 style="margin:0 0 4px">Reports received</h2><div class="csub">${open.length ? `<b>${open.length}</b> waiting for you.` : 'Nothing waiting.'} The newest 150.</div>
+        ${d.rows.length ? `<div class="tablewrap"><table><thead><tr><th>Received</th><th>Report</th><th>From</th><th>Status</th><th></th></tr></thead><tbody>${d.rows.map(r => `<tr>
+          <td class="small" style="white-space:nowrap">${r.received ? fmtD(r.received.slice(0, 10)) : ''}</td>
+          <td><b>${esc(r.label)}</b><div class="small mute">${esc(r.file)}</div></td>
+          <td class="small">${esc(r.from_ || '')}${r.subject ? `<div class="mute">${esc(r.subject)}</div>` : ''}</td>
+          <td class="small">${st(r)}${r.why ? `<div class="mute" style="margin-top:3px">${esc(r.why)}</div>` : ''}${r.status === 'loaded' ? `<div class="mute" style="margin-top:3px">${esc(sum(r.summary))}${r.by ? ` · ${esc(r.by)}` : ''}</div>` : ''}</td>
+          <td class="num" style="white-space:nowrap">${d.edit && (r.status === 'waiting' || r.status === 'failed') && r.kind ? `${r.dates ? `<input type="date" class="in" data-irf="${r.id}" style="width:auto;padding:4px 6px" title="From"> <input type="date" class="in" data-irt="${r.id}" style="width:auto;padding:4px 6px" title="To"> ` : ''}<button class="btn sm pri" data-irload="${r.id}">Load</button> <button class="btn sm" data-irign="${r.id}">Ignore</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+          : '<div class="empty small">No reports have come in by email yet. Once Tenna or NetSuite are set to email reports to the Document Inbox, they show up here.</div>'}</div>`;
+    // Save adds what's typed to the saved list and empties the box; ✕ (twice) takes one off
+    const putSenders = list => api('/dash/email-reports/senders', { method: 'PUT', body: { senders: list } });
+    const save = $('#irep-save', el), box = $('#irep-snd', el);
+    if (save) save.onclick = async () => {
+      const add = box.value.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean); if (!add.length) return toast('Type a sender first');
+      const fresh = add.filter(x => !(d.senders || []).includes(x)); if (!fresh.length) { box.value = ''; return toast('Already on the list'); }
+      save.disabled = true;
+      try { await putSenders([...(d.senders || []), ...fresh]); toast(`Added ${fresh.join(', ')}`); this.sndArm = null; this.reports(); }
+      catch (er) { toast(er.message); save.disabled = false; } // a bad address: it stays in the box to fix
+    };
+    if (box) box.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); save.click(); } };
+    el.onclick = async e => {
+      const del = e.target.closest('[data-irdel]');
+      if (del) { const x = del.dataset.irdel;
+        if (this.sndArm !== x) { this.sndArm = x; return this.reports(); }
+        try { await putSenders((d.senders || []).filter(y => y !== x)); toast(`${x} taken off`); } catch (er) { toast(er.message); }
+        this.sndArm = null; return this.reports(); }
+      const l = e.target.closest('[data-irload]'), g = e.target.closest('[data-irign]'); if (!l && !g) return;
+      const id = (l || g).dataset[l ? 'irload' : 'irign'], b = l || g; b.disabled = true;
+      try {
+        if (g) { await api(`/dash/email-reports/${id}/ignore`, { method: 'POST', body: {} }); toast('Ignored'); }
+        else { const body = { from: $(`[data-irf="${id}"]`, el)?.value || undefined, to: $(`[data-irt="${id}"]`, el)?.value || undefined };
+          const x = await api(`/dash/email-reports/${id}/load`, { method: 'POST', body }); toast(`Loaded${sum(x.summary) ? ': ' + sum(x.summary) : ''}`); reloadAll?.(); }
+        this.reports();
+      } catch (er) { toast(er.message); b.disabled = false; }
+    };
+  },
+  stateNote(d) {
+    const m = d.mail;
+    $('#ib-state').innerHTML = `<div class="notice small">${m.configured ? `Email: checking <b>${esc(m.account)}</b> every few minutes${m.lastCheck ? ` (last ${new Date(m.lastCheck).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})` : ''}.${m.lastError ? ` <span style="color:var(--bad)">Last check failed: ${esc(m.lastError)}</span>` : ''}` : "Email isn't connected yet: PDFs dropped here are read and filed the same way."}
+      ${d.ai ? ' Claude reads each PDF (scanned ones too).' : ' <span style="color:var(--warn)">Claude reading is off (no API key on the server), so everything waits here for a person.</span>'}</div>`;
+  },
+  repBadge(n) { const b = document.querySelector('#body [data-isn="reports"]'); if (b) b.textContent = n ? n.toLocaleString() : ''; },
   allLabel() {
     const b = $('#ib-all'); if (!b || b.dataset.armed === '1') return; const n = this.d?.counts?.[iq.status] || 0;
     b.hidden = !n; b.textContent = iq.status === 'deleted' ? `Restore all ${n.toLocaleString()}` : `Delete all ${n.toLocaleString()}`; b.classList.toggle('danger', iq.status !== 'deleted');
@@ -5725,14 +5783,19 @@ MODULES.push({
   /* while documents are being read, check back every few seconds */
   poll() { clearTimeout(this.pt); this.pt = setTimeout(async () => { if (S.view?.id !== 'inbox') return; await this.load(); if ((this.d?.docs || []).some(d => !d.data)) this.poll(); }, 4000); },
   async load() {
+    if (iq.status === 'reports') { // the Reports tab: its own list (the documents' buttons and Delete all don't apply)
+      document.querySelectorAll('#body [data-is]').forEach(b => b.classList.toggle('pri', b.dataset.is === iq.status));
+      const a = $('#ib-all'); if (a) a.hidden = true;
+      if (!$('#ib-state')?.innerHTML) api('/dash/inbox?status=review').then(x => { this.d = x; this.stateNote(x); document.querySelectorAll('#body [data-isn]').forEach(b => { if (b.dataset.isn !== 'reports') b.textContent = x.counts[b.dataset.isn] ? x.counts[b.dataset.isn].toLocaleString() : ''; }); }).catch(() => {});
+      return this.reports();
+    }
     try { this.d = await api('/dash/inbox?status=' + iq.status); } catch (e) { $('#ib-list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     if (!$('#ib-list')) return;
     const d = this.d, m = d.mail;
     document.querySelectorAll('#body [data-is]').forEach(b => b.classList.toggle('pri', b.dataset.is === iq.status));
-    document.querySelectorAll('#body [data-isn]').forEach(b => { b.textContent = d.counts[b.dataset.isn] ? d.counts[b.dataset.isn].toLocaleString() : ''; });
+    document.querySelectorAll('#body [data-isn]').forEach(b => { if (b.dataset.isn !== 'reports') b.textContent = d.counts[b.dataset.isn] ? d.counts[b.dataset.isn].toLocaleString() : ''; });
     this.allLabel();
-    $('#ib-state').innerHTML = `<div class="notice small">${m.configured ? `Email: checking <b>${esc(m.account)}</b> every few minutes${m.lastCheck ? ` (last ${new Date(m.lastCheck).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})` : ''}.${m.lastError ? ` <span style="color:var(--bad)">Last check failed: ${esc(m.lastError)}</span>` : ''}` : "Email isn't connected yet: PDFs dropped here are read and filed the same way."}
-      ${d.ai ? ' Claude reads each PDF (scanned ones too).' : ' <span style="color:var(--warn)">Claude reading is off (no API key on the server), so everything waits here for a person.</span>'}</div>`;
+    this.stateNote(d);
     this.byId = new Map(d.docs.map(x => [x.id, x]));
     const inv = new Map(); d.invoices.forEach(i => (inv.get(i.doc_id) || inv.set(i.doc_id, []).get(i.doc_id)).push(i));
     const per = new Map(d.permits.map(p => [p.id, p])), vb = new Map(); (d.bills || []).forEach(b => (vb.get(b.doc_id) || vb.set(b.doc_id, []).get(b.doc_id)).push(b));
@@ -7670,16 +7733,12 @@ async function invRates() {
 /* ============ MODULE: Import (admins): time entries, jobs and team members ============ */
 MODULES.push({
   id: 'import', admin: 1, label: 'Import', title: 'Import', sub: 'Load time entries, jobs or team members from a file. Nothing changes until you confirm. Admins only.',
-  mount(root) { this.kind = this.kind || 'time'; this.shell(root); },
+  mount(root) { this.kind = this.kind && this.kind !== 'email' ? this.kind : 'time'; this.shell(root); }, // (emailed reports: Document Inbox)
   shell(root) {
     this.buf = null; this.tm = { matches: {}, cands: {} }; const t = this.kind === 'time';
     root = root || $('#body');
-    const tabs = `<div class="att-ctl" style="margin-bottom:14px"><button class="btn ${this.kind === 'time' ? 'pri' : ''}" data-kind="time">Time entries</button><button class="btn ${this.kind === 'jobs' ? 'pri' : ''}" data-kind="jobs">Jobs</button><button class="btn ${this.kind === 'team' ? 'pri' : ''}" data-kind="team">Team members</button><button class="btn ${this.kind === 'email' ? 'pri' : ''}" data-kind="email">Reports by email</button></div>`;
-    if (this.kind === 'email') { // scheduled reports emailed to the Document Inbox (agent/reports.ts, 2026-11-11)
-      root.innerHTML = tabs + '<div id="irep"><div class="empty small">Loading…</div></div>';
-      root.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { this.kind = b.dataset.kind; this.shell(); });
-      return this.reports();
-    }
+    const tabs = `<div class="att-ctl" style="margin-bottom:14px"><button class="btn ${this.kind === 'time' ? 'pri' : ''}" data-kind="time">Time entries</button><button class="btn ${this.kind === 'jobs' ? 'pri' : ''}" data-kind="jobs">Jobs</button><button class="btn ${this.kind === 'team' ? 'pri' : ''}" data-kind="team">Team members</button></div>`;
+    // (emailed reports moved to the Document Inbox's Reports tab, 2026-11-11)
     /* Team members: one update screen for the whole app, the Employees page's "Update from file" window (teamUpdateDrawer). This tab
        used to have its own copy with different defaults (efficiency audit, 2026-11-10: "yes start on it"). */
     if (this.kind === 'team') {
@@ -7716,56 +7775,6 @@ MODULES.push({
   },
   /* Reports by email: Tenna's and NetSuite's scheduled reports sent to the Document Inbox. The ones from a listed sender that Gmail confirmed
      load by themselves; the rest (and fuel / idling reports, which need their dates) wait here to Load or Ignore. */
-  async reports() {
-    const el = $('#irep'); if (!el) return;
-    let d; try { d = await api('/dash/email-reports'); } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-    const pill = (t, c) => `<span class="pill" style="color:${c};border-color:transparent;background:color-mix(in srgb,${c} 14%,transparent)">${t}</span>`;
-    const st = r => r.status === 'loaded' ? pill('Loaded', 'var(--good)') : r.status === 'waiting' ? pill('Waiting', 'var(--warn)') : r.status === 'failed' ? pill('Couldn\'t load', 'var(--bad)')
-      : r.status === 'ignored' ? pill('Ignored', 'var(--muted, #888)') : r.status === 'unknown' ? pill('Not a report', 'var(--muted, #888)') : pill(esc(r.status), 'var(--info)');
-    const KEYS = [['projects', 'projects'], ['assets', 'assets'], ['plans', 'service plans'], ['workOrders', 'work orders'], ['added', 'new'], ['updated', 'updated'], ['rows', 'rows']];
-    const sum = x => x ? KEYS.filter(([k]) => typeof x[k] === 'number').slice(0, 3).map(([k, l]) => `${Number(x[k]).toLocaleString()} ${l}`).join(' · ') : '';
-    const open = d.rows.filter(r => r.status === 'waiting' || r.status === 'failed');
-    el.innerHTML = `<div class="notice small" style="margin-bottom:12px">Scheduled reports emailed to the Document Inbox's address load here on their own: Tenna's hours, mileage, service (PM), work orders,
-      assignee history and registrations go to Fleet, and NetSuite's Job Profit report to Job Costing, the same as loading the file by hand. A report loads by itself only
-      when it comes from a sender listed below <b>and</b> Gmail confirms it really came from them. Anything else waits here. Fuel and idling reports always wait: pick the dates they cover.</div>
-      <div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 4px">Report senders</h2><div class="csub">The email addresses (or @domains) reports may load from by themselves. For example <span class="mono">reports@tenna.com</span> or <span class="mono">@tenna.com</span>.</div>
-        ${d.edit ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:620px"><input id="irep-snd" class="in" style="flex:1 1 260px" placeholder="Add a sender: reports@tenna.com (several: separate with commas)" autocomplete="off" spellcheck="false"><button class="btn pri" id="irep-save">Save</button></div>` : ''}
-        <div style="margin-top:10px">${(d.senders || []).length ? `<div class="small mute" style="margin-bottom:4px">Saved senders (${d.senders.length})</div><div class="tablewrap"><table><tbody>${d.senders.map(x => `<tr><td class="mono small">${esc(x)}</td><td class="num">${d.edit ? `<button class="btn sm" data-irdel="${esc(x)}" title="Take this sender off the list">${this.sndArm === x ? 'Click again to take off' : '✕'}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small mute">No senders saved yet: every emailed report waits here for Load.</div>'}</div></div>
-      <div class="card"><h2 style="margin:0 0 4px">Reports received</h2><div class="csub">${open.length ? `<b>${open.length}</b> waiting for you.` : 'Nothing waiting.'} The newest 150.</div>
-        ${d.rows.length ? `<div class="tablewrap"><table><thead><tr><th>Received</th><th>Report</th><th>From</th><th>Status</th><th></th></tr></thead><tbody>${d.rows.map(r => `<tr>
-          <td class="small" style="white-space:nowrap">${r.received ? fmtD(r.received.slice(0, 10)) : ''}</td>
-          <td><b>${esc(r.label)}</b><div class="small mute">${esc(r.file)}</div></td>
-          <td class="small">${esc(r.from_ || '')}${r.subject ? `<div class="mute">${esc(r.subject)}</div>` : ''}</td>
-          <td class="small">${st(r)}${r.why ? `<div class="mute" style="margin-top:3px">${esc(r.why)}</div>` : ''}${r.status === 'loaded' ? `<div class="mute" style="margin-top:3px">${esc(sum(r.summary))}${r.by ? ` · ${esc(r.by)}` : ''}</div>` : ''}</td>
-          <td class="num" style="white-space:nowrap">${d.edit && (r.status === 'waiting' || r.status === 'failed') && r.kind ? `${r.dates ? `<input type="date" class="in" data-irf="${r.id}" style="width:auto;padding:4px 6px" title="From"> <input type="date" class="in" data-irt="${r.id}" style="width:auto;padding:4px 6px" title="To"> ` : ''}<button class="btn sm pri" data-irload="${r.id}">Load</button> <button class="btn sm" data-irign="${r.id}">Ignore</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
-          : '<div class="empty small">No reports have come in by email yet. Once Tenna or NetSuite are set to email reports to the Document Inbox, they show up here.</div>'}</div>`;
-    // Save adds what's typed to the saved list and empties the box; ✕ (twice) takes one off
-    const putSenders = list => api('/dash/email-reports/senders', { method: 'PUT', body: { senders: list } });
-    const save = $('#irep-save', el), box = $('#irep-snd', el);
-    if (save) save.onclick = async () => {
-      const add = box.value.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean); if (!add.length) return toast('Type a sender first');
-      const fresh = add.filter(x => !(d.senders || []).includes(x)); if (!fresh.length) { box.value = ''; return toast('Already on the list'); }
-      save.disabled = true;
-      try { await putSenders([...(d.senders || []), ...fresh]); toast(`Added ${fresh.join(', ')}`); this.sndArm = null; this.reports(); }
-      catch (er) { toast(er.message); save.disabled = false; } // a bad address: it stays in the box to fix
-    };
-    if (box) box.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); save.click(); } };
-    el.onclick = async e => {
-      const del = e.target.closest('[data-irdel]');
-      if (del) { const x = del.dataset.irdel;
-        if (this.sndArm !== x) { this.sndArm = x; return this.reports(); }
-        try { await putSenders((d.senders || []).filter(y => y !== x)); toast(`${x} taken off`); } catch (er) { toast(er.message); }
-        this.sndArm = null; return this.reports(); }
-      const l = e.target.closest('[data-irload]'), g = e.target.closest('[data-irign]'); if (!l && !g) return;
-      const id = (l || g).dataset[l ? 'irload' : 'irign'], b = l || g; b.disabled = true;
-      try {
-        if (g) { await api(`/dash/email-reports/${id}/ignore`, { method: 'POST', body: {} }); toast('Ignored'); }
-        else { const body = { from: $(`[data-irf="${id}"]`, el)?.value || undefined, to: $(`[data-irt="${id}"]`, el)?.value || undefined };
-          const x = await api(`/dash/email-reports/${id}/load`, { method: 'POST', body }); toast(`Loaded${sum(x.summary) ? ': ' + sum(x.summary) : ''}`); reloadAll?.(); }
-        this.reports();
-      } catch (er) { toast(er.message); b.disabled = false; }
-    };
-  },
   /* People in a time file or team file the app doesn't know: pick who each one is (someone already in the app, a new employee, or skip them).
      Time files: a match is remembered and used on every later file. Team files: the person picked is updated from the file and gets its
      employee number, so later files match them by number. */

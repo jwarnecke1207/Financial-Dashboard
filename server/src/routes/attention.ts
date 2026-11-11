@@ -5,7 +5,7 @@ import { approvalNeeds } from "./approval";
 import { permitSummary } from "./permits";
 import { isBoreApprover } from "./boreLogs";
 import { addDays } from "../shared";
-import { reportsWaiting } from "../agent/reports";
+import { reportsWaiting, mayReports } from "../agent/reports";
 import "../permitCo"; // in_co(): the page's company (mounted behind permitCoScope)
 
 /*
@@ -58,11 +58,11 @@ function itemsFor(w: Who): Item[] {
     }
   });
 
-  // Reports emailed to the Document Inbox that wait for a person (Import page, Reports by email)
-  if (can(w, "import", "edit") && unlimited(w)) add(() => {
+  // Reports emailed to the Document Inbox that wait for a person (Document Inbox, Reports tab)
+  if (mayReports(w, true)) add(() => {
     const r = reportsWaiting();
-    if (r.w) out.push({ key: "rep", n: r.w, go: "import", tone: "warn", text: `${plural(r.w, "emailed report")} waiting to be loaded.`, set: { importKind: "email" } });
-    if (r.f) out.push({ key: "repf", n: r.f, go: "import", tone: "bad", text: `${plural(r.f, "emailed report")} couldn't be loaded.`, set: { importKind: "email" } });
+    if (r.w) out.push({ key: "rep", n: r.w, go: "inbox", tone: "warn", text: `${plural(r.w, "emailed report")} waiting to be loaded.`, set: { inboxTab: "reports" } });
+    if (r.f) out.push({ key: "repf", n: r.f, go: "inbox", tone: "bad", text: `${plural(r.f, "emailed report")} couldn't be loaded.`, set: { inboxTab: "reports" } });
   });
 
   // Document Inbox: documents the reader wasn't sure of (money: invoices and bills)

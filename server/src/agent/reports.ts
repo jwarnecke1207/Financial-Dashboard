@@ -3,7 +3,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { db, dataDir } from "../db";
-import { whoIs, can, unlimited, seesMoney } from "../access";
+import { whoIs, can, unlimited, seesMoney, Who } from "../access";
 import { tennaKind, loadTennaReport } from "../routes/fleet";
 import { isJobProfit, loadJobProfit, jobProfitRows } from "../routes/jobCosts";
 import { HttpError } from "../shared";
@@ -85,16 +85,19 @@ export const reportsRouter = Router();
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) { if (e instanceof HttpError) return res.status(e.status).json({ error: e.message }); console.error(e); res.status(500).json({ error: "Server error" }); }
 };
+/** Reports by email are a tab on the Document Inbox (the owner, 2026-11-11: "putting the reports on the document inbox tab is good"): every-company
+    logins with the Document Inbox (and Money, like the page) or Import. Loading one still needs the page it loads into (below). */
+export const mayReports = (w: Who, edit = false) => unlimited(w) && ((can(w, "inbox", edit ? "edit" : "view") && seesMoney(w)) || can(w, "import", edit ? "edit" : "view"));
 const who = (req: Request, edit = false) => {
   const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
-  if (!can(w, "import", edit ? "edit" : "view") || !unlimited(w)) throw new HttpError(403, "Reports by email are on the Import page: every-company logins with Import");
+  if (!mayReports(w, edit)) throw new HttpError(403, "Reports by email are on the Document Inbox: every-company logins with the Document Inbox or Import");
   return w;
 };
 reportsRouter.get("/", handle((req) => {
   const w = who(req), money = seesMoney(w);
   const rows = (db.prepare("SELECT id, received, from_addr AS from_, subject, file, kind, status, why, summary, by, at, done_at FROM email_reports ORDER BY id DESC LIMIT 150").all() as Record<string, any>[])
     .map((r) => ({ ...r, label: reportLabel(r.kind), summary: r.kind === "jobprofit" && !money ? null : r.summary ? JSON.parse(r.summary) : null })); // Job Profit amounts: Money tag only
-  return { rows: rows.map((r) => ({ ...r, dates: NEEDS_DATES.has(String((r as Record<string, unknown>).kind)) })), senders: senders(), edit: can(w, "import", "edit"), money };
+  return { rows: rows.map((r) => ({ ...r, dates: NEEDS_DATES.has(String((r as Record<string, unknown>).kind)) })), senders: senders(), edit: mayReports(w, true), money };
 }));
 reportsRouter.put("/senders", express.json(), handle((req) => {
   who(req, true);
