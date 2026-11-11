@@ -25,12 +25,16 @@ export const PAGE_LABEL: Record<string, string> = {
   money: "Money",
 };
 export const EMPLOYEE_DEFAULT: Record<string, Level> = { entry: "edit", history: "edit" };
+/** Pages the Employee card (everyone with no role) can never give: money, the every-company office pages, and OQs (OQ records for
+    every company and every person, whatever a login's limit). */
+export const EMPLOYEE_NEVER = ["money", "costing", "inbox", "import", "payroll", "bids", "oq"];
 /** What everyone with no role opens: their own time only (the Employee card on Logins' access clean-up, 2026-11-11; meta employee_pages).
     Never set: Time Entry and Time History, as it always was. Their data is always their own time, whatever pages. */
 export function employeePages(): Record<string, Level> {
   try {
     const r = db.prepare("SELECT value FROM meta WHERE key = 'employee_pages'").get() as { value: string } | undefined;
     const p = r ? cleanAccess({ pages: JSON.parse(r.value) })?.pages : null;
+    for (const k of EMPLOYEE_NEVER) if (p) delete p[k]; // never, even if saved before the rule
     return p && Object.keys(p).length ? p : { ...EMPLOYEE_DEFAULT };
   } catch { return { ...EMPLOYEE_DEFAULT }; }
 }
@@ -200,8 +204,6 @@ export const unlimited = (w: Who) => w.full || w.limit === "none";
 export const seesMoney = (w: Who | null | undefined) => !!w && can(w, "money");
 /** A job's Contract written as a price ("$123,456", from a won bid) is money; a contract number (080.90016) isn't. */
 export const moneyText = (v: unknown) => /\$/.test(String(v ?? ""));
-/** Pages the Employee card (everyone with no role) can never give: money, and the every-company office pages. */
-export const EMPLOYEE_NEVER = ["money", "costing", "inbox", "import", "payroll", "bids"];
 /** A job's files: needs access to Job files, and the job inside the login's company and job codes (a login held to its own time has none). */
 export function jobAllowed(w: Who, jobId: number): boolean {
   if (unlimited(w)) return true;

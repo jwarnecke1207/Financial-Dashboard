@@ -806,7 +806,7 @@ async function accessCleanupDrawer() {
   };
   try { await loadAll(); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const n = v => Number(v || 0).toLocaleString(), L = MODULES.find(m => m.id === 'logins');
-  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id)), EMP_NEVER = ['money', 'costing', 'inbox', 'import', 'payroll', 'bids']; // (server: access.ts EMPLOYEE_NEVER)
+  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id)), EMP_NEVER = ['money', 'costing', 'inbox', 'import', 'payroll', 'bids', 'oq']; // (server: access.ts EMPLOYEE_NEVER)
   const chip = pg => `<span class="pill" style="margin:2px 3px 2px 0;${pg.edit ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : ''}">${esc(pg.label)}${pg.edit ? ' ✎' : ''}</span>`;
   const tag = (id, pg, lv) => `<button type="button" class="pill" data-acupg="${esc(pg.id)}" data-pos="${esc(id)}" title="${lv === 'edit' ? 'Opens and changes it: tap to take it off' : lv === 'view' ? (pg.edit ? 'Opens it: tap so they can change it too' : 'Opens it: tap to take it off') : 'Not in this role: tap to add it'}"
       style="cursor:pointer;margin:2px 3px 2px 0;font:inherit;font-size:12px;${lv === 'edit' ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : lv === 'view' ? '' : 'opacity:.5;border-style:dashed'}">${esc(pg.label)}${lv === 'edit' ? ' ✎' : ''}</button>`;
@@ -833,7 +833,7 @@ async function accessCleanupDrawer() {
   const card = o => {
     const dirty = st.dirty.has(o.id);
     const tags = o.id === 'full' ? `<div style="margin:6px 0">${PG.map(pg => chip({ label: pg.label, edit: !!pg.edit })).join('')}</div><div class="small mute" style="margin:-2px 0 6px">Full access always opens and changes every page, in every company (or the companies ticked on their Change panel). Only who has it can change here.</div>`
-      : o.pages ? `<div style="margin:6px 0">${PG.filter(pg => o.id !== 'emp' || !EMP_NEVER.includes(pg.id)).map(pg => tag(o.id, pg, o.pages[pg.id])).join('')}</div>${o.id === 'emp' ? '<div class="small mute">Money, Job Costing, the Inbox, Import, Payroll and Bids are never for everyone: give them with a role.</div>' : ''}<div class="small mute" style="margin:-2px 0 6px">Tap a page: off → opens it → changes it (✎) → off. Then press <b>Save</b>.</div>`
+      : o.pages ? `<div style="margin:6px 0">${PG.filter(pg => o.id !== 'emp' || !EMP_NEVER.includes(pg.id)).map(pg => tag(o.id, pg, o.pages[pg.id])).join('')}</div>${o.id === 'emp' ? '<div class="small mute">Money, Job Costing, the Inbox, Import, Payroll, Bids and OQs are never for everyone: give them with a role.</div>' : ''}<div class="small mute" style="margin:-2px 0 6px">Tap a page: off → opens it → changes it (✎) → off. Then press <b>Save</b>.</div>`
       : `<div style="margin:6px 0">${(o.chips || []).map(chip).join('') || '<span class="mute small">No pages</span>'}</div>${o.note ? `<div class="small mute">${o.note}</div>` : ''}`;
     const save = dirty ? `<div class="notice small" style="margin:6px 0;border-color:var(--warn);display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Not saved yet.</b> <span class="mute">Saving changes it for everyone ${o.id === 'emp' ? 'with no role' : 'in ' + esc(o.name)}.</span><span style="flex:1"></span><button class="btn sm pri" data-acusave="${esc(o.id)}">Save ${esc(o.name)}</button><button class="btn sm" data-acucancel="${esc(o.id)}">Cancel</button></div>` : '';
     const ppl = o.people || [], Pm = P();
@@ -2175,8 +2175,8 @@ MODULES.push({
       <div class="card" style="margin-bottom:14px"><h2>Daily notes</h2><div class="csub" id="jp-nsub"></div><div class="tablewrap" id="jp-notes"></div></div>
       ${may('jobfiles') ? `<div class="card" style="margin-bottom:14px"><h2>Files</h2><div class="csub">Invoices, contracts, permits, photos and anything else for this job. Up to 25 MB each. Only people with Job files access can see these. Bore logs with this job # are added here on their own and kept up to date.</div>
         <div id="jf-drop" style="border:2px dashed var(--line);border-radius:10px;padding:16px;text-align:center;margin:8px 0 10px"><div class="mute small" style="margin-bottom:8px">Drag files here, or choose them</div><input type="file" id="jf-file" multiple><div class="small" id="jf-pend" style="margin-top:8px"></div></div>
-        <div class="row" style="align-items:end"><label class="f">Type<select id="jf-cat"><option>Invoice</option><option>Vendor bill</option><option>Contract</option><option>Permit</option><option>Photo</option><option>Report</option><option>Bore log</option><option>Field ticket</option><option>As-built</option><option>Construction order</option><option>Other</option></select></label>
-          <label class="f" style="flex:3 1 220px">Description (optional)<input id="jf-desc" placeholder="Invoice #, week, who it came from..."></label><button class="btn pri" id="jf-up" disabled>Upload</button></div>
+        <div class="row" style="align-items:end"><label class="f">Type<select id="jf-cat">${jfCats().map(c => `<option${c === (seesMoney() ? 'Invoice' : 'Other') ? ' selected' : ''}>${c}</option>`).join('')}</select></label>
+          <label class="f" style="flex:3 1 220px">Description (optional)<input id="jf-desc" placeholder="${seesMoney() ? 'Invoice #, week, who it came from...' : 'What it is, week, who it came from...'}"></label><button class="btn pri" id="jf-up" disabled>Upload</button></div>
         <div class="tablewrap" id="jf-list" style="margin-top:12px"></div></div>` : ''}
       <div class="card"><h2>Time entries</h2><div class="bar"><label class="f">From<input type="date" id="jp-from"></label><label class="f">To<input type="date" id="jp-to"></label><label class="f" style="flex:2 1 200px">Employee<input id="jp-emp" placeholder="Name or employee #"></label><button class="btn" id="jp-clear">Clear</button></div>
         <div class="csub" id="jp-tsub"></div><div class="tablewrap" id="jp-t"></div><div class="pager" id="jp-pg"></div></div>`;
@@ -6320,7 +6320,7 @@ MODULES.push({
     if (add) combo(add, async q => q.trim().length < 2 ? [] : (await api('/dash/users?q=' + encodeURIComponent(q))).map(u => ({ value: u, label: u.name, sub: `${u.username} · ${u.company || 'no company'}${u.role === 'admin' ? ' · full access' : ''}` })), async it => {
       const u = it.value; add.value = '';
       if (u.role === 'admin') return toast(`${u.name} has full access. To give them this role, open their Change panel and pick it as their role.`);
-      try { await api(`/dash/positions/${p.id}/people`, { method: 'POST', body: { id: u.id } }); toast(`${u.name} is now in ${p.name}.${p.limit === 'company' ? ' Set their company and areas in the list.' : ''}`); await this.update(); } catch (er) { toast(er.message); }
+      try { const r = await api(`/dash/positions/${p.id}/people`, { method: 'POST', body: { id: u.id } }); toast(`${u.name} is now in ${p.name}${r.was?.length ? ` (moved from ${r.was.join(', ')}: one role each)` : ''}.${p.limit === 'company' ? ' Set their company and areas in the list.' : ''}`); await this.update(); } catch (er) { toast(er.message); }
     });
   },
   readPos() {
@@ -8534,6 +8534,12 @@ function flWoTable(W) {
     <td class="small">${esc((w.mechanics || '').replace(/\s+/g, ' ')) || '<span class="mute">—</span>'}${w.vendors ? `<div class="mute">${esc(w.vendors)}</div>` : ''}</td>
     <td class="small">${when(w.created)}${w.created_by ? `<div class="mute">${esc(w.created_by)}</div>` : ''}${at(w.hours_open, w.miles_open) ? `<div class="mute">${at(w.hours_open, w.miles_open)}</div>` : ''}</td>
     <td class="small">${w.completed ? `${when(w.completed)}${at(w.hours_done, w.miles_done) ? `<div class="mute">${at(w.hours_done, w.miles_done)}</div>` : ''}${w.total ? `<div>$${Math.round(w.total).toLocaleString()}</div>` : ''}` : w.sched_end ? `<span class="mute">scheduled ${when(w.sched_end)}</span>` : '<span class="mute">—</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+}
+/** The kinds of job file this login can add (the server's jobFiles.ts catOk): invoices, vendor bills and field tickets need Money,
+ *  bore logs Bore Logs, permits Permits. Without Money it starts on Other, not Invoice. */
+function jfCats() {
+  return ['Invoice', 'Vendor bill', 'Contract', 'Permit', 'Photo', 'Report', 'Bore log', 'Field ticket', 'As-built', 'Construction order', 'Other']
+    .filter(c => ['Invoice', 'Vendor bill', 'Field ticket'].includes(c) ? seesMoney() : c === 'Bore log' ? may('borelogs') : c === 'Permit' ? may('permits') : true);
 }
 /** where the next service is due: "4,640 hrs", or a date */
 const flNext = s => s?.next == null ? '' : s.unit === 'date' ? fmtD(s.next) : `${Math.round(s.next).toLocaleString()} ${s.u}`;

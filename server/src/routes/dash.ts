@@ -1241,16 +1241,21 @@ function leavePosition(uid: number, posId: number) {
   db.prepare("DELETE FROM user_positions WHERE user_id = ? AND pos_id = ?").run(uid, posId);
   if (before?.positions?.length === 1 && before.positions[0].id === posId) { const { positions: _p, ...own } = before; db.prepare("UPDATE users SET access = ? WHERE id = ?").run(JSON.stringify(own), uid); }
 }
-/** Put someone in a position too (their other positions stay). */
+/** Put someone in a role. One role per person (the owner, 2026-11-11): it replaces any role they had. */
 dashRouter.post("/positions/:id/people", wrap((req) => {
   const c = ctxOf(req); needArchitect(c);
   const p = positionOf(Number(req.params.id)), uid = Number(req.body?.id); if (!p) throw new HttpError(404, "That position is no longer there. Refresh the page.");
   const u = db.prepare("SELECT role FROM users WHERE id = ?").get(uid) as { role: string } | undefined; if (!u) throw new HttpError(404, "User not found");
   if (u.role === "admin") throw new HttpError(409, "That login has full access. Open their Change panel and untick Full access to put them in positions.");
-  const before = accessSnap(uid);
-  db.prepare("INSERT OR IGNORE INTO user_positions (user_id, pos_id) VALUES (?, ?)").run(uid, p.id);
-  logAccessChange(c, uid, before, `Put in ${p.name}`);
-  return { ok: true };
+  const before = accessSnap(uid), was = positionsOf(uid).filter((x) => x.id !== p.id).map((x) => x.name);
+  db.exec("BEGIN");
+  try {
+    db.prepare("DELETE FROM user_positions WHERE user_id = ? AND pos_id <> ?").run(uid, p.id);
+    db.prepare("INSERT OR IGNORE INTO user_positions (user_id, pos_id) VALUES (?, ?)").run(uid, p.id);
+    logAccessChange(c, uid, before, was.length ? `Moved to ${p.name} (was ${was.join(", ")})` : `Put in ${p.name}`);
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { ok: true, was };
 }));
 dashRouter.delete("/positions/:id/people/:uid", wrap((req) => {
   const c = ctxOf(req); needArchitect(c);
