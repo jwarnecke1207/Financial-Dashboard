@@ -7,7 +7,7 @@ import { hashPassword, verifyPassword } from "../auth";
 import { lockedFor, logAttempt } from "../mfa";
 import { uniqueUsername } from "../usernames";
 import { splitIntoBillingSegments } from "../hours";
-import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, EMPLOYEE_DEFAULT, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf } from "../access";
+import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, EMPLOYEE_DEFAULT, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, combine, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf } from "../access";
 import { accessSnap, accessDiff, logAccess, logAccessChange, Snap } from "../accessLog";
 import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
 import { canInvoice, invoiceUsers } from "./invoices";
@@ -843,59 +843,67 @@ dashRouter.get("/logins", wrap((req) => {
     msEmail: (r as unknown as { ms_email: string | null }).ms_email || "", msOnly: !!(r as unknown as { ms_only: number }).ms_only,
     loginOff: !!(r as unknown as { login_off: number }).login_off, loginOffBy: (r as unknown as { login_off_by: string | null }).login_off_by || "", loginOffAt: (r as unknown as { login_off_at: string | null }).login_off_at || "" }));
 }));
-/* ---- Access clean-up: before and after (the owner, 2026-11-11: "How could we clean up the access/login problem? ... start"). READ ONLY.
-   The plan: every login gets ONE role (the pages it opens and changes) and its REACH (which companies; for field roles, which areas).
-   This lists every login that can sign in, what decides its access today, and what it would be under that plan, so the owner can check
-   it before anything changes. People are grouped by the exact pages they open today: a group with the same pages as a position keeps
-   that position as its role; any other set is a suggested new role (with the closest existing one and what they'd gain or lose). Things
-   the new plan has no place for are listed under "needs a decision". Nothing is saved. ---- */
-dashRouter.get("/access-cleanup", wrap((req) => {
-  const c = ctxOf(req); needArchitect(c);
+/* ---- Access clean-up (the owner, 2026-11-11: "How could we clean up the access/login problem? ... start"; then "I want to make it as
+   simple as possible while still being able to give proper access"). The plan: every login has ONE role (a position: the pages it opens
+   and changes, and whose data) plus its own company and areas when the role is held to a company. Full access stays its own choice.
+   cleanupPlan() is shared by the before-and-after (GET) and the switch-over (POST /apply): people are grouped by exactly what they can
+   open and whose data they see; a group that matches a position keeps it; any other group would be a new role. The switch-over puts each
+   person who has pages ticked by hand, is in two or more positions, or still has the old superintendent default into one role, checks that
+   what they can open and whose data they see is exactly the same afterwards (anyone who isn't is left as they were), and keeps what they
+   had so it can be put back (POST /undo). ---- */
+type CuCfg = { pages: Record<string, Level>; limit: string; companies: number[]; mva: boolean; wholeCo: boolean };
+const cuSig = (pages: Record<string, Level>) => PAGE_IDS.filter((p) => pages[p]).map((p) => `${p}:${pages[p]}`).join(",");
+const cuKey = (c: CuCfg) => JSON.stringify([cuSig(c.pages), c.limit, [...c.companies].sort((a, b) => a - b), c.mva, c.wholeCo]);
+const cuPosCfg = (p: Position): CuCfg => { const x = combine([p], null) as { pages: Record<string, Level>; limit: string; companies?: number[]; mva?: boolean; wholeCo?: boolean }; return { pages: x.pages, limit: x.limit, companies: x.companies ?? [], mva: !!x.mva, wholeCo: !!x.wholeCo }; };
+/** what a (non full access) login can open and whose data it sees, as saved: its positions, its own boxes, or the old defaults */
+function cuPersonCfg(u: { id: number; access: string | null; subsidiary_id: number | null }): CuCfg {
+  const saved = savedAccess(u) as (ReturnType<typeof savedAccess> & { wholeCo?: boolean }) | null;
+  if (saved) return { pages: saved.pages, limit: saved.limit, companies: saved.companies ?? [], mva: !!saved.mva, wholeCo: !!saved.wholeCo };
+  const sc = db.prepare("SELECT 1 AS x FROM scopes WHERE user_id = ?").get(u.id);
+  return sc ? { pages: { ...SUPER_DEFAULT }, limit: "company", companies: [], mva: false, wholeCo: false } : { pages: { ...EMPLOYEE_DEFAULT }, limit: "own", companies: [], mva: false, wholeCo: false };
+}
+const CU_EMPLOYEE = cuKey({ pages: { ...EMPLOYEE_DEFAULT }, limit: "own", companies: [], mva: false, wholeCo: false });
+function cleanupPlan() {
   const coName = new Map((db.prepare("SELECT id, name FROM subsidiaries").all() as { id: number; name: string }[]).map((s) => [s.id, s.name]));
-  const inv = new Set(invoiceUsers()), pos = positions();
-  const sig = (pages: Record<string, Level>, mva = false) => PAGE_IDS.filter((p) => pages[p]).map((p) => `${p}:${pages[p]}`).join(",") + (mva ? "|mva" : "");
+  const inv = new Set(invoiceUsers()), pos = positions(), posKey = new Map(pos.map((p) => [p.id, cuKey(cuPosCfg(p))]));
   const FULL = Object.fromEntries(PAGE_IDS.map((p) => [p, "edit"])) as Record<string, Level>;
-  const ROLES0: { name: string; pages: Record<string, Level>; mva: boolean; existing: boolean }[] = [
-    { name: "Full access", pages: FULL, mva: false, existing: true },
-    ...pos.map((p) => ({ name: p.name, pages: p.pages, mva: p.mva, existing: true })),
-    { name: "Employee (their own time)", pages: { ...EMPLOYEE_DEFAULT }, mva: false, existing: true },
-  ];
   type Row = { id: number; name: string; ext: string | null; role: string; position: string | null; subsidiary_id: number | null; access: string | null; areas: string | null; own_co: number | null; full_cos: string | null; architect: number; scCo: number | null; scCodes: string | null; rank: string | null };
   const rows = db.prepare(`SELECT u.id, u.name, u.external_id AS ext, u.role, u.position, u.subsidiary_id, u.access, u.areas, u.own_co, u.full_cos, u.architect, u.rank, sc.subsidiary_id AS scCo, sc.codes AS scCodes
      FROM users u LEFT JOIN scopes sc ON sc.user_id = u.id WHERE u.active = 1 AND COALESCE(u.login_off, 0) = 0 AND u.merged_into IS NULL ORDER BY u.name`).all() as unknown as Row[];
   let plainEmployees = 0;
+  const reachText = (cfg: CuCfg, u: Row) => cfg.limit === "none" ? "All companies" : cfg.limit === "companies" ? cfg.companies.map((id) => coName.get(id) ?? "?").join(", ")
+    : cfg.limit === "company" ? `${coName.get(u.scCo ?? u.subsidiary_id ?? -1) ?? "Their company"}${cfg.wholeCo ? " (whole company)" : ""}` : "Their own time only";
   const people = rows.flatMap((u) => {
     const notes: string[] = [], decide: string[] = [], ps = positionsOf(u.id);
     const areas = splitAreas(u.areas), codes = u.scCodes ? (JSON.parse(u.scCodes) as string[]).map((x) => String(x).toUpperCase()) : [];
-    let pages: Record<string, Level>, reach: string, today: string, mva = false;
+    let cfg: CuCfg, reach: string, today: string, key: string, kind: "full" | "role" | "move";
     if (u.role === "admin") {
-      const fc = fullCosOf(u); pages = FULL; today = u.position === "PM" ? "Full access (project manager)" : "Full access";
+      const fc = fullCosOf(u); cfg = { pages: FULL, limit: "none", companies: [], mva: false, wholeCo: false }; key = "full"; kind = "full";
+      today = u.position === "PM" ? "Full access (project manager)" : "Full access";
       reach = fc.length ? fc.map((id) => coName.get(id) ?? "?").join(", ") : "All companies";
       if (fc.length) notes.push("full access in these companies only");
     } else {
-      const saved = savedAccess(u);
-      if (saved) { pages = saved.pages; mva = !!saved.mva; today = ps.length ? ps.map((p) => p.name).join(" + ") : "Pages ticked by hand"; }
-      else if (u.scCo != null) { pages = { ...SUPER_DEFAULT }; today = "Superintendent (the old default)"; }
-      else { plainEmployees++; return []; } // never set: an employee who sees their own time (counted, not listed)
-      const limit = saved?.limit ?? "company", wholeCo = !!(saved && "wholeCo" in saved && (saved as { wholeCo?: boolean }).wholeCo);
-      reach = limit === "none" ? "All companies" : limit === "companies" ? [...(saved?.companies ?? [])].map((id) => coName.get(id) ?? "?").join(", ")
-        : limit === "company" ? `${coName.get(u.scCo ?? u.subsidiary_id ?? -1) ?? "Their company"}${wholeCo ? " (whole company)" : ""}` : "Their own time only";
-      if (ps.length > 1) decide.push(`In ${ps.length} positions at once (${ps.map((p) => p.name).join(" + ")}): their pages are merged. Under the plan that mix is one role.`);
+      const hasSaved = !!savedAccess(u);
+      if (!hasSaved && u.scCo == null) { plainEmployees++; return []; } // never set: an employee who sees their own time (counted, not listed)
+      cfg = cuPersonCfg(u); key = cuKey(cfg); reach = reachText(cfg, u);
+      today = ps.length ? ps.map((p) => p.name).join(" + ") : hasSaved ? "Pages ticked by hand" : "Superintendent (the old default)";
+      kind = ps.length === 1 && posKey.get(ps[0].id) === key ? "role" : "move";
+      if (ps.length > 1) decide.push(`In ${ps.length} positions at once (${ps.map((p) => p.name).join(" + ")}): their pages are merged. The switch-over makes that mix one role.`);
     }
-    if (mva) notes.push("incident reports: car accidents (MVA) only");
+    if (cfg.mva) notes.push("incident reports: car accidents (MVA) only");
     const ar = [...new Set([...codes, ...areas])];
     if (u.role !== "admin" && codes.length && areas.length && [...codes].sort().join() !== [...areas].sort().join())
-      decide.push(`Areas are set in two places and don't match: Logins says ${codes.join(", ")}, Employees says ${areas.join(", ")}. The plan keeps one list (${ar.join(", ")}).`);
+      decide.push(`Areas are set in two places and don't match: Logins says ${codes.join(", ")}, Employees says ${areas.join(", ")}. Logins decides what they see; set one list for them.`);
     const G = u.role === "admin" ? [] : grantsOf(u.id);
-    if (G.length) decide.push(`Extra pages in another company: ${G.map((g) => `${coName.get(g.c) ?? "?"}: ${Object.keys(g.pages).map((p) => PAGE_LABEL[p] ?? p).join(", ")}`).join("; ")}. The plan has no per-person extras: give them a role that includes these pages and add the company to their reach, or drop it.`);
-    if (inv.has(u.id)) notes.push("opens Invoices (a separate hidden list today; it would become a page in their role)");
-    if (u.architect) notes.push("the Architect (stays separate)");
-    if (ps.some((p) => /bore superintendent/i.test(p.name))) notes.push("approves bore logs (by the position's name today; it would become part of the role)");
-    return [{ id: u.id, name: u.name, ext: u.ext || "", rank: u.rank || "", today, pages, mva, sig: sig(pages, mva), pos: ps.length === 1 ? ps[0].name : "", reach, areas: ar, notes, decide }];
+    if (G.length) decide.push(`Extra pages in another company: ${G.map((g) => `${coName.get(g.c) ?? "?"}: ${Object.keys(g.pages).map((p) => PAGE_LABEL[p] ?? p).join(", ")}`).join("; ")}. The simple setup has no per-person extras: give them a role that includes these pages, or take it off.`);
+    if (inv.has(u.id)) notes.push("opens Invoices (a separate list)");
+    if (u.architect) notes.push("the Architect");
+    if (ps.some((p) => /bore superintendent/i.test(p.name))) notes.push("approves bore logs (by the position's name)");
+    const own = ps.length === 1 && posKey.get(ps[0].id) === key ? ps[0] : null;
+    return [{ id: u.id, name: u.name, ext: u.ext || "", rank: u.rank || "", today, cfg, key, kind, own: own ? own.id : null, multi: ps.length > 1, reach, areas: ar, notes, decide }];
   });
-  // roles: one per set of pages
-  // the same pages but a different position stay apart (Bore Superintendent: Superintendent's pages, plus approving bore logs by its name)
-  const gkey = (p: (typeof people)[number]) => p.sig + "|" + (p.pos && ROLES0.some((r) => r.name === p.pos && sig(r.pages, r.mva) === p.sig) ? p.pos : "");
+  // groups: the same pages and data; people in a position that already gives exactly that stay with it (two positions can match)
+  const gkey = (p: (typeof people)[number]) => p.key + "|" + (p.own ?? "");
   const groups = new Map<string, typeof people>(); for (const p of people) (groups.get(gkey(p)) ?? groups.set(gkey(p), []).get(gkey(p))!).push(p);
   const diff = (a: Record<string, Level>, b: Record<string, Level>) => {
     const gain: string[] = [], lose: string[] = [];
@@ -906,25 +914,106 @@ dashRouter.get("/access-cleanup", wrap((req) => {
   };
   let n = 0;
   const roles = [...groups.values()].map((g) => {
-    const p0 = g[0], same = ROLES0.find((r) => r.name === p0.pos && sig(r.pages, r.mva) === p0.sig) ?? ROLES0.find((r) => sig(r.pages, r.mva) === p0.sig);
-    const near = same ? null : ROLES0.map((r) => ({ name: r.name, ...diff(p0.pages, r.pages) })).sort((a, b) => a.gain.length + a.lose.length - (b.gain.length + b.lose.length))[0];
-    const todayNames = [...new Set(g.map((x) => x.today))];
-    return { name: same ? same.name : `New role ${String.fromCharCode(65 + n++)}`, existing: !!same, from: todayNames,
-      pages: PAGE_IDS.filter((k) => p0.pages[k]).map((k) => ({ id: k, label: PAGE_LABEL[k] ?? k, edit: p0.pages[k] === "edit" })), mva: p0.mva,
-      people: g.map((x) => x.id), near: near && near.gain.length + near.lose.length <= 4 ? near : null };
+    const p0 = g[0];
+    const match = p0.key === "full" ? { id: 0, name: "Full access" } : p0.own ? pos.find((p) => p.id === p0.own)! : pos.find((p) => posKey.get(p.id) === p0.key) ?? (p0.key === CU_EMPLOYEE ? { id: -1, name: "Employee (their own time)" } : null);
+    const near = match ? null : pos.map((r) => ({ name: r.name, ...diff(p0.cfg.pages, r.pages) })).sort((a, b) => a.gain.length + a.lose.length - (b.gain.length + b.lose.length))[0] ?? null;
+    return { key: p0.key, name: match ? match.name : `New role ${String.fromCharCode(65 + n++)}`, posId: match && match.id > 0 ? match.id : null, existing: !!match, from: [...new Set(g.map((x) => x.today))],
+      pages: PAGE_IDS.filter((k) => p0.cfg.pages[k]).map((k) => ({ id: k, label: PAGE_LABEL[k] ?? k, edit: p0.cfg.pages[k] === "edit" })), mva: p0.cfg.mva,
+      reach: p0.cfg.limit === "none" ? "every company" : p0.cfg.limit === "own" ? "their own time" : p0.cfg.limit === "companies" ? p0.cfg.companies.map((id) => coName.get(id) ?? "?").join(", ") : p0.cfg.wholeCo ? "their whole company" : "their company and areas",
+      cfg: p0.cfg, people: g.map((x) => x.id), moving: g.filter((x) => x.kind === "move").length, near: near && near.gain.length + near.lose.length <= 4 ? near : null };
   }).sort((a, b) => Number(b.existing) - Number(a.existing) || b.people.length - a.people.length);
   const roleOf = new Map<number, string>(); for (const r of roles) for (const id of r.people) roleOf.set(id, r.name);
-  // things worth knowing before roles are made: positions that open exactly the same pages, and positions nobody is in
   const findings: string[] = [];
   for (let i = 0; i < pos.length; i++) for (let j = i + 1; j < pos.length; j++)
-    if (sig(pos[i].pages, pos[i].mva) === sig(pos[j].pages, pos[j].mva)) findings.push(`${pos[i].name} and ${pos[j].name} open exactly the same pages${[pos[i].name, pos[j].name].some((x) => /bore superintendent/i.test(x)) ? ". The only difference is approving bore logs, which the dashboard decides by the position's name; under the plan that becomes a page the role has" : ""}.`);
-  const used = new Set(people.map((p) => p.today).flatMap((t) => t.split(" + ")));
-  for (const p of pos) if (!used.has(p.name)) findings.push(`Nobody is in ${p.name}. It could be removed, or kept for later.`);
+    if (posKey.get(pos[i].id) === posKey.get(pos[j].id)) findings.push(`${pos[i].name} and ${pos[j].name} open exactly the same pages and see the same data${[pos[i].name, pos[j].name].some((x) => /bore superintendent/i.test(x)) ? ". The only difference is approving bore logs, which the dashboard decides by the position's name" : ""}.`);
+  const inPos = new Set((db.prepare("SELECT DISTINCT pos_id AS p FROM user_positions").all() as { p: number }[]).map((x) => x.p));
+  for (const p of pos) if (!inPos.has(p.id)) findings.push(`Nobody is in ${p.name}. It could be deleted, or kept for later.`);
+  return { people, roles, roleOf, findings, plainEmployees };
+}
+const cuUndo = () => { const r = db.prepare("SELECT value FROM meta WHERE key = 'access_cleanup_undo'").get() as { value: string } | undefined; try { return r ? JSON.parse(r.value) as { at: string; by: string; people: { id: number; name: string; positions: number[]; access: string | null }[]; created: number[] } : null; } catch { return null; } };
+
+dashRouter.get("/access-cleanup", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  const { people, roles, roleOf, findings, plainEmployees } = cleanupPlan(), u = cuUndo();
   return {
     summary: { logins: people.length, plainEmployees, roles: roles.length, existing: roles.filter((r) => r.existing).length, newRoles: roles.filter((r) => !r.existing).length,
-      decide: people.filter((p) => p.decide.length).length, sources: { full: people.filter((p) => p.today.startsWith("Full")).length, byHand: people.filter((p) => p.today === "Pages ticked by hand").length, multi: people.filter((p) => p.today.includes(" + ")).length } },
-    roles, findings, people: people.map(({ pages: _p, sig: _s, pos: _o, ...p }) => ({ ...p, role: roleOf.get(p.id) || "" })),
+      moving: people.filter((p) => p.kind === "move").length, decide: people.filter((p) => p.decide.length).length,
+      sources: { full: people.filter((p) => p.kind === "full").length, byHand: people.filter((p) => p.today === "Pages ticked by hand").length, multi: people.filter((p) => p.multi).length } },
+    roles: roles.map(({ cfg: _c, ...r }) => r), findings, undo: u ? { at: u.at, by: u.by, people: u.people.length, created: u.created.length } : null,
+    people: people.map(({ cfg: _c, key: _k, own: _o, ...p }) => ({ ...p, role: roleOf.get(p.id) || "" })),
   };
+}));
+/** The switch-over: everyone who isn't in exactly one role goes into one ({names: {roleKey: name}} names the new roles). Nobody's access
+    changes: each person is checked before and after, and left as they were if anything differs. */
+dashRouter.post("/access-cleanup/apply", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  if (cuUndo()) throw new HttpError(409, "The switch-over was already done. Put it back first, or keep it.");
+  const names = (req.body?.names && typeof req.body.names === "object" ? req.body.names : {}) as Record<string, unknown>;
+  const { people, roles } = cleanupPlan(), movers = people.filter((p) => p.kind === "move");
+  if (!movers.length) return { ok: true, moved: 0, skipped: [], created: [] };
+  const taken = new Set(positions().map((p) => p.name.toLowerCase()));
+  const created: number[] = [], made = new Map<string, number>(), snap: { id: number; name: string; positions: number[]; access: string | null }[] = [], skipped: string[] = [], moved: string[] = [];
+  const getU = db.prepare("SELECT id, access, subsidiary_id FROM users WHERE id = ?");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const p of movers) {
+      const role = roles.find((r) => r.key === p.key && (r.posId == null || r.people.includes(p.id))) ?? roles.find((r) => r.key === p.key)!;
+      let posId: number | null = role.posId;
+      if (posId == null && p.key !== CU_EMPLOYEE) { // a new role: made once, with the name given
+        posId = made.get(p.key) ?? null;
+        if (posId == null) {
+          let nm = String(names[p.key] ?? role.name).replace(/\s+/g, " ").trim().slice(0, 60) || role.name;
+          for (let i = 2; taken.has(nm.toLowerCase()); i++) nm = `${String(names[p.key] ?? role.name).trim().slice(0, 55)} ${i}`;
+          const cfg = role.cfg, access = cleanAccess({ pages: cfg.pages, limit: cfg.wholeCo ? "none" : cfg.limit, companies: cfg.companies, mva: cfg.mva, ownCo: cfg.wholeCo })!;
+          const sort = ((db.prepare("SELECT MAX(sort) AS m FROM access_positions").get() as { m: number | null }).m ?? 0) + 1;
+          posId = Number(db.prepare("INSERT INTO access_positions (name, access, home, sort, updated_by) VALUES (?, ?, '', ?, ?)").run(nm, JSON.stringify(access), sort, c.name).lastInsertRowid);
+          taken.add(nm.toLowerCase()); made.set(p.key, posId); created.push(posId);
+          logAccess(c, null, `Role added by the access clean-up: ${nm}`, `${Object.keys(access.pages).length} pages`);
+        }
+      }
+      const was = getU.get(p.id) as { id: number; access: string | null; subsidiary_id: number | null };
+      const before = cuKey(cuPersonCfg(was)), ps = (db.prepare("SELECT pos_id AS p FROM user_positions WHERE user_id = ?").all(p.id) as { p: number }[]).map((x) => x.p);
+      db.exec("SAVEPOINT cu");
+      db.prepare("DELETE FROM user_positions WHERE user_id = ?").run(p.id);
+      if (posId != null) db.prepare("INSERT INTO user_positions (user_id, pos_id) VALUES (?, ?)").run(p.id, posId);
+      else db.prepare("UPDATE users SET access = NULL WHERE id = ?").run(p.id); // their own time only: no boxes needed
+      const after = cuKey(cuPersonCfg(getU.get(p.id) as { id: number; access: string | null; subsidiary_id: number | null }));
+      if (after !== before) { db.exec("ROLLBACK TO cu"); db.exec("RELEASE cu"); skipped.push(p.name); continue; }
+      db.exec("RELEASE cu");
+      snap.push({ id: p.id, name: p.name, positions: ps, access: was.access }); moved.push(p.name);
+      const rn = posId != null ? (positionOf(posId)?.name ?? "") : "Employee (their own time)";
+      logAccess(c, p.id, `Access clean-up: one role, ${rn}`, `Was: ${p.today}. What they can open is the same.`);
+    }
+    // a new role nobody ended up in (everyone in it was left as they were) isn't kept
+    for (const id of [...created]) if (!db.prepare("SELECT 1 AS x FROM user_positions WHERE pos_id = ?").get(id)) { db.prepare("DELETE FROM access_positions WHERE id = ?").run(id); created.splice(created.indexOf(id), 1); }
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('access_cleanup_undo', ?)").run(JSON.stringify({ at: new Date().toISOString(), by: c.name, people: snap, created }));
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { ok: true, moved: moved.length, skipped, created: created.map((id) => positionOf(id)?.name ?? "") };
+}));
+/** Put back the switch-over: each person moved gets the positions and boxes they had; roles it made are deleted when nobody else is in them. */
+dashRouter.post("/access-cleanup/undo", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  const u = cuUndo(); if (!u) throw new HttpError(409, "There's no switch-over to put back.");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const p of u.people) {
+      db.prepare("DELETE FROM user_positions WHERE user_id = ?").run(p.id);
+      for (const id of p.positions) db.prepare("INSERT OR IGNORE INTO user_positions (user_id, pos_id) SELECT ?, id FROM access_positions WHERE id = ?").run(p.id, id);
+      db.prepare("UPDATE users SET access = ? WHERE id = ?").run(p.access, p.id);
+      logAccess(c, p.id, "Access clean-up put back", "Their positions and pages are as before the switch-over.");
+    }
+    for (const id of u.created) if (!db.prepare("SELECT 1 AS x FROM user_positions WHERE pos_id = ?").get(id)) db.prepare("DELETE FROM access_positions WHERE id = ?").run(id);
+    db.prepare("DELETE FROM meta WHERE key = 'access_cleanup_undo'").run();
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { ok: true, people: u.people.length };
+}));
+/** Keep the switch-over (forget what it would put back). */
+dashRouter.post("/access-cleanup/keep", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  db.prepare("DELETE FROM meta WHERE key = 'access_cleanup_undo'").run(); logAccess(c, null, "Access clean-up kept", "");
+  return { ok: true };
 }));
 /** Turn logins off (or back on), one or many: they can't sign in and are signed out, but stay employees (dismissing is on Employees).
  *  Your own login is left alone. */

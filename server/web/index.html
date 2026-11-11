@@ -788,42 +788,66 @@ const allowedModules = () => MODULES.filter(m => m.id === 'invoices' ? !!S.canIn
   .filter(id => !NOT_ROLLED_OUT.has(id))
   .filter(id => OWN_PAGES_CO.includes(S.company) ? ownsPage(id) || id === 'logins' || id === 'backup' || (S.company === OQ_CO && OQ_SHARED.includes(id)) : !(S.company && cosOf(id) && !cosOf(id).includes(S.company)))
   .sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b) - ownsPage(a) : 0); // Fleet and Safety open on their own first page
-/* ============ Access clean-up: before and after (Logins, the Architect; read only, 2026-11-11) ============ */
+/* ============ Access clean-up: before and after, and the switch-over (Logins, the Architect, 2026-11-11) ============ */
 async function accessCleanupDrawer() {
   const d = openDrawer('<div class="empty small">Working it out…</div>');
   let r; try { r = await api('/dash/access-cleanup'); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const P = new Map(r.people.map(p => [p.id, p])), n = v => Number(v || 0).toLocaleString(), s = r.summary;
   const chip = pg => `<span class="pill" style="margin:2px 3px 2px 0;${pg.edit ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : ''}" title="${pg.edit ? 'Open and change' : 'Open only'}">${esc(pg.label)}${pg.edit ? ' ✎' : ''}</span>`;
-  const st = { q: '', only: '' };
+  const st = { q: '', only: '', names: {} };
+  const L = MODULES.find(m => m.id === 'logins');
+  const editRole = id => { closeDrawer(); if (S.view?.id !== 'logins') go('logins'); setTimeout(() => { L.openPos(String(id)); $('#l-pos')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 700); };
+  const reload = async () => { try { r = await api('/dash/access-cleanup'); } catch (e) { return toast(e.message); } draw(); if (S.view?.id === 'logins') L.update(); };
   const draw = () => {
-    const q = st.q.toLowerCase(), list = r.people.filter(p => (!q || (p.name + ' ' + p.ext + ' ' + p.role + ' ' + p.today).toLowerCase().includes(q)) && (st.only !== 'decide' || p.decide.length) && (st.only !== 'new' || /^New role/.test(p.role)));
-    d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><h3 style="margin:0">Access clean-up: before and after</h3>
-        <div class="mute small" style="margin-top:4px">Nothing here changes anyone's access. It shows what the clean-up would mean for each person: <b>one role</b> (the pages they open and change) plus <b>their reach</b> (which companies and, for field roles, which areas).</div></div>
+    const s = r.summary, q = st.q.toLowerCase(), list = r.people.filter(p => (!q || (p.name + ' ' + p.ext + ' ' + p.role + ' ' + p.today).toLowerCase().includes(q)) && (st.only !== 'decide' || p.decide.length) && (st.only !== 'move' || p.kind === 'move'));
+    const action = r.undo ? `<div class="notice small" style="margin:10px 0;border-color:var(--good)"><b>Switched over</b> ${esc(utcWhen(r.undo.at))} by ${esc(r.undo.by)}: ${n(r.undo.people)} ${r.undo.people === 1 ? 'person' : 'people'} put in one role${r.undo.created ? `, ${n(r.undo.created)} new role${r.undo.created === 1 ? '' : 's'} made` : ''}.
+        <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="acu-undo">Put it back the way it was</button><button class="btn sm" id="acu-keep">Keep it (forget the way back)</button></div></div>`
+      : s.moving ? `<div class="notice small" style="margin:10px 0;border-color:var(--accent)"><b>Switch over:</b> put the ${n(s.moving)} ${s.moving === 1 ? 'person' : 'people'} who have pages ticked by hand or more than one position into one role each${s.newRoles ? `, making the ${n(s.newRoles)} new role${s.newRoles === 1 ? '' : 's'} below (name them first)` : ''}. Nobody's pages or data change: each person is checked before and after, and anyone who wouldn't match exactly is left as they were. You can put it back afterwards.
+        <div style="margin-top:8px"><button class="btn pri sm" id="acu-go">Switch over ${n(s.moving)} ${s.moving === 1 ? 'person' : 'people'}</button></div></div>`
+      : `<div class="notice small" style="margin:10px 0;border-color:var(--good)">Everyone is in exactly one role already.</div>`;
+    d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><h3 style="margin:0">Access clean-up</h3>
+        <div class="mute small" style="margin-top:4px">The simple setup: every person has <b>one role</b> (the pages they open and change) plus, for roles held to a company, <b>their company and areas</b>. To change what a role opens, press <b>Change its pages</b> on it.</div></div>
         <div style="display:flex;gap:6px"><button class="btn sm" id="acu-csv">Download CSV</button><button class="btn sm" data-close>Close</button></div></div>
+      ${action}
       <div class="kpis" style="margin:12px 0">
         <div class="kpi"><span>Logins with access set</span><b>${n(s.logins)}</b><i>plus ${n(s.plainEmployees)} employees who only see their own time</i></div>
-        <div class="kpi"><span>Roles it would take</span><b>${n(s.roles)}</b><i>${n(s.existing)} you have now · ${n(s.newRoles)} new</i></div>
-        <div class="kpi"><span>Needs a decision</span><b style="${s.decide ? 'color:var(--warn)' : ''}">${n(s.decide)}</b><i>people the plan has no exact place for</i></div>
-        <div class="kpi"><span>Set up today as</span><b>${n(s.sources.full)}</b><i>full access · ${n(s.sources.byHand)} ticked by hand · ${n(s.sources.multi)} in 2+ positions</i></div></div>
+        <div class="kpi"><span>Roles</span><b>${n(s.roles)}</b><i>${n(s.existing)} you have now · ${n(s.newRoles)} new</i></div>
+        <div class="kpi"><span>Not in one role yet</span><b style="${s.moving ? 'color:var(--warn)' : ''}">${n(s.moving)}</b><i>${n(s.sources.byHand)} ticked by hand · ${n(s.sources.multi)} in 2+ positions</i></div>
+        <div class="kpi"><span>Needs a decision</span><b style="${s.decide ? 'color:var(--warn)' : ''}">${n(s.decide)}</b><i>see the list below</i></div></div>
       ${r.findings?.length ? `<h4 style="margin:16px 0 6px">Things I noticed</h4><ul class="small" style="margin:0 0 8px 18px;padding:0">${r.findings.map(x => `<li style="margin:3px 0">${esc(x)}</li>`).join('')}</ul>` : ''}
       <h4 style="margin:16px 0 6px">The roles</h4>
-      <div class="small mute" style="margin-bottom:8px">Everyone who opens exactly the same pages today is grouped. A group matching a position you have keeps it as their role. Any other set of pages would be a new role (you'd name it), or they could go in the closest role instead. Highlighted pages can be changed, not just opened.</div>
+      <div class="small mute" style="margin-bottom:8px">Highlighted pages (✎) can be changed, not just opened. A new role is a set of pages nobody's role gives today; name it here before switching over, or move those people into the closest role on their Change panel afterwards.</div>
       ${r.roles.map(ro => `<div class="card" style="padding:12px;margin:8px 0;${ro.existing ? '' : 'border-color:var(--warn)'}">
-        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>${esc(ro.name)}${ro.existing ? '' : ' <span class="pill" style="border-color:var(--warn);color:var(--warn)">new</span>'}</b><span class="small mute">${n(ro.people.length)} ${ro.people.length === 1 ? 'person' : 'people'}${ro.existing ? '' : ' · set up today as ' + esc(ro.from.join('; '))}</span></div>
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center">${ro.existing ? `<b>${esc(ro.name)}</b>` : `<label class="f" style="margin:0;max-width:280px"><span>New role: name it</span><input data-acuname="${esc(ro.key)}" value="${esc(st.names[ro.key] ?? ro.name)}" maxlength="60"></label>`}
+          <span class="small mute">${n(ro.people.length)} ${ro.people.length === 1 ? 'person' : 'people'} · sees ${esc(ro.reach)}${ro.moving ? ` · ${n(ro.moving)} to move in` : ''}</span>
+          ${ro.posId ? `<button class="btn sm" data-acuedit="${ro.posId}">Change its pages</button>` : ''}</div>
         <div style="margin:6px 0">${ro.pages.map(chip).join('') || '<span class="mute small">No pages</span>'}${ro.mva ? ' <span class="small mute">· incident reports: car accidents only</span>' : ''}</div>
-        ${ro.near ? `<div class="small" style="margin:4px 0">Or put them in <b>${esc(ro.near.name)}</b>: ${ro.near.gain.length ? `they'd gain ${esc(ro.near.gain.join(', '))}` : ''}${ro.near.gain.length && ro.near.lose.length ? '; ' : ''}${ro.near.lose.length ? `they'd lose ${esc(ro.near.lose.join(', '))}` : ''}.</div>` : ''}
+        ${!ro.existing ? `<div class="small mute">Set up today as: ${esc(ro.from.join('; '))}</div>` : ''}
+        ${ro.near ? `<div class="small" style="margin:4px 0">Close to <b>${esc(ro.near.name)}</b>: in it they'd ${ro.near.gain.length ? `gain ${esc(ro.near.gain.join(', '))}` : ''}${ro.near.gain.length && ro.near.lose.length ? ' and ' : ''}${ro.near.lose.length ? `lose ${esc(ro.near.lose.join(', '))}` : ''}.</div>` : ''}
         <div class="small mute">${ro.people.slice(0, 40).map(id => esc(P.get(id)?.name || '')).join(', ')}${ro.people.length > 40 ? ` and ${n(ro.people.length - 40)} more` : ''}</div></div>`).join('')}
       <h4 style="margin:18px 0 6px">Everyone</h4>
       <div class="bar"><label class="f" style="flex:2 1 220px">Search<input id="acu-q" type="search" value="${esc(st.q)}" placeholder="Name, employee #, role"></label>
-        <label class="f">Show<select id="acu-only"><option value="">Everyone</option><option value="decide"${st.only === 'decide' ? ' selected' : ''}>Needs a decision</option><option value="new"${st.only === 'new' ? ' selected' : ''}>Going to a new role</option></select></label></div>
-      <div class="tablewrap"><table><thead><tr><th>Person</th><th>Set up today as</th><th>Role under the plan</th><th>Reach</th><th>Notes</th></tr></thead><tbody>${list.map(p => `<tr>
-        <td><b>${esc(p.name)}</b>${p.ext ? ` <span class="mono mute small">#${esc(p.ext)}</span>` : ''}</td><td class="small">${esc(p.today)}</td><td class="small"><b>${esc(p.role)}</b></td>
+        <label class="f">Show<select id="acu-only"><option value="">Everyone</option><option value="move"${st.only === 'move' ? ' selected' : ''}>Not in one role yet</option><option value="decide"${st.only === 'decide' ? ' selected' : ''}>Needs a decision</option></select></label></div>
+      <div class="tablewrap"><table><thead><tr><th>Person</th><th>Set up today as</th><th>Role</th><th>Whose data</th><th>Notes</th></tr></thead><tbody>${list.map(p => `<tr>
+        <td><b>${esc(p.name)}</b>${p.ext ? ` <span class="mono mute small">#${esc(p.ext)}</span>` : ''}</td><td class="small">${esc(p.today)}</td><td class="small"><b>${esc(p.role)}</b>${p.kind === 'move' ? ' <span class="pill" style="border-color:var(--warn);color:var(--warn)">moves</span>' : ''}</td>
         <td class="small">${esc(p.reach)}${p.areas.length ? `<div class="mute">areas ${esc(p.areas.join(', '))}</div>` : ''}</td>
         <td class="small">${p.decide.map(x => `<div style="color:var(--warn)">⚠ ${esc(x)}</div>`).join('')}${p.notes.length ? `<div class="mute">${esc(p.notes.join('; '))}</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="empty small">Nobody matches.</td></tr>'}</tbody></table></div>`;
+    d.querySelectorAll('[data-acuname]').forEach(i => i.oninput = () => { st.names[i.dataset.acuname] = i.value; });
+    d.querySelectorAll('[data-acuedit]').forEach(b => b.onclick = () => editRole(b.dataset.acuedit));
     $('#acu-q', d).oninput = debounce(e => { st.q = e.target.value; const y = d.scrollTop; draw(); d.scrollTop = y; const i = $('#acu-q', d); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250);
     $('#acu-only', d).onchange = e => { st.only = e.target.value; const y = d.scrollTop; draw(); d.scrollTop = y; };
+    if ($('#acu-go', d)) $('#acu-go', d).onclick = async e => { const b = e.target;
+      if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to switch over'; return; }
+      b.disabled = true; b.textContent = 'Switching over…';
+      try { const x = await api('/dash/access-cleanup/apply', { method: 'POST', body: { names: st.names } });
+        toast(`${n(x.moved)} ${x.moved === 1 ? 'person' : 'people'} now in one role${x.created.length ? `; new role${x.created.length === 1 ? '' : 's'}: ${x.created.join(', ')}` : ''}${x.skipped.length ? `. Left as they were (wouldn't match exactly): ${x.skipped.join(', ')}` : ''}.`);
+        await reload(); } catch (er) { toast(er.message); b.disabled = false; b.textContent = 'Try again'; } };
+    if ($('#acu-undo', d)) $('#acu-undo', d).onclick = async e => { const b = e.target;
+      if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to put it back'; return; }
+      try { const x = await api('/dash/access-cleanup/undo', { method: 'POST', body: {} }); toast(`Put back: ${n(x.people)} ${x.people === 1 ? 'person has' : 'people have'} what they had before.`); await reload(); } catch (er) { toast(er.message); } };
+    if ($('#acu-keep', d)) $('#acu-keep', d).onclick = async () => { try { await api('/dash/access-cleanup/keep', { method: 'POST', body: {} }); toast('Kept.'); await reload(); } catch (er) { toast(er.message); } };
     $('#acu-csv', d).onclick = () => { const qq = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-      const rows = [['Name', 'Employee #', 'Set up today as', 'Role under the plan', 'Reach', 'Areas', 'Needs a decision', 'Notes'], ...r.people.map(p => [p.name, p.ext, p.today, p.role, p.reach, p.areas.join(' '), p.decide.join(' | '), p.notes.join('; ')])];
+      const rows = [['Name', 'Employee #', 'Set up today as', 'Role', 'Moves', 'Whose data', 'Areas', 'Needs a decision', 'Notes'], ...r.people.map(p => [p.name, p.ext, p.today, p.role, p.kind === 'move' ? 'yes' : '', p.reach, p.areas.join(' '), p.decide.join(' | '), p.notes.join('; ')])];
       saveBlob(new Blob(['﻿' + rows.map(x => x.map(qq).join(',')).join('\r\n')], { type: 'text/csv' }), `access-clean-up-${TODAY}.csv`); };
   };
   draw();
@@ -6009,8 +6033,8 @@ MODULES.push({
   id: 'logins', admin: 1, label: 'Logins', title: 'Logins', sub: 'Tick what each person can open and change, and reset usernames and passwords.',
   mount(root) {
     this.f = this.f || { q: '', status: 'on', kind: '', page: '', level: 'view', company: '', rank: '' }; this.edit = null; this.sel = new Set();
-    root.innerHTML = `<div class="notice small">Put people in a <b>Position</b> (Superintendent, Permits team…) to give them that position's pages, with their own company and areas; or give a login <b>Full access</b> (everything except this page: only the <b>Architect</b> opens Logins) or tick its pages by hand. <b>View</b> lets them open and look at a page; <b>Change</b> also lets them add, edit or delete there. Then pick whose data they see: every company, one company (and job codes), or only their own time. To set many people at once, tick them in the list. Changes apply the next time that person opens or refreshes the page.</div>
-      <div class="card" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap"><div><b>Access clean-up</b><div class="small mute">See what one role + reach per person would mean for everyone. Changes nothing.</div></div><button class="btn" id="l-acu">See the before and after</button></div>
+    root.innerHTML = `<div class="notice small">Every person has <b>one role</b>: <b>Full access</b>, a role from the <b>Roles</b> card (Superintendent, Permits team…), or <b>Employee</b> (their own time only). The role decides the pages they open (<b>View</b>) and change (<b>Change</b>). People in a role held to one company also get their own company and areas. To set many people at once, tick them in the list. Changes apply the next time that person opens or refreshes the page.</div>
+      <div class="card" style="margin-bottom:14px;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap"><div><b>Access clean-up</b><div class="small mute">One role per person: see who isn't yet, name any new roles, and switch everyone over (it can be put back).</div></div><button class="btn" id="l-acu">Open the clean-up</button></div>
       <div id="l-sec"></div><div id="l-fix"></div><div id="l-entry"></div><div id="l-pos"></div><div id="l-edit"></div>
       <div class="card"><div class="bar" style="margin-bottom:10px">
         <label class="f" style="flex:2 1 220px">Search<input id="l-q" type="search" placeholder="Name, username or employee number" autocomplete="off"></label>
@@ -6168,9 +6192,9 @@ MODULES.push({
   /* Positions: a button for each, and the open one's boxes and people */
   drawPositions() {
     const el = $('#l-pos'); if (!el) return;
-    el.innerHTML = `<div class="card" style="margin-bottom:14px"><h2>Positions</h2>
-      <div class="csub">Set once what a position can open and change. Everyone in it gets those pages; each person keeps their own company and areas. Changing a position changes it for everyone in it.</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${(S.POS || []).map(p => `<button class="btn${String(this.posOpen) === String(p.id) ? ' pri' : ''}" data-lposopen="${p.id}">${esc(p.name)} <span class="small" style="opacity:.7;margin-left:4px">${p.people.length}</span>${p.ownCo ? ' <span class="small" style="opacity:.75" title="Only their own company">· own co.</span>' : ''}</button>`).join('')}<button class="btn${this.posOpen === 'new' ? ' pri' : ''}" data-lposopen="new">+ New position</button></div>
+    el.innerHTML = `<div class="card" style="margin-bottom:14px"><h2>Roles</h2>
+      <div class="csub">Each person has one role. A role decides the pages they open and change, and whose data they see; people held to a company keep their own company and areas. Click a role to change its pages: it changes for everyone in it.</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${(S.POS || []).map(p => `<button class="btn${String(this.posOpen) === String(p.id) ? ' pri' : ''}" data-lposopen="${p.id}">${esc(p.name)} <span class="small" style="opacity:.7;margin-left:4px">${p.people.length}</span>${p.ownCo ? ' <span class="small" style="opacity:.75" title="Only their own company">· own co.</span>' : ''}</button>`).join('')}<button class="btn${this.posOpen === 'new' ? ' pri' : ''}" data-lposopen="new">+ New role</button></div>
       <div id="l-posedit"></div></div>`;
     this.drawPosEdit();
   },
@@ -6186,32 +6210,32 @@ MODULES.push({
     const lim = (v, d) => `<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="lplim" value="${v}"${p.limit === v ? ' checked' : ''} style="margin-top:4px"><span><b>${POS_LIMIT[v]}</b><br><span class="mute small">${d}</span></span></label>`;
     const people = p.people.slice().sort((a, b) => (b.on - a.on) || a.name.localeCompare(b.name));
     el.innerHTML = `<div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
-      <div class="row" style="align-items:end"><label class="f" style="flex:2 1 220px">Position name<input id="lp-name" value="${esc(p.name)}" placeholder="Superintendent, Foreman, Office…" autocomplete="off"></label>
+      <div class="row" style="align-items:end"><label class="f" style="flex:2 1 220px">Role name<input id="lp-name" value="${esc(p.name)}" placeholder="Superintendent, Foreman, Office…" autocomplete="off"></label>
         <label class="f">Home screen<select id="lp-home">${HOME_OPTS.map(([v, l]) => `<option value="${v}"${v === p.home ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
-      <h3 style="margin:10px 0 4px">What ${esc(p.name || 'this position')} can open and change</h3>
+      <h3 style="margin:10px 0 4px">What ${esc(p.name || 'this role')} can open and change</h3>
       ${pageRows(p.pages, p.mva, 'lp-mva')}
       <h3 style="margin:14px 0 4px">Whose data they see</h3>
       ${lim('company', "Each person sees only their own company, and only their areas if you list any. Set them for each person below.")}
       ${lim('none', 'All companies and jobs on the pages they have.')}
       ${lim('companies', 'Only the companies ticked; they pick one at a time.')}
       <div id="lp-cos" style="margin:0 0 8px 26px;display:${p.limit === 'companies' ? 'flex' : 'none'};gap:6px 16px;flex-wrap:wrap">${COMPANIES.map(c => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-lpco="${esc(c)}" ${p.companies.includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('')}</div>
-      <label id="lp-ownw" class="notice small" style="display:${p.limit === 'none' || p.limit === 'companies' ? 'flex' : 'none'};gap:8px;align-items:flex-start;margin:4px 0 8px 26px"><input type="checkbox" id="lp-own" ${p.ownCo ? 'checked' : ''} style="margin-top:3px"><span><b>Only their own company</b><br>Everyone in ${esc(p.name || 'this position')} sees just the company on their own employee record (all of it), not every company. Untick to give them back what's picked above.</span></label>
+      <label id="lp-ownw" class="notice small" style="display:${p.limit === 'none' || p.limit === 'companies' ? 'flex' : 'none'};gap:8px;align-items:flex-start;margin:4px 0 8px 26px"><input type="checkbox" id="lp-own" ${p.ownCo ? 'checked' : ''} style="margin-top:3px"><span><b>Only their own company</b><br>Everyone in ${esc(p.name || 'this role')} sees just the company on their own employee record (all of it), not every company. Untick to give them back what's picked above.</span></label>
       ${lim('own', "Their own time entries and pay, nobody else's.")}
-      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-lpsave>${isNew ? 'Add the position' : `Save${p.people.length ? ` for all ${p.people.length} ${p.people.length === 1 ? 'person' : 'people'}` : ''}`}</button>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-lpsave>${isNew ? 'Add the role' : `Save${p.people.length ? ` for all ${p.people.length} ${p.people.length === 1 ? 'person' : 'people'}` : ''}`}</button>
         <button class="btn" data-lpprev title="Open the dashboard with these boxes${people[0] ? `, as ${esc(people[0].name)} would see it` : ''}">Preview</button>
-        ${isNew ? '' : '<button class="btn danger" data-lpdel>Delete position</button>'}<button class="btn" data-lpclose>Close</button></div>
-      ${isNew ? '<div class="mute small" style="margin-top:10px">Add the position first, then put people in it.</div>' : `<h3 style="margin:18px 0 4px">People in ${esc(p.name)} (${people.length})</h3>
-      <div class="mute small" style="margin-bottom:8px">${p.limit === 'company' ? 'Each person sees only the company and areas set here. Areas are job codes (D04 in 01-D04-00123); blank = their whole company.' : p.ownCo ? 'Only their own company: each person sees just the company on their employee record (shown under their name), all of it.' : `This position sees ${esc(POS_LIMIT[p.limit].toLowerCase())}${p.limit === 'companies' ? ' (' + esc(p.companies.join(', ')) + ')' : ''}, so company and areas don't apply.`}</div>
+        ${isNew ? '' : '<button class="btn danger" data-lpdel>Delete role</button>'}<button class="btn" data-lpclose>Close</button></div>
+      ${isNew ? '<div class="mute small" style="margin-top:10px">Add the role first, then put people in it.</div>' : `<h3 style="margin:18px 0 4px">People in ${esc(p.name)} (${people.length})</h3>
+      <div class="mute small" style="margin-bottom:8px">${p.limit === 'company' ? 'Each person sees only the company and areas set here. Areas are job codes (D04 in 01-D04-00123); blank = their whole company.' : p.ownCo ? 'Only their own company: each person sees just the company on their employee record (shown under their name), all of it.' : `This role sees ${esc(POS_LIMIT[p.limit].toLowerCase())}${p.limit === 'companies' ? ' (' + esc(p.companies.join(', ')) + ')' : ''}, so company and areas don't apply.`}</div>
       <div class="row" style="max-width:520px"><label class="f">Add someone<div class="combo"><input id="lp-add" placeholder="Search a name or username" autocomplete="off"></div></label></div>
       ${people.length ? `<div class="tablewrap"><table><thead><tr><th>Person</th>${p.limit === 'company' ? '<th>Company</th><th>Areas (job codes)</th><th></th>' : ''}<th></th></tr></thead><tbody>${people.map(x => `<tr${x.on ? '' : ' style="opacity:.55"'}>
         <td><a href="#" data-emp="${x.id}" style="color:inherit;font-weight:600">${esc(x.name)}</a><div class="mute small">${esc(x.username)}${x.ext ? ' · #' + esc(x.ext) : ''}${x.rank ? ' · ' + esc(x.rank) : ''}${x.on ? '' : ' · login off'}</div>${x.also ? `<div class="small" style="color:var(--accent-text)">Also: ${esc(x.also)}</div>` : ''}</td>
         ${p.limit === 'company' ? `<td><select class="in" data-lpc="${x.id}" style="width:auto;padding:5px 8px">${[...new Set([...COMPANIES, ...(x.company ? [x.company] : [])])].map(c => `<option${c === x.company ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></td>
         <td><input class="in" data-lpa="${x.id}" value="${esc(x.codes.join(', '))}" placeholder="blank = whole company" style="width:190px;padding:5px 8px"></td><td><button class="btn sm" data-lparea="${x.id}">Save</button></td>` : ''}
-        <td class="num" style="white-space:nowrap"><button class="btn sm" data-lpperson="${x.id}" title="Their login: username, password, two-step, or other positions">Change</button> <button class="btn sm" data-lprm="${x.id}" title="Take them out of ${esc(p.name)}${x.also ? '' : '; they keep the same pages, set by hand'}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty small">No one in this position yet.</div>'}`}</div>`;
+        <td class="num" style="white-space:nowrap"><button class="btn sm" data-lpperson="${x.id}" title="Their login: username, password, two-step, or role">Change</button> <button class="btn sm" data-lprm="${x.id}" title="Take them out of ${esc(p.name)}${x.also ? '' : '; they keep the same pages, set by hand'}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty small">No one in this role yet.</div>'}`}</div>`;
     const add = $('#lp-add');
     if (add) combo(add, async q => q.trim().length < 2 ? [] : (await api('/dash/users?q=' + encodeURIComponent(q))).map(u => ({ value: u, label: u.name, sub: `${u.username} · ${u.company || 'no company'}${u.role === 'admin' ? ' · full access' : ''}` })), async it => {
       const u = it.value; add.value = '';
-      if (u.role === 'admin') return toast(`${u.name} has full access. To put them in a position, open their Change panel and untick Full access.`);
+      if (u.role === 'admin') return toast(`${u.name} has full access. To give them this role, open their Change panel and pick it as their role.`);
       try { await api(`/dash/positions/${p.id}/people`, { method: 'POST', body: { id: u.id } }); toast(`${u.name} is now in ${p.name}.${p.limit === 'company' ? ' Set their company and areas in the list.' : ''}`); await this.update(); } catch (er) { toast(er.message); }
     });
   },
@@ -6293,91 +6317,61 @@ MODULES.push({
         <td class="num"><button class="btn sm" data-ledit="${r.id}">Change</button></td></tr>`).join('')}</tbody></table>${rows.length > 300 ? '<div class="mute small" style="margin-top:8px">Showing the first 300. Search to narrow it.</div>' : ''}` : '<div class="empty">No one matches.</div>');
   },
   /* the access boxes: full access, a View and a Change box per page, and whose data they see */
+  /* A person's access, the simple way (the owner, 2026-11-11: "as simple as possible while still being able to give proper access"):
+     ONE role (Full access, a role from the Roles card, or Employee: their own time), then only what that role needs: for full access which
+     companies; for a role held to a company, their company and areas. No pages ticked per person, no second role, no extras in other
+     companies. Someone still set up the old way shows what they have and keeps it until a role is picked. */
   accessForm(a, co, codes, home = '-', bulk = false) {
-    const mine = a.full ? [] : (a.pos || []).map(x => posById(x.id)).filter(Boolean); this.formCo = co; this.formCodes = codes; this.formBulk = bulk;
-    const lim = (v, t, d) => `<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="llim" value="${v}"${a.limit === v ? ' checked' : ''} style="margin-top:4px"><span><b>${t}</b><br><span class="mute small">${d}</span></span></label>`;
-    const homes = [...(home === '-' ? [['-', 'Leave as it is']] : []), ...HOME_OPTS];
-    return `<label class="f" style="max-width:340px;margin:6px 0 10px">Home screen (what they see first)<select id="l-home">${homes.map(([v, l]) => `<option value="${v}"${v === home ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
-      ${bulk ? '' : `<label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0" id="l-pmw"><input type="checkbox" id="l-pm" ${a.pm ? 'checked' : ''} style="margin-top:4px"><span><b>Project manager</b><br><span class="mute small">Marks them as a project manager. What they can open is set below: full access, a position, or pages ticked by hand.</span></span></label>`}
-      <label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input type="checkbox" id="l-full" ${a.full ? 'checked' : ''} style="margin-top:4px"><span><b>Full access</b><br><span class="mute small">Every page and every company, except this Logins page (only the Architect).</span></span></label>
-      <div class="notice small" id="l-fullhint" style="display:${a.full && !(a.fullCos || []).length ? '' : 'none'};margin:0 0 8px 26px">This login already sees and changes everything. To give them only some pages (Fleet Manager, Safety team, Permits team…), untick <b>Full access</b> and the page list appears.</div>
-      ${bulk ? '' : `<div id="l-pmow" style="display:${a.full ? '' : 'none'};margin:0 0 8px 26px"><label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="l-pmown" ${(a.fullCos || []).length ? 'checked' : ''} style="margin-top:3px"><span><b>Only some companies</b><br><span class="mute small">Full access only in the companies ticked (every page, all of that company). They pick one at a time from the Choose a company screen. They do not get Logins (only the Architect) or Backups (only full access in every company).</span></span></label>
-        <div id="l-fcos" style="display:${(a.fullCos || []).length ? 'flex' : 'none'};gap:6px 16px;flex-wrap:wrap;margin:6px 0 0 26px">${COMPANIES.map(c => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-lfco="${esc(c)}" ${((a.fullCos || []).length ? a.fullCos.includes(c) : c === co) ? 'checked' : ''}>${esc(c)}${c === co ? ' <span class="mute small">(theirs)</span>' : ''}</label>`).join('')}</div></div>`}
-      <div id="l-posw" style="${a.full ? 'display:none' : ''}"><div style="font-weight:600;margin:6px 0 4px">Positions <span class="mute small" style="font-weight:400">tick one or more; none ticked = tick their pages by hand</span></div>
-        <div style="display:flex;gap:6px 18px;flex-wrap:wrap;margin-bottom:8px">${(S.POS || []).map(p => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-lposc="${p.id}" ${mine.some(m => m.id === p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('') || '<span class="mute small">No positions yet: add them in the Positions card above.</span>'}</div>
-        <div id="l-posbox">${mine.length ? this.posBox(mine) : ''}</div></div>
-      <div id="l-parts" style="${a.full || mine.length ? 'display:none' : ''}">
-        <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0"><button class="btn sm" data-lpre="time">Time entry only</button><button class="btn sm" data-lpre="look">Look at everything</button><button class="btn sm" data-lpre="none">Clear all</button></div>
-        ${pageRows(a.pages, a.mva, 'l-mva')}
-        <h3 style="margin:14px 0 4px">Whose data they see</h3>
-        ${lim('none', 'Every company', 'All companies and jobs on the pages they have.')}
-        ${lim('company', 'One company', 'Only this company, and only these job codes if you list any.')}
-        <div id="l-sup" style="margin:0 0 8px 26px;${a.limit === 'company' ? '' : 'display:none'}"><div class="row"><label class="f">Company<select id="l-co">${COMPANIES.map(c => `<option${c === co ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
-          <label class="f">Job codes<input id="l-codes" value="${esc(codes)}" placeholder="D04, D03 (blank = whole company)"></label></div></div>
-        ${lim('companies', 'Some companies', 'Only the companies ticked. They pick one at a time from the Choose a company screen and can switch between them.')}
-        <div id="l-cos" style="margin:0 0 8px 26px;display:${a.limit === 'companies' ? 'flex' : 'none'};gap:6px 16px;flex-wrap:wrap">${COMPANIES.map(c => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-lco="${esc(c)}" ${(a.companies || []).includes(c) ? 'checked' : ''}>${esc(c)}</label>`).join('')}</div>
-        ${lim('own', 'Only their own time', 'Their own time entries and pay, nobody else\'s.')}
-      </div>
-      ${bulk ? '' : `<div id="l-grants" style="${a.full && !(a.fullCos || []).length ? 'display:none;' : ''}border-top:1px solid var(--line);margin-top:14px;padding-top:10px">
-        <h3 style="margin:0 0 2px">Access in other companies</h3>
-        <div class="mute small" style="margin-bottom:8px">On top of the above: pages they can open in another company (that whole company's data). They pick the company from the Choose a company screen.</div>
-        <div id="l-glist">${(a.grants || []).map(g => this.grantBlock(g)).join('')}</div>
-        <label class="f" style="max-width:320px">Add a company<select id="l-gadd"><option value="">Pick a company…</option>${COMPANIES.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>
-      </div>`}`;
+    const mine = a.full ? [] : (a.pos || []).map(x => posById(x.id)).filter(Boolean); this.formCo = co; this.formCodes = codes; this.formBulk = bulk; this.formA = a;
+    const old = !bulk && !a.full && (mine.length > 1 || (!mine.length && !(a.limit === 'own' && Object.keys(a.pages || {}).every(k => ['entry', 'history'].includes(k)))));
+    const cur = bulk ? '' : a.full ? 'full' : mine.length === 1 ? String(mine[0].id) : old ? 'keep' : 'emp';
+    const opts = [...(bulk ? [['', 'Pick a role…']] : []), ...(old ? [['keep', `Keep what they have now (${mine.length > 1 ? mine.map(x => x.name).join(' + ') : 'pages ticked by hand'})`]] : []),
+      ['full', 'Full access'], ...(S.POS || []).map(p => [String(p.id), p.name]), ['emp', 'Employee (their own time only)']];
+    return `<label class="f" style="max-width:420px;margin:6px 0 4px">Role<select id="l-role">${opts.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
+      <div class="small mute" style="margin-bottom:8px">A role decides the pages they open and change. Change a role's pages in the <b>Roles</b> card above; it changes for everyone in it.</div>
+      <div id="l-rolebox">${this.roleBox(cur)}</div>
+      ${bulk ? '' : `<label style="display:flex;gap:8px;align-items:center;margin:10px 0 0" class="small"><input type="checkbox" id="l-pm" ${a.pm ? 'checked' : ''}> Project manager <span class="mute">(a label only; it doesn't change what they see)</span></label>`}
+      ${!bulk && (a.grants || []).length ? `<div class="notice small" style="margin-top:10px;border-color:var(--warn)"><b>Old setting:</b> extra pages in ${esc(a.grants.map(g => g.company).join(', '))}. Roles don't do per-person extras.
+        <label style="display:flex;gap:8px;align-items:center;margin-top:6px"><input type="checkbox" id="l-grm"> Take these extra pages off when I save</label></div>` : ''}`;
   },
-  /* one company in "Access in other companies": presets, and the page boxes (closed until opened) */
-  grantBlock(g) {
-    const n = Object.keys(g.pages || {}).length;
-    return `<div data-grant data-co="${esc(g.company)}" style="border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:8px">
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>${esc(g.company)}</b><span class="small mute" data-gcount>${n ? `${n} page${n === 1 ? '' : 's'}` : 'no pages yet'}</span><span style="flex:1"></span>
-        <button class="btn sm" type="button" data-gpre="all" title="Every page, with changes, in ${esc(g.company)}">Full access to ${esc(g.company)}</button><button class="btn sm" type="button" data-gpre="look">Look at everything</button><button class="btn sm" type="button" data-gpre="none">Clear</button><button class="btn sm" type="button" data-grm title="Take ${esc(g.company)} off">✕</button></div>
-      <details style="margin-top:6px"${n ? '' : ' open'}><summary class="small" style="cursor:pointer">Pages in ${esc(g.company)}</summary>${pageRows(g.pages || {}, false, 'lg-mva-' + Math.random().toString(36).slice(2, 8))}</details></div>`;
-  },
-  /* read the boxes back */
-  readAccess() {
-    const full = $('#l-full').checked, pages = readPages($('#l-parts'));
-    const limit = (document.querySelector('#l-edit input[name="llim"]:checked') || {}).value || 'own';
-    const home = $('#l-home') ? $('#l-home').value : '-';
-    const ps = full ? [] : this.chosenPos();
-    const some = full && !!$('#l-pmown')?.checked, fullCos = some ? [...document.querySelectorAll('#l-fcos [data-lfco]:checked')].map(c => c.dataset.lfco) : [];
-    const gb = $('#l-grants'), grants = gb && !this.formBulk ? { grants: full && !some ? [] : [...gb.querySelectorAll('[data-grant]')].map(b => ({ company: b.dataset.co, pages: readPages(b) })).filter(g => Object.keys(g.pages).length && !fullCos.includes(g.company)) } : {};
-    if (ps.length) {
-      const keep = $('#l-pkeep')?.checked, area = $('#l-pco') && !keep ? { company: $('#l-pco').value, codes: codesIn($('#l-pcodes').value) } : {};
-      const c = posCombine(ps, area.company || this.formCo);
-      return { ...grants, ...($('#l-pm') ? { pm: $('#l-pm').checked } : {}), full: false, positions: ps.map(p => p.id), pages: c.pages, limit: c.limit, companies: c.companies, mva: c.mva, ...area, ...(home !== '-' ? { home } : {}) };
-    }
-    const companies = [...document.querySelectorAll('#l-edit [data-lco]:checked')].map(c => c.dataset.lco);
-    return { ...grants, ...($('#l-pm') ? { pm: $('#l-pm').checked } : {}), full, ...($('#l-pmown') && full ? { fullCos, someCos: some } : {}), pages, limit, companies, mva: !!pages.incidents && !!$('#l-mva')?.checked, company: $('#l-co').value, codes: $('#l-codes').value.split(/[,\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean), ...(home !== '-' ? { home } : {}) };
-  },
-  chosenPos() { return [...document.querySelectorAll('#l-edit [data-lposc]:checked')].map(c => posById(c.dataset.lposc)).filter(Boolean); },
-  /* under the position boxes: what the positions give them together, and their own company and areas */
-  posBox(ps) {
-    const bulk = this.formBulk, c = posCombine(ps, this.formCo), p = { ...c, name: ps.map(x => x.name).join(' + ') };
-    const limits = [...new Set(ps.map(x => x.limit))];
-    const warn = limits.length > 1 ? `<div style="margin-top:6px;color:var(--warn)"><b>These positions see different data</b> (${ps.map(x => `${esc(x.name)}: ${esc(POS_LIMIT[x.limit].toLowerCase())}`).join('; ')}). Together they see <b>${esc(POS_LIMIT[c.limit].toLowerCase())}</b>${c.limit === 'companies' ? ' (' + esc(c.companies.join(', ')) + ')' : ''} on all of these pages.</div>` : '';
-    const area = p.limit !== 'company' ? `<div class="mute small" style="margin-top:6px">Whose data: <b>${esc(POS_LIMIT[p.limit])}</b>${p.limit === 'companies' ? ': ' + esc(p.companies.join(', ')) : ''}.</div>`
-      : `${bulk ? `<label style="display:flex;gap:8px;align-items:center;margin:8px 0 4px" class="small"><input type="checkbox" id="l-pkeep" checked> Keep each person's own company and areas</label>` : ''}
-        <div class="row" id="l-parea" style="margin-top:6px;${bulk ? 'display:none' : ''}"><label class="f">Their company<select id="l-pco">${COMPANIES.map(c => `<option${c === this.formCo ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+  /* under the role: what it gives, and only what it needs from this person */
+  roleBox(v) {
+    const a = this.formA || {}, bulk = this.formBulk, co = this.formCo;
+    if (!v) return '';
+    if (v === 'keep') { const mine = (a.pos || []).map(x => posById(x.id)).filter(Boolean);
+      return `<div class="notice small">${mine.length > 1 ? `In ${esc(mine.map(x => x.name).join(' + '))} at once (their pages are merged)` : 'Pages ticked by hand for this person'}: ${esc(posPagesText({ pages: a.pages || {} }))}. Whose data: <b>${esc(POS_LIMIT[a.limit] || '')}</b>. Pick a role to change it; until then it stays as it is.</div>`; }
+    if (v === 'emp') return '<div class="notice small">Only their own time entries and pay. Nothing else.</div>';
+    if (v === 'full') { const fc = a.full ? (a.fullCos || []) : [];
+      return `<div class="notice small">Every page, with changes (except Logins, which is only the Architect's).
+        <div style="margin-top:8px"><label style="display:flex;gap:8px;align-items:center"><input type="radio" name="lfull" value="all" ${fc.length ? '' : 'checked'}> In every company</label>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:4px"><input type="radio" name="lfull" value="some" ${fc.length ? 'checked' : ''}> Only in these companies</label>
+        <div id="l-fcos" style="display:${fc.length ? 'flex' : 'none'};gap:6px 16px;flex-wrap:wrap;margin:6px 0 0 26px">${COMPANIES.map(c => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-lfco="${esc(c)}" ${(fc.length ? fc.includes(c) : c === co) ? 'checked' : ''}>${esc(c)}</label>`).join('')}</div></div></div>`; }
+    const p = posById(v); if (!p) return '';
+    const area = p.limit !== 'company' ? `<div style="margin-top:6px">Whose data: <b>${esc(POS_LIMIT[p.limit])}</b>${p.limit === 'companies' ? ': ' + esc(p.companies.join(', ')) : ''} (set on the role).</div>`
+      : `${bulk ? `<label style="display:flex;gap:8px;align-items:center;margin:8px 0 4px"><input type="checkbox" id="l-pkeep" checked> Keep each person's own company and areas</label>` : ''}
+        <div class="row" id="l-parea" style="margin-top:6px;${bulk ? 'display:none' : ''}"><label class="f">Their company<select id="l-pco">${COMPANIES.map(c => `<option${c === co ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
         <label class="f">Their areas (job codes)<input id="l-pcodes" value="${esc(this.formCodes || '')}" placeholder="D04, D03 (blank = their whole company)"></label></div>`;
-    return `<div class="notice small" style="margin:0 0 8px">Gets the <b>${esc(p.name)}</b> pages: ${esc(posPagesText(p))}${p.mva ? ' · incidents: MVA only' : ''}.${warn}${area}
-      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${ps.map(x => `<button class="btn sm" type="button" data-lposopen="${x.id}">Change the ${esc(x.name)} position</button>`).join('')}</div></div>`;
+    return `<div class="notice small"><b>${esc(p.name)}</b> opens: ${esc(posPagesText(p))}${p.mva ? ' · incident reports: car accidents only' : ''}.${area}
+      <div style="margin-top:8px"><button class="btn sm" type="button" data-lposopen="${p.id}">Change the ${esc(p.name)} role</button></div></div>`;
   },
+  /* read it back: null while "keep what they have" (or nothing picked) is chosen */
+  readAccess() {
+    const v = $('#l-role')?.value || '', pm = $('#l-pm') ? { pm: $('#l-pm').checked } : {}, grants = $('#l-grm')?.checked ? { grants: [] } : {};
+    if (!v || v === 'keep') return null;
+    if (v === 'full') { const some = (document.querySelector('#l-edit input[name="lfull"]:checked') || {}).value === 'some';
+      return { ...pm, full: true, fullCos: some ? [...document.querySelectorAll('#l-fcos [data-lfco]:checked')].map(c => c.dataset.lfco) : [], someCos: some }; }
+    if (v === 'emp') return { ...pm, ...grants, full: false, pages: { entry: 'edit', history: 'edit' }, limit: 'own', companies: [], mva: false };
+    const p = posById(v); if (!p) return null;
+    const keep = $('#l-pkeep')?.checked, area = $('#l-pco') && !keep ? { company: $('#l-pco').value, codes: codesIn($('#l-pcodes').value) } : {};
+    const c = posCombine([p], area.company || this.formCo);
+    return { ...pm, ...grants, full: false, positions: [p.id], pages: c.pages, limit: c.limit, companies: c.companies, mva: c.mva, ...area };
+  },
+  chosenPos() { const v = $('#l-role')?.value; const p = v && posById(v); return p ? [p] : []; },
   accessChange(e) {
     const t = e.target;
-    if (t.id === 'l-full') { $('#l-posw').style.display = t.checked ? 'none' : ''; $('#l-parts').style.display = t.checked || this.chosenPos().length ? 'none' : ''; if ($('#l-pmow')) $('#l-pmow').style.display = t.checked ? '' : 'none'; $('#l-fullhint').style.display = t.checked && !$('#l-pmown')?.checked ? '' : 'none'; }
-    if (t.dataset.lposc !== undefined) { // keep what's typed in their company and areas while the boxes change
-      if ($('#l-pco')) { this.formCo = $('#l-pco').value; this.formCodes = $('#l-pcodes').value; }
-      const ps = this.chosenPos(); $('#l-posbox').innerHTML = ps.length ? this.posBox(ps) : ''; $('#l-parts').style.display = ps.length ? 'none' : '';
-    }
+    if (t.id === 'l-role') { if ($('#l-pco')) { this.formCo = $('#l-pco').value; this.formCodes = $('#l-pcodes').value; } $('#l-rolebox').innerHTML = this.roleBox(t.value); return; }
+    if (t.name === 'lfull') { $('#l-fcos').style.display = t.value === 'some' ? 'flex' : 'none'; return; }
     if (t.id === 'l-pkeep') $('#l-parea').style.display = t.checked ? 'none' : '';
-    if (t.name === 'llim') { $('#l-sup').style.display = t.value === 'company' ? '' : 'none'; $('#l-cos').style.display = t.value === 'companies' ? 'flex' : 'none'; }
-    if (t.id === 'l-gadd' && t.value) { const co = t.value; t.value = '';
-      if ([...document.querySelectorAll('#l-glist [data-grant]')].some(b => b.dataset.co === co)) return toast(`${co} is already listed.`);
-      $('#l-glist').insertAdjacentHTML('beforeend', this.grantBlock({ company: co, pages: {} })); return; }
-    if (t.id === 'l-pmown') { $('#l-fcos').style.display = t.checked ? 'flex' : 'none'; $('#l-fullhint').style.display = t.checked ? 'none' : ''; }
-    if ((t.id === 'l-full' || t.id === 'l-pmown') && $('#l-grants')) $('#l-grants').style.display = $('#l-full').checked && !$('#l-pmown')?.checked ? 'none' : '';
-    const gbk = t.closest('[data-grant]'); linkBoxes(t, gbk || $('#l-parts') || $('#l-edit'));
-    if (gbk) { const n = Object.keys(readPages(gbk)).length; gbk.querySelector('[data-gcount]').textContent = n ? `${n} page${n === 1 ? '' : 's'}` : 'no pages yet'; }
   },
   drawEdit() {
     const el = $('#l-edit'); if (!el) return;
@@ -6425,6 +6419,7 @@ MODULES.push({
       const n = Object.keys(readPages(b)).length; b.querySelector('[data-gcount]').textContent = n ? `${n} page${n === 1 ? '' : 's'}` : 'no pages yet'; return; }
     if (e.target.closest('[data-lprev]')) {
       const v = this.readAccess(), name = r.bulk ? 'these people' : r.name;
+      if (!v) return toast('Pick a role to preview.');
       if (v.full) return toast(`${name} has Full access: the same as what you see.`);
       if (!Object.keys(v.pages).length) return toast('Tick at least one page to preview.');
       if (!r.bulk) return startPreview(null, [], { uid: r.id, who: name, back: 'logins', access: { full: false, pages: v.pages, limit: v.limit, companies: v.companies, mva: v.mva, company: v.company, codes: v.codes } });
@@ -6434,12 +6429,14 @@ MODULES.push({
       return startPreview(co, v.limit === 'company' ? v.codes || [] : [], { pages: v.pages, mva: v.mva, who: name, note, back: 'logins' });
     }
     if (e.target.closest('[data-lsaveall]')) {
-      const body = { ...this.readAccess(), ids: r.bulk };
+      const v0 = this.readAccess(); if (!v0) return toast('Pick a role for them.');
+      const body = { ...v0, ids: r.bulk };
       if (!body.full && !Object.keys(body.pages).length) return toast('Tick at least one page, or Full access.');
       return guard(async () => { const d = await api('/dash/logins-access', { method: 'POST', body }); toast(`Access set for ${d.changed} ${d.changed === 1 ? 'person' : 'people'}.${d.skippedSelf ? ' Your own login was left alone.' : ''}`); this.sel.clear(); this.edit = null; await this.update(); });
     }
     if (e.target.closest('[data-lsave]')) {
       const body = this.readAccess();
+      if (!body) return toast('Pick a role to change their access. Until then it stays as it is.');
       if (!body.full && !Object.keys(body.pages).length) return toast('Tick at least one page, or Full access.');
       return guard(async () => { await api(`/dash/logins/${r.id}/access`, { method: 'PUT', body }); toast(body.positions ? `${r.name}: ${body.positions.map(id => posById(id)?.name).filter(Boolean).join(' + ')}.` : `Access saved for ${r.name}.`); await this.update(); });
     }
