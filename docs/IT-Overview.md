@@ -1,6 +1,6 @@
 # Bobcat Dashboard: Overview for IT
 
-Nov 10, 2026 · @Joseph Warnecke
+Nov 11, 2026 · Joseph Warnecke
 
 The dashboard is a custom web app on one Azure virtual machine, which I built with Claude Code. It has no live connection to FileMaker, company servers or mapped drives: data comes in by people uploading exported files.
 
@@ -29,9 +29,11 @@ Every login is created by hand on the dashboard's Logins page, and every login m
 - **How people sign in:** a username and password made for the dashboard, or "Sign in with Microsoft" for logins that have a Microsoft account linked. Some logins are set to Microsoft only.
 - **How Microsoft sign-in is restricted:** it uses the separate Azure directory above, and coworkers are invited into it as guests. Even then, the dashboard only lets in a Microsoft account that an admin has linked to an existing login.
 - **Two-step sign-in:** required for every login (an authenticator app code). Microsoft sign-ins that already passed Microsoft's own second step count as two-step. Five wrong tries locks the login.
-- **Permission levels:** per page, View or Change, plus whose data a login sees (their own time, their company and areas, some companies, or every company). Named positions (Superintendent, Foreman, Permits team, Safety team, Fleet Manager, OQ Team) hold shared sets of these. "Full access" is the admin level and is given company by company. Job Costing also works company by company: a login held to one company sees only that company's jobs.
-- **Adding and removing people:** done only by the Architect on the Logins page: create, change access, turn off login, reset passwords and two-step sign-in, unlock. I am the Architect; it is set in code, cannot be granted from the page, and full access no longer opens Logins (since 11/10/2026). Logins are turned off rather than deleted, and every access change is recorded in an access change log, along with a sign-in log.
-- **Who has access and who is admin:** the live list is on the Logins page, which only the Architect can open (filter to Full access for the admins). I'll attach the current list.
+- **Permission levels (simplified 11/11/2026):** every login has exactly **one role**. A role decides which pages someone can open (View) and change (Change), and whose data they see. The roles are **Full access**, **Employee** (everyone with no role: only their own time) and named roles such as Superintendent, Foreman, Permits team, Safety team, Fleet Manager, Drilling and OQ Team. People in a role held to one company also have their own company and areas (job codes). Full access can be given for every company or only some. Per-person page exceptions, holding two roles at once, and extra pages in other companies were removed. Everyone was switched to one role with nothing changing in what they could see, and the switch-over can be put back. Job Costing still works company by company.
+- **Money:** costs, revenue, pay amounts and rates, per diem, invoices, bid prices and fuel cost are shown only to full access and to roles with the Money tag (for example an Estimator role, and later Accounting). This is enforced on the server, not just hidden on screen: Job Costing, the Document Inbox and Invoices refuse anyone without it, and other pages leave the dollar amounts out (superintendents see per diem in days and rig pay in hours on Payroll Approval). The Employee role can never be given Money.
+- **Sections borrowed from other pages follow access too:** a job's files show bore logs only with Bore Logs, permits only with Permits, and invoices, vendor bills and field tickets only with Money; an employee's trucks show only with Fleet; today's lineup on the maps only with Lineup; the search bar lists employees and jobs only to people who can open them.
+- **Adding and removing people:** done only by the Architect on the Logins page: create, change access, turn off login, reset passwords and two-step sign-in, unlock. I am the Architect; it is set in code, cannot be granted from the page, and full access no longer opens Logins (since 11/10/2026). Logins are turned off rather than deleted, and every access change is recorded in an access change log, along with a sign-in log. Roles are managed on one screen (Logins, then Roles and access): change a role's pages and it changes for everyone in it, search to add someone to a role, or take them out.
+- **Who has access and who is admin:** the live list is on the Logins page, which only the Architect can open (Roles and access lists everyone by role and downloads as a spreadsheet). I'll attach the current list.
 
 Security basics in place: HTTPS only, strict security headers, no cross-site access, sign-in tokens signed with a secret kept only on the server.
 
@@ -66,6 +68,8 @@ FileMaker data arrives only by hand: someone exports a file from FileMaker and u
 
 - A newer time import replaces overlapping time from an older one; the replaced entries are kept and can be put back.
 - On 11/10/2026 the owner had bids from before 7/4/2025 erased for good (they were imported by accident).
+
+**What changes on its own:** the Document Inbox checks its Gmail mailbox every 5 minutes and files clear invoices and permits to their jobs (anything it is unsure of waits for a person). Addresses are looked up on Azure Maps to place jobs and permits on the map. One-time clean-ups ship with an update and record that they ran. Nothing in the dashboard deletes records on a schedule.
 
 ## 4. Development and maintenance
 
@@ -102,7 +106,7 @@ A few answers need me, and most of the handover risk is that the accounts sit wi
 
 - [ ] Confirm no one else has owner or admin rights in the Azure subscription and its directory.
 - [ ] Confirm the Claude Team plan is the company's subscription, and whether anyone else uses AI coding tools on company apps.
-- [ ] Attach the current list of dashboard logins and who has full access (Logins page).
+- [ ] Attach the current list of dashboard logins and who has full access (Logins, Roles and access, Download CSV).
 - [ ] Confirm whether any restore has ever been tested.
 - [ ] Add a second Azure owner, and make sure billing is on a company card.
 - [ ] Move the GitHub repository from my personal account to a company-owned GitHub organization, with a second owner.
