@@ -806,14 +806,23 @@ async function accessCleanupDrawer() {
   };
   try { await loadAll(); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const n = v => Number(v || 0).toLocaleString(), L = MODULES.find(m => m.id === 'logins');
-  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id));
+  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id)), EMP_NEVER = ['money', 'costing', 'inbox', 'import', 'payroll']; // (server: access.ts EMPLOYEE_NEVER)
   const chip = pg => `<span class="pill" style="margin:2px 3px 2px 0;${pg.edit ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : ''}">${esc(pg.label)}${pg.edit ? ' ✎' : ''}</span>`;
   const tag = (id, pg, lv) => `<button type="button" class="pill" data-acupg="${esc(pg.id)}" data-pos="${esc(id)}" title="${lv === 'edit' ? 'Opens and changes it: tap to take it off' : lv === 'view' ? (pg.edit ? 'Opens it: tap so they can change it too' : 'Opens it: tap to take it off') : 'Not in this role: tap to add it'}"
       style="cursor:pointer;margin:2px 3px 2px 0;font:inherit;font-size:12px;${lv === 'edit' ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : lv === 'view' ? '' : 'opacity:.5;border-style:dashed'}">${esc(pg.label)}${lv === 'edit' ? ' ✎' : ''}</button>`;
   const P = () => new Map(r.people.map(p => [p.id, p]));
-  const who = v => { v = String(v || '').trim(); const no = (v.match(/#\s*(\S+)$/) || [])[1]; return PEOPLE.find(x => no ? String(x.empNo) === no : x.name.toLowerCase() === v.toLowerCase()); };
+  const optOf = x => `${x.name}${x.empNo ? ' #' + x.empNo : ' · ' + x.username}`;
+  const who = v => { v = String(v || '').trim(); const exact = PEOPLE.filter(x => optOf(x).toLowerCase() === v.toLowerCase()); if (exact.length === 1) return exact[0];
+    const no = (v.match(/#\s*(\S+)$/) || [])[1]; if (no) return PEOPLE.find(x => String(x.empNo) === no);
+    const same = PEOPLE.filter(x => x.name.toLowerCase() === v.toLowerCase()); return same.length === 1 ? same[0] : null; };
+  const whoMiss = v => { const k = PEOPLE.filter(x => x.name.toLowerCase() === String(v || '').trim().toLowerCase()).length; return k > 1 ? `${k} people are called ${String(v).trim()}: pick the one you mean from the list` : 'Pick a name from the list'; };
   const redraw = () => { const y = d.scrollTop; draw(); d.scrollTop = y; };
-  const reload = async (fresh = false) => { try { await loadAll(fresh); } catch (e) { return toast(e.message); } redraw(); if (S.view?.id === 'logins') L.update(); };
+  const reload = async (fresh = false) => { try { await loadAll(fresh); } catch (e) { return toast(e.message); } redraw(); st.changed = true; };
+  /* the person's row as it is now (instead of downloading every login again) */
+  const setAccess = (id, to) => { const x = PEOPLE.find(y => y.id === id); if (!x) return; x.access = to === 'full' ? { full: true, pos: [] } : to === 'emp' ? { full: false, pos: [] } : { full: false, pos: [{ id: Number(to), name: nameOf(to) }] }; };
+  // closing by any way (outside the drawer, Escape, the Close buttons): unsaved changes warn once; Logins is refreshed once after
+  d._canClose = () => { if (st.dirty.size && !st.closeArmed) { st.closeArmed = true; toast('Some changes aren\'t saved yet. Press Save (or Cancel), or close again to leave without saving.'); return false; } return true; };
+  d._onClose = () => { if (st.changed && S.view?.id === 'logins') L.update(); };
   const nameOf = id => id === 'emp' ? 'Employee' : POS.get(id)?.name || 'the role';
   const saveOne = async id => {
     if (id === 'emp') { await api('/dash/employee-pages', { method: 'PUT', body: { pages: EMP } }); }
@@ -824,13 +833,13 @@ async function accessCleanupDrawer() {
   const card = o => {
     const dirty = st.dirty.has(o.id);
     const tags = o.id === 'full' ? `<div style="margin:6px 0">${PG.map(pg => chip({ label: pg.label, edit: !!pg.edit })).join('')}</div><div class="small mute" style="margin:-2px 0 6px">Full access always opens and changes every page, in every company (or the companies ticked on their Change panel). Only who has it can change here.</div>`
-      : o.pages ? `<div style="margin:6px 0">${PG.map(pg => tag(o.id, pg, o.pages[pg.id])).join('')}</div><div class="small mute" style="margin:-2px 0 6px">Tap a page: off → opens it → changes it (✎) → off. Then press <b>Save</b>.</div>`
+      : o.pages ? `<div style="margin:6px 0">${PG.filter(pg => o.id !== 'emp' || !EMP_NEVER.includes(pg.id)).map(pg => tag(o.id, pg, o.pages[pg.id])).join('')}</div>${o.id === 'emp' ? '<div class="small mute">Money, Job Costing, the Inbox, Import and Payroll are never for everyone: give them with a role.</div>' : ''}<div class="small mute" style="margin:-2px 0 6px">Tap a page: off → opens it → changes it (✎) → off. Then press <b>Save</b>.</div>`
       : `<div style="margin:6px 0">${(o.chips || []).map(chip).join('') || '<span class="mute small">No pages</span>'}</div>${o.note ? `<div class="small mute">${o.note}</div>` : ''}`;
     const save = dirty ? `<div class="notice small" style="margin:6px 0;border-color:var(--warn);display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b>Not saved yet.</b> <span class="mute">Saving changes it for everyone ${o.id === 'emp' ? 'with no role' : 'in ' + esc(o.name)}.</span><span style="flex:1"></span><button class="btn sm pri" data-acusave="${esc(o.id)}">Save ${esc(o.name)}</button><button class="btn sm" data-acucancel="${esc(o.id)}">Cancel</button></div>` : '';
     const ppl = o.people || [], Pm = P();
     const names = o.listPeople === false ? `<div class="small mute" style="margin-top:4px">${o.peopleText || ''}</div>`
       : `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${ppl.map(id => `<span class="pill small" style="display:inline-flex;gap:4px;align-items:center">${esc(Pm.get(id)?.name || PEOPLE.find(x => x.id === id)?.name || '')}${o.canRemove && id !== S.uid ? `<button type="button" data-acurm="${id}" data-pos="${esc(o.id)}" title="Take them out: they'd only see their own time (Employee)" style="border:0;background:none;cursor:pointer;color:inherit;padding:0 2px;font:inherit">${st.armed === id + ':' + o.id ? 'take out?' : '✕'}</button>` : ''}</span>`).join('') || '<span class="small mute">Nobody yet.</span>'}</div>${o.peopleText ? `<div class="small mute" style="margin-top:4px">${o.peopleText}</div>` : ''}`;
-    const add = !o.canAdd ? '' : st.pending && st.pending.to === o.id ? (x => `<div class="notice small" style="margin:8px 0 0">${o.id === 'full' ? `Give <b>${esc(x.name)}</b> <b>full access</b>: every page, with changes, in every company.` : o.id === 'emp' ? `<b>${esc(x.name)}</b> would only see their own time${x.inRole ? ` (instead of ${esc(x.inRole)})` : ''}.` : x.full ? `<b>${esc(x.name)}</b> has <b>full access</b> now; this takes it away and gives them ${esc(o.name)} instead.` : `Put <b>${esc(x.name)}</b> in ${esc(o.name)}${x.inRole ? ` (instead of ${esc(x.inRole)})` : ''}? They keep their own company and areas.`}
+    const add = !o.canAdd ? '' : st.pending && st.pending.to === o.id ? (x => `<div class="notice small" style="margin:8px 0 0">${o.id === 'full' ? `Give <b>${esc(x.name)}</b>${x.tag ? ` <span class="mute">(${esc(x.tag)})</span>` : ''} <b>full access</b>: every page, with changes, in every company.` : o.id === 'emp' ? `<b>${esc(x.name)}</b>${x.tag ? ` <span class="mute">(${esc(x.tag)})</span>` : ''} would only see their own time${x.inRole ? ` (instead of ${esc(x.inRole)})` : ''}.` : x.full ? `<b>${esc(x.name)}</b>${x.tag ? ` <span class="mute">(${esc(x.tag)})</span>` : ''} has <b>full access</b> now; this takes it away and gives them ${esc(o.name)} instead.` : `Put <b>${esc(x.name)}</b>${x.tag ? ` <span class="mute">(${esc(x.tag)})</span>` : ''} in ${esc(o.name)}${x.inRole ? ` (instead of ${esc(x.inRole)})` : ''}? They keep their own company and areas.`}
         <div style="margin-top:6px;display:flex;gap:6px"><button class="btn sm pri" data-acuaddgo>${o.id === 'full' ? 'Give full access' : o.id === 'emp' ? 'Make them an Employee' : 'Add to ' + esc(o.name)}</button><button class="btn sm" data-acuaddno>Cancel</button></div></div>`)(st.pending)
       : `<input class="in" list="acu-emps" data-acuadd="${esc(o.id)}" placeholder="Add someone: type a name or employee #" style="max-width:340px;padding:5px 8px;margin-top:8px">`;
     return `<div class="card" style="padding:12px;margin:8px 0;${dirty ? 'border-color:var(--warn);box-shadow:0 0 0 1px var(--warn)' : o.isNew ? 'border-color:var(--warn)' : ''}">
@@ -851,20 +860,20 @@ async function accessCleanupDrawer() {
         <div style="display:flex;gap:6px"><button class="btn sm" id="acu-csv">Download CSV</button><button class="btn sm" id="acu-close">Close</button></div></div>
       ${unsaved}${action}
       <div class="kpis" style="margin:12px 0">
-        <div class="kpi"><span>Logins with access set</span><b>${n(s.logins)}</b><i>plus ${n(s.plainEmployees)} employees with no role</i></div>
-        <div class="kpi"><span>Roles</span><b>${n(s.roles)}</b><i>${n(s.existing)} you have now · ${n(s.newRoles)} new</i></div>
-        <div class="kpi"><span>Not in one role yet</span><b style="${s.moving ? 'color:var(--warn)' : ''}">${n(s.moving)}</b><i>${n(s.sources.byHand)} ticked by hand · ${n(s.sources.multi)} in 2+ positions</i></div>
-        <div class="kpi"><span>Needs a decision</span><b style="${s.decide ? 'color:var(--warn)' : ''}">${n(s.decide)}</b><i>see the list below</i></div></div>
+        ${tapTile('acuk', 'all', 'Logins with access set', n(s.logins), `plus ${n(s.plainEmployees)} employees with no role`)}
+        ${tapTile('acuk', 'roles', 'Roles', n(s.roles), `${n(s.existing)} you have now · ${n(s.newRoles)} new`)}
+        ${tapTile('acuk', 'move', 'Not in one role yet', s.moving ? `<span style="color:var(--warn)">${n(s.moving)}</span>` : '0', `${n(s.sources.byHand)} ticked by hand · ${n(s.sources.multi)} in 2+ positions`)}
+        ${tapTile('acuk', 'decide', 'Needs a decision', s.decide ? `<span style="color:var(--warn)">${n(s.decide)}</span>` : '0', 'see the list below')}</div>
       ${r.findings?.length ? `<h4 style="margin:16px 0 6px">Things I noticed</h4><ul class="small" style="margin:0 0 8px 18px;padding:0">${r.findings.map(x => `<li style="margin:3px 0">${esc(x)}</li>`).join('')}</ul>` : ''}
-      <h4 style="margin:16px 0 6px">The roles</h4>
+      <h4 style="margin:16px 0 6px" id="acu-roles">The roles</h4>
       ${card({ id: 'full', name: 'Full access', sub: `${n(fullIds.length)} ${fullIds.length === 1 ? 'person' : 'people'} · every company`, people: fullIds, canRemove: true, canAdd: true })}
       ${card({ id: 'emp', name: 'Employee', sub: 'their own time only', pages: EMP, people: empIds, canAdd: true, peopleText: `Plus ${n(s.plainEmployees)} employees with no role (everyone not in a role is an Employee).` })}
       ${others.map(ro => ro.posId && POS.get(String(ro.posId)) ? card({ id: String(ro.posId), name: ro.name, sub: `${n(ro.people.length)} ${ro.people.length === 1 ? 'person' : 'people'} · sees ${ro.reach}${ro.moving ? ` · ${n(ro.moving)} to move in` : ''}`, pages: POS.get(String(ro.posId)).pages, people: ro.people, canRemove: true, canAdd: true })
         : card({ id: 'new:' + ro.key, key: ro.key, isNew: !ro.existing, name: ro.name, sub: `${n(ro.people.length)} ${ro.people.length === 1 ? 'person' : 'people'} · sees ${ro.reach} · set up today as ${ro.from.join('; ')}`, chips: ro.pages,
           note: (ro.near ? `Close to <b>${esc(ro.near.name)}</b>: in it they'd ${ro.near.gain.length ? `gain ${esc(ro.near.gain.join(', '))}` : ''}${ro.near.gain.length && ro.near.lose.length ? ' and ' : ''}${ro.near.lose.length ? `lose ${esc(ro.near.lose.join(', '))}` : ''}. ` : '') + (ro.existing ? '' : "You can tap these pages once it's a role (after Switch over)."), people: ro.people })).join('')}
       ${[...POS.values()].filter(p => !others.some(ro => String(ro.posId) === String(p.id))).map(p => card({ id: String(p.id), name: p.name, sub: 'nobody in it yet', pages: p.pages, people: [], canRemove: true, canAdd: true })).join('')}
-      <datalist id="acu-emps">${PEOPLE.map(x => `<option value="${esc(x.name)}${x.empNo ? ' #' + esc(x.empNo) : ''}">`).join('')}</datalist>
-      <h4 style="margin:18px 0 6px">Everyone</h4>
+      <datalist id="acu-emps">${PEOPLE.map(x => `<option value="${esc(optOf(x))}">`).join('')}</datalist>
+      <h4 style="margin:18px 0 6px" id="acu-everyone">Everyone</h4>
       <div class="bar"><label class="f" style="flex:2 1 220px">Search<input id="acu-q" type="search" value="${esc(st.q)}" placeholder="Name, employee #, role"></label>
         <label class="f">Show<select id="acu-only"><option value="">Everyone</option><option value="move"${st.only === 'move' ? ' selected' : ''}>Not in one role yet</option><option value="decide"${st.only === 'decide' ? ' selected' : ''}>Needs a decision</option></select></label></div>
       <div class="tablewrap"><table><thead><tr><th>Person</th><th>Set up today as</th><th>Role</th><th>Whose data</th><th>Notes</th></tr></thead><tbody>${list.map(p => `<tr>
@@ -873,6 +882,8 @@ async function accessCleanupDrawer() {
         <td class="small">${p.decide.map(x => `<div style="color:var(--warn)">⚠ ${esc(x)}</div>`).join('')}${p.notes.length ? `<div class="mute">${esc(p.notes.join('; '))}</div>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="empty small">Nobody matches.</td></tr>'}</tbody></table></div>`;
     // ---- wiring ----
     d.querySelectorAll('[data-acuname]').forEach(i => i.oninput = () => { st.names[i.dataset.acuname] = i.value; });
+    d.querySelectorAll('[data-acuk]').forEach(b => b.onclick = () => { const k = b.dataset.acuk; if (k === 'roles') return $('#acu-roles', d).scrollIntoView({ behavior: 'smooth' });
+      st.only = k === 'all' ? '' : k; st.q = ''; draw(); $('#acu-everyone', d).scrollIntoView({ behavior: 'smooth' }); });
     d.querySelectorAll('[data-acupg]').forEach(b => b.onclick = () => { const id = b.dataset.pos, pages = id === 'emp' ? EMP : POS.get(id)?.pages; if (!pages) return;
       const pg = PG.find(x => x.id === b.dataset.acupg), cur = pages[pg.id], next = !cur ? 'view' : cur === 'view' && pg.edit ? 'edit' : null;
       if (next) pages[pg.id] = next; else delete pages[pg.id]; st.dirty.add(id); st.closeArmed = false; redraw(); });
@@ -883,20 +894,21 @@ async function accessCleanupDrawer() {
       for (const id of ids) { try { await saveOne(id); done.push(nameOf(id)); } catch (er) { toast(`${nameOf(id)}: ${er.message}`); } }
       if (done.length) toast(`Saved: ${done.join(', ')}.`); await reload(); };
     if ($('#acu-cancelall', d)) $('#acu-cancelall', d).onclick = async () => { st.dirty.clear(); await reload(); };
-    $('#acu-close', d).onclick = () => { if (st.dirty.size && !st.closeArmed) { st.closeArmed = true; return toast('Some changes aren\'t saved yet. Press Save (or Cancel), or Close again to leave without saving.'); } closeDrawer(); };
-    d.querySelectorAll('[data-acuadd]').forEach(i => i.onchange = () => { const x = who(i.value); if (!x) return toast('Pick a name from the list'); const to = i.dataset.acuadd;
+    $('#acu-close', d).onclick = () => closeDrawer();
+    d.querySelectorAll('[data-acuadd]').forEach(i => i.onchange = () => { const x = who(i.value); if (!x) return toast(whoMiss(i.value)); const to = i.dataset.acuadd;
       const inRole = x.access?.full ? 'Full access' : (x.access?.pos || []).map(q => q.name).join(' + ');
       if ((to === 'full' && x.access?.full) || (to !== 'full' && to !== 'emp' && (x.access?.pos || []).length === 1 && String(x.access.pos[0].id) === to)) { i.value = ''; return toast(`${x.name} already has it.`); }
-      st.pending = { to, id: x.id, name: x.name, full: !!x.access?.full, inRole }; redraw(); });
+      st.pending = { to, id: x.id, name: x.name, tag: x.empNo ? '#' + x.empNo : x.username, full: !!x.access?.full, inRole }; redraw(); });
     d.querySelectorAll('[data-acuaddno]').forEach(b => b.onclick = () => { st.pending = null; redraw(); });
     d.querySelectorAll('[data-acuaddgo]').forEach(b => b.onclick = async () => { const x = st.pending; if (!x) return; b.disabled = true;
       const body = x.to === 'full' ? { full: true, fullCos: [] } : x.to === 'emp' ? { employee: true } : { full: false, positions: [Number(x.to)] };
-      try { await api(`/dash/logins/${x.id}/access`, { method: 'PUT', body }); toast(x.to === 'full' ? `${x.name} has full access.` : x.to === 'emp' ? `${x.name} is an Employee: their own time only.` : `${x.name} is now in ${nameOf(x.to)}.`); st.pending = null; await reload(true); }
+      try { await api(`/dash/logins/${x.id}/access`, { method: 'PUT', body }); toast(x.to === 'full' ? `${x.name} has full access.` : x.to === 'emp' ? `${x.name} is an Employee: their own time only.` : `${x.name} is now in ${nameOf(x.to)}.`);
+        setAccess(x.id, x.to); st.pending = null; await reload(); }
       catch (er) { toast(er.message); b.disabled = false; } });
     d.querySelectorAll('[data-acurm]').forEach(b => b.onclick = async () => { const k = b.dataset.acurm + ':' + b.dataset.pos;
       if (st.armed !== k) { st.armed = k; return redraw(); }
       st.armed = null; const nm = Pm.get(+b.dataset.acurm)?.name || 'They';
-      try { await api(`/dash/logins/${b.dataset.acurm}/access`, { method: 'PUT', body: { employee: true } }); toast(`${nm} is out: an Employee now (their own time only).`); await reload(true); }
+      try { await api(`/dash/logins/${b.dataset.acurm}/access`, { method: 'PUT', body: { employee: true } }); toast(`${nm} is out: an Employee now (their own time only).`); setAccess(+b.dataset.acurm, 'emp'); await reload(); }
       catch (er) { toast(er.message); redraw(); } });
     $('#acu-q', d).oninput = debounce(e => { st.q = e.target.value; redraw(); const i = $('#acu-q', d); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250);
     $('#acu-only', d).onchange = e => { st.only = e.target.value; redraw(); };
@@ -991,7 +1003,7 @@ function drawerBtn() {
 }
 window.addEventListener('resize', drawerBtn);
 function bindDrawer(d) { d.querySelector('[data-close]')?.addEventListener('click', closeDrawer); d._bind?.(d); }
-function closeDrawer() { $('#layer').innerHTML = ''; }
+function closeDrawer(force) { const d = $('#drawer'); if (force !== true && d?._canClose && !d._canClose()) return; const after = d?._onClose; $('#layer').innerHTML = ''; after?.(); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
 document.addEventListener('click', e => { document.querySelectorAll('.apick[open],.dlm[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; }); });
 /* A new version (the user asked 2026-11-05): the server writes the page's version in below and answers /version with the one it has now.
@@ -2097,7 +2109,7 @@ MODULES.push({
 function openJob(id) {
   if (id == null) return openJobDrawer(null);
   if (!S.JOBS.has(id)) return toast('That job is not in the list you are looking at. Try another company, or tick Include archive.');
-  if (!allowedModules().includes('job')) return toast("Your login doesn't open Jobs.");
+  if (!allowedModules().includes('job')) return toast(may('jobs') ? `Jobs open from a company's pages, not from ${S.company || 'here'}: switch company first.` : "Your login doesn't open Jobs.");
   S.jobBack = S.route === 'job' ? S.jobBack : S.route; S.jobPage = id; go('job');
 }
 function openJobDrawer(id) {
@@ -3663,7 +3675,7 @@ function openEmp(id) {
   const isNew = id == null;
   if (!isNew) {
     if (!S.EMPS.has(String(id))) return toast('That person is not in the list you are looking at. Try another company, or tick Include archive.');
-    if (!allowedModules().includes('employee')) return toast("Your login doesn't open Employees.");
+    if (!allowedModules().includes('employee')) return toast(may('employees') ? `Employees open from a company's pages, not from ${S.company || 'here'}: switch company first.` : "Your login doesn't open Employees.");
     S.empBack = S.route === 'employee' ? S.empBack : S.route; S.empPage = String(id); go('employee'); return;
   }
   const draw = () => {
@@ -5574,7 +5586,7 @@ MODULES.push({
         const p = panel(`<h4 style="margin:0 0 6px">Make the job</h4><div class="small mute" style="margin-bottom:10px">Makes the job and copies the packet (${b.files.length} file${b.files.length === 1 ? '' : 's'}) into its Files.</div>
           <div class="row"><label class="f">Job #<input id="bd-num" class="mono" placeholder="01-D01-00000"></label><label class="f">Company<select id="bd-co">${cos.map(c => `<option${c === (OWN_PAGES_CO.includes(S.company) ? '' : S.company) ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label></div>
           <div class="row"><label class="f" style="grid-column:span 2">Description<input id="bd-desc" value="${esc(`BID - ${b.name}${b.location ? ' - ' + b.location : ''}`)}"></label><label class="f">AFE / PO / ref<input id="bd-afe" value="${esc(b.project_no || '')}"></label></div>
-          <div class="row"><label class="f">Contact<input id="bd-ct" value="${esc(b.analyst || '')}"></label><label class="f">Contract<input id="bd-ctr" value="${b.amount != null ? esc(bidMoney(b.amount)) : ''}"></label></div>
+          <div class="row"><label class="f">Contact<input id="bd-ct" value="${esc(b.analyst || '')}"></label><label class="f">Contract #<input id="bd-ctr" value="" placeholder="contract number (not the price)"></label></div>
           <label id="bd-linkl" style="display:none;gap:8px;align-items:center;margin-bottom:10px;font-weight:600;color:var(--warn)"><input type="checkbox" id="bd-link"> That job # already exists: put this bid on it</label>
           <button class="btn pri" data-mk>Make the job</button>`);
         const num = $('#bd-num', p); num.focus(); num.oninput = () => { $('#bd-linkl', p).style.display = S.JOBS?.has(num.value.trim().toUpperCase()) || S.JOBS?.has(num.value.trim()) ? 'flex' : 'none'; };
@@ -6177,7 +6189,7 @@ MODULES.push({
     this.update();
   },
   async update() {
-    try { [this.rows, S.POS, this.entry] = await Promise.all([api('/dash/logins'), api('/dash/positions'), api('/dash/time-entry-rollout')]); } catch (e) { return; }
+    try { [this.rows, S.POS, this.entry, S.empPages] = await Promise.all([api('/dash/logins'), api('/dash/positions'), api('/dash/time-entry-rollout'), api('/dash/employee-pages').then(x => x.pages).catch(() => null)]); } catch (e) { return; }
     this.drawEntry();
     const k = $('#l-k'); if (k) { [...k.options].filter(o => o.value.startsWith('p:')).forEach(o => o.remove()); const d = k.querySelector('option[value="default"]'); S.POS.forEach(p => k.insertBefore(new Option(p.name, 'p:' + p.id), d)); k.value = this.f.kind; } // the positions in the Access filter
     if (this.posOpen && this.posOpen !== 'new' && !posById(this.posOpen)) this.posOpen = null;
@@ -6432,7 +6444,7 @@ MODULES.push({
     if (!v || v === 'keep') return null;
     if (v === 'full') { const some = (document.querySelector('#l-edit input[name="lfull"]:checked') || {}).value === 'some';
       return { ...pm, full: true, fullCos: some ? [...document.querySelectorAll('#l-fcos [data-lfco]:checked')].map(c => c.dataset.lfco) : [], someCos: some }; }
-    if (v === 'emp') return { ...pm, employee: true, full: false, pages: { entry: 'edit', history: 'edit' }, limit: 'own', companies: [], mva: false };
+    if (v === 'emp') return { ...pm, employee: true, full: false, pages: { ...(S.empPages || { entry: 'edit', history: 'edit' }) }, limit: 'own', companies: [], mva: false };
     const p = posById(v); if (!p) return null;
     const keep = $('#l-pkeep')?.checked, area = $('#l-pco') && !keep ? { company: $('#l-pco').value, codes: codesIn($('#l-pcodes').value) } : {};
     const c = posCombine([p], area.company || this.formCo);

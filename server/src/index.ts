@@ -5,7 +5,7 @@ import path from "path";
 import fs from "fs";
 import "./db";
 import { requireAuth } from "./auth";
-import { withRequestCompany } from "./access";
+import { withRequestCompany, whoIs, seesMoney } from "./access";
 import { authRouter } from "./routes/auth";
 import { favoritesRouter } from "./routes/favorites";
 import { dashRouter } from "./routes/dash";
@@ -83,7 +83,12 @@ if (readOnly) app.use((req, res, next) => {
 app.use("/auth", authRouter);
 app.use("/backup", backupRouter); // checks its own sign-in: a full-access login, or the nightly copy's BACKUP_KEY
 app.use("/favorites", requireAuth, favoritesRouter);
-app.use("/dash/job-costs", requireAuth, jobCostsRouter);
+/* Job Costing, the Document Inbox and Invoices are all money: closed at the door for a login without the Money tag (full access or a role
+   with it), whatever each route checks (the owner, 2026-11-11: "The only people that should be able to see anything with money are full access,
+   estimator, and eventually accounting roles"). Areas with some money (Payroll, Payroll Approval, Bids, Fleet) check it per answer. */
+const requireMoney: express.RequestHandler = (req, res, next) => (seesMoney(req.user ? whoIs(req.user.id) : null) ? next()
+  : res.status(403).json({ error: "This shows money (costs, pay, invoices or bid amounts). Only full access and roles with the Money tag see it." }));
+app.use("/dash/job-costs", requireAuth, requireMoney, jobCostsRouter);
 app.use("/dash/import", requireAuth, importTimeRouter);
 app.use("/dash/job-files", requireAuth, jobFilesRouter);
 app.use("/dash/crew-lineup", requireAuth, crewLineupRouter);
@@ -93,7 +98,7 @@ app.use("/maps", mapsRouter); // map pictures for the Permits map: checks its ow
 app.use("/dash/permit-requests", requireAuth, permitCoScope, permitRequestsRouter);
 app.use("/dash/job-requests", requireAuth, permitCoScope, jobRequestsRouter); // new jobs sent in by supers, entered by the office (2026-11-10)
 app.use("/dash/bids", requireAuth, bidsRouter); // the bid schedule and job packets (2026-11-10)
-app.use("/dash/inbox", requireAuth, inboxRouter);
+app.use("/dash/inbox", requireAuth, requireMoney, inboxRouter);
 app.use("/dash/approval", requireAuth, approvalRouter);
 app.use("/dash/day-marks", requireAuth, marksRouter);
 if (!readOnly) { resumePending(); startMailAgent(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); } // the Major St. as-built on its job's map, once (2026-11-10)
@@ -103,7 +108,7 @@ app.use("/dash/fleet", requireAuth, fleetRouter);
 app.use("/dash/incidents", requireAuth, incidentsRouter);
 app.use("/dash/audits", requireAuth, auditsRouter);
 app.use("/dash/jsas", requireAuth, jsasRouter);
-app.use("/dash/invoices", requireAuth, invoicesRouter); // the owner's own invoice builder (only the logins in meta invoice_users)
+app.use("/dash/invoices", requireAuth, requireMoney, invoicesRouter); // the owner's own invoice builder (only the logins in meta invoice_users)
 app.use("/dash/job-map", requireAuth, jobMapsRouter); // pipe routes and welds / tie-ins drawn on each job's map
 app.use("/dash/bore-logs", requireAuth, boreLogsRouter); // the drilling team's bore logs (Poly Distribution)
 app.use("/dash/leaks", requireAuth, leaksRouter); // Atmos leak sheets to jobs (office)

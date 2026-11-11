@@ -7,7 +7,7 @@ import { hashPassword, verifyPassword } from "../auth";
 import { lockedFor, logAttempt } from "../mfa";
 import { uniqueUsername } from "../usernames";
 import { splitIntoBillingSegments } from "../hours";
-import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, employeePages, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, combine, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf } from "../access";
+import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, employeePages, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, combine, seesMoney, moneyText, EMPLOYEE_NEVER, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf } from "../access";
 import { accessSnap, accessDiff, logAccess, logAccessChange, Snap } from "../accessLog";
 import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
 import { canInvoice, invoiceUsers } from "./invoices";
@@ -256,8 +256,8 @@ dashRouter.get("/data", wrap((req) => {
     emps: users.map((u) => [u.id, u.name, u.comp || "", u.active ? 0 : 1, u.rank || "", c.w.full ? u.username : "", u.start || "", u.ext || "", c.w.full && u.role === "admin" ? 1 : 0, u.areas || "", u.dis || "", u.sal ? 1 : 0]),
     // created: the real date from the jobs file (opened), and the day the dashboard got the job unless it came in with a whole list at once
     // (a day 200+ jobs were added is a list load, not when those jobs were made)
-    jobs: ((bulk) => jobs.map((j) => [j.id, j.job_number, j.description, j.contract || "", j.contact || "", j.afe || "", j.comp || "", custCode(j.job_number, j.cust), j.status || "", j.notes || "", j.cust || "", j.closed_at || "", j.closed_by || "",
-      j.opened || "", j.created_at && !bulk.has(j.created_at.slice(0, 10)) ? j.created_at.slice(0, 10) : ""]))(new Set((db.prepare("SELECT substr(created_at, 1, 10) AS d FROM jobs GROUP BY d HAVING COUNT(*) >= 200").all() as { d: string }[]).map((r) => r.d))),
+    jobs: ((bulk, money) => jobs.map((j) => [j.id, j.job_number, j.description, money || !moneyText(j.contract) ? j.contract || "" : "", j.contact || "", j.afe || "", j.comp || "", custCode(j.job_number, j.cust), j.status || "", j.notes || "", j.cust || "", j.closed_at || "", j.closed_by || "",
+      j.opened || "", j.created_at && !bulk.has(j.created_at.slice(0, 10)) ? j.created_at.slice(0, 10) : ""]))(new Set((db.prepare("SELECT substr(created_at, 1, 10) AS d FROM jobs GROUP BY d HAVING COUNT(*) >= 200").all() as { d: string }[]).map((r) => r.d)), seesMoney(c.w)),
     time, customers, live, notes, marks, notesSince: ns.d || "",
   };
 }));
@@ -449,9 +449,10 @@ dashRouter.put("/jobs/:jobNumber", wrap((req) => {
     db.prepare("INSERT INTO jobs (job_number, description, active, subsidiary_id, contract, contact, afe, cust, status, notes) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)")
       .run(jobNumber, str(b.desc), sid, str(b.contract) || null, str(b.contact) || null, str(b.afe) || null, str(b.cust) || null, str(b.status) || null, str(b.notes) || null);
   } else {
-    const was = db.prepare("SELECT status FROM jobs WHERE job_number = ?").get(jobNumber) as { status: string | null };
+    const was = db.prepare("SELECT status, contract FROM jobs WHERE job_number = ?").get(jobNumber) as { status: string | null; contract: string | null };
+    const contract = !seesMoney(c.w) && moneyText(was.contract) ? was.contract : str(b.contract) || null; // they never saw it, so they can't change it
     db.prepare("UPDATE jobs SET description = ?, contract = ?, contact = ?, afe = ?, cust = ?, status = ?, notes = ?, subsidiary_id = ? WHERE job_number = ?")
-      .run(str(b.desc), str(b.contract) || null, str(b.contact) || null, str(b.afe) || null, str(b.cust) || null, str(b.status) || null, str(b.notes) || null,
+      .run(str(b.desc), contract, str(b.contact) || null, str(b.afe) || null, str(b.cust) || null, str(b.status) || null, str(b.notes) || null,
         sid === undefined ? (db.prepare("SELECT subsidiary_id FROM jobs WHERE job_number = ?").get(jobNumber) as { subsidiary_id: number | null }).subsidiary_id : sid, jobNumber);
     // choosing Closed or Open in the edit form closes or reopens the job just like the Close job button
     if (str(b.status) === "closed" && was.status !== "closed") db.prepare("UPDATE jobs SET active = 0, closed_at = datetime('now'), closed_by = ? WHERE job_number = ?").run(c.name, jobNumber);
@@ -1016,6 +1017,7 @@ dashRouter.get("/employee-pages", wrap((req) => { const c = ctxOf(req); needArch
 dashRouter.put("/employee-pages", wrap((req) => {
   const c = ctxOf(req); needArchitect(c);
   const a = cleanAccess({ pages: req.body?.pages ?? {} }); if (!a || !Object.keys(a.pages).length) throw new HttpError(400, "Leave at least one page on (Time Entry or Time History)");
+  const never = EMPLOYEE_NEVER.filter((k) => a.pages[k]); if (never.length) throw new HttpError(400, `Everyone with no role can't get ${never.map((k) => PAGE_LABEL[k] ?? k).join(", ")}: give those with a role instead`);
   const before = employeePages();
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('employee_pages', ?)").run(JSON.stringify(a.pages));
   const said = PAGE_IDS.filter((k) => before[k] !== a.pages[k]).map((k) => `${PAGE_LABEL[k] ?? k}: ${before[k] === "edit" ? "change" : before[k] === "view" ? "view" : "off"} → ${a.pages[k] === "edit" ? "change" : a.pages[k] === "view" ? "view" : "off"}`);

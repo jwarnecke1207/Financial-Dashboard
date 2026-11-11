@@ -198,6 +198,10 @@ export const unlimited = (w: Who) => w.full || w.limit === "none";
     accounting roles"): costs, revenue, profit, pay amounts and rates, per diem amounts, invoice amounts, bid amounts, fuel cost. Full access
     always; any other role only with the Money tag ticked. Every screen, export and API that shows money checks this. */
 export const seesMoney = (w: Who | null | undefined) => !!w && can(w, "money");
+/** A job's Contract written as a price ("$123,456", from a won bid) is money; a contract number (080.90016) isn't. */
+export const moneyText = (v: unknown) => /\$/.test(String(v ?? ""));
+/** Pages the Employee card (everyone with no role) can never give: money, and the every-company office pages. */
+export const EMPLOYEE_NEVER = ["money", "costing", "inbox", "import", "payroll"];
 /** A job's files: needs access to Job files, and the job inside the login's company and job codes (a login held to its own time has none). */
 export function jobAllowed(w: Who, jobId: number): boolean {
   if (unlimited(w)) return true;
