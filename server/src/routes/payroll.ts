@@ -3,7 +3,7 @@ import { areaPdf, AreaSection } from "../payrollPdf";
 import * as XLSX from "xlsx";
 import { db, jobArea } from "../db";
 import { approvedKeys, monday, weekData } from "./approval";
-import { whoIs, can, unlimited, deniedMessage, splitAreas, allAreas } from "../access";
+import { whoIs, can, unlimited, deniedMessage, splitAreas, allAreas, seesMoney } from "../access";
 import { lineupAreas } from "./lineup";
 import { HttpError } from "../shared";
 /** An employee search that names one person by number: "4865", or a name with the number after it ("Juan Garcia #4865"). */
@@ -34,6 +34,7 @@ function needAdmin(req: Request) {
   const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
   if (!can(w, "payroll", "edit")) throw new HttpError(403, deniedMessage("payroll", "edit"));
   if (!unlimited(w)) throw new HttpError(403, "Payroll changes need a login that sees every company");
+  if (!seesMoney(w)) throw new HttpError(403, "Payroll shows money (pay, per diem and rig amounts). Only full access and roles with the Money tag see it.");
 }
 /** Per-employee and per-job totals for a set of pay lines (the pivot tables on the workbook). */
 export function summarize(keep: Line[]) {
@@ -60,10 +61,12 @@ export function summarize(keep: Line[]) {
 
 /** Who is asking, and what part of payroll they see: everything (no data limit), their company's crew (a login limited to a
  *  company and job codes sees the employees whose most-worked area, in the period, is one of their codes), or only themselves. */
-function who(req: Request): { admin: boolean; company: number | null; codes: string[]; own: number | null } {
+/** money: false only for the hours-only answers (the approvals list, the hours export); everything else here has pay amounts (Money tag) */
+function who(req: Request, money = true): { admin: boolean; company: number | null; codes: string[]; own: number | null } {
   const w = whoIs(req.user!.id);
   if (!w) throw new HttpError(401, "Account is inactive");
   if (!can(w, "payroll")) throw new HttpError(403, deniedMessage("payroll", "view"));
+  if (money && !seesMoney(w)) throw new HttpError(403, "Payroll shows money (pay, per diem and rig amounts). Only full access and roles with the Money tag see it.");
   if (unlimited(w)) return { admin: true, company: null, codes: [], own: null };
   // a DRL login (Bore Superintendent): its job codes and assigned areas, so it never falls back to the whole company
   const codes = w.limit !== "company" ? [] : allAreas(w) ? [...new Set([...w.codes, ...w.areas].map((x) => x.toUpperCase()))] : w.codes;
@@ -182,7 +185,7 @@ function overtimeCalc(all: RowT[], keepKeys: Set<string>) {
   return { byJob, byEmployee, byArea, totals: fin(sum), cells: [...cells.values()].map((c) => [c.empNo, c.employee, c.job, c.date, r2(c.ot), r2(c.dt)] as [string, string, string, string, number, number]) };
 }
 
-function build(req: Request) { return buildWith(who(req), req.query as Record<string, unknown>); }
+function build(req: Request, money = true) { return buildWith(who(req, money), req.query as Record<string, unknown>); }
 /** The pay lines and overtime for everyone (no filters) in a period: what Payroll Approval shows beside each person's hours. */
 export function payFor(from: string, to: string) {
   const b = buildWith({ admin: true, company: null, codes: [], own: null }, { from, to });
@@ -533,7 +536,7 @@ function approvedOnly<T extends { date: string; area: string; empNo?: string; em
 }
 payrollRouter.get("/export-time", (req, res) => {
   try {
-    const b = build(req), acc = new Map<string, (string | number)[]>(), sal = salariedKeys();
+    const b = build(req, false), acc = new Map<string, (string | number)[]>(), sal = salariedKeys(); // hours only
     for (const l of approvedOnly(req, b.lines)) {
       if (sal.has(l.empNo + "|" + l.employee)) continue; // salaried: paid their salary, not these hours
       const code = l.payId === "Regular Hourly Pay" ? "REG" : l.payId === "Double Time" ? "DOT" : "";
@@ -713,7 +716,7 @@ payrollRouter.patch("/entries/:id", fixGuard((req, fx) => {
 /** Which area-weeks in the period are approved, for the Payroll page: area, week, hours and approved / changed / not yet. */
 payrollRouter.get("/approvals", (req, res) => {
   try {
-    const b = build(req), ok = approvedKeys(b.from, b.to), seen = new Map<string, { area: string; week: string; hours: number }>();
+    const b = build(req, false), ok = approvedKeys(b.from, b.to), seen = new Map<string, { area: string; week: string; hours: number }>();
     for (const l of b.lines) { if (!l.units || !/Hourly|Double/.test(l.payId)) continue; const k = String(l.area).toUpperCase() + "|" + monday(l.date); const x = seen.get(k) ?? seen.set(k, { area: String(l.area).toUpperCase(), week: monday(l.date), hours: 0 }).get(k)!; x.hours += l.units; }
     const rows = [...seen.values()].map((x) => { const a = db.prepare("SELECT approved_by AS by FROM payroll_approvals WHERE area = ? AND week = ?").get(x.area, x.week) as { by: string } | undefined; return { ...x, hours: Math.round(x.hours * 100) / 100, status: ok.has(x.area + "|" + x.week) ? "approved" : a ? "changed" : "no", by: a?.by ?? "" }; })
       .sort((a, c) => a.week.localeCompare(c.week) || a.area.localeCompare(c.area));

@@ -4,7 +4,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { db, dataDir } from "../db";
-import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
+import { whoIs, can, unlimited, deniedMessage, Who, seesMoney } from "../access";
 import { fuzzy } from "../fuzzy";
 import { isHoursList, importHours, hoursData, setInterval_, assetHours, addService, removeService, HoursError, isIdleReport, importIdle, idleData, setFuelPrice, isFuelReport, importFuel, fuelData, isMilesReport, importMiles, assetMiles, removePeriod, isPmReport, importPm, isWoReport, importWo, assetWos, setOfficeStatus, statusLog, EMP_NO_SQL, setOfficeYard, setOfficeAssign, fleetPeople } from "../fleetHours";
 import { HttpError } from "../shared";
@@ -163,7 +163,7 @@ fleetRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), ha
 
 /** Every asset with its documents, and the dashboard's name for whoever has it */
 fleetRouter.get("/", handle((req) => {
-  who(req);
+  const w = who(req), money = seesMoney(w); // the fuel price (idling cost) is money: only with the Money tag (the owner, 2026-11-11)
   const assets = db.prepare(`SELECT a.*, u.id AS uid, u.name AS person FROM fleet_assets a
     LEFT JOIN users u ON u.id = (SELECT id FROM users WHERE external_id = ${EMP_NO_SQL("a")} AND merged_into IS NULL ORDER BY active DESC LIMIT 1) ORDER BY a.ref`).all();
   const docs = db.prepare(`SELECT d.asset_id AS a, d.title, d.expires, d.source, i.permit_no, i.state, i.max_weight, i.notes, i.updated_by AS info_by, i.updated_at AS info_at
@@ -171,7 +171,8 @@ fleetRouter.get("/", handle((req) => {
   const files = db.prepare("SELECT id, asset_id AS a, title, name, size, uploaded_by AS by, uploaded_at AS at FROM fleet_doc_files WHERE removed_at IS NULL ORDER BY id DESC").all();
   const last = db.prepare("SELECT at, by, file, kind FROM fleet_imports ORDER BY id DESC LIMIT 4").all();
   const lastByKind = Object.fromEntries((db.prepare("SELECT kind, MAX(at) AS at FROM fleet_imports GROUP BY kind").all() as { kind: string; at: string }[]).map((r) => [r.kind, r.at])); // Fleet Home: how fresh each report is
-  return { assets, docs, files, last, lastByKind, hours: hoursData(), idle: idleData(), fuel: fuelData() };
+  const idle = idleData();
+  return { assets, docs, files, last, lastByKind, hours: hoursData(), idle: money ? idle : { ...idle, price: null }, fuel: fuelData(), money };
 }));
 
 /** Search everything: assets by asset # first ("1-4226", "4226", "2-0224a"), then plate, description and the person who has it. Best 8. */
@@ -198,7 +199,9 @@ fleetRouter.get("/:id/history", handle((req) => {
 }));
 
 /** Hours and service (fleetHours.ts): one asset's readings and service records; record or take off a service; set an interval */
-fleetRouter.get("/:id(\\d+)/hours", handle((req) => { who(req); return { ...assetHours(Number(req.params.id)), miles: assetMiles(Number(req.params.id)), statusLog: statusLog(Number(req.params.id)), workOrders: assetWos(Number(req.params.id)) }; }));
+fleetRouter.get("/:id(\\d+)/hours", handle((req) => { const w = who(req), h = assetHours(Number(req.params.id)) as Record<string, unknown>; // work order costs: Money tag only
+  if (!seesMoney(w) && Array.isArray(h.workOrders)) h.workOrders = (h.workOrders as Record<string, unknown>[]).map((o) => ({ ...o, total: null, parts: null, labor: null }));
+  return { ...h, miles: assetMiles(Number(req.params.id)), statusLog: statusLog(Number(req.params.id)), workOrders: assetWos(Number(req.params.id)) }; }));
 /** The office's status for an asset (sold, totaled, in repair...), kept apart from Tenna's; an empty status goes back to Tenna's */
 fleetRouter.put("/:id(\\d+)/yard", express.json(), handle((req) => { const w = who(req, true); return setOfficeYard(Number(req.params.id), req.body?.yard, w.name); }));
 fleetRouter.put("/:id(\\d+)/assign", express.json(), handle((req) => { const w = who(req, true); return setOfficeAssign(Number(req.params.id), req.body?.emp, w.name); }));
@@ -211,7 +214,7 @@ fleetRouter.delete("/period", handle((req) => {
   const w = who(req, true); if (!unlimited(w)) throw new HttpError(403, "Taking reports off needs a login that sees every company");
   return removePeriod(String(req.query.kind ?? ""), req.query.from, req.query.to, w.name);
 }));
-fleetRouter.put("/fuel-price", express.json(), handle((req) => { who(req, true); return setFuelPrice(req.body?.price); }));
+fleetRouter.put("/fuel-price", express.json(), handle((req) => { const w = who(req, true); if (!seesMoney(w)) throw new HttpError(403, "The fuel price is money: only full access and roles with the Money tag set it."); return setFuelPrice(req.body?.price); }));
 fleetRouter.put("/service-intervals", express.json(), handle((req) => {
   const w = who(req, true), b = req.body ?? {};
   return setInterval_(String(b.category ?? ""), String(b.sub1 ?? ""), b.every == null || b.every === "" ? null : Number(b.every), w.name, String(b.unit ?? "hours"));

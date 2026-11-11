@@ -1,7 +1,7 @@
 import express, { Router, Request } from "express";
 import crypto from "crypto";
 import { db, jobArea } from "../db";
-import { whoIs, can, unlimited, deniedMessage, Who, splitAreas } from "../access";
+import { whoIs, can, unlimited, deniedMessage, Who, splitAreas, seesMoney } from "../access";
 import { lineupAreas } from "./lineup";
 import { payFor } from "./payroll";
 import { HttpError, addDays } from "../shared";
@@ -100,7 +100,8 @@ export function approvedKeys(from: string, to: string) {
 }
 /** The areas with time in a week (for the office's list). */
 /** Each person's time lines for the week (every area, not just this one) and their 0s, for the drop-down under their row. */
-function withLines(cur: ReturnType<typeof areaWeek>, wd: ReturnType<typeof weekData>) {
+/** money: false = no dollar amounts (per diem, rig, pay line amounts) for a login without the Money tag; hours, double time and overtime stay */
+function withLines(cur: ReturnType<typeof areaWeek>, wd: ReturnType<typeof weekData>, money = true) {
   const ids = new Set(cur.rows.map((r) => r.id)), mine = wd.inWeek.filter((e) => ids.has(e.uid));
   const info = new Map<number, { job: string; notes: string; by: string; equip: string }>();
   if (mine.length) {
@@ -124,10 +125,10 @@ function withLines(cur: ReturnType<typeof areaWeek>, wd: ReturnType<typeof weekD
       const dbl = r2(here.reduce((a, l) => a + (l.payId === "Double Time" ? l.units ?? 0 : 0), 0)), pd = r2(here.reduce((a, l) => a + (l.payId === "Per Diem" ? l.amount ?? 0 : 0), 0));
       const rig = r2(here.reduce((a, l) => a + (l.payId === "Welders Rig Reimbursement" ? l.amount ?? 0 : 0), 0)), ot = r2(o?.ot ?? 0), dt = r2(o?.dt ?? 0);
       tot.dbl += dbl; tot.pd += pd; tot.rig += rig; tot.ot += ot; tot.dt += dt;
-      return { ...c, dbl, pd, rig, ot, dt };
+      return { ...c, dbl, pd: money ? pd : null, rig: money ? rig : null, ot, dt };
     });
-    const r = { ...r0, cells, pay: { dbl: r2(tot.dbl), pd: r2(tot.pd), rig: r2(tot.rig), ot: r2(tot.ot), dt: r2(tot.dt) },
-      payLines: pl.map((l) => ({ date: l.date, jn: l.job, job: l.jobDesc.replace(l.job, "").trim(), area: String(l.area).toUpperCase(), payId: l.payId, units: l.units, amount: l.amount })) };
+    const r = { ...r0, cells, pay: { dbl: r2(tot.dbl), pd: money ? r2(tot.pd) : null, rig: money ? r2(tot.rig) : null, ot: r2(tot.ot), dt: r2(tot.dt) },
+      payLines: pl.filter((l) => money || l.amount == null || l.units != null).map((l) => ({ date: l.date, jn: l.job, job: l.jobDesc.replace(l.job, "").trim(), area: String(l.area).toUpperCase(), payId: l.payId, units: l.units, amount: money ? l.amount : null })) };
     const lines = mine.filter((e) => e.uid === r.id).sort((a, b) => a.date.localeCompare(b.date) || a.s.localeCompare(b.s))
       .map((e) => ({ id: e.id, date: e.date, jn: e.jn, area: e.area!, s: e.s, f: e.f, h: e.h, ...(info.get(e.id) ?? { job: "", notes: "", by: "", equip: "" }) }));
     const zeros = wd.days.flatMap((d) => { const m = wd.marks.get(r.id + "|" + d); return m ? [{ date: d, reason: m.reason, by: m.by ?? "" }] : []; });
@@ -147,7 +148,7 @@ approvalRouter.get("/", handle((req) => {
   if (area && A && !A.has(area)) throw new HttpError(403, "That isn't one of your areas");
   const cur = area ? areaWeek(area, week, wd) : null, ap = cur ? approvalOf(area, week, cur.fp) : null;
   const friday = addDays(week, 4);
-  return { week, area, areas: summary, data: cur ? withLines(cur, wd) : null, approval: ap, reasons: REASONS, canEdit: can(w, "approval", "edit"),
+  return { week, area, areas: summary, data: cur ? withLines(cur, wd, seesMoney(w)) : null, money: seesMoney(w), approval: ap, reasons: REASONS, canEdit: can(w, "approval", "edit"),
     canApprove: !!cur && can(w, "approval", "edit") && cur.missing === 0 && today() >= friday, waitFriday: today() < friday };
 }));
 

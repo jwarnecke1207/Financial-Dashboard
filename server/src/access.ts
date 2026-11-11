@@ -18,10 +18,11 @@ import { db } from "./db";
 */
 export type Level = "view" | "edit";
 export type Limit = "none" | "company" | "own" | "companies";
-export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "permits", "requests", "customers", "costing", "jobfiles", "employees", "import", "inbox", "fleet", "incidents", "audits", "jsas", "oq", "borelogs", "jobmap", "jobrequests", "bids"] as const;
+export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "permits", "requests", "customers", "costing", "jobfiles", "employees", "import", "inbox", "fleet", "incidents", "audits", "jsas", "oq", "borelogs", "jobmap", "jobrequests", "bids", "money"] as const;
 export const PAGE_LABEL: Record<string, string> = {
   overview: "Home", entry: "Time Entry", history: "Time History", approval: "Payroll Approval", crews: "Crews", lineup: "Lineup", permits: "Permits", requests: "Permit Requests", jobrequests: "Job Requests", bids: "Bids", payroll: "Payroll", jobs: "Jobs", customers: "Customers",
   costing: "Job Costing", jobfiles: "Job files", employees: "Employees", import: "Import", inbox: "Document Inbox", fleet: "Fleet Assets", incidents: "Incident Reports", audits: "Daily Safety Audits", jsas: "JSAs", oq: "OQs", borelogs: "Bore Logs", jobmap: "Job maps",
+  money: "Money",
 };
 export const EMPLOYEE_DEFAULT: Record<string, Level> = { entry: "edit", history: "edit" };
 /** What everyone with no role opens: their own time only (the Employee card on Logins' access clean-up, 2026-11-11; meta employee_pages).
@@ -193,6 +194,10 @@ export const can = (w: Who, page: string, level: Level = "view") => w.full || w.
 export const allAreas = (w: Who) => [...w.codes, ...w.areas].some((c) => c.toUpperCase() === "DRL"); // DRL in their job codes or their areas (Employees)
 /** Sees every company (full access, or no data limit). */
 export const unlimited = (w: Who) => w.full || w.limit === "none";
+/** Money (the owner, 2026-11-11: "The only people that should be able to see anything with money are full access, estimator, and eventually
+    accounting roles"): costs, revenue, profit, pay amounts and rates, per diem amounts, invoice amounts, bid amounts, fuel cost. Full access
+    always; any other role only with the Money tag ticked. Every screen, export and API that shows money checks this. */
+export const seesMoney = (w: Who | null | undefined) => !!w && can(w, "money");
 /** A job's files: needs access to Job files, and the job inside the login's company and job codes (a login held to its own time has none). */
 export function jobAllowed(w: Who, jobId: number): boolean {
   if (unlimited(w)) return true;

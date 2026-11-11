@@ -5,7 +5,7 @@ import path from "path";
 import fs from "fs";
 import crypto from "crypto";
 import { db, dataDir } from "../db";
-import { whoIs } from "../access";
+import { whoIs, seesMoney } from "../access";
 import { logAccess } from "../accessLog";
 import { addrKey } from "../addr";
 import { norm, lev } from "../fuzzy";
@@ -73,6 +73,7 @@ const GIVE: { username: string; email?: string; why: string }[] = [
 const who = (req: Request) => {
   const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
   if (!canInvoice(w.id)) throw new HttpError(403, "Invoices is only for the logins the owner gave it to.");
+  if (!seesMoney(w)) throw new HttpError(403, "Invoices shows money: only full access and roles with the Money tag see it.");
   return w;
 };
 

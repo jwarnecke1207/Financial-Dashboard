@@ -784,7 +784,8 @@ const FLEET_CO = 'Fleet', SAFETY_CO = 'Safety', OQ_CO = 'OQs', OWN_PAGES_CO = [F
 const mvaLogin = () => S.previewing ? !!S.previewing.mva : !S.full && !!S.access?.mva;
 const cosOf = id => MODULES.find(m => m.id === id)?.cos, ownsPage = id => !!cosOf(id)?.includes(S.company);
 const OQ_SHARED = ['jobs', 'job', 'employees', 'employee', 'dupes']; // Jobs and Employees in OQs, every company's (the user asked 2026-11-05)
-const allowedModules = () => MODULES.filter(m => m.id === 'invoices' ? !!S.canInvoice && !S.previewing : m.id === 'logins' ? !!S.architect && !S.previewing : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id)).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
+const MONEY_MODS = new Set(['costing', 'inbox', 'invoices', 'payroll']); // money pages: full access or the Money tag (the owner, 2026-11-11)
+const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'invoices' ? !!S.canInvoice && !S.previewing : m.id === 'logins' ? !!S.architect && !S.previewing : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id)).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
   .filter(id => !NOT_ROLLED_OUT.has(id))
   .filter(id => OWN_PAGES_CO.includes(S.company) ? ownsPage(id) || id === 'logins' || id === 'backup' || (S.company === OQ_CO && OQ_SHARED.includes(id)) : !(S.company && cosOf(id) && !cosOf(id).includes(S.company)))
   .sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b) - ownsPage(a) : 0); // Fleet and Safety open on their own first page
@@ -2040,7 +2041,8 @@ MODULES.push({
     const onMap = S.jobQ.mode === 'map';
     document.querySelectorAll('#body [data-jmode]').forEach(b => b.classList.toggle('pri', b.dataset.jmode === S.jobQ.mode));
     $('#jt').hidden = onMap; $('#jp').hidden = onMap; $('#jbulk').hidden = onMap; $('#jmapwrap').hidden = !onMap;
-    $('#jmapopts').innerHTML = onMap ? `<label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="jlu" ${S.jobQ.lineup ? 'checked' : ''}> Today's lineup only</label>` : '';
+    if (!may('lineup')) S.jobQ.lineup = false;
+    $('#jmapopts').innerHTML = onMap && may('lineup') ? `<label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="jlu" ${S.jobQ.lineup ? 'checked' : ''}> Today's lineup only</label>` : '';
     if (onMap) this.drawMap(list, { q, areas });
     $('#jp').innerHTML = `<span class="mute">${list.length.toLocaleString()} jobs · ${fmtH(sum(list, j => j.hours))} hrs</span><span><button class="btn sm" data-pg="-1" ${S.jobQ.page === 0 ? 'disabled' : ''}>Previous</button> <span class="mute">Page ${S.jobQ.page + 1} of ${pages}</span> <button class="btn sm" data-pg="1" ${S.jobQ.page >= pages - 1 ? 'disabled' : ''}>Next</button></span>`;
   },
@@ -2095,6 +2097,7 @@ MODULES.push({
 function openJob(id) {
   if (id == null) return openJobDrawer(null);
   if (!S.JOBS.has(id)) return toast('That job is not in the list you are looking at. Try another company, or tick Include archive.');
+  if (!allowedModules().includes('job')) return toast("Your login doesn't open Jobs.");
   S.jobBack = S.route === 'job' ? S.jobBack : S.route; S.jobPage = id; go('job');
 }
 function openJobDrawer(id) {
@@ -2156,7 +2159,7 @@ MODULES.push({
       <div class="charts"><div class="card cbox"><h2>Job details</h2><div id="jp-det"></div></div><div class="card cbox"><h2>Hours by week</h2><div class="csub">The last 12 weeks with time on this job.</div><div id="jp-wk"></div></div></div>
       <div class="card" style="margin:14px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Map: pipe route and events</h2><span id="jm-head"></span></div><div class="csub" id="jm-sub"></div><div id="jm-map" class="jm-map"></div><div id="jm-where" class="small mute" style="margin-top:6px"></div><div id="jm-list"></div></div>
       <div class="card" style="margin:14px 0"><h2>Crew</h2><div class="csub" id="jp-csub"></div><div class="tablewrap" id="jp-crew"></div></div>
-      ${may('costing') ? '<div class="card" style="margin-bottom:14px"><h2>Job costing</h2><div id="jp-cost"><div class="empty small">Loading…</div></div></div>' : ''}
+      ${may('costing') && seesMoney() ? '<div class="card" style="margin-bottom:14px"><h2>Job costing</h2><div id="jp-cost"><div class="empty small">Loading…</div></div></div>' : ''}
       <div class="card" style="margin-bottom:14px"><h2>Daily notes</h2><div class="csub" id="jp-nsub"></div><div class="tablewrap" id="jp-notes"></div></div>
       ${may('jobfiles') ? `<div class="card" style="margin-bottom:14px"><h2>Files</h2><div class="csub">Invoices, contracts, permits, photos and anything else for this job. Up to 25 MB each. Only people with Job files access can see these. Bore logs with this job # are added here on their own and kept up to date.</div>
         <div id="jf-drop" style="border:2px dashed var(--line);border-radius:10px;padding:16px;text-align:center;margin:8px 0 10px"><div class="mute small" style="margin-bottom:8px">Drag files here, or choose them</div><input type="file" id="jf-file" multiple><div class="small" id="jf-pend" style="margin-top:8px"></div></div>
@@ -3605,6 +3608,7 @@ async function epPermits(id) {
 /* Their trucks and equipment on the Employee page: what Fleet (Tenna) has assigned to their employee number now, and what they had before */
 async function epFleet(id) {
   const el = $('#ep-fleet'); if (!el) return;
+  if (!may('fleet')) { el.innerHTML = ''; return; } // trucks and equipment are Fleet's (the owner, 2026-11-11: "people only can see what they have access to")
   if (el.dataset.for === String(id) && el.innerHTML) return; el.dataset.for = String(id);
   let d; try { d = await api(`/dash/employees/${id}/fleet`); } catch { el.innerHTML = ''; return; }
   if (!$('#ep-fleet')) return;
@@ -3659,6 +3663,7 @@ function openEmp(id) {
   const isNew = id == null;
   if (!isNew) {
     if (!S.EMPS.has(String(id))) return toast('That person is not in the list you are looking at. Try another company, or tick Include archive.');
+    if (!allowedModules().includes('employee')) return toast("Your login doesn't open Employees.");
     S.empBack = S.route === 'employee' ? S.empBack : S.route; S.empPage = String(id); go('employee'); return;
   }
   const draw = () => {
@@ -3697,7 +3702,7 @@ MODULES.push({
     this.eid = e.id; this.f = { from: '', to: '', job: '' }; this.sort = { key: 'date', dir: 'desc' }; this.jsort = { key: 'hours', dir: 'desc' }; this.page = 0;
     const h1 = $('#main h1'); if (h1) h1.textContent = e.name;
     const sub = $('#main .head p'); if (sub) sub.textContent = [e.comp, e.rank ? 'Rank ' + e.rank : '', e.term ? 'Dismissed' + (e.dis ? ' ' + fmtD(e.dis) : '') : 'Active'].filter(Boolean).join(' · ');
-    $('#head-actions').innerHTML = `<button class="btn" id="ep-back">← Back</button> <button class="btn" id="ep-csv">Export CSV</button> <button class="btn" id="ep-log">Log time</button>${may('payroll') ? ' <button class="btn" id="ep-pay">Open in Payroll</button>' : ''}${may('employees', 'edit') ? ' <button class="btn pri" id="ep-edit">Edit details</button>' : ''}`;
+    $('#head-actions').innerHTML = `<button class="btn" id="ep-back">← Back</button> <button class="btn" id="ep-csv">Export CSV</button> ${may('entry') ? '<button class="btn" id="ep-log">Log time</button>' : ''}${allowedModules().includes('payroll') ? ' <button class="btn" id="ep-pay">Open in Payroll</button>' : ''}${may('employees', 'edit') ? ' <button class="btn pri" id="ep-edit">Edit details</button>' : ''}`;
     root.innerHTML = `<div class="kpis" id="ep-k"></div>
       <div class="charts"><div class="card cbox"><h2>Profile</h2><div id="ep-prof"></div></div><div class="card cbox"><h2>Hours by week</h2><div class="csub">The last 12 weeks they worked.</div><div id="ep-wk"></div></div></div>
       <div id="ep-oq"></div><div id="ep-fleet"></div><div id="ep-permits"></div>
@@ -3705,7 +3710,7 @@ MODULES.push({
       <div class="card"><h2>Time entries</h2><div class="bar"><label class="f">From<input type="date" id="ep-from"></label><label class="f">To<input type="date" id="ep-to"></label><label class="f" style="flex:2 1 200px">Job<input id="ep-job" placeholder="Job # or description"></label><button class="btn" id="ep-clear">Clear</button></div>
         <div class="csub" id="ep-tsub"></div><div class="tablewrap" id="ep-t"></div><div class="pager" id="ep-pg"></div></div>`;
     $('#ep-back').onclick = () => go(S.empBack && S.empBack !== 'employee' ? S.empBack : 'employees');
-    $('#ep-log').onclick = () => { S.crew = [{ id: e.id, name: e.name }]; go('entry'); };
+    if ($('#ep-log')) $('#ep-log').onclick = () => { S.crew = [{ id: e.id, name: e.name }]; go('entry'); };
     if ($('#ep-pay')) $('#ep-pay').onclick = () => { pf.emp = e.ext ? `${e.name} #${e.ext}` : e.name; pf.job = ''; pf.view = 'cal'; go('payroll'); };
     if ($('#ep-edit')) $('#ep-edit').onclick = () => editEmployee(e.id);
     const set = () => { this.f = { from: $('#ep-from').value, to: $('#ep-to').value, job: $('#ep-job').value.trim().toLowerCase() }; this.page = 0; this.update(); };
@@ -5417,11 +5422,11 @@ MODULES.push({
       nobid: [rows.filter(b => b.status === 'nobid'), 'No bid', 'Bids passed on or cancelled.'], all: [rows, 'Everything', 'Every bid, newest first (nothing before 7/4/2025).'] }[bdq.view] || [rows, 'Everything', ''];
     H.textContent = pick[1]; sub.textContent = pick[2];
     const L = pick[0].filter(hit), shown = L.slice(0, 400);
-    el.innerHTML = L.length ? `<div class="tablewrap"><table><thead><tr><th>Bid date</th><th>Job</th><th>Location</th><th class="num">Our price</th><th>Low bidder</th><th class="num">Low price</th><th class="num">% over low</th><th>Where it stands</th></tr></thead><tbody>${shown.map(b => {
+    el.innerHTML = L.length ? `<div class="tablewrap"><table><thead><tr><th>Bid date</th><th>Job</th><th>Location</th>${seesMoney() ? '<th class="num">Our price</th>' : ''}<th>Low bidder</th>${seesMoney() ? '<th class="num">Low price</th><th class="num">% over low</th>' : ''}<th>Where it stands</th></tr></thead><tbody>${shown.map(b => {
       const [l, c] = BID_ST[b.status] || [b.status, 'var(--mute)'], over = b.status === 'lost' && b.amount && b.low_amount ? Math.round(100 * (b.amount - b.low_amount) / b.low_amount) : null;
       return `<tr data-bid="${b.id}" style="cursor:pointer"><td class="mono small">${b.bid_date ? fmtD(b.bid_date) : esc(b.bid_when || '')}</td>
         <td><b>${esc(b.name)}</b><div class="small mute">${esc(b.customer || '')}${b.work ? ' · ' + esc(b.work.slice(0, 80)) : ''}</div></td><td class="small">${esc(b.location || '')}</td>
-        <td class="num">${bidMoney(b.amount)}</td><td class="small">${esc(b.low_bidder || '')}</td><td class="num">${bidMoney(b.low_amount)}</td><td class="num">${over != null ? over + '%' : ''}</td>
+        ${seesMoney() ? `<td class="num">${bidMoney(b.amount)}</td>` : ''}<td class="small">${esc(b.low_bidder || '')}</td>${seesMoney() ? `<td class="num">${bidMoney(b.low_amount)}</td><td class="num">${over != null ? over + '%' : ''}</td>` : ''}
         <td><b style="color:${c}">${l}</b>${b.job_number ? `<div class="small"><a href="#" data-job="${esc(b.job_number)}" class="mono">${esc(b.job_number)}</a></div>` : ''}${b.result_note ? `<div class="small mute">${esc(b.result_note)}</div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>${L.length > shown.length ? `<div class="small mute" style="margin-top:6px">Showing ${shown.length} of ${L.length}: search to narrow it down.</div>` : ''}`
       : '<div class="empty">Nothing here.</div>';
   },
@@ -5551,17 +5556,17 @@ MODULES.push({
       const s = e.target.closest('[data-bds]')?.dataset.bds;
       if (s === 'open' || s === 'nobid') return post({ status: s });
       if (s === 'submitted' || s === 'won') {
-        const p = panel(`<div class="row"><label class="f">Our bid price<input id="bd-amt" inputmode="decimal" value="${b.amount ?? ''}" placeholder="$"></label><label class="f" style="grid-column:span 2">Note <span class="mute">(optional)</span><input id="bd-nt"></label></div>
+        const p = panel(`<div class="row">${seesMoney() ? `<label class="f">Our bid price<input id="bd-amt" inputmode="decimal" value="${b.amount ?? ''}" placeholder="$"></label>` : ''}<label class="f" style="grid-column:span 2">Note <span class="mute">(optional)</span><input id="bd-nt"></label></div>
           <button class="btn pri" data-go>${s === 'won' ? 'Mark won' : 'Turned in'}</button>`);
-        $('#bd-amt', p).focus();
-        p.onclick = ev => { if (ev.target.closest('[data-go]')) post({ status: s, amount: $('#bd-amt', p).value, note: $('#bd-nt', p).value }); };
+        ($('#bd-amt', p) || $('#bd-nt', p)).focus();
+        p.onclick = ev => { if (ev.target.closest('[data-go]')) post({ status: s, ...($('#bd-amt', p) ? { amount: $('#bd-amt', p).value } : {}), note: $('#bd-nt', p).value }); };
         return;
       }
       if (s === 'lost') {
-        const p = panel(`<div class="row"><label class="f">Low bidder<input id="bd-lb" list="bd-l-low_bidder" placeholder="Who got it"></label><label class="f">Their price<input id="bd-la" inputmode="decimal" placeholder="$ if known"></label><label class="f">Our price<input id="bd-amt" inputmode="decimal" value="${b.amount ?? ''}"></label></div>
+        const p = panel(`<div class="row"><label class="f">Low bidder<input id="bd-lb" list="bd-l-low_bidder" placeholder="Who got it"></label>${seesMoney() ? `<label class="f">Their price<input id="bd-la" inputmode="decimal" placeholder="$ if known"></label><label class="f">Our price<input id="bd-amt" inputmode="decimal" value="${b.amount ?? ''}"></label>` : ''}</div>
           <label class="f" style="display:block;margin-bottom:10px">Note <span class="mute">(optional)</span><input id="bd-nt"></label><button class="btn pri" data-go style="background:var(--bad);border-color:var(--bad)">Mark lost</button>`);
         $('#bd-lb', p).focus();
-        p.onclick = ev => { if (ev.target.closest('[data-go]')) post({ status: 'lost', low_bidder: $('#bd-lb', p).value, low_amount: $('#bd-la', p).value, amount: $('#bd-amt', p).value, note: $('#bd-nt', p).value }); };
+        p.onclick = ev => { if (ev.target.closest('[data-go]')) post({ status: 'lost', low_bidder: $('#bd-lb', p).value, ...($('#bd-amt', p) ? { low_amount: $('#bd-la', p).value, amount: $('#bd-amt', p).value } : {}), note: $('#bd-nt', p).value }); };
         return;
       }
       if (e.target.closest('[data-bdmk]')) {
@@ -5764,8 +5769,8 @@ const GS = { q: '', items: [], at: 0, remote: [], seq: 0 };
 function gsLocal(q) {
   const Q = { n: fzNorm(q), w: fzNorm(q).split(' ') }, out = [], top = (arr, n) => arr.filter(x => x.s >= 45).sort((a, b) => b.s - a.s).slice(0, n);
   out.push(...top(MODULES.filter(m => !m.hidden && allowedModules().includes(m.id)).map(m => ({ kind: 'Pages', s: Math.max(fuzzy(Q, m.label), fuzzy(Q, m.title) - 5) + 5, label: m.label, sub: m.sub ? m.sub.slice(0, 80) : '', go: () => go(m.id) })), 3));
-  out.push(...top([...S.EMPS.values()].map(e => ({ kind: 'Employees', s: Math.max(fuzzy(Q, e.name), e.ext && fzNorm(e.ext) === Q.n ? 99 : e.ext && e.ext.startsWith(q.trim()) && /^\d+$/.test(q.trim()) ? 85 : 0) - (e.term ? 6 : 0), label: e.name, sub: [e.ext ? '#' + e.ext : 'no employee #', e.comp, e.rank, e.areas?.join(', '), e.term ? 'dismissed' : ''].filter(Boolean).join(' · '), go: () => openEmp(e.id) })), 6));
-  out.push(...top([...S.JOBS.values()].map(j => ({ kind: 'Jobs', s: Math.max(fuzzy(Q, j.id), fuzzy(Q, j.desc) - 4, j.contact ? fuzzy(Q, j.contact) - 10 : 0) - (j.closed ? 5 : 0), label: j.id, sub: [jobKindsOf(j).map(k => k[0]).join(' & '), jobDesc(j), j.comp, j.closed ? 'closed' : ''].filter(Boolean).join(' · '), go: () => openJob(j.id) })), 6));
+  if (may('employees')) out.push(...top([...S.EMPS.values()].map(e => ({ kind: 'Employees', s: Math.max(fuzzy(Q, e.name), e.ext && fzNorm(e.ext) === Q.n ? 99 : e.ext && e.ext.startsWith(q.trim()) && /^\d+$/.test(q.trim()) ? 85 : 0) - (e.term ? 6 : 0), label: e.name, sub: [e.ext ? '#' + e.ext : 'no employee #', e.comp, e.rank, e.areas?.join(', '), e.term ? 'dismissed' : ''].filter(Boolean).join(' · '), go: () => openEmp(e.id) })), 6));
+  if (may('jobs')) out.push(...top([...S.JOBS.values()].map(j => ({ kind: 'Jobs', s: Math.max(fuzzy(Q, j.id), fuzzy(Q, j.desc) - 4, j.contact ? fuzzy(Q, j.contact) - 10 : 0) - (j.closed ? 5 : 0), label: j.id, sub: [jobKindsOf(j).map(k => k[0]).join(' & '), jobDesc(j), j.comp, j.closed ? 'closed' : ''].filter(Boolean).join(' · '), go: () => openJob(j.id) })), 6));
   if (may('customers')) out.push(...top([...S.CUST.values()].map(c => ({ kind: 'Customers', s: Math.max(fuzzy(Q, c.code), fuzzy(Q, c.name), c.contact ? fuzzy(Q, c.contact) - 10 : 0), label: c.name || c.code, sub: [c.code, c.contact].filter(Boolean).join(' · '), go: () => { go('customers'); openCust(c.code); } })), 3));
   return out;
 }
@@ -5774,7 +5779,7 @@ async function gsRemote(q, seq) {
   const calls = [];
   if (may('permits')) calls.push(api('/dash/permits/search?q=' + encodeURIComponent(q)).then(rs => rs.map(p => ({ kind: 'Permits', s: p.score, label: `${p.rush && p.status === 'open' ? '⚡ ' : ''}${p.address}`, sub: [p.city, p.area, p.permit_no && 'permit ' + p.permit_no, p.status !== 'open' ? p.status : PM_STAGE_LABEL[pmStage(p)]].filter(Boolean).join(' · '), go: () => { pq.view = 'all'; pq.q = ''; pq.openId = p.id; go('permits'); } }))).catch(() => []));
   if (may('fleet')) calls.push(api('/dash/fleet/search?q=' + encodeURIComponent(q)).then(rs => rs.map(a => ({ kind: 'Assets', s: a.score, label: `${a.ref} · ${a.name}`, sub: [a.category, a.plate && 'plate ' + a.plate, a.person, /sold|disposed|returned/i.test(a.status) ? a.status : ''].filter(Boolean).join(' · '), go: () => openAsset(a.ref) }))).catch(() => []));
-  if (may('inbox')) calls.push(api('/dash/inbox/search?q=' + encodeURIComponent(q)).then(rs => rs.map(d => ({ kind: 'Documents', s: d.score, label: d.name, sub: [d.kind, d.status === 'review' ? 'needs review' : d.status, d.subject].filter(Boolean).join(' · '), go: () => { iq.status = d.status; go('inbox'); } }))).catch(() => []));
+  if (may('inbox') && seesMoney()) calls.push(api('/dash/inbox/search?q=' + encodeURIComponent(q)).then(rs => rs.map(d => ({ kind: 'Documents', s: d.score, label: d.name, sub: [d.kind, d.status === 'review' ? 'needs review' : d.status, d.subject].filter(Boolean).join(' · '), go: () => { iq.status = d.status; go('inbox'); } }))).catch(() => []));
   const res = (await Promise.all(calls)).flat();
   if (seq === GS.seq) { GS.remote = res; gsDraw(); }
 }
@@ -5880,7 +5885,7 @@ MODULES.push({
       if (c.st === 'missing') return `<td class="num"><button class="btn sm" data-zadd="${r.id}|${c.date}" style="color:var(--bad);border-color:var(--bad)" ${ed ? '' : 'disabled'} title="${ed ? 'Enter 0 for this day (' + esc(aq.reason) + ')' : 'Missing'}">Missing</button></td>`;
       return '<td class="num mute">·</td>';
     };
-    const payCols = (p, b) => { const w = v => b ? `<b>${v}</b>` : v; return `<td class="num"${p.dbl ? ' style="color:var(--accent-text)"' : ''}>${p.dbl ? w(fmtH(p.dbl)) : ''}</td><td class="num"${p.ot + p.dt ? ' style="color:#d9480f"' : ''}>${p.ot + p.dt ? w(fmtH(p.ot + p.dt)) : ''}</td><td class="num">${p.pd ? w(money(p.pd)) : ''}</td><td class="num">${p.rig ? w(money(p.rig)) : ''}</td>`; };
+    const payCols = (p, b) => { const w = v => b ? `<b>${v}</b>` : v; return `<td class="num"${p.dbl ? ' style="color:var(--accent-text)"' : ''}>${p.dbl ? w(fmtH(p.dbl)) : ''}</td><td class="num"${p.ot + p.dt ? ' style="color:#d9480f"' : ''}>${p.ot + p.dt ? w(fmtH(p.ot + p.dt)) : ''}</td>${d.money !== false ? `<td class="num">${p.pd ? w(money(p.pd)) : ''}</td><td class="num">${p.rig ? w(money(p.rig)) : ''}</td>` : ''}`; };
     const ap = d.approval, state = ap ? (ap.valid ? 'yes' : 'changed') : 'no';
     el.innerHTML = `<div class="card" style="margin-bottom:14px;border:2px solid ${state === 'yes' ? 'var(--good)' : x.missing ? 'var(--bad)' : state === 'changed' ? 'var(--warn)' : 'var(--line)'}">
         <label style="display:flex;gap:10px;align-items:flex-start;cursor:${d.canApprove || state === 'yes' ? 'pointer' : 'not-allowed'};font-size:15px"><input type="checkbox" id="ap-ok" ${state === 'yes' ? 'checked' : ''} ${(d.canApprove || (state !== 'no' && ed)) ? '' : 'disabled'} style="margin-top:3px;width:18px;height:18px">
@@ -5889,7 +5894,7 @@ MODULES.push({
             : state === 'changed' ? `Approved by ${esc(ap.by)}, but time changed since. Check it and approve it again.`
             : x.missing ? `Can't be approved yet: ${x.missing} day${x.missing === 1 ? ' is' : 's are'} missing. Every weekday needs time or a 0.` : d.waitFriday ? 'A week can be approved from its Friday on.' : !ed ? 'You can look but not approve.' : 'Everyone is accounted for. Tick to approve.'}</div></span></label></div>
       ${x.missing && ed ? `<div class="notice small" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">Click a red <b>Missing</b> to enter a 0 for that day, with the reason: <select id="ap-reason" class="in" style="width:auto;padding:4px 8px">${d.reasons.map(r => `<option${r === aq.reason ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select> <span class="mute">Or have the foreman enter the time on Time Entry.</span></div>` : ''}
-      <div class="tablewrap"><table><thead><tr><th>Employee</th>${x.days.map((dd, i) => `<th class="num${i > 4 ? ' we' : ''}">${names[i]} ${+dd.slice(5, 7)}/${+dd.slice(8)}${dayMissing[i] ? `<div class="small" style="color:var(--bad);font-weight:600">${dayMissing[i]} missing${ed ? ` · <a href="#" data-zday="${dd}" title="Enter 0 (${esc(aq.reason)}) for everyone missing this day">0 for all</a>` : ''}</div>` : ''}</th>`).join('')}<th class="num">Hours</th><th class="num" title="Grade 1 night hours (7 PM–7 AM on CO - Grade 1 jobs), already in Hours">2× Grade 1</th><th class="num" title="Weekly overtime on this area's jobs: every hour past 40 in the week is 1.5×">OT 1.5×</th><th class="num">Per diem</th><th class="num">Rig</th></tr></thead>
+      <div class="tablewrap"><table><thead><tr><th>Employee</th>${x.days.map((dd, i) => `<th class="num${i > 4 ? ' we' : ''}">${names[i]} ${+dd.slice(5, 7)}/${+dd.slice(8)}${dayMissing[i] ? `<div class="small" style="color:var(--bad);font-weight:600">${dayMissing[i]} missing${ed ? ` · <a href="#" data-zday="${dd}" title="Enter 0 (${esc(aq.reason)}) for everyone missing this day">0 for all</a>` : ''}</div>` : ''}</th>`).join('')}<th class="num">Hours</th><th class="num" title="Grade 1 night hours (7 PM–7 AM on CO - Grade 1 jobs), already in Hours">2× Grade 1</th><th class="num" title="Weekly overtime on this area's jobs: every hour past 40 in the week is 1.5×">OT 1.5×</th>${d.money !== false ? '<th class="num">Per diem</th><th class="num">Rig</th>' : ''}</tr></thead>
         <tbody>${x.rows.map(r => `<tr data-aopen="${r.id}" title="Click to see their time lines" style="cursor:pointer${r.missing ? ';background:color-mix(in srgb,var(--bad) 5%,transparent)' : ''}"><td><span class="mute" aria-hidden="true" style="display:inline-block;width:12px">${aq.open.has(r.id) ? '▾' : '▸'}</span><a href="#" data-emp="${r.id}" style="color:inherit;font-weight:600">${esc(r.name)}</a><div class="small mute">${r.ext ? '#' + esc(r.ext) : 'no #'}${r.rank ? ' · ' + esc(r.rank) : ''}</div></td>${r.cells.map(c => cell(r, c)).join('')}<td class="num"><b>${fmtH(r.total)}</b></td>${payCols(r.pay)}</tr>${aq.open.has(r.id) ? this.lines(r, x.area) : ''}`).join('')}
           <tr style="background:var(--panel2)"><td><b>Area total</b></td>${x.days.map((_, i) => `<td class="num"><b>${fmtH(x.rows.reduce((a, r) => a + r.cells[i].hours, 0)) || ''}</b></td>`).join('')}<td class="num"><b>${fmtH(x.rows.reduce((a, r) => a + r.total, 0))}</b></td>${payCols(x.rows.reduce((a, r) => { for (const k in r.pay) a[k] = (a[k] || 0) + r.pay[k]; return a; }, {}), true)}</tr></tbody></table></div>
       <div class="small mute" style="margin-top:8px">Same marks as Payroll: <b style="color:var(--accent-text)">gold +hours</b> are Grade 1 double time (7 PM–7 AM on CO - Grade 1 jobs); <span style="color:#d9480f;font-weight:600">orange</span> days go past 40 hours in the week (1.5×); PD is per diem and Rig is welder rig pay. Pay shown is what goes to payroll under ${esc(x.area)} when this week is approved.</div>
@@ -6019,7 +6024,10 @@ const ACCESS_PAGES = [
   { id: 'audits', g: 'Safety', label: 'Daily Safety Audits', edit: 'fill in and change audits, close follow-up, and add their photos and documents' },
   { id: 'jsas', g: 'Safety', label: 'JSAs', edit: 'fill in and sign JSAs, void them, and add their photos and documents' },
   { id: 'oq', g: 'OQs', label: 'OQs', edit: 'upload the OQ tracker workbook and ISN exports, set the Matrix roles', note: 'every OQ page, everyone\'s OQs' },
+  { id: 'money', g: 'Money', label: 'Money', edit: '', note: 'costs, revenue, pay amounts and rates, per diem, invoice and bid amounts, fuel cost: off for everyone but full access unless ticked' },
 ];
+/** Sees money anywhere (costs, pay, invoices, bid amounts): full access, or a role with the Money tag (server: access.ts seesMoney) */
+const seesMoney = () => may('money');
 const LIMIT_TEXT = { none: 'Every company', company: 'One company', companies: 'Some companies', own: 'Only their own time' };
 /* Groups of people who get the same access. The Permits team works the permits (Permits and Permit Requests they can change) and looks at
    the Lineup, Crews, Jobs and Employees to see where crews are and who is on them; they open to the Permits home screen. */

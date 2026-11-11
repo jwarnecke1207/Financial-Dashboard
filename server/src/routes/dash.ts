@@ -415,6 +415,7 @@ dashRouter.post("/entries/update", wrap((req) => {
 
 dashRouter.get("/tickets/:id", wrap((req) => {
   const c = ctxOf(req); const id = Number(req.params.id);
+  if (c.kind !== "employee" && !["jobs", "history", "approval", "entry"].some((p) => can(c.w, p))) throw new HttpError(403, "Field tickets come with Jobs or Time History");
   const t = db.prepare("SELECT t.*, j.job_number, j.description FROM tickets t LEFT JOIN jobs j ON j.id = t.job_id WHERE t.id = ?").get(id) as unknown as
     | { id: number; job_id: number; date: string; start_min: number; end_min: number; crew: string; data: string; job_number: string; description: string } | undefined;
   if (!t) throw new HttpError(404, "Ticket not found");
@@ -476,6 +477,7 @@ dashRouter.get("/jobs-map", wrap((req) => {
   const jobs = visibleJobs(c, companyFilter(c, req.query.company));
   const p = jobPoints(jobs);
   if (p.waiting.length || p.lineup.crews.some((x) => x.waiting)) void geocodePermits(); // look the new ones up now
+  if (!can(c.w, "lineup")) p.lineup.crews = []; // today's crews are Lineup's
   return { on: true, pass: tilePass(c.id), ...p };
 }));
 
@@ -550,7 +552,7 @@ dashRouter.put("/customers/:code", wrap((req) => {
 /** Their trucks and equipment on the Employee page: the Fleet assets Tenna has assigned to their employee number now, and the ones they had
     before (the assignment history from the Tenna reports, newest first). Anyone who can open that employee's page sees it. */
 dashRouter.get("/employees/:id/fleet", wrap((req) => {
-  const c = ctxOf(req); needPage(c, "employees");
+  const c = ctxOf(req); needPage(c, "employees"); needPage(c, "fleet"); // the trucks card is Fleet's (the owner, 2026-11-11: "people only can see what they have access to")
   const u = db.prepare("SELECT id, external_id AS ext, subsidiary_id AS sub FROM users WHERE id = ?").get(Number(req.params.id)) as { id: number; ext: string | null; sub: number | null } | undefined;
   if (!u) throw new HttpError(404, "Employee not found");
   if (c.kind === "employee" ? u.id !== c.id : c.kind === "super" ? u.sub !== c.scopeCompany : false) throw new HttpError(403, "That employee is outside your company");

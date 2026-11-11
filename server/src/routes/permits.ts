@@ -123,7 +123,7 @@ const all = () => db.prepare("SELECT * FROM permits WHERE in_co(subsidiary_id) O
 const slim = (r: Row) => Object.fromEntries(Object.entries(r).filter(([k, v]) => k !== "key" && v !== "" && v !== 0 && v != null));
 
 permitsRouter.get("/", handle((req) => {
-  const w = who(req), A = areasOf(w), seen = lineupSeen(), nf = permitFileCounts();
+  const w = who(req), A = areasOf(w), seen = can(w, "lineup") ? lineupSeen() : new Map() as ReturnType<typeof lineupSeen>, nf = permitFileCounts(); // "on the lineup" is Lineup's
   const rows = all().filter((r) => !A || A.has(String(r.area).toUpperCase())).map((r) => { const s = seen.get(r.key); return { ...slim(r), ...(s ? { seen: s } : {}), ...(nf.get(r.id) ? { nfiles: nf.get(r.id) } : {}) }; });
   const fcc = db.prepare("SELECT name, phone, email, office FROM fcc_contacts ORDER BY name").all();
   const areas = [...new Set([...(db.prepare("SELECT DISTINCT area FROM permits WHERE in_co(subsidiary_id) AND area <> ''").all() as unknown as { area: string }[]).map((x) => x.area),

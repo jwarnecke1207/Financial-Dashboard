@@ -10,7 +10,7 @@ import { PDFDocument as PdfLib } from "pdf-lib";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const pdfParse: (b: Buffer) => Promise<{ text: string; numpages: number }> = require("pdf-parse/lib/pdf-parse.js");
 import { db, dataDir } from "../db";
-import { whoIs, can, unlimited, deniedMessage, Level } from "../access";
+import { whoIs, can, unlimited, deniedMessage, Level, seesMoney } from "../access";
 import { addrKey, splitAddr, cityName } from "../addr";
 import { fuzzy } from "../fuzzy";
 import { HttpError, addDays } from "../shared";
@@ -36,6 +36,7 @@ const who = (req: Request, level: Level = "view") => {
   const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
   if (!can(w, "inbox", level)) throw new HttpError(403, deniedMessage("inbox", level));
   if (!unlimited(w)) throw new HttpError(403, "The document inbox needs a login that sees every company");
+  if (!seesMoney(w)) throw new HttpError(403, "The document inbox is invoices and bills (money): only full access and roles with the Money tag open it."); // the owner, 2026-11-11
   return w;
 };
 

@@ -1,6 +1,6 @@
 import express, { Router, Request } from "express";
 import * as XLSX from "xlsx";
-import { whoIs, can, unlimited, deniedMessage, PAGE_LABEL, Level, Who } from "../access";
+import { whoIs, can, unlimited, deniedMessage, PAGE_LABEL, Level, Who, seesMoney } from "../access";
 import { db, POLY_AREAS, jobArea } from "../db";
 import { HttpError } from "../shared";
 
@@ -11,6 +11,7 @@ function needAdmin(req: Request, page: string, level: Level = "view") {
   const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
   if (!can(w, page, level)) throw new HttpError(403, deniedMessage(page, level));
   if (!unlimited(w)) throw new HttpError(403, `${PAGE_LABEL[page]} needs a login that sees every company`);
+  if (!seesMoney(w)) throw new HttpError(403, "This shows money (costs, pay, invoices or bid amounts). Only full access and roles with the Money tag see it.");
   return w;
 }
 /* Job costing company by company (the owner, 2026-11-10: "i also want job costing to be on a company by company basis. Like jeremy christian
@@ -20,6 +21,7 @@ function needAdmin(req: Request, page: string, level: Level = "view") {
 function costScope(req: Request, level: Level = "view"): { w: Who; co: string | null } {
   const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
   if (!can(w, "costing", level)) throw new HttpError(403, deniedMessage("costing", level));
+  if (!seesMoney(w)) throw new HttpError(403, "This shows money (costs, pay, invoices or bid amounts). Only full access and roles with the Money tag see it.");
   if (unlimited(w)) return { w, co: null };
   const co = w.company == null ? undefined : (db.prepare("SELECT name FROM subsidiaries WHERE id = ?").get(w.company) as { name: string } | undefined)?.name;
   if (!co) throw new HttpError(403, "Job Costing needs a company: open it inside your company");
