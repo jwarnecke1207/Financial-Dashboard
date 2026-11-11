@@ -199,9 +199,9 @@ fleetRouter.get("/:id/history", handle((req) => {
 }));
 
 /** Hours and service (fleetHours.ts): one asset's readings and service records; record or take off a service; set an interval */
-fleetRouter.get("/:id(\\d+)/hours", handle((req) => { const w = who(req), h = assetHours(Number(req.params.id)) as Record<string, unknown>; // work order costs: Money tag only
-  if (!seesMoney(w) && Array.isArray(h.workOrders)) h.workOrders = (h.workOrders as Record<string, unknown>[]).map((o) => ({ ...o, total: null, parts: null, labor: null }));
-  return { ...h, miles: assetMiles(Number(req.params.id)), statusLog: statusLog(Number(req.params.id)), workOrders: assetWos(Number(req.params.id)) }; }));
+fleetRouter.get("/:id(\\d+)/hours", handle((req) => { const w = who(req), id = Number(req.params.id); // a work order's cost: Money tag only (the owner, 2026-11-11)
+  const wos = (assetWos(id) as Record<string, unknown>[]).map((o) => (seesMoney(w) ? o : { ...o, total: null }));
+  return { ...(assetHours(id) as Record<string, unknown>), miles: assetMiles(id), statusLog: statusLog(id), workOrders: wos }; }));
 /** The office's status for an asset (sold, totaled, in repair...), kept apart from Tenna's; an empty status goes back to Tenna's */
 fleetRouter.put("/:id(\\d+)/yard", express.json(), handle((req) => { const w = who(req, true); return setOfficeYard(Number(req.params.id), req.body?.yard, w.name); }));
 fleetRouter.put("/:id(\\d+)/assign", express.json(), handle((req) => { const w = who(req, true); return setOfficeAssign(Number(req.params.id), req.body?.emp, w.name); }));

@@ -685,7 +685,12 @@ dashRouter.post("/employees/merge", wrap((req) => {
   if (K.merged || R.merged) throw new HttpError(400, "One of these was already merged");
   if (R.role === "admin") throw new HttpError(400, `${R.name} has a full-access login. Keep that record instead, or change its access on the Logins page first.`);
   if (drop === c.id) throw new HttpError(400, "You cannot merge away your own login");
-  const mine = db.prepare("SELECT * FROM time_entries WHERE user_id = ?").all(drop) as unknown as { id: number; job_id: number; date: string; start_time: string; end_time: string }[];
+  /* Taking the removed record's login also takes its role and pages: that is an access change, so only the Architect (the owner,
+     like on Logins); anyone else can merge only when it leaves the kept record's access as it is. */
+  const before = accessSnap(keep), theirs = accessSnap(drop); // (the home screen doesn't move over)
+  const gains = useLogin === "remove" && K.role !== "admin" && theirs ? accessDiff(before, { ...theirs, home: before?.home ?? "" }) : [];
+  if (gains.length && !isArchitect(c.id)) throw new HttpError(403, `Taking ${R.name}'s login would change ${K.name}'s access (${gains.join("; ")}). Only the Architect changes access: keep ${K.name}'s login, or ask the Architect to merge.`);
+  const mine =db.prepare("SELECT * FROM time_entries WHERE user_id = ?").all(drop) as unknown as { id: number; job_id: number; date: string; start_time: string; end_time: string }[];
   const same = db.prepare("SELECT 1 AS x FROM time_entries WHERE user_id = ? AND job_id = ? AND date = ? AND start_time = ? AND end_time = ?");
   const dupes = mine.filter((e) => same.get(keep, e.job_id, e.date, e.start_time, e.end_time));
   const counts = {
@@ -733,6 +738,7 @@ dashRouter.post("/employees/merge", wrap((req) => {
     db.prepare("UPDATE users SET active = 0, role = 'employee', position = NULL, access = NULL, merged_into = ?, external_id = ? WHERE id = ?").run(keep, moveExt ? null : R.ext, drop);
     db.prepare("DELETE FROM user_positions WHERE user_id = ?").run(drop);
     db.prepare("INSERT INTO employee_merges (kept, removed, removed_name, removed_ext, moved, dropped, by) VALUES (?, ?, ?, ?, ?, ?, ?)").run(keep, drop, R.name, R.ext, counts.move, counts.dropSame, c.name);
+    if (useLogin === "remove") { logAccess(c, keep, "Login taken from a merged record (Employees page)", `${R.name}'s username and password`); logAccessChange(c, keep, before, "Access taken from a merged record (Employees page)"); }
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { ok: true, ...counts };
@@ -753,9 +759,12 @@ dashRouter.post("/employees/merge-login-fix", wrap((req) => {
   if (req.query.dry !== "1") {
     db.exec("BEGIN");
     try {
+      const arch = isArchitect(c.id); // page access moves over only for the Architect (an access change); the username and password always
       for (const x of todo) {
+        const before = accessSnap(x.kept);
         db.prepare("UPDATE users SET username = ? WHERE id = ?").run(`${x.ru}-merged-${x.removed}`, x.removed);
-        db.prepare("UPDATE users SET username = ?, password_hash = ?, access = COALESCE(access, ?) WHERE id = ?").run(x.ru, x.rh, x.ra, x.kept);
+        db.prepare("UPDATE users SET username = ?, password_hash = ?, access = COALESCE(access, ?) WHERE id = ?").run(x.ru, x.rh, arch ? x.ra : null, x.kept);
+        logAccess(c, x.kept, "Login taken from a merged record (Employees page)", `username ${x.ru}`); logAccessChange(c, x.kept, before, "Access taken from a merged record (Employees page)");
       }
       db.exec("COMMIT");
     } catch (e) { db.exec("ROLLBACK"); throw e; }
