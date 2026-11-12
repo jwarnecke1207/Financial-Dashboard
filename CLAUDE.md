@@ -58,6 +58,10 @@ the technical background for working on the code.
 - Store rank codes, show words (`rankWord`).
 - Pages must fit a 375 px phone (wide tables inside `.tablewrap`).
 - Tiles: `tapTile` + `drillDrawer`, list total = tile number.
+- Every page's tile rows (`.kpis`) can be shown/hidden/reordered per person (`tilesScan` watches the page; `users.tile_prefs`); Home's
+  grid has chart tiles (`HT_CHARTS`: `chCols` columns over time, `chRank` ranked bars, one hue `--bar`/`--bar-mute`; `alt` pairs a
+  number tile with its chart). The two round buttons top right (`tbSync`): Pop out (the only one) and Edit (Arrange / Add tiles /
+  Light-Dark, `themeSet`, localStorage `bobcat-theme`).
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).

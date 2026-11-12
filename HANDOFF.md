@@ -141,6 +141,11 @@ These are choices the company made. Keep them unless someone decides otherwise.
 - Foreman/superintendent phone numbers are remembered. "Load from Excel" can load chosen days and leave crews already
   entered alone.
 
+**Screens (owner, 2026-11-12)**
+- Two round buttons top right of every page: Pop out, and Edit (Arrange / Add tiles on Home, Arrange tiles on other pages, Light /
+  Dark / Match my device). Each person picks and orders the tiles on every page (saved on their login). Home has chart tiles
+  (Add tiles → Charts; while arranging, 📊 turns a number tile into its chart and # back).
+
 **Permits**
 - The Permits page replaced the Poly Permits workbook. **Each company has its own permits** (all existing ones are Poly
   Distribution's). Superintendents send requests from Permit Requests and are told when theirs move.
