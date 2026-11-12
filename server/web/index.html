@@ -6917,7 +6917,8 @@ const askMd = t => {
 const ASK_EXAMPLES = { job_costing: ['Which active jobs are losing the most money?', 'What is the profit margin in D01 compared to D04?'], hours: ['Who worked the most hours last week?', 'How many hours went on each area this month?'],
   permits: ['Which permits are expiring in the next 30 days?', 'How many permits are waiting on the city in each area?'], find_jobs: ['What open jobs do we have in Mesquite?'] };
 MODULES.push({
-  id: 'ask', label: 'Ask the dashboard', title: 'Ask the dashboard', sub: "Ask a question in plain words. The answer comes from the dashboard's own data, and only what your login can see.",
+  // not in the menu or search (the owner, 2026-11-12: "I dont need the full ask the dashboard"): the Ask button is the way in
+  id: 'ask', hidden: true, label: 'Ask the dashboard', title: 'Ask the dashboard', sub: "Ask a question in plain words. The answer comes from the dashboard's own data, and only what your login can see.",
   async mount(root) {
     root.innerHTML = `<div class="card"><form id="ask-f"><textarea id="ask-q" rows="2" class="in" style="width:100%;box-sizing:border-box;font-size:15px" maxlength="1000" placeholder="e.g. Which active jobs are losing the most money?"></textarea>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><button class="btn pri" type="submit" id="ask-go">Ask</button><span id="ask-ex" style="display:contents"></span></div></form>
@@ -6966,7 +6967,7 @@ function askPopOpen() {
   const p = $('#ask-pop'); if (!p.hidden) return askPopClose();
   if (!p.innerHTML) p.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><b>Ask the dashboard</b><button class="btn sm" type="button" data-askx aria-label="Close">✕</button></div>
     <form id="askp-f"><textarea id="askp-q" class="in" rows="2" maxlength="1000" style="width:100%;box-sizing:border-box" placeholder="Ask a question, e.g. Which permits expire this month?"></textarea>
-    <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button class="btn pri sm" type="submit" id="askp-go">Ask</button><a href="#" data-askfull class="small" style="margin-left:auto">Open the full page (your past questions)</a></div></form>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button class="btn pri sm" type="submit" id="askp-go">Ask</button></div></form>
     <div id="askp-out" style="margin-top:10px"></div>`;
   p.hidden = false; $('#ask-fab').setAttribute('aria-expanded', 'true'); $('#askp-q').focus();
 }
