@@ -787,7 +787,7 @@ function renderLanding() {
 /** the + New JSA button (Choose a company, the sidebar): foremen and superintendents, by the "New JSA button" tag on their role (the owner,
     2026-11-12); full access doesn't get it (the JSAs page has its own) */
 const jsaBtn = () => (S.previewing || !S.full) && may('jsanew');
-function showLanding() { if (!drawerMayClose()) return; S.chosen = false; S.company = null; S.crew = []; S.view = null; S.hist = null; navReset(); closeDrawer(); renderLanding(); tbSync(true); }
+function showLanding() { if (!drawerMayClose()) return; S.chosen = false; S.company = null; S.crew = []; S.view = null; S.hist = null; navReset(); closeDrawer(); renderLanding(); tbSync(); }
 /* The drop box (the owner, 2026-11-12: "I like the drag and drop box on the bore logs so if we can put that wherever possible"): a dashed
    box at the top of a page; dragging files anywhere on the page grows it, and dropping them hands them to the page's own upload (its file
    input, so each page keeps its own checks and preview); a click picks them. o: { input, text, busy, html, onFolders } (onFolders: a folder
@@ -884,6 +884,7 @@ function tilesDrawer(row) {
    window then works on its own; a popped-out window doesn't change where the dashboard opens next time. */
 document.addEventListener('click', e => { if (e.target.closest('[data-popout]')) popOut(); });
 function popOut() {
+  if (!S.view) { const w0 = window.open(location.pathname, 'bobcat-' + Date.now(), 'popup,width=1200,height=850'); if (!w0) toast('The browser blocked the new window: allow pop-ups for this site, then try again.'); return; }
   const q = new URLSearchParams({ pop: '1', page: S.view.id, co: S.company || '' });
   if (S.view.id === 'job' && S.jobPage != null) q.set('job', S.jobPage);
   if (S.view.id === 'employee' && S.empPage != null) q.set('emp', S.empPage);
@@ -5376,6 +5377,20 @@ const ATT_OPEN = {
   inc: () => Object.assign(inq, { status: 'open', year: '', q: '', cls: '', flag: '', shown: 200 }),
   aud: () => Object.assign(auq, { status: 'open', year: '', q: '', flag: '', entity: '', shown: 200 }),
 };
+/** a full-access login picks which kinds of lines its "Needs your attention" shows (routes/attention.ts ATT_CATS, users.att_off) */
+async function attCatsDrawer() {
+  const d = openDrawer('<div class="empty small">Loading…</div>'); let cats;
+  try { cats = (await api('/dash/attention/cats')).cats; } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Needs your attention</h3><div class="small mute">Tick what you want in your box. Just for you; everyone else's stays as their access gives them.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <ul class="ta-list">${cats.map(c => `<li class="${c.on ? '' : 'off'}"><label style="display:flex;gap:10px;align-items:center;flex:1;cursor:pointer"><input type="checkbox" data-attcat="${c.id}"${c.on ? ' checked' : ''}><span style="flex:1">${esc(c.label)}</span><span class="small mute">${c.now ? `${c.now} now` : ''}</span></label></li>`).join('')}</ul>
+    <button class="btn pri" data-attsave>Save</button>`;
+  d.querySelector('[data-close]').onclick = closeDrawer;
+  d.addEventListener('change', e => { const c = e.target.closest('[data-attcat]'); if (c) c.closest('li').classList.toggle('off', !c.checked); });
+  d.querySelector('[data-attsave]').onclick = async () => {
+    const off = [...d.querySelectorAll('[data-attcat]')].filter(c => !c.checked).map(c => c.dataset.attcat);
+    try { await api('/dash/attention/cats', { method: 'PUT', body: { off } }); toast('Saved'); closeDrawer(); attHomeBox(); } catch (er) { toast(er.message); }
+  };
+}
 function attHomeBox() {
   const body = $('#body'); if (!body) return;
   let el = $('#home-att'); if (!el) { body.insertAdjacentHTML('beforebegin', '<div id="home-att"></div>'); el = $('#home-att'); }
@@ -5389,7 +5404,7 @@ function attHomeBox() {
     // the box in front of a line hides it (it comes back when something new comes in); a hidden line shown again has its box ticked: untick to bring it back
     el.innerHTML = `<div class="card" style="margin-bottom:14px;padding:12px 14px;border-left:4px solid ${worst}">
       <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap"><h2 style="margin:0;font-size:16px">Needs your attention</h2>
-        <span class="small mute">${items.length ? `${items.length} thing${items.length === 1 ? '' : 's'}` : ''}${nHid ? `${items.length ? ' · ' : ''}<a href="#" id="att-hid">${attShowHidden ? 'Hide the ones you ticked' : `${nHid} hidden: show`}</a>` : ''}</span></div>
+        <span class="small mute">${S.full && !S.previewing ? '<a href="#" id="att-cats" title="Pick which kinds of things show here">Choose what shows</a> · ' : ''}${items.length ? `${items.length} thing${items.length === 1 ? '' : 's'}` : ''}${nHid ? `${items.length ? ' · ' : ''}<a href="#" id="att-hid">${attShowHidden ? 'Hide the ones you ticked' : `${nHid} hidden: show`}</a>` : ''}</span></div>
       ${shown.length ? `<div style="margin-top:6px">${shown.map(it => { const w = where(it), i = all.indexOf(it);
         return `<div style="display:flex;gap:10px;align-items:flex-start;padding:7px 2px;border-top:1px solid var(--line);${it.hidden ? 'opacity:.55' : ''}">
           <input type="checkbox" data-atthide="${i}" ${it.hidden ? 'checked' : ''} title="${it.hidden ? 'Untick to show it again' : 'I know about this: hide it until something new comes in'}" aria-label="Hide this line" style="flex:none;margin-top:4px;cursor:pointer">
@@ -5408,6 +5423,7 @@ function attHomeBox() {
     };
     el.onclick = e => {
       if (e.target.closest('#att-hid')) { e.preventDefault(); attShowHidden = !attShowHidden; return attHomeBox(); }
+      if (e.target.closest('#att-cats')) { e.preventDefault(); return attCatsDrawer(); }
       const a = e.target.closest('[data-att]'); if (!a) return; e.preventDefault();
       // (the link's number is its place in every line, hidden ones too: reading it from the shown ones opened the wrong line once one was hidden)
       const it = all[+a.dataset.att]; if (!it) return; const w = where(it), page = pg(it);
@@ -7171,18 +7187,20 @@ MODULES.push({
 const TB_ICON = { pop: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-8.5 8.5"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>', pen: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>', ok: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' };
 document.body.insertAdjacentHTML('beforeend', '<div id="tb-btns" hidden><button class="tb-btn" type="button" data-popout title="Pop out this page: open it in its own window (drag it to another monitor)" aria-label="Pop out this page">' + TB_ICON.pop + '</button><button class="tb-btn" type="button" id="tb-edit" title="Arrange this page, add tiles, light or dark" aria-label="Arrange this page, add tiles, light or dark" aria-expanded="false">' + TB_ICON.pen + '</button></div><div id="tb-menu" hidden role="menu" aria-label="This page"></div>');
 function tbSync(off) {
-  const show = !off && !!S.token && !!S.chosen && !!S.view;
+  // every screen once signed in, Choose a company too (the owner, 2026-11-12: "universal, the options within them limited to what they can see")
+  const show = !off && !!S.token && !!S.uid && (!!S.view || !S.chosen);
   $('#tb-btns').hidden = !show; document.body.classList.toggle('has-tb', show); if (!show) tbClose();
   const arr = !!document.querySelector('.home-grid')?._hg?.arranging, e = $('#tb-edit'); e.innerHTML = arr ? TB_ICON.ok : TB_ICON.pen; e.classList.toggle('on', arr); e.title = arr ? 'Done arranging: save where the tiles are' : 'Arrange this page, add tiles, light or dark';
 }
 const tbClose = () => { $('#tb-menu').hidden = true; $('#tb-edit').setAttribute('aria-expanded', 'false'); };
 function tbOpen() {
   const m = $('#tb-menu'); if (!m.hidden) return tbClose();
-  const home = S.view?.id === 'overview', rows = [...document.querySelectorAll('#main .kpis')].filter(x => x.dataset.takey), cur = (() => { try { return localStorage.getItem('bobcat-theme') || 'auto'; } catch { return 'auto'; } })();
+  const home = S.chosen && S.view?.id === 'overview', rows = [...document.querySelectorAll('#main .kpis')].filter(x => x.dataset.takey), cur = (() => { try { return localStorage.getItem('bobcat-theme') || 'auto'; } catch { return 'auto'; } })();
   const rowName = x => [...x.children].filter(k => k.dataset.tid).slice(0, 3).map(tileLabel).join(', ') + (x.children.length > 3 ? '…' : '');
   const arrange = home ? (S.previewing ? '' : `<button class="tb-i" data-tbm="harr">Arrange Home <span class="small mute">(drag tiles, size them)</span></button><button class="tb-i" data-tbm="hadd">Add tiles</button>`)
     : rows.length ? rows.map((x, i) => `<button class="tb-i" data-tbm="row" data-tbr="${i}">Arrange tiles${rows.length > 1 ? `<div class="small mute" style="font-weight:500">${esc(rowName(x))}</div>` : ''}</button>`).join('') : '<div class="small mute" style="padding:4px 10px 8px">No tiles to arrange on this page.</div>';
-  m.innerHTML = `<h5>This page</h5>${arrange}<h5>Look</h5><div class="tb-seg">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match my device']].map(([v, l]) => `<button class="btn sm${cur === v ? ' pri' : ''}" data-tbt="${v}">${l}</button>`).join('')}</div>`;
+  const att = home && S.full && !S.previewing ? '<button class="tb-i" data-tbm="attcats">Needs your attention: choose what shows</button>' : '';
+  m.innerHTML = `${S.chosen ? `<h5>This page</h5>${arrange}${att}` : ''}<h5>Look</h5><div class="tb-seg">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match my device']].map(([v, l]) => `<button class="btn sm${cur === v ? ' pri' : ''}" data-tbt="${v}">${l}</button>`).join('')}</div>`;
   m.hidden = false; $('#tb-edit').setAttribute('aria-expanded', 'true');
 }
 $('#tb-edit').onclick = () => { const g = document.querySelector('.home-grid'); if (g?._hg?.arranging) { homeArrangeToggle(); return; } tbOpen(); };
@@ -7191,6 +7209,7 @@ $('#tb-menu').addEventListener('click', e => {
   const b = e.target.closest('[data-tbm]'); if (!b) return; tbClose();
   if (b.dataset.tbm === 'harr') return homeArrangeToggle();
   if (b.dataset.tbm === 'hadd') return homeTilesEdit(homeKind());
+  if (b.dataset.tbm === 'attcats') return attCatsDrawer();
   if (b.dataset.tbm === 'row') { const x = [...document.querySelectorAll('#main .kpis')].filter(y => y.dataset.takey)[+b.dataset.tbr]; if (x) tilesDrawer(x); }
 });
 document.addEventListener('click', e => { if ($('#tb-menu').hidden || e.target.closest('#tb-menu, #tb-btns')) return; tbClose(); });

@@ -26,6 +26,24 @@ db.exec(`CREATE TABLE IF NOT EXISTS attention_hidden (
   sig TEXT NOT NULL DEFAULT '',  -- what else must stay the same (Payroll Approval: the week)
   at TEXT NOT NULL DEFAULT (datetime('now')),
   PRIMARY KEY (user_id, co, key))`);
+/* What shows in a full-access login's box (the owner, 2026-11-12: "a place where only people with full access can choose what categories of
+   notifications get put in their needs attention"): users.att_off, the categories they switched off (JSON list of ids). Everyone else
+   gets every line their access gives them. */
+try { db.exec("ALTER TABLE users ADD COLUMN att_off TEXT"); } catch { /* there already */ }
+export const ATT_CATS: { id: string; label: string; keys: string[] }[] = [
+  { id: "payroll", label: "Payroll approval", keys: ["approval"] },
+  { id: "permits", label: "Permits: expedite, new requests, expiring, assigned to me", keys: ["rush", "newreq", "expiring", "mine"] },
+  { id: "preq", label: "Updates on permits I asked for", keys: ["preq"] },
+  { id: "jobreq", label: "Job requests", keys: ["jrmiss", "jrnew", "jrback"] },
+  { id: "inbox", label: "Document Inbox and emailed reports", keys: ["rep", "repf", "inbox"] },
+  { id: "bore", label: "Bore logs to approve or fix", keys: ["boreok", "boreback"] },
+  { id: "bids", label: "Bids due this week", keys: ["bids"] },
+  { id: "oq", label: "OQs running out", keys: ["oq"] },
+  { id: "fleet", label: "Fleet: work orders and services overdue", keys: ["wo", "pm"] },
+  { id: "safety", label: "Safety: open incident reports and audits", keys: ["inc", "aud"] },
+];
+const catOf = (key: string) => ATT_CATS.find((c) => c.keys.includes(key))?.id ?? "";
+const offFor = (w: Who) => { if (!w.full) return new Set<string>(); try { const v = JSON.parse((db.prepare("SELECT att_off AS v FROM users WHERE id = ?").get(w.id) as { v: string | null } | undefined)?.v || "[]"); return new Set<string>(Array.isArray(v) ? v.map(String) : []); } catch { return new Set<string>(); } };
 const iso = () => new Date().toISOString().slice(0, 10);
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const fmt = (d: string) => { const [y, m, dd] = d.split("-"); return `${+m}/${+dd}`; };
@@ -130,7 +148,7 @@ function itemsFor(w: Who): Item[] {
 attentionRouter.get("/", (req, res) => {
   const w = whoIs(req.user!.id); if (!w) return res.status(401).json({ error: "Account is inactive" });
   const co = requestCompanyName(), hid = new Map((db.prepare("SELECT key, n, sig FROM attention_hidden WHERE user_id = ? AND co = ?").all(w.id, co) as { key: string; n: number; sig: string }[]).map((h) => [h.key, h]));
-  const items = itemsFor(w), seen = new Set<string>();
+  const off = offFor(w), items = itemsFor(w).filter((it) => !off.has(catOf(it.key))), seen = new Set<string>(); // (a full-access login's categories switched off)
   for (const it of items) {
     const h = hid.get(it.key); seen.add(it.key); if (!h) continue;
     if (h.sig !== (it.sig ?? "") || it.n > h.n) { db.prepare("DELETE FROM attention_hidden WHERE user_id = ? AND co = ? AND key = ?").run(w.id, co, it.key); continue; } // something new: back it comes
@@ -140,6 +158,20 @@ attentionRouter.get("/", (req, res) => {
   // a hidden line that's gone (nothing waiting any more) is forgotten, so the next time it comes up it shows
   for (const k of hid.keys()) if (!seen.has(k)) db.prepare("DELETE FROM attention_hidden WHERE user_id = ? AND co = ? AND key = ?").run(w.id, co, k);
   res.json({ items });
+});
+/** A full-access login's categories: each with whether it shows and how many lines it has right now */
+attentionRouter.get("/cats", (req, res) => {
+  const w = whoIs(req.user!.id); if (!w) return res.status(401).json({ error: "Account is inactive" });
+  if (!w.full) return res.status(403).json({ error: "Choosing what shows is for full access" });
+  const off = offFor(w), now = itemsFor(w);
+  res.json({ cats: ATT_CATS.map((c) => ({ id: c.id, label: c.label, on: !off.has(c.id), now: now.filter((it) => c.keys.includes(it.key)).length })) });
+});
+attentionRouter.put("/cats", express.json(), (req, res) => {
+  const w = whoIs(req.user!.id); if (!w) return res.status(401).json({ error: "Account is inactive" });
+  if (!w.full) return res.status(403).json({ error: "Choosing what shows is for full access" });
+  const ids = new Set(ATT_CATS.map((c) => c.id)), off = Array.isArray(req.body?.off) ? [...new Set((req.body.off as unknown[]).map(String).filter((x) => ids.has(x)))] : [];
+  db.prepare("UPDATE users SET att_off = ? WHERE id = ?").run(off.length ? JSON.stringify(off) : null, w.id);
+  res.json({ ok: true, off });
 });
 /** Hide a line ({key, n, sig} as the box showed it), or show it again ({key, show: true}) */
 attentionRouter.post("/hide", express.json(), (req, res) => {
