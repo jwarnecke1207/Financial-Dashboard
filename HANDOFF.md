@@ -367,6 +367,8 @@ invoices.ts; each added once and logged)
   Money tag: no job costing; company/area/own-time limits kept). A round **Ask** button bottom right on every page pops out a question box
   (the only way in: the full page is off the menu, owner 2026-11-12).
   Every question is kept (ask_log); 40 per person per day (ASK_DAILY_LIMIT); model claude-opus-5-5 (ASK_MODEL) with the fallback on.
+  Prompt caching (2026-11-12): a marker on the instructions (look-ups + instructions reused 5 min across questions) plus request-level
+  automatic caching for the look-up rounds; `ask_log.cache_read` / `cache_write` show what it saved.
 - Supers/foremen OQ alerts (90 days ahead, on their Home) are built as a preview but not turned on.
 - Usability ideas not built yet: "needs attention" cards on each person's Home; loading OQ workbook + ISN exports in one
   drop; several leak-sheet PDFs at once; Tenna scheduled emails through the Document Inbox.
