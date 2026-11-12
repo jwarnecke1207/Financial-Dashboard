@@ -254,6 +254,10 @@ body:has(.map-full) .scrim{z-index:57}body:has(.map-full) .drawer{z-index:58}
 .map-fs{display:flex;align-items:center;gap:6px;font:600 13px var(--f-body,Arial);padding:6px 10px;background:#fff;color:#222;border:0;cursor:pointer}
 .kpi-tap{all:unset;cursor:pointer;display:block}.kpi-tap:hover .kpi,.kpi-tap:focus-visible .kpi{border-color:var(--accent)}.kpi-tap .kpi>span::after{content:" ›";color:var(--accent-text,var(--accent))}
 .pl-sub{background:var(--panel)}.pl-sub th{position:static}
+#ask-fab{position:fixed;right:18px;bottom:18px;z-index:46;width:54px;height:54px;border-radius:50%;border:0;background:var(--accent);color:var(--accent-ink,#fff);font:800 13px var(--f-body);box-shadow:0 8px 24px rgba(20,23,43,.28);cursor:pointer;display:flex;align-items:center;justify-content:center;flex-direction:column;line-height:1}
+#ask-fab:hover{transform:translateY(-1px)}#ask-fab:focus-visible{outline:3px solid var(--ink);outline-offset:2px}#ask-fab span{font-size:18px;margin-bottom:1px}
+#ask-pop{position:fixed;right:18px;bottom:82px;z-index:47;width:min(440px,calc(100vw - 32px));max-height:min(70vh,640px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 48px rgba(20,23,43,.3);padding:14px 16px}
+@media (max-width:860px){#ask-fab{right:14px;bottom:14px;width:50px;height:50px}#ask-pop{right:16px;left:16px;width:auto;bottom:74px}}
 .navback{position:fixed;left:250px;bottom:18px;z-index:45;display:flex;align-items:center;gap:6px;max-width:min(360px,60vw);padding:9px 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:600 13px var(--f-body);box-shadow:var(--shadow);cursor:pointer}
 .navback span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .navback:hover{border-color:var(--accent)}
@@ -1027,7 +1031,7 @@ function go(id, back) {
   root.insertAdjacentHTML('beforeend', `<div class="head"><div><h1>${esc(S.view.title)}</h1><p>${esc(S.view.sub || '')}</p></div><div id="head-actions"></div></div><div id="body"></div>`);
   S.view.mount($('#body'));
   try { if (moved) history.pushState({ bobcat: 1 }, '', '#' + S.view.id); else history.replaceState({ bobcat: 1 }, '', '#' + S.view.id); } catch {}
-  NAV.cur = { id: S.view.id, job: S.jobPage, emp: S.empPage }; navDraw();
+  NAV.cur = { id: S.view.id, job: S.jobPage, emp: S.empPage }; navDraw(); askFabSync();
   if (S.popped) try { sessionStorage.setItem('bobcat-pop', JSON.stringify({ co: S.company || '', page: S.view.id, job: S.jobPage ?? '', emp: S.empPage ?? '' })); } catch { /* fine */ } // this window comes back here on refresh
   if (!S.previewing && !S.popped && S.uid) lsSet('bobcat-last', { u: S.uid, co: S.company, page: PAGE_OF[S.view.id] || S.view.id }); // opening the dashboard again comes back here
 }
@@ -6949,6 +6953,41 @@ MODULES.push({
   },
 });
 
+/* The Ask button (the owner, 2026-11-12: "a universal little button that pops out to a search bar"): bottom right on every page for logins
+   with Ask; it opens a small question box over the page, the answer shows in it, and the full page keeps the history. */
+document.body.insertAdjacentHTML('beforeend', '<button id="ask-fab" type="button" hidden title="Ask the dashboard a question" aria-label="Ask the dashboard a question" aria-expanded="false"><span aria-hidden="true">✦</span>Ask</button><div id="ask-pop" hidden role="dialog" aria-label="Ask the dashboard"></div>');
+function askFabSync(off) {
+  const b = $('#ask-fab'); if (!b) return;
+  const show = !off && !!S.token && !!S.view && !S.previewing && S.view.id !== 'ask' && may('ask');
+  b.hidden = !show; if (!show) askPopClose();
+}
+function askPopClose() { const p = $('#ask-pop'); if (p) p.hidden = true; $('#ask-fab')?.setAttribute('aria-expanded', 'false'); }
+function askPopOpen() {
+  const p = $('#ask-pop'); if (!p.hidden) return askPopClose();
+  if (!p.innerHTML) p.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><b>Ask the dashboard</b><button class="btn sm" type="button" data-askx aria-label="Close">✕</button></div>
+    <form id="askp-f"><textarea id="askp-q" class="in" rows="2" maxlength="1000" style="width:100%;box-sizing:border-box" placeholder="Ask a question, e.g. Which permits expire this month?"></textarea>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button class="btn pri sm" type="submit" id="askp-go">Ask</button><a href="#" data-askfull class="small" style="margin-left:auto">Open the full page (your past questions)</a></div></form>
+    <div id="askp-out" style="margin-top:10px"></div>`;
+  p.hidden = false; $('#ask-fab').setAttribute('aria-expanded', 'true'); $('#askp-q').focus();
+}
+$('#ask-fab').onclick = askPopOpen;
+$('#ask-pop').addEventListener('click', e => {
+  if (e.target.closest('[data-askx]')) return askPopClose();
+  if (e.target.closest('[data-askfull]')) { e.preventDefault(); askPopClose(); go('ask'); }
+});
+$('#ask-pop').addEventListener('keydown', e => {
+  if (e.key === 'Escape') { askPopClose(); $('#ask-fab').focus(); }
+  if (e.key === 'Enter' && !e.shiftKey && e.target.id === 'askp-q') { e.preventDefault(); $('#askp-f').requestSubmit(); }
+});
+$('#ask-pop').addEventListener('submit', async e => {
+  e.preventDefault(); const q = $('#askp-q').value.trim(), go2 = $('#askp-go'), out = $('#askp-out');
+  if (q.length < 3) return toast('Type a question first'); if (go2.disabled) return;
+  go2.disabled = true; go2.textContent = 'Thinking…'; out.innerHTML = `<div class="small mute">Looking it up… (usually 5 to 30 seconds)</div>`;
+  try { const r = await api('/dash/ask', { method: 'POST', body: { question: q } }); out.innerHTML = `<div class="small mute" style="margin-bottom:4px">${esc(q)}</div>${askMd(r.answer)}<div class="small mute" style="margin-top:6px">${r.left} question${r.left === 1 ? '' : 's'} left today</div>`; $('#askp-q').value = ''; }
+  catch (er) { out.innerHTML = `<div style="color:var(--bad)">${esc(er.message)}</div>`; }
+  finally { go2.disabled = false; go2.textContent = 'Ask'; }
+});
+
 /* ============ MODULE: Job Costing (admins) ============ */
 /* Rows come from the NetSuite Job Profit report an admin uploads here: [number, description, lastUpdate, revenue, costs, profit, manager, w/o, department, inactive, state, class, company, appHours, inApp] */
 let cf = { q: '', status: 'active', view: 'all', since: '', company: '', area: '', cls: '', pm: '', ovh: false, page: 0, sort: { key: 'costs', dir: 'desc' } };
@@ -11982,6 +12021,7 @@ function buildRail() {
 
 /* ---- sign in ---- */
 function signOut() {
+  askFabSync(true); // (the Ask button goes with the sign-in)
   S.token = ''; try { localStorage.removeItem('bobcat-token'); } catch {}
   S.chosen = false; S.hist = null; S.view = null; $('#rail').hidden = true; $('.app').classList.add('landing'); showLogin();
 }
