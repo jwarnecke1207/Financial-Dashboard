@@ -780,7 +780,7 @@ async function chooseCompany(name) {
   S.company = name; S.chosen = true; S.crew = []; S.jobQ.page = 0; S.hf = { from: '', to: '', emp: '', job: '', rank: '', fresh: 1 }; S.sel.clear();
   $('#main').onclick = null; $('.app').classList.remove('landing'); $('#rail').hidden = true;
   $('#main').innerHTML = '<div class="empty">Loading…</div>';
-  try { await loadData(); } catch (e) { toast(e.message || 'Could not load data'); if (S.kind === 'admin') return showLanding(); return; }
+  try { await loadData(); } catch (e) { toast(e.message || 'Could not load data'); return showLanding(); }
   loadRush(); // expedite and new-request counts: this company's permits
   rebuild(); buildRail(); $('#rail').hidden = false; navReset();
   const ok = allowedModules(), sp = S.startPage; S.startPage = null; go(sp && ok.includes(sp) ? sp : ok[0]);
@@ -1033,7 +1033,7 @@ function go(id, back) {
   try { if (moved) history.pushState({ bobcat: 1 }, '', '#' + S.view.id); else history.replaceState({ bobcat: 1 }, '', '#' + S.view.id); } catch {}
   NAV.cur = { id: S.view.id, job: S.jobPage, emp: S.empPage }; navDraw(); askFabSync();
   if (S.popped) try { sessionStorage.setItem('bobcat-pop', JSON.stringify({ co: S.company || '', page: S.view.id, job: S.jobPage ?? '', emp: S.empPage ?? '' })); } catch { /* fine */ } // this window comes back here on refresh
-  if (!S.previewing && !S.popped && S.uid) lsSet('bobcat-last', { u: S.uid, co: S.company, page: PAGE_OF[S.view.id] || S.view.id }); // opening the dashboard again comes back here
+  if (!S.previewing && !S.popped && S.uid) try { sessionStorage.setItem('bobcat-tab', JSON.stringify({ u: S.uid, co: S.company, page: PAGE_OF[S.view.id] || S.view.id })); } catch { /* fine */ } // a refresh of this tab comes back here
 }
 
 /* ============ drawer ============ */
@@ -12011,7 +12011,7 @@ function railCurrent() {
 }
 function buildRail() {
   const sub = (S.company || 'ALL COMPANIES').toUpperCase() + (S.myScope && S.myScope.codes && S.myScope.codes.length ? ' · ' + S.myScope.codes.join(', ').toUpperCase() : '');
-  const canSwitch = (S.full || S.multi) && !S.previewing;
+  const canSwitch = COMPANIES.length > 0 && !S.previewing; // everyone can go back to Choose a company (their companies, New JSA...)
   $('#rail').innerHTML = `<div class="brand"><img src="logo.png" alt="Bobcat Contracting L.L.C."><small>${esc(sub)}</small></div><div class="gsearch"><input id="gs" type="search" placeholder="Search everything" aria-label="Search everything (Ctrl+K)" title="Ctrl+K or / to search from anywhere" autocomplete="off"></div>${canSwitch ? '<button data-switch class="switch">← Switch company</button>' : ''}${S.company === FLEET_CO ? flYardSel() : '<button data-jsanew class="switch" title="Fill in and submit a Job Safety Analysis">+ New JSA</button>'}${S.previewing ? '' : '<button data-popout id="pop-out" class="switch" title="Open the page you\'re on in its own window, to drag to another monitor">⧉ Pop out this page</button>'}` +
     railMenu() +
     `<div class="foot">${archBox()}</div><div class="foot" id="foot" style="margin-top:0">${esc(S.userName)} · <a href="#" data-signout style="color:inherit">Sign out</a></div>`;
@@ -12023,7 +12023,7 @@ function buildRail() {
 /* ---- sign in ---- */
 function signOut() {
   askFabSync(true); // (the Ask button goes with the sign-in)
-  S.token = ''; try { localStorage.removeItem('bobcat-token'); } catch {}
+  S.token = ''; try { localStorage.removeItem('bobcat-token'); sessionStorage.removeItem('bobcat-tab'); } catch {}
   S.chosen = false; S.hist = null; S.view = null; $('#rail').hidden = true; $('.app').classList.add('landing'); showLogin();
 }
 const MS_LOGO = '<svg width="18" height="18" viewBox="0 0 21 21" aria-hidden="true" style="vertical-align:-3px;margin-right:8px"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>';
@@ -12141,10 +12141,13 @@ async function start() {
   S.access = me.access || { full: me.user.kind === 'admin', pages: {}, limit: 'own' }; S.full = !!S.access.full; S.architect = !!me.user.architect; S.isAdmin = S.full; S.unlimited = S.full || S.access.limit === 'none';
   S.myScope = me.scope; S.archiveBefore = me.archiveBefore || S.archiveBefore;
   if (me.equipment?.length) EQUIPMENT = me.equipment;
-  if (me.companies?.length) COMPANIES = me.companies;
+  COMPANIES = me.companies || []; // only the companies this login can open (dash.ts /me)
   try { S.favs = new Set((await api('/favorites')).map(u => String(u.id))); } catch {}
   S.multi = !!me.multi; // held to some companies: they choose between theirs
-  const L = lsGet('bobcat-last', null); let mine = L && L.u === S.uid ? L : null; if (mine) S.startPage = mine.page || null;
+  /* Everyone starts on Choose a company, with only the companies they can open (the owner, 2026-11-12: "everyone to have the same landing
+     page and have to pick what company (that they have access to) they want to go into"). A refresh of the same tab stays where it was. */
+  let mine = null; try { const L = JSON.parse(sessionStorage.getItem('bobcat-tab') || 'null'); if (L && L.u === S.uid) mine = L; } catch { /* fine */ }
+  if (mine) S.startPage = mine.page || null;
   // a popped-out window (popOut): its own page and company, from its address the first time, then from this window's own memory (refresh)
   const PQ = new URLSearchParams(location.search);
   let pop = PQ.get('pop') === '1' && PQ.get('page') ? { co: PQ.get('co') || '', page: PQ.get('page'), job: PQ.get('job') || '', emp: PQ.get('emp') || '' } : null;
@@ -12155,10 +12158,9 @@ async function start() {
     if (pop.job) S.jobPage = pop.job; // the job number (S.JOBS key)
     if (pop.emp) S.empPage = pop.emp;
   }
-  if (S.full || S.multi) {
-    if (mine && (mine.co ? COMPANIES.includes(mine.co) : S.full)) return chooseCompany(mine.co || null); // last company (null: All companies)
-    S.startPage = null; showLanding();
-  } else await chooseCompany(me.company);
+  if (!COMPANIES.length) return chooseCompany(me.company); // no company to choose (a login with nothing but its own time): straight in
+  if (mine && (mine.co ? COMPANIES.includes(mine.co) : S.full)) return chooseCompany(mine.co || null); // this tab's company (null: All companies)
+  S.startPage = null; showLanding();
 }
 setInterval(() => { if (S.token && S.chosen && !document.hidden) reloadLive().catch(() => {}); }, 30000);
 (async function () {
