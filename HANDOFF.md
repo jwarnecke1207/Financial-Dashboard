@@ -277,8 +277,12 @@ invoices.ts; each added once and logged)
 **Job Requests** (owner, 2026-11-10; `routes/jobRequests.ts`, page id `jobrequests`)
 - Supers send in new jobs: company, job type, address/city, area, FCC, Atmos work order / project #, plus files ("What's the work?" box taken off 2026-11-10)
   (drag and drop). No need-by date or notes (owner said not needed). Anyone with Change on Permit Requests got Change on Job Requests (one time, logged).
-- The office (full access in the company + Change on Jobs) opens a request: **Enter job** (new job #, or an existing one when
+- The office (full access in the company + Change on Jobs, OR the **Enter job requests** tag with Change on Job Requests, e.g. the
+  Payroll admin role, owner 2026-11-12) opens a request: **Enter job** (new job #, or an existing one when
   ticked; files copied into the job's Files; no notes box) with an optional "Anything still missing?", and/or **Missing Info**.
+- **Send to Permits** (owner, 2026-11-12): the office turns a request into a permit request on the Permits page (address, area,
+  FCC, job #, needed by, expedite, note, files); the super who sent it follows it on Permit Requests. An address with an open
+  permit gets it noted instead. A job entered later fills in the permit's job #.
 - Missing Info is separate from entering (owner, 2026-11-10): a job can get its number and still wait on info. The requester's Home
   (and top of Job Requests) has a **Job Requests** chart: waiting on info (red, Fix it), with the office, and jobs entered in the
   last 14 days with their job numbers. A waiting-on-info row stays until they send the info; on an entered job the office then
