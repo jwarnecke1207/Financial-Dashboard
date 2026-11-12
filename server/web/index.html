@@ -35,6 +35,7 @@ nav.rail>*{flex-shrink:0}
 nav.rail::-webkit-scrollbar{width:6px}nav.rail::-webkit-scrollbar-thumb{background:var(--rail-line);border-radius:3px}
 .brand{padding:2px 6px 20px}
 .brand img{display:block;width:100%;max-width:190px;height:auto}
+.brand .home-logo{display:block;width:100%;padding:0;border:0;background:none;cursor:pointer;border-radius:6px}.brand .home-logo:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 .brand small{display:block;font:700 10.5px var(--f-body);letter-spacing:.12em;color:var(--rail-ink);margin-top:10px;overflow-wrap:anywhere}
 nav.rail button{all:unset;cursor:pointer;padding:9px 12px;border-radius:var(--r-sm);font-weight:600;color:var(--rail-ink);transition:background .12s,color .12s}
 nav.rail button:hover{background:var(--rail-hover);color:var(--rail-hover-ink)}
@@ -1503,7 +1504,7 @@ MODULES.push({
   mount(root) {
     const k = homeKind(), opts = HOME_KINDS.filter(([v]) => homeOk(v));
     const sub = $('#main .head p'); if (sub) sub.textContent = HOME_KINDS.find(x => x[0] === k)[2];
-    $('#head-actions').innerHTML = (opts.length > 1 ? `<label class="small mute" style="display:flex;gap:8px;align-items:center;font-weight:600">Home for<select id="home-kind" class="in" style="width:auto;padding:6px 10px">${opts.map(([v, l]) => `<option value="${v}"${v === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` : '') + ' <button class="btn pri" data-jsanew>+ New JSA</button>';
+    $('#head-actions').innerHTML = (opts.length > 1 ? `<label class="small mute" style="display:flex;gap:8px;align-items:center;font-weight:600">Home for<select id="home-kind" class="in" style="width:auto;padding:6px 10px">${opts.map(([v, l]) => `<option value="${v}"${v === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` : '') + (jsaBtn() ? ' <button class="btn pri" data-jsanew>+ New JSA</button>' : '');
     if (!S.previewing) {
       $('#head-actions').insertAdjacentHTML('afterbegin', '<button class="btn" id="home-arr" title="Drag tiles to move them, drag a corner to size them">Arrange</button> <button class="btn" id="home-cust" title="Add tiles to your Home">Add tiles</button> ');
       $('#home-cust').onclick = () => homeTilesEdit(k);
@@ -11023,8 +11024,8 @@ function railOpen(on) {
 $('#railtab').onclick = () => railOpen(!document.body.classList.contains('rail-open'));
 $('#rail-scrim').onclick = () => railOpen(false);
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('rail-open')) railOpen(false); });
-document.addEventListener('click', e => { if (document.body.classList.contains('rail-open') && e.target.closest('#rail button[data-id], #rail [data-switch], #rail [data-signout], #rail [data-jsanew], #gs-panel .gs-i')) railOpen(false); });
-/* + New JSA (side menu, Home): everyone can fill one in and submit it, whether or not they can open the JSAs page */
+document.addEventListener('click', e => { if (document.body.classList.contains('rail-open') && e.target.closest('#rail button[data-id], #rail [data-switch], #rail [data-home], #rail [data-signout], #rail [data-jsanew], #gs-panel .gs-i')) railOpen(false); });
+/* + New JSA (Choose a company, side menu, Home): foremen and superintendents (jsaBtn) fill one in and submit it, whether or not they can open the JSAs page */
 async function newJsa() {
   const m = MODULES.find(x => x.id === 'jsas');
   if (!m.d) { try { m.d = { form: await api('/dash/jsas/form'), jsas: [], files: [] }; } catch (e) { return toast(e.message); } }
@@ -12013,13 +12014,16 @@ function railGroup(label, on) {
 function railCurrent() {
   document.querySelectorAll('#rail button.grp').forEach(b => { const box = document.querySelector(`#rail [data-gi="${CSS.escape(b.dataset.grp)}"]`); b.classList.toggle('cur', !!box && box.hidden && !!box.querySelector('[aria-current="page"]')); });
 }
+/** the logo at the top left (the owner, 2026-11-12: "if you click on the logo it just takes you to their home page"): Home in this company, or
+    the page the company opens on when this login has no Home */
+function goHome() { const ok = allowedModules(); if (ok.length) go(ok.includes('overview') ? 'overview' : ok[0]); }
 function buildRail() {
   const sub = (S.company || 'ALL COMPANIES').toUpperCase() + (S.myScope && S.myScope.codes && S.myScope.codes.length ? ' · ' + S.myScope.codes.join(', ').toUpperCase() : '');
   const canSwitch = COMPANIES.length > 0 && !S.previewing; // everyone can go back to Choose a company (their companies, New JSA...)
-  $('#rail').innerHTML = `<div class="brand"><img src="logo.png" alt="Bobcat Contracting L.L.C."><small>${esc(sub)}</small></div><div class="gsearch"><input id="gs" type="search" placeholder="Search everything" aria-label="Search everything (Ctrl+K)" title="Ctrl+K or / to search from anywhere" autocomplete="off"></div>${canSwitch ? '<button data-switch class="switch">← Switch company</button>' : ''}${S.company === FLEET_CO ? flYardSel() : jsaBtn() ? '<button data-jsanew class="switch" title="Fill in and submit a Job Safety Analysis">+ New JSA</button>' : ''}${S.previewing ? '' : '<button data-popout id="pop-out" class="switch" title="Open the page you\'re on in its own window, to drag to another monitor">⧉ Pop out this page</button>'}` +
+  $('#rail').innerHTML = `<div class="brand"><button type="button" class="home-logo" data-home title="Home" aria-label="Go to your Home page"><img src="logo.png" alt="Bobcat Contracting L.L.C."></button><small>${esc(sub)}</small></div><div class="gsearch"><input id="gs" type="search" placeholder="Search everything" aria-label="Search everything (Ctrl+K)" title="Ctrl+K or / to search from anywhere" autocomplete="off"></div>${canSwitch ? '<button data-switch class="switch">← Switch company</button>' : ''}${S.company === FLEET_CO ? flYardSel() : jsaBtn() ? '<button data-jsanew class="switch" title="Fill in and submit a Job Safety Analysis">+ New JSA</button>' : ''}${S.previewing ? '' : '<button data-popout id="pop-out" class="switch" title="Open the page you\'re on in its own window, to drag to another monitor">⧉ Pop out this page</button>'}` +
     railMenu() +
     `<div class="foot">${archBox()}</div><div class="foot" id="foot" style="margin-top:0">${esc(S.userName)} · <a href="#" data-signout style="color:inherit">Sign out</a></div>`;
-  $('#rail').onclick = e => { if (e.target.closest('[data-signout]')) { e.preventDefault(); return signOut(); } if (e.target.closest('[data-switch]')) return showLanding(); const g = e.target.closest('button[data-grp]'); if (g) return railGroup(g.dataset.grp, g.getAttribute('aria-expanded') !== 'true'); const b = e.target.closest('button[data-id]'); if (b) go(b.dataset.id); };
+  $('#rail').onclick = e => { if (e.target.closest('[data-signout]')) { e.preventDefault(); return signOut(); } if (e.target.closest('[data-switch]')) return showLanding(); if (e.target.closest('[data-home]')) return goHome(); const g = e.target.closest('button[data-grp]'); if (g) return railGroup(g.dataset.grp, g.getAttribute('aria-expanded') !== 'true'); const b = e.target.closest('button[data-id]'); if (b) go(b.dataset.id); };
   $('#rail').querySelectorAll('button[data-id]').forEach(b => b.setAttribute('aria-current', S.view && b.dataset.id === (S.view.parent || S.view.id) ? 'page' : 'false'));
   gsWire();
 }
