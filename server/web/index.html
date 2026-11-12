@@ -375,6 +375,9 @@ th.sortable:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;margin-bottom:16px}
 .cbox h2{margin-bottom:2px}
 .csub{color:var(--mute);font-size:12px;margin-bottom:12px}
+.hc-row[data-cgo]{cursor:pointer;border-radius:6px}.hc-row[data-cgo]:hover,.hc-row[data-cgo]:focus-visible{background:var(--panel2);outline:none}
+.cj-views{display:flex;gap:6px 8px;flex-wrap:wrap;align-items:center;margin:0 0 12px}.cj-views .archive{margin:0 6px 0 0}#cvq{display:contents}
+.cj-more{flex-basis:100%}.cj-more summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--mute);width:max-content}
 .hc-row{display:grid;grid-template-columns:minmax(70px,34%) minmax(0,1fr) auto;gap:10px;align-items:center;margin:8px 0;font-size:12.5px}
 .hc-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .hc-label small{display:block;color:var(--mute);font-weight:400;font-size:11px;overflow:hidden;text-overflow:ellipsis}
@@ -6785,13 +6788,13 @@ const legend = items => `<div class="clegend">${items.map(([c, t]) => `<span><i 
 function divBars(items) {
   if (!items.length) return '';
   const max = Math.max(1e-9, ...items.map(i => Math.abs(i.value)));
-  return items.map(i => `<div class="hc-row" title="${esc(i.label + (i.sub ? ' · ' + i.sub : ''))}"><div class="hc-label">${esc(i.label)}${i.sub ? `<small>${esc(i.sub)}</small>` : ''}</div><div class="hc-track div"><div class="hc-fill" style="${i.value >= 0 ? `left:50%;width:${(i.value / max * 50).toFixed(1)}%;background:var(--good)` : `right:50%;width:${(-i.value / max * 50).toFixed(1)}%;background:var(--bad)`}"></div></div><div class="hc-val">${esc(i.text)}</div></div>`).join('');
+  return items.map(i => `<div class="hc-row"${i.go ? ` data-cgo="${esc(i.go)}" role="button" tabindex="0"` : ''} title="${esc(i.label + (i.sub ? ' · ' + i.sub : '') + (i.go ? ' · tap to see these jobs' : ''))}"><div class="hc-label">${esc(i.label)}${i.sub ? `<small>${esc(i.sub)}</small>` : ''}</div><div class="hc-track div"><div class="hc-fill" style="${i.value >= 0 ? `left:50%;width:${(i.value / max * 50).toFixed(1)}%;background:var(--good)` : `right:50%;width:${(-i.value / max * 50).toFixed(1)}%;background:var(--bad)`}"></div></div><div class="hc-val">${esc(i.text)}</div></div>`).join('');
 }
 /* two bars per row (for example revenue and cost) */
 function pairBars(items, ca, cb) {
   if (!items.length) return '';
   const max = Math.max(1, ...items.map(i => Math.max(i.a, i.b)));
-  return items.map(i => `<div class="hc-row pair" title="${esc(i.label)}"><div class="hc-label">${esc(i.label)}</div><div><div class="hc-track"><div class="hc-fill" style="width:${(i.a / max * 100).toFixed(1)}%;background:${ca}"></div></div><div class="hc-track" style="margin-top:3px"><div class="hc-fill" style="width:${(Math.max(0, i.b) / max * 100).toFixed(1)}%;background:${cb}"></div></div></div><div class="hc-val">${esc(i.text)}</div></div>`).join('');
+  return items.map(i => `<div class="hc-row pair"${i.go ? ` data-cgo="${esc(i.go)}" role="button" tabindex="0"` : ''} title="${esc(i.label + (i.go ? ' · tap to see these jobs' : ''))}"><div class="hc-label">${esc(i.label)}</div><div><div class="hc-track"><div class="hc-fill" style="width:${(i.a / max * 100).toFixed(1)}%;background:${ca}"></div></div><div class="hc-track" style="margin-top:3px"><div class="hc-fill" style="width:${(Math.max(0, i.b) / max * 100).toFixed(1)}%;background:${cb}"></div></div></div><div class="hc-val">${esc(i.text)}</div></div>`).join('');
 }
 /* one bar per row, or stacked parts [{v, c}] */
 function stackBars(items) {
@@ -6808,16 +6811,17 @@ function costCharts(list) {
   if (!list.length) return '';
   const area = r => custCode(r[0]).toUpperCase();
   const dim = groupBy(list, cf.company ? area : r => r[12] || 'No company');
-  const dimItems = [...dim].map(([k, rs]) => { const rev = sum(rs, r => r[3]), pr = sum(rs, r => r[5]); return { label: k, value: pr, rev, text: `${money(pr)}${rev > 0 ? ' · ' + Math.round(pr / rev * 100) + '%' : ''}` }; }).sort((a, b) => b.rev - a.rev).slice(0, 8);
-  const cls = [...groupBy(list, r => r[11] || 'No class')].map(([k, rs]) => { const rev = sum(rs, r => r[3]), cost = sum(rs, r => r[4]); return { label: k, a: rev, b: cost, text: rev > 0 ? Math.round((rev - cost) / rev * 100) + '% margin' : '—' }; }).sort((a, b) => b.a - a.a).slice(0, 6);
+  const dimItems = [...dim].map(([k, rs]) => { const rev = sum(rs, r => r[3]), pr = sum(rs, r => r[5]); return { label: k, value: pr, rev, go: cf.company ? 'area|' + k : 'company|' + (k === 'No company' ? '__none' : k), text: `${money(pr)}${rev > 0 ? ' · ' + Math.round(pr / rev * 100) + '%' : ''}` }; }).filter(i => i.rev || i.value).sort((a, b) => b.rev - a.rev).slice(0, 8);
+  // (a class with no revenue and no costs is left out: an empty row says nothing)
+  const cls = [...groupBy(list, r => r[11] || '')].map(([k, rs]) => { const rev = sum(rs, r => r[3]), cost = sum(rs, r => r[4]); return { label: k || 'No class', go: k ? 'cls|' + k : '', a: rev, b: cost, text: rev > 0 ? Math.round((rev - cost) / rev * 100) + '% margin' : 'no revenue yet' }; }).filter(i => i.a > 0 || i.b > 0).sort((a, b) => b.a - a.a).slice(0, 6);
   const byProfit = list.filter(r => !isOverhead(r)).sort((a, b) => b[5] - a[5]), // overhead accounts are never in the charts
      best = byProfit.slice(0, 5), worst = byProfit.slice(-5).reverse().filter(r => r[5] < 0);
-  const jobItem = r => ({ label: r[0], sub: (r[1] || '').replace(r[0], '').trim().slice(0, 30), value: r[5], text: money(r[5]) });
-  const pm = [...groupBy(list, r => r[6] || 'Unassigned')].map(([k, rs]) => { const rev = sum(rs, r => r[3]), pr = sum(rs, r => r[5]); return { label: k, rev, value: rev > 0 ? Math.max(-100, Math.min(100, pr / rev * 100)) : 0, text: `${rev > 0 ? Math.round(pr / rev * 100) + '%' : '—'} · ${money(rev)}` }; }).sort((a, b) => b.rev - a.rev).slice(0, 8);
-  return cbox(cf.company ? 'Profit by area' : 'Profit by company', 'Jobs only (overhead accounts left out), job to date, biggest revenue first. Green is profit, red is loss.', divBars(dimItems)) +
-    cbox('Revenue vs costs by class', 'How each way of billing is performing.', legend([[GOLD, 'Revenue'], [INKISH, 'Costs']]) + pairBars(cls, GOLD, INKISH)) +
-    cbox('Best and worst jobs', 'Five most profitable and the biggest losses.', divBars([...best.map(jobItem), ...worst.map(jobItem)])) +
-    cbox('Margin by project manager', 'Profit as a share of revenue, top managers by revenue.', divBars(pm));
+  const jobItem = r => ({ label: r[0], sub: cjDesc(r).slice(0, 30), value: r[5], go: 'job|' + r[0], text: money(r[5]) });
+  const pm = [...groupBy(list, r => r[6] || '')].filter(([k]) => k).map(([k, rs]) => { const rev = sum(rs, r => r[3]), pr = sum(rs, r => r[5]); return { label: k, rev, go: 'pm|' + k, value: rev > 0 ? Math.max(-100, Math.min(100, pr / rev * 100)) : 0, text: `${rev > 0 ? Math.round(pr / rev * 100) + '%' : '—'} · ${money(rev)}` }; }).filter(i => i.rev > 0).sort((a, b) => b.rev - a.rev).slice(0, 8);
+  return cbox(cf.company ? 'Profit by area' : 'Profit by company', 'Jobs only (overhead accounts left out), job to date, biggest revenue first. Green is profit, red is loss. Tap one to see its jobs.', divBars(dimItems)) +
+    cbox('Revenue vs costs by class', 'How each way of billing is performing. Tap one to see its jobs.', legend([[GOLD, 'Revenue'], [INKISH, 'Costs']]) + pairBars(cls, GOLD, INKISH)) +
+    cbox('Best and worst jobs', 'Five most profitable and the biggest losses. Tap one to open it.', divBars([...best.map(jobItem), ...worst.map(jobItem)])) +
+    cbox('Margin by project manager', 'Profit as a share of revenue, top managers by revenue. Tap one to see their jobs.', divBars(pm));
 }
 function billCharts(wk, nr) {
   const billed = wk.filter(r => r[6]).length, pct = wk.length ? billed / wk.length * 100 : 0, hrsBilled = sum(wk.filter(r => r[6]), r => r[3]), hrsAll = sum(wk, r => r[3]);
@@ -6830,7 +6834,10 @@ function billCharts(wk, nr) {
 
 /* ============ MODULE: Job Costing (admins) ============ */
 /* Rows come from the NetSuite Job Profit report an admin uploads here: [number, description, lastUpdate, revenue, costs, profit, manager, w/o, department, inactive, state, class, company, appHours, inApp] */
-let cf = { q: '', status: 'all', counted: 'all', since: '', company: '', area: '', cls: '', pm: '', loss: false, ovh: false, page: 0, sort: { key: 'costs', dir: 'desc' } };
+let cf = { q: '', status: 'active', view: 'all', since: '', company: '', area: '', cls: '', pm: '', ovh: false, page: 0, sort: { key: 'costs', dir: 'desc' } };
+/* quick views (job costing clean-up #3, 2026-11-12): one tap each, on top of Search / Company / Area and "Active jobs only" */
+const CJ_VIEWS = [['all', 'All', () => true], ['losing', 'Losing money', r => r[5] < 0], ['under30', 'Under 30% profit', r => (r[3] > 0 || r[4] > 0) && !(margin(r) >= 30)],
+  ['norev', 'Costs, no revenue', r => r[4] > 0 && !(r[3] > 0)], ['leftout', 'Left out', r => !!r[15]]];
 /* Overhead (the user, 2026-11-06, job costing clean-up #1): the -00000 numbers are non-billable cost accounts (yard, shop, non-billable
    time), not jobs. They're kept out of the job totals, the jobs list and the charts, and shown as their own Overhead total, with the
    profit left after paying for them. Tapping the Overhead tile lists them; a search finds them too. */
@@ -6865,26 +6872,34 @@ MODULES.push({
   id: 'costing', label: 'Job Costing', title: 'Job Costing', sub: 'Revenue, cost and profit by job, from your NetSuite Job Profit report.', // anyone with the Job Costing page; a company login sees its company only (2026-11-10)
   async mount(root) {
     $('#head-actions').innerHTML = `<button class="btn" id="cexp">Export CSV</button>${S.unlimited && may('costing', 'edit') ? ' <button class="btn pri" id="cup">Upload NetSuite report</button><input type="file" id="cfile" accept=".xlsx,.xls,.csv" hidden>' : ''}`; // the report holds every company: uploading is every-company only
-    root.innerHTML = `<div class="notice small" id="cmeta">Loading…</div>
+    root.innerHTML = `<div class="small" id="cmeta" style="margin-bottom:10px">Loading…</div>
       <div class="bar"><label class="f" style="flex:3 1 240px">Search<input id="cq" type="search" placeholder="Job #, description, project manager" value="${esc(cf.q)}"></label>
         <label class="f">Company<select id="cco"></select></label>
-        <label class="f">Area<select id="car"></select></label>
-        <label class="f">Status<select id="cs"><option value="all">All jobs</option><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
-        <label class="f">Counted<select id="cx"><option value="all">All jobs</option><option value="yes">Counted</option><option value="no">Left out</option></select></label>
-        <label class="f" title="Hides jobs whose most recent cost update is before this date">Cost update after<input type="date" id="cd"></label>
-        <label class="f">Class<select id="cc"><option value="">All</option></select></label>
-        <label class="f">Project manager<select id="cm"><option value="">All</option></select></label>
-        <label class="archive" style="margin:0 0 8px"><input type="checkbox" id="cl"> Only jobs losing money</label>
-      <button class="btn sm" id="cu30" style="margin:0 0 8px 12px" title="Jobs whose profit is under 30% of revenue, including jobs with costs and no revenue yet">Under 30% profit</button></div>
+        <label class="f">Area<select id="car"></select></label></div>
+      <div class="cj-views"><label class="archive" title="Inactive jobs are closed out in NetSuite. Untick to see them too."><input type="checkbox" id="cact"> Active jobs only</label><span id="cvq"></span>
+        <details class="cj-more" id="cmore"><summary>More filters</summary><div class="bar" style="margin-top:8px">
+          <label class="f">Class<select id="cc"><option value="">All</option></select></label>
+          <label class="f">Project manager<select id="cm"><option value="">All</option></select></label>
+          <label class="f" title="Hides jobs whose most recent cost update is before this date">Cost update after<input type="date" id="cd"></label>
+          <button class="btn sm" id="cclr" style="align-self:flex-end;margin-bottom:8px">Clear these</button></div></details></div>
       <div class="kpis" id="ck"></div><div class="charts" id="cch"></div><div id="cvw"></div><div class="tablewrap" id="ctb"></div><div class="pager" id="cpg"></div>`;
     $('#cvw').onclick = e => { if (e.target.closest('[data-cvjobs]')) { cf.ovh = false; cf.page = 0; this.update(); } };
 if (!S.navBack) { cf.company = S.company || ''; cf.area = ''; } // back: keep the company and area picked
-    $('#cs').value = cf.status; $('#cx').value = cf.counted; $('#cd').value = cf.since; $('#cl').checked = cf.loss;
-    const set = () => { cf.q = $('#cq').value; cf.status = $('#cs').value; cf.counted = $('#cx').value; cf.since = $('#cd').value; cf.cls = $('#cc').value; cf.pm = $('#cm').value; cf.loss = $('#cl').checked; cf.page = 0; this.update(); };
-    $('#cq').oninput = debounce(set, 200); ['cs', 'cx', 'cd', 'cc', 'cm', 'cl'].forEach(i => $('#' + i).onchange = set);
-    // under 30% profit (profit ÷ revenue); a job with costs and no revenue yet counts as under
-    const u30 = () => { $('#cu30').classList.toggle('pri', !!cf.under30); $('#cu30').textContent = cf.under30 ? 'Under 30% profit ✕' : 'Under 30% profit'; };
-    $('#cu30').onclick = () => { cf.under30 = !cf.under30; cf.page = 0; u30(); this.update(); }; u30();
+    $('#cact').checked = cf.status === 'active'; $('#cd').value = cf.since;
+    if (cf.cls || cf.pm || cf.since) $('#cmore').open = true; // a filter in there is on: show it
+    const set = () => { cf.q = $('#cq').value; cf.status = $('#cact').checked ? 'active' : 'all'; cf.since = $('#cd').value; cf.cls = $('#cc').value; cf.pm = $('#cm').value; cf.page = 0; this.update(); };
+    $('#cq').oninput = debounce(set, 200); ['cact', 'cd', 'cc', 'cm'].forEach(i => $('#' + i).onchange = set);
+    $('#cclr').onclick = () => { $('#cc').value = ''; $('#cm').value = ''; $('#cd').value = ''; set(); };
+    // a quick view: tap again to go back to All; "Under 30% profit" counts a job with costs and no revenue yet as under
+    $('#cvq').onclick = e => { const b = e.target.closest('[data-cv]'); if (!b) return; cf.view = cf.view === b.dataset.cv ? 'all' : b.dataset.cv; cf.ovh = false; cf.page = 0; this.update(); };
+    // a tapped chart bar: that company / area / class / manager's jobs, or the job itself
+    $('#cch').onclick = e => { const b = e.target.closest('[data-cgo]'); if (!b) return; const [k, ...v] = b.dataset.cgo.split('|'), val = v.join('|');
+      if (k === 'job') return this.open(val);
+      if (k === 'company') { if ($('#cco').disabled) return; cf.company = val; $('#cco').value = val; cf.area = ''; this.fillAreas(); }
+      else if (k === 'area') { cf.area = val; $('#car').value = val; }
+      else { cf[k] = val; $('#c' + (k === 'cls' ? 'c' : 'm')).value = val; $('#cmore').open = true; }
+      cf.ovh = false; cf.page = 0; this.update(); scrollToEl('#ctb'); };
+    $('#cch').onkeydown = e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('[data-cgo]')) { e.preventDefault(); e.target.click(); } };
     $('#ctb').onchange = e => this.toggleCount(e);
     $('#cco').onchange = () => { cf.company = $('#cco').value; cf.area = ''; this.fillAreas(); cf.page = 0; this.update(); };
     $('#car').onchange = () => { cf.area = $('#car').value; cf.page = 0; this.update(); };
@@ -6908,7 +6923,9 @@ if (!S.navBack) { cf.company = S.company || ''; cf.area = ''; } // back: keep th
     $('#cm').innerHTML = '<option value="">All</option>' + uniq(6).map(v => `<option>${esc(v)}</option>`).join(''); $('#cm').value = cf.pm;
     const m = this.data.meta;
     const own = this.data.company; // a company login: its company's projects, and no upload (that is every-company only)
-    $('#cmeta').innerHTML = m ? `Report loaded ${esc(new Date(m.at).toLocaleString())}${own ? '' : ` by ${esc(m.by)}${m.file ? ' (' + esc(m.file) + ')' : ''}`}: ${(own ? this.data.rows.length : m.count).toLocaleString()} projects${own ? ' for ' + esc(own) : ''}. These are NetSuite's numbers as of that export, not live.${own ? ' The office loads a fresh report.' : ' Upload a fresh report to update them.'}`
+    /* one line: how old NetSuite's numbers are (clean-up #5); orange after 14 days. The details are in its tooltip */
+    const age = m ? Math.floor((Date.now() - new Date(m.at)) / 864e5) : 0, old = age > 14;
+    $('#cmeta').innerHTML = m ? `<span class="pill${old ? ' warn' : ''}" style="font-size:12.5px" title="${esc(`Loaded ${new Date(m.at).toLocaleString()}${own ? '' : ` by ${m.by}${m.file ? ' (' + m.file + ')' : ''}`}: ${(own ? this.data.rows.length : m.count).toLocaleString()} projects. These are NetSuite's numbers as of that export, not live.`)}">NetSuite numbers from ${esc(fmtD(new Date(m.at).toISOString().slice(0, 10)))} · ${age === 0 ? 'today' : age === 1 ? '1 day old' : age + ' days old'}${old ? (own ? ' · the office loads a fresh one' : ' · time for a fresh report') : ''}</span>`
       : own ? 'No report loaded yet. The office loads the NetSuite Job Profit report.' : 'No report loaded yet. Click <b>Upload NetSuite report</b> and choose the Job Profit report (.xlsx or .csv).';
     this.update();
   },
@@ -6939,7 +6956,8 @@ if (!S.navBack) { cf.company = S.company || ''; cf.area = ''; } // back: keep th
   },
   filtered() {
     const q = cf.q.toLowerCase();
-    return (this.data?.rows || []).filter(r => (cf.ovh === null || !!q || isOverhead(r) === !!cf.ovh) && (cf.status === 'all' || (cf.status === 'inactive') === !!r[9]) && (cf.counted === 'all' || (cf.counted === 'no') === !!r[15]) && (!cf.since || (r[2] && r[2] >= cf.since)) && (!cf.company || (cf.company === '__none' ? !r[12] : r[12] === cf.company)) && (!cf.area || custCode(r[0]).toUpperCase() === cf.area) && (!cf.cls || r[11] === cf.cls) && (!cf.pm || r[6] === cf.pm) && (!cf.loss || r[5] < 0) && (!cf.under30 || ((r[3] > 0 || r[4] > 0) && !(margin(r) >= 30))) &&
+    const view = (CJ_VIEWS.find(v => v[0] === cf.view) || CJ_VIEWS[0])[2];
+    return (this.data?.rows || []).filter(r => (cf.ovh === null || !!q || isOverhead(r) === !!cf.ovh) && (cf.status !== 'active' || !r[9]) && (!cf.since || (r[2] && r[2] >= cf.since)) && (!cf.company || (cf.company === '__none' ? !r[12] : r[12] === cf.company)) && (!cf.area || custCode(r[0]).toUpperCase() === cf.area) && (!cf.cls || r[11] === cf.cls) && (!cf.pm || r[6] === cf.pm) && (cf.view === 'all' || view(r)) &&
       (!q || `${r[0]} ${r[1]} ${r[6]}`.toLowerCase().includes(q)));
   },
   /** the rows the filters allow, jobs and overhead accounts both (the totals split them) */
@@ -6951,6 +6969,8 @@ if (!S.navBack) { cf.company = S.company || ''; cf.area = ''; } // back: keep th
     const list = sortList(this.filtered(), cf.sort, COST_KEYS), pages = Math.max(1, Math.ceil(list.length / CJ_PAGE)); cf.page = Math.min(cf.page, pages - 1);
     // the totals: jobs and overhead apart, whatever the list below is showing (a search narrows both)
     const all = this.scoped(), counted = all.filter(r => !r[15]), jobs = counted.filter(r => !isOverhead(r)), ovh = counted.filter(isOverhead);
+    { const v0 = cf.view; cf.view = 'all'; const base = this.scoped().filter(r => !isOverhead(r)); cf.view = v0;
+      $('#cvq').innerHTML = CJ_VIEWS.map(([id, label, f]) => `<button class="btn sm${cf.view === id ? ' pri' : ''}" data-cv="${id}">${esc(label)}${id === 'all' ? '' : ` <span class="small" style="opacity:.75">${base.filter(f).length.toLocaleString()}</span>`}</button>`).join(''); }
     const nOut = all.filter(r => r[15] && !isOverhead(r)).length;
     const rev = sum(jobs, r => r[3]), cost = sum(jobs, r => r[4]), profit = rev - cost, losing = jobs.filter(r => r[5] < 0).length;
     const oNet = -sum(ovh, r => r[5]), after = profit - oNet; // overhead: what the accounts cost, less anything billed to them
@@ -6961,8 +6981,12 @@ if (!S.navBack) { cf.company = S.company || ''; cf.area = ''; } // back: keep th
       cf.ovh = false;
       if (k !== 'jobs') { cf.sort = { key: k, dir: k === 'profit' ? 'asc' : 'desc' }; cf.page = 0; this.update(); toast(k === 'profit' ? 'Sorted by profit, the jobs losing the most first' : `Sorted by ${k === 'rev' ? 'revenue' : 'costs'}, biggest first`); } else { cf.page = 0; this.update(); }
       scrollToEl('#ctb'); };
-    $('#ck').innerHTML = kp('Jobs', jobs.length.toLocaleString(), `${losing.toLocaleString()} losing money${nOut ? ' · ' + nOut.toLocaleString() + ' left out' : ''}`) + kp('Revenue', money(rev), 'job to date') + kp('Costs', money(cost), 'job to date') + kp('Profit', money(profit), rev ? (profit / rev * 100).toFixed(1) + '% margin' : '')
-      + (ovh.length ? kp('Overhead (non-billable)', money(oNet), `${ovh.length} account${ovh.length === 1 ? '' : 's'} · <span style="font-weight:700;font-style:normal;color:var(${after < 0 ? '--bad' : '--good'})">${money(after)}</span> profit after overhead${rev ? ' (' + (after / rev * 100).toFixed(1) + '%)' : ''}`) : '');
+    $('#ck').innerHTML = kp('Jobs', jobs.length.toLocaleString(), `${cf.status === 'active' ? 'active · ' : ''}${losing.toLocaleString()} losing money${nOut ? ' · ' + nOut.toLocaleString() + ' left out' : ''}`) + kp('Revenue', money(rev), 'job to date') + kp('Costs', money(cost), 'job to date') + kp('Profit', money(profit), rev ? (profit / rev * 100).toFixed(1) + '% margin' : '')
+      // profit after overhead only when every job is counted: overhead is job to date for the whole company, so taking it off just the
+      // active jobs (or one quick view) would show a loss that isn't there
+      + (ovh.length ? kp('Overhead (non-billable)', money(oNet), `${ovh.length} account${ovh.length === 1 ? '' : 's'} · ` + (cf.status === 'all' && cf.view === 'all'
+        ? `<span style="font-weight:700;font-style:normal;color:var(${after < 0 ? '--bad' : '--good'})">${money(after)}</span> profit after overhead${rev ? ' (' + (after / rev * 100).toFixed(1) + '%)' : ''}`
+        : '<span title="Overhead is job to date for the whole company, so it is only taken off when every job is counted">untick <i>Active jobs only</i> for profit after overhead</span>')) : '');
     $('#cch').innerHTML = costCharts(jobs);
     $('#cvw').innerHTML = cf.ovh ? `<div class="notice small" style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap"><span>Showing the <b>overhead accounts</b> (the -00000 non-billable numbers). They're not in the job totals or charts.</span><button class="btn sm" data-cvjobs>Back to jobs</button></div>` : '';
     const rows = list.slice(cf.page * CJ_PAGE, (cf.page + 1) * CJ_PAGE), st = cf.sort;
