@@ -11906,6 +11906,8 @@ function oqTaskPrep(d) {
     m.col = m.col || OQ_CLIENT_COL[m.client] || null;
     const re = OQ_CLIENT_MX[m.client] || new RegExp(m.client.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), mx = d.matrix.find(c => re.test(c.name));
     m.roles = mx ? mx.roles : []; m.desc = {}; for (const r of m.roles) for (const i of r.items) if (i.id && i.desc && !m.desc[i.id]) m.desc[i.id] = i.desc;
+    m.custom = (T.customTasks || {})[m.client] || {}; m.soc = { ...(m.soc || {}) }; // tasks the OQ team added (or described) by hand win
+    for (const [id, x] of Object.entries(m.custom)) { m.desc[id] = x.desc; if (x.soc) m.soc[id] = x.soc; }
     m.by = new Map();
   }
   T.meta = T.clients[0] || null; // any export loaded
@@ -12034,6 +12036,7 @@ MODULES.push({
     root.innerHTML = `<div class="bar" id="om-views"></div><div class="bar" id="om-bar"></div><div id="om"><div class="empty small">Loading…</div></div>`;
     $('#om-views').onclick = e => { const b = e.target.closest('[data-omv]'); if (b) { oqm.view = b.dataset.omv; this.update(); } };
     $('#om').addEventListener('change', e => this.posChange(e));
+    $('#om').addEventListener('input', e => { if (e.target.id === 'om-tq') { oqm.tq = e.target.value; this.filterAll(); } });
     $('#om').addEventListener('click', e => this.posClick(e));
     $('#om').addEventListener('toggle', e => { if (e.target.dataset?.omothers != null) oqm.openOthers = e.target.open; }, true);
     $('#om').addEventListener('toggle', e => { const d = e.target; if (d.dataset?.ommother) { if (d.open) oqm.sel['open:' + d.dataset.ommother] = 1; else delete oqm.sel['open:' + d.dataset.ommother]; } }, true);
@@ -12116,7 +12119,8 @@ MODULES.push({
       ${edit ? `<div class="row" style="gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:10px">
         <label class="f" style="flex:0 1 340px" title="Start from another company's or rank's ticks for ${esc(m.client)}; Save to keep them">Copy the ticks from another rank<select data-omsame><option value="">Pick a company and rank…</option>${G.filter(x => x.key !== g.key).map(x => opt(x.key, `${x.co}: ${x.rank}`, '')).join('')}</select></label>
         <button class="btn" data-omnone>Untick all</button>${saved ? `<button class="btn" data-omback title="Forget the ticks: each person goes by their position's Matrix role again">Back to each position's role</button>` : ''}</div>` : ''}
-      ${(() => { // one column per rank (the user chose 2026-11-05): the workbook column this rank goes by, pre-ticked; the others tucked away
+      <div class="bar" style="gap:6px;margin:4px 0 10px">${[['all', 'Every task'], ['cols', "By the workbook's columns"]].map(([v, l]) => `<button class="btn sm${(oqm.list || 'all') === v ? ' pri' : ''}" data-omlist="${v}">${l}</button>`).join('')}</div>
+      ${(oqm.list || 'all') === 'all' ? this.allList(m, on, edit, tasks) : (() => { // one column per rank (the user chose 2026-11-05): the workbook column this rank goes by, pre-ticked; the others tucked away
         const box = r => { const ids = r.items.filter(i => i.id).map(i => i.id), nOn = ids.filter(id => on.has(id)).length;
           return `<div><h4 style="margin:0 0 6px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">${esc(r.name)} <span class="small mute">${nOn} of ${ids.length} ticked</span>${edit && ids.length ? ` <button class="btn sm" data-omrole="${esc(r.name)}" data-on="${nOn === ids.length ? 0 : 1}">${nOn === ids.length ? 'Untick this column' : 'Tick this column'}</button>` : ''}</h4>
             <div class="tablewrap"><table class="small"><thead><tr><th style="width:34px"></th><th>Task ID</th><th>SOC</th><th>Task</th></tr></thead><tbody>${r.items.map(i => i.label ? `<tr><td colspan="4" style="background:var(--panel2)"><b>${esc(i.label)}</b></td></tr>`
@@ -12133,6 +12137,35 @@ MODULES.push({
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px">${others.map(box).join('')}</div></details>` : ''}
           ${offMatrix.length ? `<div style="margin-top:12px"><h4 style="margin:0 0 6px">Not on the Matrix now</h4><div class="tablewrap"><table class="small"><tbody>${offMatrix.map(id => `<tr><td style="width:34px;text-align:center"><input type="checkbox" data-omt="${esc(id)}" checked${edit ? '' : ' disabled'}></td><td class="mono"><b>${esc(id)}</b></td><td>${esc(m.desc[id] || '')}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`; })()}</div>`;
     this.cur = { m, g, on, key, col, base: [...base] };
+    if ((oqm.list || 'all') === 'all') this.filterAll();
+  },
+  /* Every task (the owner, 2026-11-12: "if we had the whole list of tasks, and i could let the oq guys go check each box for what the
+     position needs"): one list of every task for this customer (the workbook's Matrix, the ISN export, and the ones added here), ticked
+     the same way (Save keeps it). The OQ team adds a task, or gives a task its description, below. */
+  allList(m, on, edit, tasks) {
+    const isn = new Set(m.codes || []), ids = [...new Set([...tasks.keys(), ...isn, ...Object.keys(m.custom || {}), ...on])].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    const f = oqm.form || {}, nOn = ids.filter(id => on.has(id)).length;
+    const row = id => {
+      const t0 = tasks.get(id), t = t0 && t0.in.some(x => x !== 'not on the Matrix now') ? t0 : null, c = m.custom?.[id], desc = m.desc[id] || '';
+      const where = [...(t ? t.in : []), ...(isn.has(id) ? ['on ISN'] : [])]; if (!where.length && !c && t0) where.push('not on the Matrix now');
+      return `<tr data-omrow="${esc((id + ' ' + desc + ' ' + where.join(' ')).toLowerCase())}" data-omon="${on.has(id) ? 1 : 0}"${on.has(id) ? '' : ' style="opacity:.7"'}>
+        <td style="width:34px;text-align:center"><input type="checkbox" data-omt="${esc(id)}"${on.has(id) ? ' checked' : ''}${edit ? '' : ' disabled'} aria-label="${esc(id)} required"></td>
+        <td class="mono" style="white-space:nowrap">${on.has(id) ? `<b>${esc(id)}</b>` : esc(id)}</td><td class="mono mute">${esc(m.soc?.[id] || '')}</td>
+        <td>${desc ? esc(desc) : '<span class="mute">(no description)</span>'}${c ? `<div class="small mute">${t || isn.has(id) ? 'described' : 'added'} by ${esc(c.by)} ${esc(fmtD(c.at))}</div>` : ''}</td>
+        <td class="small mute">${esc(where.join(' · ') || 'added here')}</td>
+        <td style="white-space:nowrap">${edit ? `<a href="#" data-omedit="${esc(id)}">${c ? 'Edit' : 'Describe'}</a>${c ? ` · <a href="#" data-omdel="${esc(id)}">${t || isn.has(id) ? 'Undo' : 'Remove'}</a>` : ''}` : ''}</td></tr>`;
+    };
+    return `${edit ? `<div class="card" style="margin:0 0 12px;padding:12px 14px;background:var(--panel2)"><b>${f.id ? `Task ${esc(f.id)}` : `Add a ${esc(m.client)} task`}</b> <span class="small mute">${f.id ? 'Change its description or SOC, then Save.' : 'A task that isn\'t on the list yet (or give one its description): it shows below to tick.'}</span>
+        <div class="row" style="gap:8px;align-items:end;flex-wrap:wrap;margin-top:6px"><label class="f" style="flex:0 1 120px">Task ID<input id="om-nid" value="${esc(f.id || '')}" placeholder="M14"${f.id ? ' readonly' : ''}></label><label class="f" style="flex:0 1 90px">SOC<input id="om-nsoc" value="${esc(f.soc || '')}" placeholder="1:1"></label>
+          <label class="f" style="flex:1 1 260px">Description<input id="om-ndesc" value="${esc(f.desc || '')}" placeholder="What the task is"></label><button class="btn pri" data-omadd>${f.id ? 'Save task' : 'Add task'}</button>${f.id ? ' <button class="btn" data-omcancel>Cancel</button>' : ''}</div></div>` : ''}
+      <div class="row" style="gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:8px"><label class="f" style="flex:1 1 240px">Find a task<input id="om-tq" type="search" placeholder="Task ID or description" value="${esc(oqm.tq || '')}"></label>
+        <span style="display:inline-flex;gap:4px">${[['all', `All ${ids.length}`], ['on', `Ticked ${nOn}`], ['off', `Not ticked ${ids.length - nOn}`]].map(([v, l]) => `<button class="btn sm${(oqm.show || 'all') === v ? ' pri' : ''}" data-omshow="${v}">${l}</button>`).join('')}</span></div>
+      <div class="tablewrap" style="max-height:70vh"><table class="small"><thead><tr><th></th><th>Task ID</th><th>SOC</th><th>Task</th><th>Where it's from</th><th></th></tr></thead><tbody id="om-all">${ids.map(row).join('')}</tbody></table></div>`;
+  },
+  /** show only the tasks that match the search and the All / Ticked / Not ticked buttons (no redraw, so typing keeps its place) */
+  filterAll() {
+    const q = (oqm.tq || '').trim().toLowerCase(), sh = oqm.show || 'all';
+    document.querySelectorAll('#om-all tr[data-omrow]').forEach(tr => { tr.hidden = (q && !tr.dataset.omrow.includes(q)) || (sh === 'on' && tr.dataset.omon !== '1') || (sh === 'off' && tr.dataset.omon === '1'); });
   },
   /* change the ticks without saving: redraw in place, keeping each role box scrolled where it was */
   setDraft(n) {
@@ -12173,7 +12206,14 @@ MODULES.push({
     if (t.matches('[data-omsame]') && t.value) { const o = this.groups().find(x => x.key === t.value), saved = o && this.d.T.rankTasks[`${m.client}|${o.co}|${o.rank}`]; if (o) return this.setDraft(new Set(saved || oqReqFor(this.d, m, o.people[0]).req)); }
   },
   async posClick(e) {
-    const b = e.target.closest('[data-omnone],[data-omback],[data-ommgo],[data-ommundo],[data-ommgroup],[data-omrole],[data-omsave],[data-omdiscard],[data-omsaveall]'); if (!b) return;
+    const b = e.target.closest('[data-omnone],[data-omback],[data-ommgo],[data-ommundo],[data-ommgroup],[data-omrole],[data-omsave],[data-omdiscard],[data-omsaveall],[data-omlist],[data-omshow],[data-omadd],[data-omcancel],[data-omedit],[data-omdel]'); if (!b) return;
+    if (b.matches('[data-omlist]')) { oqm.list = b.dataset.omlist; return this.drawTasks(); }
+    if (b.matches('[data-omshow]')) { oqm.show = b.dataset.omshow; document.querySelectorAll('#om [data-omshow]').forEach(x => x.classList.toggle('pri', x === b)); return this.filterAll(); }
+    if (b.matches('[data-omcancel]')) { oqm.form = null; return this.drawTasks(); }
+    if (b.matches('[data-omedit]')) { e.preventDefault(); const { m } = this.cur, id = b.dataset.omedit; oqm.form = { id, desc: m.desc[id] || '', soc: m.soc?.[id] || '' }; this.drawTasks(); $('#om-ndesc')?.focus(); return; }
+    const custom = async body => { try { await api('/dash/oq/custom-task', { method: 'PUT', body: { client: this.cur.m.client, ...body } }); oqm.form = null; this.d = await oqData(true); this.update(); toast(body.remove ? 'Task taken off' : `Task ${body.id} saved`); } catch (er) { toast(er.message); } };
+    if (b.matches('[data-omadd]')) { const id = $('#om-nid').value.trim(), desc = $('#om-ndesc').value.trim(); if (!id || !desc) return toast('Give the task ID and its description'); return custom({ id, desc, soc: $('#om-nsoc').value.trim() }); }
+    if (b.matches('[data-omdel]')) { e.preventDefault(); if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'click again'; return; } return custom({ id: b.dataset.omdel, remove: true }); }
     if (b.matches('[data-omnone]')) return this.setDraft(new Set());
     if (b.matches('[data-omsave]')) { const k = this.cur.key, list = oqm.drafts?.[k]; if (list) { delete oqm.drafts[k]; return this.putTasks(list); } return; }
     if (b.matches('[data-omdiscard]')) { delete oqm.drafts[this.cur.key]; if (oqm.bases) delete oqm.bases[this.cur.key]; return this.drawTasks(); }

@@ -165,7 +165,7 @@ export function taskData() {
     return { source: p.source, client: p.client, ext: p.ext_id, name: firstLast(p.name), location: p.location || "", qualified: p.qualified || "", tq: p.tasks_text || "", pid: t?.id ?? null, uid: t ? null : byName(p.name), tasks: tasks.get(`${p.source}|${p.client}|${p.ext_id}`) ?? [] };
   });
   let roles: Record<string, string> = {}; try { roles = JSON.parse((db.prepare("SELECT value FROM meta WHERE key = 'oq_roles'").get() as { value: string } | undefined)?.value || "{}"); } catch { /* none */ }
-  return { metas, people, roles, posTasks: metaJson<Record<string, string[]>>("oq_pos_tasks", {}), posMerge: metaJson<Record<string, string>>("oq_pos_merge", {}), rankTasks: metaJson<Record<string, string[]>>("oq_rank_tasks", {}),
+  return { metas, people, roles, posTasks: metaJson<Record<string, string[]>>("oq_pos_tasks", {}), posMerge: metaJson<Record<string, string>>("oq_pos_merge", {}), rankTasks: metaJson<Record<string, string[]>>("oq_rank_tasks", {}), customTasks: customTasks(),
     reprints: db.prepare("SELECT id, client, company, rank, task, isn_ext AS ext, emp_no, name, expires, dropped_at, by FROM oq_reprints WHERE done_at IS NULL ORDER BY expires").all() };
 }
 
@@ -224,6 +224,26 @@ function noteDrops(c: string, co: string, r: string, drops: unknown, adds: unkno
   const back = (Array.isArray(adds) ? adds : []).map((x) => posStr(x, 30)).filter(Boolean);
   if (back.length) db.prepare(`DELETE FROM oq_reprints WHERE done_at IS NULL AND client = ? AND company = ? AND rank = ? AND task IN (${back.map(() => "?").join(",")})`).run(c, co, r, ...back);
   return n;
+}
+/* Tasks the OQ team adds by hand (the owner, 2026-11-12: "i need the OQ team to be able to add individual tasks"), per customer:
+   meta oq_custom_tasks {"<customer>": {"<task id>": {desc, soc, by, at}}}. A task the workbook or ISN already has can be given (or have
+   corrected) its description and SOC the same way. They go in the OQ Matrix's whole task list, to tick for each company and rank. */
+type CustomTask = { desc: string; soc: string; by: string; at: string };
+export const customTasks = () => metaJson<Record<string, Record<string, CustomTask>>>("oq_custom_tasks", {});
+export function setCustomTask(client: unknown, id: unknown, desc: unknown, soc: unknown, remove: unknown, by: string) {
+  const c = posStr(client, 60), t = posStr(id, 30).toUpperCase();
+  if (!c) throw new TaskError(400, "Pick the customer");
+  if (!t || !/^[A-Z0-9][A-Z0-9.\- ]*$/i.test(t)) throw new TaskError(400, "Give the task ID (letters and numbers, like M14 or 7.10)");
+  const all = customTasks(), list = (all[c] ||= {});
+  if (remove === true) { if (!list[t]) throw new TaskError(404, "That task isn't one added here"); delete list[t]; }
+  else {
+    const d = posStr(desc, 200); if (!d) throw new TaskError(400, "Give the task a description");
+    list[t] = { desc: d, soc: posStr(soc, 10).replace(/^(\d+)\s*(to|:)\s*(\d+)$/i, "$1:$3"), by, at: new Date().toISOString().slice(0, 10) };
+  }
+  if (!Object.keys(list).length) delete all[c];
+  putMeta("oq_custom_tasks", all);
+  console.log(`OQ task ${remove === true ? "removed" : "saved"}: ${c} ${t} by ${by}`);
+  return { ok: true, customTasks: all };
 }
 export function reprintDone(id: number, by: string) {
   const r = db.prepare("UPDATE oq_reprints SET done_at = datetime('now'), done_by = ? WHERE id = ? AND done_at IS NULL").run(by, id);
