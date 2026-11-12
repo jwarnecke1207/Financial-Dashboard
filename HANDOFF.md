@@ -270,6 +270,8 @@ invoices.ts; each added once and logged)
 **OQs** (company "OQs")
 - The **OQ tracker workbook stays the master**; uploads update the dashboard. ISN Qualification Summary exports give
   every task's date per customer.
+  ISN's export only saves the page on screen (a web page saved as .xls, people on Sheet2), so each upload **adds to** what's
+  loaded: the people in the file are updated, everyone else keeps theirs (2026-11-12). Upload every page, or show all on one page.
 - Required tasks are set on the **OQ Matrix** by **company → rank → customer** (rank = the Employees profile rank, not the
   workbook position). Only required tasks count toward dates. Superintendents need no OQs unless tasks are ticked for them.
 - Poly people work **Atmos only**; for them the F series is the Fusion column.
