@@ -755,7 +755,7 @@ function renderLanding() {
   $('#main').innerHTML = `<div class="landing-wrap"><img class="logo-big" src="logo.png" alt="Bobcat Contracting L.L.C.">
     <h1>Choose a company</h1><p class="mute" style="margin:6px 0 18px">Each company shows only its own data.</p>
     <div class="tiles">${COMPANIES.map(c => `<button class="tile" data-co="${esc(c)}"><span class="tn">${esc(c)}</span></button>`).join('')}</div>
-    <div style="margin-top:22px;display:flex;gap:16px;flex-wrap:wrap;align-items:center">${S.full && !S.previewing ? '<button class="btn" data-co="">All companies (admin view)</button>' : ''}${may('incidents', 'edit') ? '<button class="btn pri" data-newinc>+ New incident report</button>' : ''}<button class="btn pri" data-newjsa>+ New JSA</button>${archBox()} <button class="btn sm" data-signout>Sign out</button></div></div>`;
+    <div style="margin-top:22px;display:flex;gap:16px;flex-wrap:wrap;align-items:center">${S.full && !S.previewing ? '<button class="btn" data-co="">All companies (admin view)</button>' : ''}${may('incidents', 'edit') ? '<button class="btn pri" data-newinc>+ New incident report</button>' : ''}${jsaBtn() ? '<button class="btn pri" data-newjsa>+ New JSA</button>' : ''}${archBox()} <button class="btn sm" data-signout>Sign out</button></div></div>`;
   $('#main').onclick = e => {
     if (e.target.closest('[data-signout]')) return signOut();
     if (e.target.closest('[data-newinc]')) { S.newIncident = true; return chooseCompany(SAFETY_CO); } // opens Safety's Incident Reports with a blank First Call form
@@ -763,6 +763,9 @@ function renderLanding() {
     const b = e.target.closest('[data-co]'); if (b) chooseCompany(b.dataset.co || null);
   };
 }
+/** the + New JSA button (Choose a company, the sidebar): foremen and superintendents, by the "New JSA button" tag on their role (the owner,
+    2026-11-12); full access doesn't get it (the JSAs page has its own) */
+const jsaBtn = () => (S.previewing || !S.full) && may('jsanew');
 function showLanding() { if (!drawerMayClose()) return; S.chosen = false; S.company = null; S.crew = []; S.view = null; S.hist = null; navReset(); closeDrawer(); renderLanding(); }
 /* Pop out (the owner, 2026-11-11: "a pop out window so that we can use multiple monitors"): the page you're on opens in its own window,
    in the same company (and the same job or person), to drag to another monitor. The sign-in is shared, so it opens straight in. Each
@@ -6271,6 +6274,7 @@ const ACCESS_PAGES = [
   { id: 'bids', g: 'Jobs', label: 'Bids', note: 'needs the Money tag too (bid prices)', edit: 'add bids and their packets, read packets with Claude, turn bids in and mark them won or lost (making the job from a won bid is for the office)' },
   { id: 'jobrequests', g: 'Jobs', label: 'Job Requests', edit: 'send in new jobs with their files (the office, with full access and Change on Jobs or the Enter job requests tag, enters them or sends them back as Missing Info)' },
   { id: 'ask', g: 'Time', label: 'Ask the dashboard', edit: '', note: 'questions in plain words, answered from the data this login already sees (no Money tag: no dollars); uses the AI key, a small cost per question' },
+  { id: 'jsanew', g: 'Safety', label: 'New JSA button', edit: '', note: 'a tag: the + New JSA button on Choose a company and in the sidebar (foremen and superintendents)' },
   { id: 'jobenter', g: 'Jobs', label: 'Enter job requests', edit: '', note: 'a tag (with Change on Job Requests): see every job request in the company, enter them as jobs (their files go to the job\'s Files), mark Missing Info and send them to Permits' },
   { id: 'borelogs', g: 'Jobs', label: 'Bore Logs', edit: 'fill in, save and submit bore logs', note: 'Poly Distribution' },
   { id: 'customers', g: 'Jobs', label: 'Customers', edit: 'edit customer details' },
@@ -12012,7 +12016,7 @@ function railCurrent() {
 function buildRail() {
   const sub = (S.company || 'ALL COMPANIES').toUpperCase() + (S.myScope && S.myScope.codes && S.myScope.codes.length ? ' · ' + S.myScope.codes.join(', ').toUpperCase() : '');
   const canSwitch = COMPANIES.length > 0 && !S.previewing; // everyone can go back to Choose a company (their companies, New JSA...)
-  $('#rail').innerHTML = `<div class="brand"><img src="logo.png" alt="Bobcat Contracting L.L.C."><small>${esc(sub)}</small></div><div class="gsearch"><input id="gs" type="search" placeholder="Search everything" aria-label="Search everything (Ctrl+K)" title="Ctrl+K or / to search from anywhere" autocomplete="off"></div>${canSwitch ? '<button data-switch class="switch">← Switch company</button>' : ''}${S.company === FLEET_CO ? flYardSel() : '<button data-jsanew class="switch" title="Fill in and submit a Job Safety Analysis">+ New JSA</button>'}${S.previewing ? '' : '<button data-popout id="pop-out" class="switch" title="Open the page you\'re on in its own window, to drag to another monitor">⧉ Pop out this page</button>'}` +
+  $('#rail').innerHTML = `<div class="brand"><img src="logo.png" alt="Bobcat Contracting L.L.C."><small>${esc(sub)}</small></div><div class="gsearch"><input id="gs" type="search" placeholder="Search everything" aria-label="Search everything (Ctrl+K)" title="Ctrl+K or / to search from anywhere" autocomplete="off"></div>${canSwitch ? '<button data-switch class="switch">← Switch company</button>' : ''}${S.company === FLEET_CO ? flYardSel() : jsaBtn() ? '<button data-jsanew class="switch" title="Fill in and submit a Job Safety Analysis">+ New JSA</button>' : ''}${S.previewing ? '' : '<button data-popout id="pop-out" class="switch" title="Open the page you\'re on in its own window, to drag to another monitor">⧉ Pop out this page</button>'}` +
     railMenu() +
     `<div class="foot">${archBox()}</div><div class="foot" id="foot" style="margin-top:0">${esc(S.userName)} · <a href="#" data-signout style="color:inherit">Sign out</a></div>`;
   $('#rail').onclick = e => { if (e.target.closest('[data-signout]')) { e.preventDefault(); return signOut(); } if (e.target.closest('[data-switch]')) return showLanding(); const g = e.target.closest('button[data-grp]'); if (g) return railGroup(g.dataset.grp, g.getAttribute('aria-expanded') !== 'true'); const b = e.target.closest('button[data-id]'); if (b) go(b.dataset.id); };

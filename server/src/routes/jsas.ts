@@ -78,9 +78,12 @@ jsasRouter.get("/people", handle((req) => {
     : db.prepare("SELECT u.id, u.name, u.external_id AS ext, s.name AS comp, u.active FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL AND u.active = 1 AND u.name LIKE ? ORDER BY u.name LIMIT 12").all(`%${q}%`);
 }));
 
-/** submit a new JSA: anyone signed in. Once submitted, only a full-access (admin) login can change it. */
+/** submit a new JSA: the New JSA button (foremen and superintendents), the JSAs page with Change, or full access. Once submitted, only a
+    full-access (admin) login can change it. */
 jsasRouter.post("/", express.json({ limit: "8mb" }), handle((req) => {
-  const w = anyone(req), o: Record<string, string | number | null> = clean(req.body ?? {});
+  const w = anyone(req);
+  if (!can(w, "jsanew") && !can(w, "jsas", "edit")) throw new DocError(403, "Only foremen and superintendents start JSAs here. Ask an admin if you need to.");
+  const o: Record<string, string | number | null> = clean(req.body ?? {});
   o.created_by_id = w.id;
   const cols = Object.keys(o);
   const r = db.prepare(`INSERT INTO jsas (${cols.join(", ")}, created_by, updated_by, updated_at) VALUES (${cols.map(() => "?").join(", ")}, ?, ?, datetime('now'))`)
