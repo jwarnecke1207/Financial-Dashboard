@@ -85,6 +85,8 @@ the technical background for working on the code.
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).
   A page with its own drop zone must call `preventDefault()` on drop so the shared one leaves it alone.
+- Buttons (owner, 2026-11-12): anything that does something is a button (`btn sm`, or `<a href="#" class="btn sm">`), never an
+  underlined text link; plain links are only for names and numbers you open (a job number, a person). Side by side, no dots between.
 - Colors are CSS variables in three theme blocks (light, dark media query, `[data-theme=dark]`); add new ones to all three.
 - Don't show where data came from on OQ screens (user rule).
 - Security headers are set for every response in `server/src/index.ts` (Content-Security-Policy, no framing, nosniff, HSTS on
