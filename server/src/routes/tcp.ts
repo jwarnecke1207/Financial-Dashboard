@@ -215,6 +215,22 @@ tcpRouter.put("/:id(new|\\d+)", express.json(), handle((req) => {
   db.prepare(`UPDATE tcp_setups SET ${Object.keys(vals).map((k) => `${k} = ?`).join(", ")}, updated_by = ?, updated_at = datetime('now') WHERE id = ?`).run(...(Object.values(vals) as (string | number | null)[]), w.name, id);
   return { ok: true, id };
 }));
+/** Change a setup's status in one step (the owner, 2026-11-12: "need to be able to update the status"): the status comes from the dates,
+    so On street fills in the day it went up, Removed the day it came off (today unless a date is given), Scheduled clears both. */
+tcpRouter.post("/:id(\\d+)/status", express.json(), handle((req) => {
+  const w = who(req, true), id = Number(req.params.id), st = String(req.body?.status ?? ""), d = day(req.body?.date) || today();
+  const s = db.prepare("SELECT * FROM tcp_setups WHERE in_co(subsidiary_id) AND id = ?").get(id) as Setup | undefined;
+  if (!s) throw new HttpError(404, "That setup is no longer here. Refresh the page.");
+  if (!unlimited(w) && s.area && !lineupAreas(w).has(s.area.toUpperCase())) throw new HttpError(403, "That job is outside your areas");
+  let set: Record<string, string | null>;
+  if (st === "on") set = { on_date: s.on_date || d, off_date: "", removed_at: null, ...(s.req_kind === "setup" ? { req_kind: "" } : {}) };
+  else if (st === "off") { if ((s.on_date || "") > d) throw new HttpError(400, "It can't come off before it was set up"); set = { off_date: d, removed_at: null, ...(s.req_kind === "removal" ? { req_kind: "" } : {}) }; }
+  else if (st === "sched") set = { on_date: "", off_date: "", removed_at: null };
+  else if (st === "cancel") set = { removed_at: new Date().toISOString().slice(0, 19).replace("T", " ") };
+  else throw new HttpError(400, "Pick a status");
+  db.prepare(`UPDATE tcp_setups SET ${Object.keys(set).map((k) => `${k} = ?`).join(", ")}, removed_by = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?`).run(...Object.values(set), st === "cancel" ? w.name : null, w.name, id);
+  return { ok: true };
+}));
 /** Cancel a setup (kept, restorable): ?restore=1 puts it back */
 tcpRouter.post("/:id(\\d+)/cancel", handle((req) => {
   const w = who(req, true), back = req.query.restore === "1";

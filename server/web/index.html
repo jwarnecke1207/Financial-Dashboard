@@ -4683,7 +4683,7 @@ MODULES.push({
   mount(root) {
     const edit = may('permits', 'edit'), imp = edit && S.unlimited;
     $('#head-actions').innerHTML = `<button class="btn" id="pm-xl">Download Excel</button>${imp ? ' <input type="file" id="pm-file" accept=".xlsx,.xls" hidden><button class="btn" id="pm-imp">Load the permit workbook</button>' : ''}${imp ? ' <button class="btn" id="pm-deleted">Deleted permits</button>' : ''}${edit ? ' <button class="btn pri" id="pm-new">+ New permit</button>' : ''}`;
-    root.innerHTML = `<div id="pm-rush"></div><div id="pm-newreq"></div><div class="bar">${[['open', 'Open'], ['attn', 'Needs attention'], ['done', 'Done'], ['all', 'All']].map(([v, l]) => `<button class="btn" data-pv="${v}">${l}</button>`).join('')}<span style="flex:1"></span><span class="small mute" id="pm-count"></span><span style="display:inline-flex;gap:4px;margin-left:8px">${[['list', 'List'], ['map', 'Map']].map(([v, l]) => `<button class="btn sm" data-pmode="${v}">${l}</button>`).join('')}</span></div>
+    root.innerHTML = `${pmTabs('permits')}<div id="pm-rush"></div><div id="pm-newreq"></div><div class="bar">${[['open', 'Open'], ['attn', 'Needs attention'], ['done', 'Done'], ['all', 'All']].map(([v, l]) => `<button class="btn" data-pv="${v}">${l}</button>`).join('')}<span style="flex:1"></span><span class="small mute" id="pm-count"></span><span style="display:inline-flex;gap:4px;margin-left:8px">${[['list', 'List'], ['map', 'Map']].map(([v, l]) => `<button class="btn sm" data-pmode="${v}">${l}</button>`).join('')}</span></div>
       <div id="pm-mine"></div><div class="bar" id="pm-filters"></div><div id="pm-stages" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"></div><div id="pm-bulk"></div><div class="tablewrap" id="pm-t"><div class="empty small">Loading…</div></div><div id="pm-more"></div>
       <div id="pm-mapwrap" hidden><div id="pm-map" style="height:min(640px,72vh);border-radius:var(--r-sm);border:1px solid var(--line);position:relative;z-index:0;background:#e9eef2"></div><div id="pm-mapnote" class="small mute" style="margin-top:8px"></div></div>`;
     root.querySelectorAll('[data-pmode]').forEach(b => b.onclick = () => { pq.mode = b.dataset.pmode; try { localStorage.setItem('bobcat-pm-mode', pq.mode); } catch { /* fine */ } this.update(); });
@@ -7028,6 +7028,13 @@ const tcpPill = s => `<span class="pill ${TCP_TONE[s.status] || ''}"${s.status =
 const tcpWhere = s => `${s.job_no ? `<span class="mono">${esc(s.job_no)}</span> ` : ''}<b>${esc(s.address || '(no street)')}</b>${s.city ? ` <span class="small mute">${esc(s.city)}</span>` : ''}`;
 const tcpDate = (plan, act) => act ? `<b>${fmtD(act)}</b>${plan && plan !== act ? `<div class="small mute">planned ${fmtD(plan)}</div>` : ''}` : plan ? `<span class="mute">planned ${fmtD(plan)}</span>` : '<span class="mute">—</span>';
 const tcpVen = s => [s.vendor, s.closure].filter(Boolean).map(esc).join('<div class="small mute">') + (s.vendor && s.closure ? '</div>' : '') || '<span class="mute">—</span>';
+/** change a setup's status: on (set up today), off (taken off today), sched (not set up yet), cancel */
+async function tcpSetStatus(id, st, after) {
+  if (!st) return after && after();
+  try { await api(`/dash/tcp/${id}/status`, { method: 'POST', body: { status: st } }); toast({ on: 'Marked set up today', off: 'Marked taken off today', sched: 'Back to not set up yet', cancel: 'Setup cancelled (kept, and can be put back)' }[st] || 'Saved'); } catch (e) { toast(e.message); }
+  after && after();
+}
+const tcpStSel = s => `<select class="in" data-tcst="${s.id}" aria-label="Change the status" style="display:block;margin-top:4px;width:auto;padding:2px 6px;font-size:12px"><option value="">Change…</option>${s.status !== 'On street' && s.status !== 'Overdue removal' ? '<option value="on">Set up today</option>' : ''}${s.status !== 'Removed' && s.on_date ? '<option value="off">Taken off today</option>' : ''}${s.on_date || s.off_date ? '<option value="sched">Not set up yet</option>' : ''}<option value="cancel">Cancel it</option></select>`;
 const TCP_ORDER = ['Overdue removal', 'Requested', 'Pending setup', 'On street', 'Scheduled', 'Removed', 'Cancelled'];
 const tq = { view: 'active', q: '', area: '', sort: { key: 'st', dir: 'asc' }, shown: 200 };
 const TCP_VIEWS = [
@@ -7097,14 +7104,17 @@ async function tcpPermitBox(box, id) {
   box.innerHTML = `<b>On Traffic Control:</b> ${d.setups.map(s => `${tcpPill(s)} ${esc(s.vendor || '')} ${s.on_date ? `up ${fmtD(s.on_date)}` : s.sched_on ? `planned ${fmtD(s.sched_on)}` : ''}${s.off_date ? `, off ${fmtD(s.off_date)}` : ''}`).join(' · ')} <a href="#" data-tcpp>open</a>`;
   box.onclick = e => { if (e.target.closest('[data-tcpp]')) { e.preventDefault(); closeDrawer(); tq.q = d.setups[0].job_no || d.setups[0].address; tq.view = 'all'; go('tcp'); } };
 }
+/* Permits and Traffic Control are two tabs of one page (the owner, 2026-11-12: "Id prefer if we could roll this into the permit page") */
+const pmTabs = cur => `<div class="bar" style="gap:6px;margin-bottom:12px" role="tablist">${[['permits', 'Permits'], ['tcp', 'Traffic Control']].map(([id, l]) => `<button class="btn${cur === id ? ' pri' : ''}" data-pmtab="${id}" role="tab" aria-selected="${cur === id}">${l}</button>`).join('')}</div>`;
+document.addEventListener('click', e => { const b = e.target.closest('[data-pmtab]'); if (b && S.view?.id !== b.dataset.pmtab) go(b.dataset.pmtab); });
 MODULES.push({
-  id: 'tcp', page: 'permits', label: 'Traffic Control', title: 'Traffic Control',
-  sub: 'Every traffic control setup: whose barricades, when they went up and when they come off. Superintendents and foremen ask for setups and removals from their job pages.',
+  id: 'tcp', page: 'permits', hidden: 1, parent: 'permits', label: 'Traffic Control', title: 'Permits',
+  sub: 'Traffic control: whose barricades are out, when they went up and when they come off. Superintendents and foremen ask for setups and removals from their job pages.',
   async mount(root) {
     const ed = may('permits', 'edit');
     $('#head-actions').innerHTML = (may('tcpask') ? '<button class="btn" id="tcp-ask">Ask for traffic control</button> ' : '')
       + (ed ? `<span><input type="file" id="tcp-f1" accept=".xlsx,.xlsm,.xls" hidden><button class="btn" id="tcp-up1" title="Jared's TCP Tracker workbook: its rows update the setups here">Upload TCP tracker</button></span>${S.unlimited ? ` <span><input type="file" id="tcp-f2" accept=".xlsx,.xlsm,.xls" hidden><button class="btn" id="tcp-up2" title="Site Barricade's Open Job Report, for the rent check">Upload rental report</button></span>` : ''} <button class="btn pri" id="tcp-new">+ New setup</button>` : '');
-    root.innerHTML = `<div class="kpis" id="tcp-k"></div><div class="bar" id="tcp-v" style="flex-wrap:wrap;gap:6px"></div>
+    root.innerHTML = `${pmTabs('tcp')}<div class="kpis" id="tcp-k"></div><div class="bar" id="tcp-v" style="flex-wrap:wrap;gap:6px"></div>
       <div class="bar"><label class="f" style="flex:2 1 240px">Search<input id="tcp-q" type="search" placeholder="Street, job #, contact, contract #, notes" value="${esc(tq.q)}"></label><label class="f">Area<select id="tcp-area"></select></label></div>
       <div class="csub" id="tcp-sub"></div><div id="tcp-list"><div class="empty small">Loading…</div></div>`;
     const re = () => this.load();
@@ -7120,6 +7130,7 @@ MODULES.push({
       if (e.target.closest('[data-tcmore]')) { tq.shown += 200; return this.update(); }
     });
     root.addEventListener('change', async e => {
+      const st = e.target.closest('[data-tcst]'); if (st) { const v = st.value; st.disabled = true; return tcpSetStatus(+st.dataset.tcst, v, () => this.load()); }
       const n = e.target.closest('[data-rnote]'); if (!n) return;
       try { await api(`/dash/tcp/rentals/${n.dataset.rnote}/note`, { method: 'PUT', body: { note: n.value } }); const r = this.d.rentals.find(x => x.id === +n.dataset.rnote); if (r) r.note = n.value; toast('Note saved'); } catch (er) { toast(er.message); }
     });
@@ -7134,7 +7145,7 @@ MODULES.push({
   },
   update() {
     const d = this.d; if (!d || !$('#tcp-list')) return;
-    const T = d.today, all = d.setups, V = Object.fromEntries(TCP_VIEWS.map(([k, , f]) => [k, f]));
+    const T = d.today, all = d.setups, V = Object.fromEntries(TCP_VIEWS.map(([k, , f]) => [k, f])), ed = may('permits', 'edit');
     const cnt = k => all.filter(s => V[k](s, T)).length, rentIssues = d.rentals.filter(r => r.flags.length).length;
     $('#tcp-k').innerHTML = tapTile('tck', 'street', 'On street now', cnt('street').toLocaleString(), `${cnt('late')} past planned removal`)
       + tapTile('tck', 'on_today', 'Setting up today', cnt('on_today').toLocaleString(), fmtD(T))
@@ -7150,8 +7161,8 @@ MODULES.push({
     $('#tcp-sub').innerHTML = `${list.length.toLocaleString()} setup${list.length === 1 ? '' : 's'}${d.lastTracker ? ` · tracker last uploaded ${fmtD(String(d.lastTracker.at).slice(0, 10))} by ${esc(d.lastTracker.by || '')}` : ''}`;
     const shown = list.slice(0, tq.shown);
     $('#tcp-list').innerHTML = list.length ? `<div class="tablewrap"><table><thead><tr>${thSort(tq.sort, 'st', 'Status')}${thSort(tq.sort, 'where', 'Where')}${thSort(tq.sort, 'ven', 'Barricades')}${thSort(tq.sort, 'on', 'Set up')}${thSort(tq.sort, 'off', 'Comes off')}${thSort(tq.sort, 'days', 'Days', 'num')}${thSort(tq.sort, 'who', 'Field contact')}<th>Notes</th></tr></thead>
-      <tbody>${shown.map(s => `<tr class="click" data-tcp="${s.id}"><td>${tcpPill(s)}${s.checked === 'Check' ? ' <span class="pill warn">check</span>' : ''}</td><td>${tcpWhere(s)}${s.contract_no ? `<div class="small mute">contract ${esc(s.contract_no)}</div>` : ''}</td><td>${tcpVen(s)}</td><td>${tcpDate(s.sched_on, s.on_date)}</td><td>${tcpDate(s.sched_off, s.off_date)}</td>
-        <td class="num">${s.days ?? ''}</td><td>${esc(s.contact || '')}</td><td class="small" title="${esc(s.notes)}" style="max-width:340px">${s.req_kind ? `<b>${esc(s.req_by || '')} asked for a ${s.req_kind}${s.req_for ? ` by ${fmtD(s.req_for)}` : ''}.</b> ` : ''}${esc((s.notes || '').split('\n').pop().slice(0, 140))}${(s.notes || '').length > 140 ? '…' : ''}</td></tr>`).join('')}</tbody></table></div>
+      <tbody>${shown.map(s => `<tr class="click" data-tcp="${s.id}"><td>${tcpPill(s)}${ed ? tcpStSel(s) : ''}${s.checked === 'Check' ? ' <span class="pill warn">check</span>' : ''}</td><td>${tcpWhere(s)}${s.contract_no ? `<div class="small mute">contract ${esc(s.contract_no)}</div>` : ''}</td><td>${tcpVen(s)}</td><td>${tcpDate(s.sched_on, s.on_date)}</td><td>${tcpDate(s.sched_off, s.off_date)}</td>
+        <td class="num">${s.days ?? ''}</td><td>${esc(s.contact || '')}</td><td class="small" title="${esc(s.notes)}" ><div style="min-width:220px;max-width:360px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden">${s.req_kind ? `<b>${esc(s.req_by || '')} asked for a ${s.req_kind}${s.req_for ? ` by ${fmtD(s.req_for)}` : ''}.</b> ` : ''}${esc((s.notes || '').split('\n').pop().slice(0, 140))}${(s.notes || '').length > 140 ? '…' : ''}</div></td></tr>`).join('')}</tbody></table></div>
       ${list.length > shown.length ? `<button class="btn" data-tcmore style="margin-top:8px">Show more (${(list.length - shown.length).toLocaleString()})</button>` : ''}` : '<div class="empty">Nothing here.</div>';
     wireSort($('#tcp-list'), () => tq.sort, st => { tq.sort = st; this.update(); }, ['on', 'off', 'days'], () => {});
   },
@@ -7179,7 +7190,8 @@ MODULES.push({
     if (!s) return; const ed = may('permits', 'edit'), dis = ed ? '' : ' disabled';
     const inp = (k, l, t = 'text', x = '') => `<label class="f">${l}<input data-k="${k}" type="${t}" value="${esc(s[k] || '')}"${x}${dis}></label>`;
     const sel = (k, l, opts) => `<label class="f">${l}<select data-k="${k}"${dis}>${[...new Set(['', ...opts, s[k] || ''])].map(o => `<option${o === (s[k] || '') ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
-    const html = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${id == null ? 'New setup' : esc(s.address || s.job_no)}</h3>${id != null ? `<div>${tcpPill(s)}</div>` : ''}</div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    const quick = id != null && ed ? `${s.status !== 'On street' && s.status !== 'Overdue removal' ? ' <button class="btn sm" type="button" data-tcq="on">Set up today</button>' : ''}${s.on_date && !s.off_date ? ' <button class="btn sm" type="button" data-tcq="off">Taken off today</button>' : ''}` : '';
+    const html = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${id == null ? 'New setup' : esc(s.address || s.job_no)}</h3>${id != null ? `<div>${tcpPill(s)}${quick}</div>` : ''}</div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
       ${s.req_kind ? `<div class="notice small" style="margin:10px 0"><b>${esc(s.req_by || 'Someone')}</b> asked for a ${esc(s.req_kind)}${s.req_for ? ` by ${fmtD(s.req_for)}` : ''}${s.req_note ? `: ${esc(s.req_note)}` : ''}. ${s.req_kind === 'setup' ? 'Fill in the planned setup to answer it.' : 'Fill in the planned removal or the day it came off to answer it.'}${ed ? ' <button class="btn sm" type="button" id="tc-askdone">Not needed: clear the ask</button>' : ''}</div>` : ''}
       <form id="tc-f"><div class="row">${inp('job_no', 'Job #', 'text', ' placeholder="01-D04-01234"')}${inp('address', 'Street')}${inp('city', 'City')}</div>
       <div class="row">${sel('vendor', 'Barricade company', d.vendors)}${sel('closure', 'Closure', d.closures)}${inp('contract_no', 'Their contract #')}</div>
@@ -7201,6 +7213,7 @@ MODULES.push({
     };
     if ($('#tc-cancel', dr)) $('#tc-cancel', dr).onclick = async e => { const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to cancel it'; return; } try { await api(`/dash/tcp/${id}/cancel`, { method: 'POST' }); toast('Setup cancelled (kept, and can be put back)'); re(); } catch (er) { toast(er.message); } };
     if ($('#tc-askdone', dr)) $('#tc-askdone', dr).onclick = async () => { try { await api(`/dash/tcp/${id}/ask-done`, { method: 'POST' }); toast('Ask cleared'); re(); } catch (er) { toast(er.message); } };
+    dr.querySelectorAll('[data-tcq]').forEach(b => b.onclick = () => tcpSetStatus(id, b.dataset.tcq, re));
     if ($('#tc-askoff', dr)) $('#tc-askoff', dr).onclick = () => tcpAsk({ id, where: tcpWhere(s) }, () => this.load());
   },
 });
@@ -12179,7 +12192,7 @@ async function epOq(id) {
 /* Side menu groups. A page not listed here sits on its own at the top; a group with only one page you can open shows that page on its own. */
 const RAIL_GROUPS = [
   { label: 'Time', ids: ['entry', 'history', 'approval', 'crews', 'lineup', 'payroll'] },
-  { label: 'Jobs', ids: ['jobs', 'bids', 'permits', 'tcp', 'requests', 'jobrequests', 'customers', 'costing'] },
+  { label: 'Jobs', ids: ['jobs', 'bids', 'permits', 'requests', 'jobrequests', 'customers', 'costing'] },
   { label: 'Admin', ids: ['employees', 'logins', 'import', 'inbox', 'backup'] },
   { label: 'Fleet', ids: ['fleethome', 'fleet', 'fleetsvc', 'fleetreg'], fleet: 1 }, // in All companies
   { label: 'Safety', ids: ['incidents', 'audits', 'jsas'], fleet: 1 },
