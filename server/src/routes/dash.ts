@@ -164,6 +164,7 @@ dashRouter.get("/me", wrap((req) => {
   return {
     user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, invoices: canInvoice(c.id), architect: isArchitect(c.id),
       attOff: !!(db.prepare("SELECT home_att_off AS v FROM users WHERE id = ?").get(c.id) as { v: number | null } | undefined)?.v,
+      tilePrefs: ((r) => { try { const v = JSON.parse(r?.t || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })(db.prepare("SELECT tile_prefs AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined),
       tiles: ((r) => { try { const v = JSON.parse(r?.t || "null"); return Array.isArray(v) ? v : null; } catch { return null; } })(db.prepare("SELECT home_tiles AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined),
       home: ((u) => u?.home || (c.kind === "admin" ? "" : positionsOf(c.id).find((p) => p.home)?.home) || "")(db.prepare("SELECT home FROM users WHERE id = ?").get(c.id) as { home: string } | undefined) },
     access: { full: c.w.full, pm: c.w.pm, pages: c.w.pages, limit: c.w.limit, mva: !!c.w.mvaOnly },
@@ -1417,6 +1418,18 @@ dashRouter.put("/me/att", wrap((req) => {
   const c = ctxOf(req); if (c.kind !== "admin") throw new HttpError(403, "Superintendents always see their own area's daily time entry");
   db.prepare("UPDATE users SET home_att_off = ? WHERE id = ?").run(req.body?.on === false ? 1 : null, c.id);
   return { ok: true, off: req.body?.on === false };
+}));
+
+/* Every page's tiles, picked and arranged by each person (the owner, 2026-11-12: "i want every page to have selectable and arrangeable
+   tiles"): users.tile_prefs {"<page>#<row>": {order: [tile ids], hidden: [tile ids]}}. Home keeps its own (home_tiles). null: as it was. */
+dashRouter.put("/me/tile-prefs", wrap((req) => {
+  const c = ctxOf(req), key = String(req.body?.key ?? "");
+  if (!/^[a-z0-9_-]{1,40}#\d{1,2}$/.test(key)) throw new HttpError(400, "Which tiles?");
+  const cur = ((r) => { try { const v = JSON.parse(r?.t || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })(db.prepare("SELECT tile_prefs AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined) as Record<string, unknown>;
+  const ids = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map((x) => String(x ?? "").slice(0, 80)).filter(Boolean))].slice(0, 60) : []);
+  if (req.body?.order === null) delete cur[key]; else cur[key] = { order: ids(req.body?.order), hidden: ids(req.body?.hidden) };
+  db.prepare("UPDATE users SET tile_prefs = ? WHERE id = ?").run(Object.keys(cur).length ? JSON.stringify(cur) : null, c.id);
+  return { ok: true, prefs: cur };
 }));
 
 /** The tiles a person picked for their Home, in order (the user asked 2026-11-06: each person customizes their own); null = the standard ones. */

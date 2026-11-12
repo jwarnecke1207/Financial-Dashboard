@@ -215,6 +215,8 @@ mark.lc-chg{background:color-mix(in srgb,#f59f00 45%,transparent);color:inherit;
 .home-grid .ht-mapcell{padding:10px}
 .ht-mapin{display:flex;flex-direction:column;height:100%;gap:6px}
 .bl-dz{border:2px dashed var(--line);border-radius:10px;padding:14px;text-align:center;margin:0 0 12px;font-size:13px;color:var(--mute);cursor:pointer}
+.ta-bar{display:flex;justify-content:flex-end;margin:-10px 0 4px}.ta-bar button{font-size:12px;padding:2px 9px;background:none;border:0;color:var(--mute);cursor:pointer;border-radius:6px}.ta-bar button:hover{color:var(--ink);background:var(--panel2)}
+.ta-list{list-style:none;margin:10px 0;padding:0}.ta-list li{display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:6px;background:var(--panel)}.ta-list li.off{opacity:.55}.ta-list li.drag-over{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}.ta-list .h{cursor:grab;color:var(--mute);user-select:none}
 .own-drop.drag .bl-dz,#bl-page.drag .bl-dz{border-color:var(--accent);background:var(--accent-soft);color:inherit;padding:34px 14px;font-weight:700}
 .att-tile .att-head{margin-bottom:4px}.att-tile .att-sum{margin:0}.att-tile .tablewrap.att,.att-tile .ht-fill{flex:1;min-height:0;max-height:none;overflow:auto}
 .home-arranging .att-tile>*{pointer-events:none}
@@ -804,6 +806,61 @@ function pageDrop(root, o) {
   });
   box.onclick = e => { if (e.target.closest('a,button')) return; input.click(); };
   return box;
+}
+/* Tiles on every page, picked and arranged by each person (the owner, 2026-11-12: "i want every page to have selectable and arrangeable
+   tiles"). Any row of tiles on a page (.kpis) gets an "Arrange tiles" button: a panel lists its tiles to tick (show) or untick (hide) and
+   to put in order (drag, or the arrows on a phone); Save keeps it on their login (/dash/me/tile-prefs, users.tile_prefs, one per page and
+   row), Reset puts the page's own back. The page draws its tiles as always; this only orders and hides them afterwards (a watch on the page).
+   Home keeps its own Arrange. A tile is known by its drill-down key (tapTile) or, for a plain one, its label. */
+const tileIdOf = el => { const a = [...el.attributes].find(x => x.name.startsWith('data-') && !/^data-(ta|tid)/.test(x.name)); if (a) return `${a.name.slice(5)}:${a.value}`; const l = el.querySelector('span'); return 'l:' + (l ? l.textContent : el.textContent).trim().slice(0, 60); };
+const tileLabel = el => (el.querySelector('.kpi > span') || el.querySelector('span'))?.textContent.trim() || el.textContent.trim().slice(0, 50);
+function tilesApply(row, key) {
+  const kids = [...row.children]; if (!kids.length) return;
+  kids.forEach(k => { if (!k.dataset.tid) k.dataset.tid = tileIdOf(k); });
+  const p = S.tilePrefs?.[key], hid = new Set(p?.hidden || []);
+  if (p?.order?.length) {
+    const pos = new Map(p.order.map((id, i) => [id, i])), at = k => pos.has(k.dataset.tid) ? pos.get(k.dataset.tid) : 1000 + kids.indexOf(k);
+    const want = kids.slice().sort((a, b) => at(a) - at(b)); if (want.some((k, i) => kids[i] !== k)) want.forEach(k => row.appendChild(k));
+  }
+  for (const k of kids) { const h = hid.has(k.dataset.tid); if (h && k.style.display !== 'none') { k.style.display = 'none'; k.dataset.tahid = '1'; } else if (!h && k.dataset.tahid) { k.style.display = ''; delete k.dataset.tahid; } }
+}
+function tilesScan() {
+  if (!S.view || S.view.id === 'overview' || !S.token) return;
+  const rows = [...document.querySelectorAll('#main .kpis')].filter(x => !x.closest('#drawer, .grid-stack'));
+  rows.forEach((row, i) => {
+    const key = `${S.view.id}#${i}`; row.dataset.takey = key; tilesApply(row, key);
+    const bar = row.previousElementSibling?.classList.contains('ta-bar') ? row.previousElementSibling : null;
+    if (!bar && row.children.length > 1 && !S.previewing) row.insertAdjacentHTML('beforebegin', '<div class="ta-bar"><button type="button" data-tarr title="Pick which tiles show here and their order (just for you)">⚙ Arrange tiles</button></div>');
+  });
+}
+const tilesWatch = new MutationObserver(() => { if (tilesWatch.t) return; tilesWatch.t = setTimeout(() => { tilesWatch.t = 0; try { tilesScan(); } catch { /* the next change tries again */ } }, 30); }); // (a timer, not an animation frame: those stop while the window is in the background)
+tilesWatch.observe(document.getElementById('main'), { childList: true, subtree: true });
+document.addEventListener('click', e => { const b = e.target.closest('[data-tarr]'); if (!b) return; const row = b.closest('.ta-bar')?.nextElementSibling; if (row?.classList.contains('kpis')) tilesDrawer(row); });
+function tilesDrawer(row) {
+  const key = row.dataset.takey, p = S.tilePrefs?.[key], hid = new Set(p?.hidden || []);
+  let list = [...row.children].filter(k => k.dataset.tid).map(k => ({ id: k.dataset.tid, label: tileLabel(k), value: k.querySelector('b')?.textContent.trim() || '', on: !hid.has(k.dataset.tid) }));
+  let dragI = null;
+  const html = () => `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Arrange tiles</h3><div class="small mute">${esc(S.view.title || '')}: tick the tiles to show, drag them (or use the arrows) into the order you want. Just for you.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <ul class="ta-list">${list.map((t, i) => `<li draggable="true" data-tai="${i}" class="${t.on ? '' : 'off'}"><span class="h" aria-hidden="true">☰</span><input type="checkbox" data-taon="${i}"${t.on ? ' checked' : ''} aria-label="Show ${esc(t.label)}"><span style="flex:1">${esc(t.label)}${t.value ? ` <span class="small mute">${esc(t.value)}</span>` : ''}</span>
+      <button class="btn sm" data-taup="${i}"${i ? '' : ' disabled'} aria-label="Move up">↑</button><button class="btn sm" data-tadn="${i}"${i < list.length - 1 ? '' : ' disabled'} aria-label="Move down">↓</button></li>`).join('')}</ul>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-tasave>Save</button>${p ? '<button class="btn" data-tareset title="Back to the page\'s own tiles and order">Reset</button>' : ''}</div>`;
+  const d = openDrawer(html()), redraw = () => { d.innerHTML = html(); };
+  const move = (i, j) => { if (j < 0 || j >= list.length) return; const [x] = list.splice(i, 1); list.splice(j, 0, x); redraw(); };
+  d.addEventListener('click', async e => {
+    const t = e.target;
+    if (t.closest('[data-close]')) return closeDrawer();
+    if (t.closest('[data-taup]')) return move(+t.closest('[data-taup]').dataset.taup, +t.closest('[data-taup]').dataset.taup - 1);
+    if (t.closest('[data-tadn]')) return move(+t.closest('[data-tadn]').dataset.tadn, +t.closest('[data-tadn]').dataset.tadn + 1);
+    const sv = t.closest('[data-tasave],[data-tareset]'); if (!sv) return;
+    const reset = sv.matches('[data-tareset]'), body = reset ? { key, order: null } : { key, order: list.map(x => x.id), hidden: list.filter(x => !x.on).map(x => x.id) };
+    if (!reset && !list.some(x => x.on)) return toast('Leave at least one tile showing');
+    try { const r = await api('/dash/me/tile-prefs', { method: 'PUT', body }); S.tilePrefs = r.prefs || {}; closeDrawer(); if (reset) { try { S.view?.update ? S.view.update() : go(S.view.id, true); } catch { go(S.view.id, true); } } tilesScan(); toast(reset ? 'Tiles back as they were' : 'Tiles saved'); } catch (er) { toast(er.message); }
+  });
+  d.addEventListener('change', e => { const c = e.target.closest('[data-taon]'); if (c) { list[+c.dataset.taon].on = c.checked; c.closest('li').classList.toggle('off', !c.checked); } });
+  d.addEventListener('dragstart', e => { const li = e.target.closest('li[data-tai]'); if (li) { dragI = +li.dataset.tai; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(dragI)); } catch { /* fine */ } } });
+  d.addEventListener('dragover', e => { const li = e.target.closest('li[data-tai]'); if (li && dragI != null) { e.preventDefault(); d.querySelectorAll('.drag-over').forEach(x => x.classList.remove('drag-over')); li.classList.add('drag-over'); } });
+  d.addEventListener('drop', e => { const li = e.target.closest('li[data-tai]'); if (li && dragI != null) { e.preventDefault(); const j = +li.dataset.tai, i = dragI; dragI = null; move(i, j); } });
+  d.addEventListener('dragend', () => { dragI = null; d.querySelectorAll('.drag-over').forEach(x => x.classList.remove('drag-over')); });
 }
 /* Pop out (the owner, 2026-11-11: "a pop out window so that we can use multiple monitors"): the page you're on opens in its own window,
    in the same company (and the same job or person), to drag to another monitor. The sign-in is shared, so it opens straight in. Each
@@ -12494,7 +12551,7 @@ const rushBanner = () => (S.newReq ? `<div class="notice" style="display:flex;ju
 document.addEventListener('click', e => { if (e.target.closest('[data-gorush]')) { pq.view = 'open'; go('permits'); } });
 async function start() {
   const me = await api('/dash/me');
-  S.uid = me.user.id; S.canInvoice = !!me.user.invoices; S.kind = me.user.kind; S.userName = me.user.name; S.userExt = me.user.ext || ''; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff;
+  S.uid = me.user.id; S.canInvoice = !!me.user.invoices; S.kind = me.user.kind; S.userName = me.user.name; S.userExt = me.user.ext || ''; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.tilePrefs = me.user.tilePrefs || {};
   S.access = me.access || { full: me.user.kind === 'admin', pages: {}, limit: 'own' }; S.full = !!S.access.full; S.architect = !!me.user.architect; S.isAdmin = S.full; S.unlimited = S.full || S.access.limit === 'none';
   S.myScope = me.scope; S.archiveBefore = me.archiveBefore || S.archiveBefore;
   if (me.equipment?.length) EQUIPMENT = me.equipment;
