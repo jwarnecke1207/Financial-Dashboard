@@ -8,6 +8,7 @@ import { addDocRoutes, DocError } from "../docFiles";
 import { lineupAreas } from "./lineup";
 import { logAccess } from "../accessLog";
 import { HttpError } from "../shared";
+import { addrKey, splitAddr, cityName } from "../addr";
 
 /*
   Job requests (the owner, 2026-11-10: "a job request form that has a drag and drop upload function and gives the admin entering jobs the
@@ -70,6 +71,7 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'jobrequests_access_2026'")
    Requests marked the old way (status 'missing') become new + needs_info. Each request file copied to the job keeps job_file_id. */
 for (const [c, d] of [["needs_info", "INTEGER NOT NULL DEFAULT 0"], ["info_back", "INTEGER NOT NULL DEFAULT 0"]] as const) { try { db.exec(`ALTER TABLE job_requests ADD COLUMN ${c} ${d}`); } catch { /* there */ } }
 try { db.exec("ALTER TABLE job_request_files ADD COLUMN job_file_id INTEGER"); } catch { /* there */ }
+try { db.exec("ALTER TABLE job_requests ADD COLUMN permit_id INTEGER"); } catch { /* there */ } // sent to Permits: the permit it became (or was noted on)
 db.exec("UPDATE job_requests SET status = 'new', needs_info = 1 WHERE status = 'missing'");
 db.exec("UPDATE job_request_files SET job_file_id = 0 WHERE job_file_id IS NULL AND request_id IN (SELECT id FROM job_requests WHERE status = 'entered')"); // copied before job_file_id was kept
 
@@ -85,15 +87,17 @@ const who = (req: Request, edit = false): Who => {
   if (!can(w, "jobrequests", edit ? "edit" : "view")) throw new HttpError(403, deniedMessage("jobrequests", edit ? "edit" : "view"));
   return w;
 };
-/** the office: enters the jobs (full access in this company and Change on Jobs) */
-const office = (w: Who) => unlimited(w) && can(w, "jobs", "edit");
+/** the office: sees every request in the company, enters the jobs and sends them to Permits. Full access in this company with Change on
+    Jobs, or the "Enter job requests" tag (the owner, 2026-11-12: "I need the payroll admin position to be able to see and add all job
+    requests to job files and potentially send those to permits as well"). */
+const office = (w: Who) => (unlimited(w) && can(w, "jobs", "edit")) || can(w, "jobenter");
 const str = (v: unknown, n = 200) => (v == null ? "" : String(v)).replace(/\s+/g, " ").trim().slice(0, n);
 const text = (v: unknown, n = 3000) => (v == null ? "" : String(v)).replace(/\r/g, "").trim().slice(0, n);
 export const JOB_REQUEST_KINDS = ["Per Foot", "Bid", "Hourly", "Man Hour", "Vac", "Call Out", "Copper Service", "Welder Only", "Restoration"];
 
-type Row = { id: number; subsidiary_id: number | null; status: string; needs_info: number; info_back: number; req_by_id: number | null; req_by: string | null; job_id: number | null; address: string; city: string; kind: string };
+type Row = { id: number; subsidiary_id: number | null; status: string; needs_info: number; info_back: number; req_by_id: number | null; req_by: string | null; job_id: number | null; permit_id: number | null; address: string; city: string; kind: string };
 const COLS = `r.id, r.subsidiary_id, s.name AS company, r.kind, r.address, r.city, r.area, r.fcc, r.wo, r.work, r.status, r.needs_info, r.info_back, r.missing, r.missing_by, r.missing_at,
-  r.resent_at, r.reply, r.job_id, r.job_number, r.entered_by, r.entered_at, r.cancel_why, r.cancelled_by, r.cancelled_at, r.req_by, r.req_by_id, r.req_at, r.updated_by, r.updated_at,
+  r.resent_at, r.reply, r.job_id, r.job_number, r.permit_id, r.entered_by, r.entered_at, r.cancel_why, r.cancelled_by, r.cancelled_at, r.req_by, r.req_by_id, r.req_at, r.updated_by, r.updated_at,
   (SELECT COUNT(*) FROM job_request_files f WHERE f.request_id = r.id AND f.removed_at IS NULL) AS nfiles`;
 const FROM = "FROM job_requests r LEFT JOIN subsidiaries s ON s.id = r.subsidiary_id";
 const getRow = (id: number) => db.prepare(`SELECT ${COLS} ${FROM} WHERE r.id = ? AND in_co(r.subsidiary_id)`).get(id) as unknown as (Row & Record<string, unknown>) | undefined;
@@ -266,6 +270,8 @@ jobRequestsRouter.post("/:id(\\d+)/enter", express.json(), handle((req) => {
     }
     copied = copyFiles(r, job.id, w.name, made);
     db.prepare("UPDATE job_requests SET status = 'entered', job_id = ?, job_number = ?, entered_by = ?, entered_at = datetime('now') WHERE id = ?").run(job.id, num, w.name, r.id);
+    // already sent to Permits: its permit gets the job number now (if it has none)
+    if (r.permit_id) db.prepare("UPDATE permits SET job_no = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ? AND COALESCE(job_no, '') = ''").run(num, w.name, r.permit_id);
     if (missing) db.prepare("UPDATE job_requests SET needs_info = 1, info_back = 0, missing = ?, missing_by = ?, missing_at = datetime('now') WHERE id = ?").run(missing, w.name, r.id);
     touch(r.id, w.name); event(r.id, w.name, b.link === true ? `Put on existing job ${num}` : `Entered as job ${num}`, copied ? `${copied} file${copied === 1 ? "" : "s"} copied to the job's Files` : null);
     if (missing) event(r.id, w.name, "Missing Info", missing);
@@ -276,6 +282,51 @@ jobRequestsRouter.post("/:id(\\d+)/enter", express.json(), handle((req) => {
     throw e;
   }
   return { ok: true, job_number: num, files: copied };
+}));
+
+/** The office: send the request to Permits. It becomes a permit request on the Permits page (new, for the permits team to look at), in
+    the request's company, with its address, area, FCC, job number and files; the superintendent who sent the job request follows it on
+    their Permit Requests page like one they sent. An address that already has an open permit isn't added twice: it's noted on that one. */
+jobRequestsRouter.post("/:id(\\d+)/permit", express.json(), handle((req) => {
+  const w = who(req, true), r = mine(w, Number(req.params.id)), b = req.body ?? {};
+  if (!office(w)) throw new HttpError(403, "Only the office sends a job request to Permits");
+  if (r.status === "cancelled") throw new HttpError(400, "This request was cancelled");
+  const f = db.prepare("SELECT * FROM job_requests WHERE id = ?").get(r.id) as Record<string, any>;
+  if (f.permit_id) throw new HttpError(409, `It was already sent to Permits (permit #${f.permit_id})`);
+  const sp = splitAddr(String(f.address || "")), street = sp.street, city = f.city ? cityName(String(f.city)) : sp.city, key = addrKey(street);
+  if (!street) throw new HttpError(400, "The request has no address");
+  const need = /^\d{4}-\d{2}-\d{2}$/.test(String(b.need_by ?? "")) ? String(b.need_by) : "", rush = b.rush === true ? 1 : 0;
+  const note = [`From job request #${r.id}${f.kind ? ` (${f.kind})` : ""}${f.wo ? `, Atmos ${f.wo}` : ""}`, text(b.notes, 500)].filter(Boolean).join("; ");
+  const asker = f.req_by_id ? db.prepare("SELECT name, external_id AS ext FROM users WHERE id = ?").get(f.req_by_id) as { name: string; ext: string | null } | undefined : undefined;
+  const reqName = asker?.name ?? f.req_by ?? w.name, now = new Date().toISOString(), today = now.slice(0, 10);
+  const made: string[] = []; let pid = 0, again = false, n = 0;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const old = key && /\d/.test(key) ? db.prepare("SELECT id, notes, rush FROM permits WHERE in_co(subsidiary_id) AND key = ? AND status = 'open' ORDER BY id DESC LIMIT 1").get(key) as { id: number; notes: string | null } | undefined : undefined;
+    if (old) {
+      pid = old.id; again = true;
+      db.prepare(`UPDATE permits SET notes = ?, rush = MAX(rush, ?), need_by = CASE WHEN need_by = '' THEN ? ELSE need_by END, job_no = CASE WHEN COALESCE(job_no, '') = '' THEN ? ELSE job_no END,
+        reviewed = 0, updated_by = ?, updated_at = datetime('now'), req_by = COALESCE(req_by, ?), req_by_id = COALESCE(req_by_id, ?), req_emp = COALESCE(req_emp, ?), req_at = COALESCE(req_at, ?) WHERE id = ?`)
+        .run([old.notes, `Sent again from job request #${r.id} by ${w.name} ${today}${text(b.notes, 500) ? ": " + text(b.notes, 500) : ""}`].filter(Boolean).join("; ").slice(0, 2000), rush, need, f.job_number || "", w.name, reqName, f.req_by_id ?? null, asker?.ext ?? null, now, pid);
+    } else {
+      pid = Number(db.prepare(`INSERT INTO permits (key, area, list, kind, address, city, fcc, job_no, leak_no, req_date, need_by, rush, contact, notes, status, sources, entered_by, updated_by,
+        req_by, req_by_id, req_emp, req_at, reviewed, subsidiary_id) VALUES (?, ?, '', ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 'open', 'Job request', ?, ?, ?, ?, ?, ?, 0, COALESCE(?, cur_co()))`)
+        .run(key, String(f.area || "").toUpperCase(), f.kind === "Copper Service" ? "Copper Service" : "", street, city, f.fcc || "", f.job_number || "", today, need, rush, reqName, note, w.name, w.name, reqName, f.req_by_id ?? null, asker?.ext ?? null, now, f.subsidiary_id ?? null).lastInsertRowid);
+    }
+    // the request's files go with it (copies: the request and the job keep theirs)
+    const files = db.prepare("SELECT name, stored, size FROM job_request_files WHERE request_id = ? AND removed_at IS NULL ORDER BY id").all(r.id) as { name: string; stored: string; size: number }[];
+    const to = path.join(dataDir, "permit-files", String(pid));
+    for (const x of files) {
+      const src = path.join(dataDir, "job-request-files", String(r.id), x.stored); if (!fs.existsSync(src)) continue;
+      fs.mkdirSync(to, { recursive: true }); const stored = crypto.randomUUID(); fs.copyFileSync(src, path.join(to, stored)); made.push(path.join(to, stored));
+      db.prepare("INSERT INTO permit_files (permit_id, name, stored, size, uploaded_by) VALUES (?, ?, ?, ?, ?)").run(pid, x.name, stored, x.size, `${w.name} (job request #${r.id})`); n++;
+    }
+    db.prepare("UPDATE job_requests SET permit_id = ? WHERE id = ?").run(pid, r.id);
+    touch(r.id, w.name);
+    event(r.id, w.name, "Sent to Permits", `${again ? `Already an open permit at this address (#${pid}): noted on it` : `Permit request #${pid}`}${n ? ` · ${n} file${n === 1 ? "" : "s"} sent with it` : ""}${need ? ` · needed by ${need}` : ""}${rush ? " · expedite" : ""}`);
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); for (const p of made) fs.rmSync(p, { force: true }); throw e; }
+  return { ok: true, permit_id: pid, again, files: n };
 }));
 
 /* files: the requester and the office, while the request can still change (adding), and anyone who can see it (opening). A file added

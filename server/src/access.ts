@@ -18,16 +18,16 @@ import { db } from "./db";
 */
 export type Level = "view" | "edit";
 export type Limit = "none" | "company" | "own" | "companies";
-export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "permits", "requests", "customers", "costing", "jobfiles", "employees", "import", "inbox", "fleet", "incidents", "audits", "jsas", "oq", "borelogs", "jobmap", "jobrequests", "bids", "money", "boreapprove"] as const;
+export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "permits", "requests", "customers", "costing", "jobfiles", "employees", "import", "inbox", "fleet", "incidents", "audits", "jsas", "oq", "borelogs", "jobmap", "jobrequests", "bids", "money", "boreapprove", "jobenter"] as const;
 export const PAGE_LABEL: Record<string, string> = {
   overview: "Home", entry: "Time Entry", history: "Time History", approval: "Payroll Approval", crews: "Crews", lineup: "Lineup", permits: "Permits", requests: "Permit Requests", jobrequests: "Job Requests", bids: "Bids", payroll: "Payroll", jobs: "Jobs", customers: "Customers",
   costing: "Job Costing", jobfiles: "Job files", employees: "Employees", import: "Import", inbox: "Document Inbox", fleet: "Fleet Assets", incidents: "Incident Reports", audits: "Daily Safety Audits", jsas: "JSAs", oq: "OQs", borelogs: "Bore Logs", jobmap: "Job maps",
-  money: "Money", boreapprove: "Approve bore logs",
+  money: "Money", boreapprove: "Approve bore logs", jobenter: "Enter job requests",
 };
 export const EMPLOYEE_DEFAULT: Record<string, Level> = { entry: "edit", history: "edit" };
 /** Pages the Employee card (everyone with no role) can never give: money, the every-company office pages, and OQs (OQ records for
     every company and every person, whatever a login's limit). */
-export const EMPLOYEE_NEVER = ["money", "costing", "inbox", "import", "payroll", "bids", "oq", "boreapprove"];
+export const EMPLOYEE_NEVER = ["money", "costing", "inbox", "import", "payroll", "bids", "oq", "boreapprove", "jobenter"];
 /** What everyone with no role opens: their own time only (the Employee card on Logins' access clean-up, 2026-11-11; meta employee_pages).
     Never set: Time Entry and Time History, as it always was. Their data is always their own time, whatever pages. */
 export function employeePages(): Record<string, Level> {

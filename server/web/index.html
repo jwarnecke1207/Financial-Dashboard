@@ -852,7 +852,7 @@ async function accessCleanupDrawer() {
   };
   try { await loadAll(); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const n = v => Number(v || 0).toLocaleString(), L = MODULES.find(m => m.id === 'logins');
-  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id)), EMP_NEVER = ['money', 'costing', 'inbox', 'import', 'payroll', 'bids', 'oq', 'boreapprove']; // (server: access.ts EMPLOYEE_NEVER)
+  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id)), EMP_NEVER = ['money', 'costing', 'inbox', 'import', 'payroll', 'bids', 'oq', 'boreapprove', 'jobenter']; // (server: access.ts EMPLOYEE_NEVER)
   const chip = pg => `<span class="pill" style="margin:2px 3px 2px 0;${pg.edit ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : ''}">${esc(pg.label)}${pg.edit ? ' ✎' : ''}</span>`;
   const tag = (id, pg, lv) => `<button type="button" class="pill" data-acupg="${esc(pg.id)}" data-pos="${esc(id)}" title="${lv === 'edit' ? 'Opens and changes it: tap to take it off' : lv === 'view' ? (pg.edit ? 'Opens it: tap so they can change it too' : 'Opens it: tap to take it off') : 'Not in this role: tap to add it'}"
       style="cursor:pointer;margin:2px 3px 2px 0;font:inherit;font-size:12px;${lv === 'edit' ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : lv === 'view' ? '' : 'opacity:.5;border-style:dashed'}">${esc(pg.label)}${lv === 'edit' ? ' ✎' : ''}</button>`;
@@ -5305,7 +5305,7 @@ MODULES.push({
     const cnt = s => rows.filter(r => inShow(r, s)).length;
     const shows = d.office ? [['new', 'Waiting to be entered'], ['missing', 'Waiting on info'], ['back', 'Info sent in'], ['entered', 'Entered'], ['cancelled', 'Cancelled'], ['all', 'All']] : [['open', 'Open'], ['entered', 'Entered'], ['cancelled', 'Cancelled'], ['all', 'All']];
     $('#jr-show').innerHTML = shows.map(([v, l]) => `<option value="${v}"${v === jr.show ? ' selected' : ''}>${l} (${cnt(v)})</option>`).join('');
-    $('#jr-lsub').textContent = d.office ? 'Every request in this company. Open one to enter the job or send it back as Missing Info.' : 'The jobs you sent in. Open one to see it, add files or change it.';
+    $('#jr-lsub').textContent = d.office ? 'Every request in this company. Open one to enter the job, send it back as Missing Info, or send it to Permits.' : 'The jobs you sent in. Open one to see it, add files or change it.';
     const q = jr.q.trim().toLowerCase();
     const L = rows.filter(r => inShow(r, jr.show)
       && (!q || [r.address, r.city, r.area, r.fcc, r.wo, r.work, r.job_number, r.req_by, r.kind].some(x => String(x || '').toLowerCase().includes(q))));
@@ -5315,10 +5315,11 @@ MODULES.push({
         + (r.needs_info ? `<div class="small" style="color:var(--bad)">${esc(String(r.missing || '').slice(0, 90))}</div>`
         : r.info_back ? `<div class="small"><span class="pill info">Info sent in ${jrWhen(r.resent_at)}</span></div>`
         : r.status === 'new' && r.resent_at ? `<div class="small"><span class="pill info">Info sent back ${jrWhen(r.resent_at)}</span></div>` : r.status === 'cancelled' ? `<div class="small mute">${esc(r.cancelled_by || '')} ${jrWhen(r.cancelled_at)}</div>` : '');
+      const toPermits = r.permit_id ? '<div class="small"><span class="pill info">Sent to Permits</span></div>' : '';
       return `<tr data-jr="${r.id}" style="cursor:pointer"><td class="small">${jrWhen(r.req_at)}<div class="mute">${r.req_by_id === d.me ? 'You' : esc(r.req_by || '')}</div></td>
         <td>${jrKind(r.kind)} <b>${esc(jrWhere(r))}</b>${r.area ? ` <span class="mono small mute">${esc(r.area)}</span>` : ''}<div class="small mute" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.work || '')}</div></td>
         <td class="small">${r.wo ? `<span class="mono">${esc(r.wo)}</span>` : ''}<div class="mute">${esc(r.fcc || '')}</div></td>
-        <td><b style="color:${c}">${l}</b>${more}</td><td class="num">${r.nfiles || ''}</td></tr>`; }).join('')}</tbody></table>`
+        <td><b style="color:${c}">${l}</b>${more}${toPermits}</td><td class="num">${r.nfiles || ''}</td></tr>`; }).join('')}</tbody></table>`
       : `<div class="empty">${!rows.length && !d.office ? "You haven't sent any job requests yet." : 'Nothing here.'}</div>`;
     $('#jr-t').querySelectorAll('[data-job]').forEach(a => a.onclick = e => { e.preventDefault(); openJob(a.dataset.job); });
   },
@@ -5331,6 +5332,7 @@ MODULES.push({
       ${r.needs_info ? `<div class="notice" style="margin-top:12px;border-color:var(--bad)"><b style="color:var(--bad)">Missing Info</b> <span class="small mute">${esc(r.missing_by || '')} · ${jrWhen(r.missing_at)}</span><div style="white-space:pre-wrap;margin-top:4px;font-weight:600">${esc(r.missing || '')}</div><div class="small mute" style="margin-top:4px">${r.mineReq ? 'This stays on your Home until you send the info.' : `This stays on ${esc(r.req_by || 'their')}'s Home until they send it.`}</div></div>` : ''}
       ${!r.needs_info && r.resent_at && r.missing ? `<div class="notice" style="margin-top:12px;border-color:var(--info)"><b>Info sent in</b> <span class="small mute">${jrWhen(r.resent_at)}</span><div class="small mute" style="margin-top:4px">The office had asked: ${esc(r.missing)}</div>${r.reply ? `<div style="white-space:pre-wrap;margin-top:4px">${esc(r.reply)}</div>` : ''}${r.info_back && r.office ? '<div style="margin-top:8px"><button class="btn sm pri" data-jrseen>Got it</button></div>' : ''}</div>` : ''}
       ${r.status === 'entered' ? `<div class="notice" style="margin-top:12px;border-color:var(--good)"><b style="color:var(--good)">Job entered: <span class="mono">${esc(r.job_number)}</span></b> <span class="small mute">${esc(r.entered_by || '')} · ${jrWhen(r.entered_at)}</span> ${S.JOBS?.has(r.job_number) ? `<button class="btn sm" data-jropen>Open the job</button>` : ''}</div>` : ''}
+      ${r.permit_id ? `<div class="notice" style="margin-top:12px;border-color:var(--info)"><b>Sent to Permits</b> <span class="small mute">permit request #${r.permit_id}</span>${may('permits') ? ' <button class="btn sm" data-jrpermit>Open Permits</button>' : ''}<div class="small mute" style="margin-top:4px">${esc(r.req_by || 'The requester')} can follow it on their Permit Requests page.</div></div>` : ''}
       ${r.status === 'cancelled' ? `<div class="notice" style="margin-top:12px"><b>Cancelled</b> <span class="small mute">${esc(r.cancelled_by || '')} · ${jrWhen(r.cancelled_at)}</span>${r.cancel_why ? `<div style="margin-top:4px">${esc(r.cancel_why)}</div>` : ''}</div>` : ''}
       <div id="jr-act" style="margin-top:14px"></div>
       <div id="jr-view"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:14px">${fld('Company', esc(r.company || ''))}${fld('Job type', esc(r.kind))}${fld('Address', esc(r.address))}${fld('City', esc(r.city))}${fld('Area', esc(r.area))}${fld('FCC / Atmos contact', esc(r.fcc))}${fld('Atmos work order / project #', esc(r.wo))}</div>
@@ -5345,6 +5347,7 @@ MODULES.push({
       const B = [];
       if (r.office && r.status === 'new') B.push('<button class="btn pri" data-jra="enter">Enter job</button>');
       if (r.office && r.status !== 'cancelled') B.push(`<button class="btn" data-jra="missing" style="color:var(--bad);border-color:var(--bad)">${r.needs_info ? 'Change what’s missing' : 'Missing Info'}</button>`);
+      if (r.office && r.status !== 'cancelled' && !r.permit_id) B.push('<button class="btn" data-jra="permit">Send to Permits</button>');
       if (r.canEdit && r.needs_info) B.push(`<button class="btn ${r.office ? '' : 'pri'}" data-jra="fix">Fix it and send</button>`);
       if (r.canEdit) B.push('<button class="btn" data-jra="edit">Edit details</button>');
       if (r.canEdit && r.status === 'new') B.push('<button class="btn" data-jra="cancel">Cancel request</button>');
@@ -5390,6 +5393,20 @@ MODULES.push({
         p.onclick = async ev => { if (ev.target.closest('[data-jrx]')) { p.innerHTML = ''; return; } if (ev.target.closest('[data-jrcgo]') && await post('/cancel', { why: $('#jr-why', p).value }, 'Request cancelled')) reload(); };
         return;
       }
+      if (a === 'permit') {
+        const p = panel(`<h4 style="margin:0 0 6px">Send to Permits</h4><div class="small mute" style="margin-bottom:10px">Makes a permit request on the Permits page for <b>${esc(jrWhere(r))}</b>${r.area ? ` (${esc(r.area)})` : ''} with its FCC${r.job_number ? `, job ${esc(r.job_number)}` : ''} and ${r.files.length ? `the ${r.files.length} file${r.files.length === 1 ? '' : 's'}` : 'any files'}. ${esc(r.req_by || 'The requester')} follows it on their Permit Requests page. If that address already has an open permit, it's noted on that one instead.</div>
+          <div class="row"><label class="f">Needed by <span class="mute">(optional)</span><input type="date" id="jr-pneed"></label><label style="display:flex;gap:8px;align-items:center;font-weight:600;margin-top:18px"><input type="checkbox" id="jr-prush"> Expedite</label></div>
+          <label class="f" style="display:block;margin-bottom:10px">Note for the permits team <span class="mute">(optional)</span><textarea id="jr-pnote" rows="2" placeholder="e.g. Traffic control needed"></textarea></label>
+          <button class="btn pri" data-jrpgo>Send to Permits</button> <button class="btn" data-jrx>Never mind</button>`);
+        p.onclick = async ev => {
+          if (ev.target.closest('[data-jrx]')) { p.innerHTML = ''; return; }
+          if (!ev.target.closest('[data-jrpgo]')) return;
+          let res; try { res = await api(`/dash/job-requests/${id}/permit`, { method: 'POST', body: { need_by: $('#jr-pneed', p).value, rush: $('#jr-prush', p).checked, notes: $('#jr-pnote', p).value } }); } catch (er) { return toast(er.message); }
+          toast(res.again ? `That address already had an open permit (#${res.permit_id}): this request is noted on it` : `Sent to Permits${res.files ? ` with ${res.files} file${res.files === 1 ? '' : 's'}` : ''}`);
+          reload();
+        };
+        return;
+      }
       if (a === 'enter') {
         const code = JR_CODE[r.kind], desc = [code, r.address, r.city ? r.city + ', TX' : ''].filter(Boolean).join(' - ');
         const p = panel(`<h4 style="margin:0 0 6px">Enter the job</h4><div class="small mute" style="margin-bottom:10px">Makes the job in ${esc(r.company || 'its company')} and copies ${r.files.length ? `the ${r.files.length} file${r.files.length === 1 ? '' : 's'}` : 'any files'} into the job's Files. ${esc(r.req_by || 'The requester')} sees it as entered.</div>
@@ -5412,6 +5429,7 @@ MODULES.push({
     };
     dr.addEventListener('click', async e => {
       if (e.target.closest('[data-jropen]')) { closeDrawer(); openJob(r.job_number); }
+      if (e.target.closest('[data-jrpermit]')) { closeDrawer(); go('permits'); }
       if (e.target.closest('[data-jrseen]') && await post('/seen', {}, 'Marked as looked at')) reload();
     });
     this.drawFiles($('#jr-files', dr), r, () => reload());
@@ -6209,7 +6227,8 @@ const ACCESS_PAGES = [
   { id: 'permits', g: 'Jobs', label: 'Permits', edit: 'update permits (only their own areas when limited)', note: 'the office page' },
   { id: 'requests', g: 'Jobs', label: 'Permit Requests', edit: 'send in addresses for permits' },
   { id: 'bids', g: 'Jobs', label: 'Bids', note: 'needs the Money tag too (bid prices)', edit: 'add bids and their packets, read packets with Claude, turn bids in and mark them won or lost (making the job from a won bid is for the office)' },
-  { id: 'jobrequests', g: 'Jobs', label: 'Job Requests', edit: 'send in new jobs with their files (the office, with full access and Change on Jobs, enters them or sends them back as Missing Info)' },
+  { id: 'jobrequests', g: 'Jobs', label: 'Job Requests', edit: 'send in new jobs with their files (the office, with full access and Change on Jobs or the Enter job requests tag, enters them or sends them back as Missing Info)' },
+  { id: 'jobenter', g: 'Jobs', label: 'Enter job requests', edit: '', note: 'a tag (with Change on Job Requests): see every job request in the company, enter them as jobs (their files go to the job\'s Files), mark Missing Info and send them to Permits' },
   { id: 'borelogs', g: 'Jobs', label: 'Bore Logs', edit: 'fill in, save and submit bore logs', note: 'Poly Distribution' },
   { id: 'customers', g: 'Jobs', label: 'Customers', edit: 'edit customer details' },
   { id: 'costing', g: 'Jobs', label: 'Job Costing', edit: 'leave jobs out (and upload the report: every company only)', note: 'company by company: a login limited to a company sees only its jobs' },
