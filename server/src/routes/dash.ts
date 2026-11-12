@@ -1424,7 +1424,7 @@ dashRouter.put("/me/att", wrap((req) => {
    tiles"): users.tile_prefs {"<page>#<row>": {order: [tile ids], hidden: [tile ids]}}. Home keeps its own (home_tiles). null: as it was. */
 dashRouter.put("/me/tile-prefs", wrap((req) => {
   const c = ctxOf(req), key = String(req.body?.key ?? "");
-  if (!/^[a-z0-9_-]{1,40}#\d{1,2}$/.test(key)) throw new HttpError(400, "Which tiles?");
+  if (!/^[a-z0-9_-]{1,40}#(\d{1,2}|t[a-z0-9]{1,12})$/.test(key)) throw new HttpError(400, "Which tiles or columns?"); // (#t<code>: a table's columns)
   const cur = ((r) => { try { const v = JSON.parse(r?.t || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })(db.prepare("SELECT tile_prefs AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined) as Record<string, unknown>;
   const ids = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map((x) => String(x ?? "").slice(0, 80)).filter(Boolean))].slice(0, 60) : []);
   if (req.body?.order === null) delete cur[key]; else cur[key] = { order: ids(req.body?.order), hidden: ids(req.body?.hidden) };

@@ -850,7 +850,63 @@ function tilesScan() {
     if (row.children.length < 2 || S.previewing) delete row.dataset.takey; // (one tile, or someone else's view: nothing to arrange; the ✎ menu lists the rest)
   });
 }
-const tilesWatch = new MutationObserver(() => { if (tilesWatch.t) return; tilesWatch.t = setTimeout(() => { tilesWatch.t = 0; try { tilesScan(); } catch { /* the next change tries again */ } }, 30); }); // (a timer, not an animation frame: those stop while the window is in the background)
+/* Columns on every table, picked and ordered by each person (the owner, 2026-11-12: "i also want the ability to edit columns on any
+   page"): the Edit menu lists the page's tables; a panel ticks the columns to show and puts them in order; Save keeps it on their login
+   (the tiles' store, key "<page>#t<n>"), Reset puts the page's own back. Applied after the page draws its table, like the tiles: each
+   header cell keeps its first place (data-cio) and fresh rows are put in the header's order (rows done are marked data-co). A table
+   whose header spans columns, or a row that spans them (a note, "nothing here"), is left as it is. Home's tiles keep their own. */
+const colLabel = th => th.textContent.replace(/[▲▼]/g, '').replace(/\s+/g, ' ').trim();
+const pageTables = () => [...document.querySelectorAll('#main table')].filter(t => !t.closest('#drawer, .grid-stack, .ht-rows') && t.tHead?.rows[0] && t.tHead.rows[0].cells.length > 1 && ![...t.tHead.rows[0].cells].some(c => c.colSpan > 1));
+function colsApply(tbl, key) {
+  const head = tbl.tHead.rows[0], ths = [...head.cells], fresh = !ths[0].dataset.cio;
+  if (fresh) ths.forEach((th, i) => { th.dataset.cio = i; th.dataset.cid = colLabel(th) || `#${i}`; });
+  const p = S.tilePrefs?.[key];
+  if (p?.order?.length && fresh) { // the header in the person's order (the rows follow it below)
+    const pos = new Map(p.order.map((id, i) => [id, i])), at = th => pos.has(th.dataset.cid) ? pos.get(th.dataset.cid) : 1000 + +th.dataset.cio;
+    ths.slice().sort((a, b) => at(a) - at(b)).forEach(th => head.appendChild(th));
+  }
+  const H = [...head.cells], moved = H.some((th, i) => +th.dataset.cio !== i), hid = new Set(p?.hidden || []);
+  for (const tb of tbl.tBodies) for (const row of tb.rows) {
+    const cells = [...row.cells]; if (cells.length !== H.length || cells.some(c => c.colSpan > 1)) continue;
+    if (moved && !row.dataset.co) { H.forEach(th => row.appendChild(cells[+th.dataset.cio])); row.dataset.co = '1'; }
+    [...row.cells].forEach((c, k) => { const h = hid.has(H[k].dataset.cid); if (h ? c.style.display !== 'none' : c.dataset.cohid) { c.style.display = h ? 'none' : ''; if (h) c.dataset.cohid = '1'; else delete c.dataset.cohid; } });
+  }
+  H.forEach(th => { const h = hid.has(th.dataset.cid); th.style.display = h ? 'none' : ''; });
+}
+/** a table is known by its column titles (not its place: a page can show a box with a table above it some days and not others) */
+const colHash = s => { let h = 5381; for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return h.toString(36); };
+function colsScan() { if (!S.view || !S.token) return; pageTables().forEach(t => { if (!t.dataset.colkey || !t.tHead.rows[0].cells[0].dataset.cio) t.dataset.colkey = `${S.view.id}#t${colHash([...t.tHead.rows[0].cells].map(colLabel).join('|'))}`; colsApply(t, t.dataset.colkey); }); }
+/** a table's name for the Edit menu: the heading of its card, else its first column names */
+const tableName = t => { const c = t.closest('.card, .cbox'), h = c?.querySelector('h2, h3, h4'); const cols = [...t.tHead.rows[0].cells].map(colLabel).filter(Boolean); return (h && c.contains(t) ? h.textContent.trim() : '') || cols.slice(0, 3).join(', ') + (cols.length > 3 ? '…' : ''); };
+function colsDrawer(t) {
+  const key = t.dataset.colkey, p = S.tilePrefs?.[key], hid = new Set(p?.hidden || []);
+  let list = [...t.tHead.rows[0].cells].filter(th => colLabel(th)).map(th => ({ id: th.dataset.cid, label: colLabel(th), on: !hid.has(th.dataset.cid) }));
+  const fixed = [...t.tHead.rows[0].cells].filter(th => !colLabel(th)).map(th => th.dataset.cid); // (columns with no title: tick boxes, buttons; kept where they are)
+  let dragI = null;
+  const html = () => `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Columns</h3><div class="small mute">${esc(tableName(t))}: tick the columns to show, drag them (or use the arrows) into the order you want. Just for you.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <ul class="ta-list">${list.map((c, i) => `<li draggable="true" data-tai="${i}" class="${c.on ? '' : 'off'}"><span class="h" aria-hidden="true">☰</span><input type="checkbox" data-taon="${i}"${c.on ? ' checked' : ''} aria-label="Show ${esc(c.label)}"><span style="flex:1">${esc(c.label)}</span>
+      <button class="btn sm" data-taup="${i}"${i ? '' : ' disabled'} aria-label="Move up">↑</button><button class="btn sm" data-tadn="${i}"${i < list.length - 1 ? '' : ' disabled'} aria-label="Move down">↓</button></li>`).join('')}</ul>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-tasave>Save</button>${p ? '<button class="btn" data-tareset title="Back to the page\'s own columns">Reset</button>' : ''}</div>`;
+  const d = openDrawer(html()), redraw = () => { d.innerHTML = html(); };
+  const move = (i, j) => { if (j < 0 || j >= list.length) return; const [x] = list.splice(i, 1); list.splice(j, 0, x); redraw(); };
+  const redrawPage = () => { try { if (S.view?.update) S.view.update(); else go(S.view.id, true); } catch { go(S.view.id, true); } setTimeout(colsScan, 60); };
+  d.addEventListener('click', async e => {
+    const x = e.target;
+    if (x.closest('[data-close]')) return closeDrawer();
+    if (x.closest('[data-taup]')) return move(+x.closest('[data-taup]').dataset.taup, +x.closest('[data-taup]').dataset.taup - 1);
+    if (x.closest('[data-tadn]')) return move(+x.closest('[data-tadn]').dataset.tadn, +x.closest('[data-tadn]').dataset.tadn + 1);
+    const sv = x.closest('[data-tasave],[data-tareset]'); if (!sv) return;
+    const reset = sv.matches('[data-tareset]'), body = reset ? { key, order: null } : { key, order: [...fixed.filter(f => f === '#0'), ...list.map(c => c.id), ...fixed.filter(f => f !== '#0')], hidden: list.filter(c => !c.on).map(c => c.id) };
+    if (!reset && !list.some(c => c.on)) return toast('Leave at least one column showing');
+    try { const r = await api('/dash/me/tile-prefs', { method: 'PUT', body }); S.tilePrefs = r.prefs || {}; closeDrawer(); redrawPage(); toast(reset ? 'Columns back as they were' : 'Columns saved'); } catch (er) { toast(er.message); }
+  });
+  d.addEventListener('change', e => { const c = e.target.closest('[data-taon]'); if (c) { list[+c.dataset.taon].on = c.checked; c.closest('li').classList.toggle('off', !c.checked); } });
+  d.addEventListener('dragstart', e => { const li = e.target.closest('li[data-tai]'); if (li) { dragI = +li.dataset.tai; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(dragI)); } catch { /* fine */ } } });
+  d.addEventListener('dragover', e => { const li = e.target.closest('li[data-tai]'); if (li && dragI != null) { e.preventDefault(); d.querySelectorAll('.drag-over').forEach(y => y.classList.remove('drag-over')); li.classList.add('drag-over'); } });
+  d.addEventListener('drop', e => { const li = e.target.closest('li[data-tai]'); if (li && dragI != null) { e.preventDefault(); const j = +li.dataset.tai, i = dragI; dragI = null; move(i, j); } });
+  d.addEventListener('dragend', () => { dragI = null; d.querySelectorAll('.drag-over').forEach(y => y.classList.remove('drag-over')); });
+}
+const tilesWatch = new MutationObserver(() => { if (tilesWatch.t) return; tilesWatch.t = setTimeout(() => { tilesWatch.t = 0; try { tilesScan(); } catch { /* the next change tries again */ } try { colsScan(); } catch { /* the same */ } }, 30); }); // (a timer, not an animation frame: those stop while the window is in the background)
 tilesWatch.observe(document.getElementById('main'), { childList: true, subtree: true });
 document.addEventListener('click', e => { const b = e.target.closest('[data-tarr]'); if (!b) return; const row = b.closest('.ta-bar')?.nextElementSibling; if (row?.classList.contains('kpis')) tilesDrawer(row); });
 function tilesDrawer(row) {
@@ -7198,9 +7254,11 @@ function tbOpen() {
   const home = S.chosen && S.view?.id === 'overview', rows = [...document.querySelectorAll('#main .kpis')].filter(x => x.dataset.takey), cur = (() => { try { return localStorage.getItem('bobcat-theme') || 'auto'; } catch { return 'auto'; } })();
   const rowName = x => [...x.children].filter(k => k.dataset.tid).slice(0, 3).map(tileLabel).join(', ') + (x.children.length > 3 ? '…' : '');
   const arrange = home ? (S.previewing ? '' : `<button class="tb-i" data-tbm="harr">Arrange Home <span class="small mute">(drag tiles, size them)</span></button><button class="tb-i" data-tbm="hadd">Add tiles</button>`)
-    : rows.length ? rows.map((x, i) => `<button class="tb-i" data-tbm="row" data-tbr="${i}">Arrange tiles${rows.length > 1 ? `<div class="small mute" style="font-weight:500">${esc(rowName(x))}</div>` : ''}</button>`).join('') : '<div class="small mute" style="padding:4px 10px 8px">No tiles to arrange on this page.</div>';
+    : rows.length ? rows.map((x, i) => `<button class="tb-i" data-tbm="row" data-tbr="${i}">Arrange tiles${rows.length > 1 ? `<div class="small mute" style="font-weight:500">${esc(rowName(x))}</div>` : ''}</button>`).join('') : '';
   const att = home && S.full && !S.previewing ? '<button class="tb-i" data-tbm="attcats">Needs your attention: choose what shows</button>' : '';
-  m.innerHTML = `${S.chosen ? `<h5>This page</h5>${arrange}${att}` : ''}<h5>Look</h5><div class="tb-seg">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match my device']].map(([v, l]) => `<button class="btn sm${cur === v ? ' pri' : ''}" data-tbt="${v}">${l}</button>`).join('')}</div>`;
+  const tbls = S.chosen && !S.previewing ? pageTables().filter(t => t.dataset.colkey && t.offsetParent) : []; // (the tables showing now)
+  const cols = tbls.map((t, i) => `<button class="tb-i" data-tbm="cols" data-tbc="${esc(t.dataset.colkey)}">Columns${tbls.length > 1 || home ? `<div class="small mute" style="font-weight:500">${esc(tableName(t))}</div>` : ''}</button>`).join('');
+  m.innerHTML = `${S.chosen ? `<h5>This page</h5>${(arrange + att + cols) || '<div class="small mute" style="padding:4px 10px 8px">Nothing to arrange on this page.</div>'}` : ''}<h5>Look</h5><div class="tb-seg">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match my device']].map(([v, l]) => `<button class="btn sm${cur === v ? ' pri' : ''}" data-tbt="${v}">${l}</button>`).join('')}</div>`;
   m.hidden = false; $('#tb-edit').setAttribute('aria-expanded', 'true');
 }
 $('#tb-edit').onclick = () => { const g = document.querySelector('.home-grid'); if (g?._hg?.arranging) { homeArrangeToggle(); return; } tbOpen(); };
@@ -7210,6 +7268,7 @@ $('#tb-menu').addEventListener('click', e => {
   if (b.dataset.tbm === 'harr') return homeArrangeToggle();
   if (b.dataset.tbm === 'hadd') return homeTilesEdit(homeKind());
   if (b.dataset.tbm === 'attcats') return attCatsDrawer();
+  if (b.dataset.tbm === 'cols') { const t = document.querySelector(`#main table[data-colkey="${CSS.escape(b.dataset.tbc)}"]`); if (t) colsDrawer(t); }
   if (b.dataset.tbm === 'row') { const x = [...document.querySelectorAll('#main .kpis')].filter(y => y.dataset.takey)[+b.dataset.tbr]; if (x) tilesDrawer(x); }
 });
 document.addEventListener('click', e => { if ($('#tb-menu').hidden || e.target.closest('#tb-menu, #tb-btns')) return; tbClose(); });
