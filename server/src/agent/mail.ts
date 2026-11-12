@@ -28,9 +28,10 @@ async function check() {
         const m = await client.fetchOne(String(uid), { source: true }, { uid: true });
         if (!m || !m.source) continue;
         const mail = await simpleParser(m.source);
-        const meta = { from: mail.from?.text ?? "", subject: mail.subject ?? "", received: (mail.date ?? new Date()).toISOString(), msgId: mail.messageId ?? "" };
-        // the sender's address and the topmost Authentication-Results (Gmail's own check of who really sent it)
+        // the sender's address and the topmost Authentication-Results (Gmail's own check of who really sent it): kept with each PDF too,
+        // so a document only files by itself when it came from a listed sender Gmail confirmed (inbox.ts senderHold)
         const ar = mail.headers.get("authentication-results"), auth = String(Array.isArray(ar) ? ar[0] ?? "" : ar ?? "");
+        const meta = { from: mail.from?.text ?? "", subject: mail.subject ?? "", received: (mail.date ?? new Date()).toISOString(), msgId: mail.messageId ?? "", auth };
         const fromAddr = mail.from?.value?.[0]?.address ?? "";
         for (const a of mail.attachments || []) {
           if (a.content?.length && isSpreadsheet(a.filename || "", a.contentType || "")) {

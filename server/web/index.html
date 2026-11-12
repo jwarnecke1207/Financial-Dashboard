@@ -5743,7 +5743,7 @@ MODULES.push({
     const edit = may('inbox', 'edit');
     $('#head-actions').innerHTML = edit ? '<input type="file" id="ib-file" accept=".pdf,application/pdf" multiple hidden><button class="btn pri" id="ib-up">Upload PDFs</button>' : '';
     root.innerHTML = `<div id="ib-state"></div>${edit ? '<div id="ib-drop" style="border:2px dashed var(--line);border-radius:10px;padding:14px;text-align:center;margin-bottom:14px" class="small mute">Drop invoice or permit PDFs here to have them read and filed</div>' : ''}
-      <div class="bar">${[['review', 'Needs review'], ['filed', 'Filed'], ['ignored', 'Ignored'], ['deleted', 'Deleted'], ['reports', 'Reports']].map(([v, l]) => `<button class="btn" data-is="${v}">${l} <b data-isn="${v}"></b></button>`).join('')}<span style="flex:1"></span>${edit ? '<button class="btn sm danger" id="ib-all" hidden></button>' : ''}<button class="btn sm" id="ib-refresh" title="Check the email now and show anything new (it also checks by itself every 5 minutes)">Refresh</button></div>
+      <div class="bar">${[['review', 'Needs review'], ['filed', 'Filed'], ['ignored', 'Ignored'], ['deleted', 'Deleted'], ['reports', 'Reports'], ['rules', 'Auto-filing']].map(([v, l]) => `<button class="btn" data-is="${v}">${l} <b data-isn="${v}"></b></button>`).join('')}<span style="flex:1"></span>${edit ? '<button class="btn sm danger" id="ib-all" hidden></button>' : ''}<button class="btn sm" id="ib-refresh" title="Check the email now and show anything new (it also checks by itself every 5 minutes)">Refresh</button></div>
       <div id="ib-list"><div class="empty small">Loading…</div></div>`;
     root.querySelectorAll('[data-is]').forEach(b => b.onclick = () => { iq.status = b.dataset.is; this.load(); });
     // Refresh: check the mailbox now, then show what came in (the server checks it every 5 minutes by itself too)
@@ -5776,7 +5776,7 @@ MODULES.push({
       const dz = $('#ib-drop'); dz.ondragover = e => { e.preventDefault(); dz.style.borderColor = 'var(--accent)'; }; dz.ondragleave = () => dz.style.borderColor = 'var(--line)';
       dz.ondrop = e => { e.preventDefault(); dz.style.borderColor = 'var(--line)'; const f = [...e.dataTransfer.files]; if (f.length) send(f); };
     }
-    $('#ib-list').addEventListener('click', e => { if (iq.status !== 'reports') this.click(e); });
+    $('#ib-list').addEventListener('click', e => { const t = e.target.closest('[data-itrust]'); if (t) { e.preventDefault(); return this.trust(t); } if (iq.status !== 'reports' && iq.status !== 'rules') this.click(e); });
     this.load();
     if (iq.status !== 'reports') api('/dash/email-reports').then(d => this.repBadge(d.rows.filter(r => r.status === 'waiting' || r.status === 'failed').length)).catch(() => {}); // the Reports count
   },
@@ -5831,6 +5831,42 @@ MODULES.push({
       } catch (er) { toast(er.message); b.disabled = false; }
     };
   },
+  /* Auto-filing tab (agents review item 4, 2026-11-12): who may email documents that file by themselves, and the amounts that always wait */
+  async rules() {
+    const el = $('#ib-list'); if (!el || iq.status !== 'rules') return;
+    let d; try { d = await api('/dash/inbox/rules'); } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    el.innerHTML = `<div class="notice small" style="margin-bottom:12px">Anyone can email the documents address, so an emailed invoice, vendor bill or permit files <b>by itself</b> only when
+      it comes from a sender listed here <b>and</b> Gmail confirms it really came from them, nothing in it tries to give the reader instructions, and its amount is under the limits below.
+      Everything else is still read and laid out ready, and waits on <b>Needs review</b> with the reason, for a person to file. PDFs dropped on this page by a person aren't held for the sender.</div>
+      <div class="card" style="margin-bottom:14px"><h2 style="margin:0 0 4px">Document senders</h2><div class="csub">Email addresses (or a whole @domain you control) whose documents may file by themselves. For example <span class="mono">billing@citydallas.gov</span> or <span class="mono">@bobcatcontracting.com</span>.</div>
+        ${d.edit ? `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;max-width:620px"><input id="iru-snd" class="in" style="flex:1 1 260px" placeholder="Add a sender (several: separate with commas)" autocomplete="off" spellcheck="false"><button class="btn pri" id="iru-add">Add</button></div>` : ''}
+        <div style="margin-top:10px">${d.senders.length ? `<div class="tablewrap"><table><tbody>${d.senders.map(x => `<tr><td class="mono small">${esc(x)}</td><td class="num">${d.edit ? `<button class="btn sm" data-irudel="${esc(x)}" title="Take this sender off the list">${this.ruArm === x ? 'Click again to take off' : '✕'}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small mute">No senders yet: every emailed document waits on Needs review.</div>'}</div></div>
+      <div class="card"><h2 style="margin:0 0 4px">Amounts that always wait for a person</h2><div class="csub">An invoice or a vendor bill over these is read and laid out, but a person files it.</div>
+        <div class="row" style="max-width:520px"><label class="f">Invoice over ($)<input id="iru-inv" type="number" min="0" step="1000" value="${d.limits.invoice}"${d.edit ? '' : ' disabled'}></label><label class="f">Vendor bill over ($)<input id="iru-bill" type="number" min="0" step="500" value="${d.limits.bill}"${d.edit ? '' : ' disabled'}></label></div>
+        ${d.edit ? '<button class="btn pri" id="iru-lim">Save the amounts</button>' : ''}</div>`;
+    const put = body => api('/dash/inbox/rules', { method: 'PUT', body });
+    const box = $('#iru-snd', el), add = $('#iru-add', el);
+    if (add) add.onclick = async () => {
+      const more = box.value.split(/[\s,;]+/).map(x => x.trim().toLowerCase()).filter(Boolean); if (!more.length) return toast('Type a sender first');
+      const fresh = more.filter(x => !d.senders.includes(x)); if (!fresh.length) { box.value = ''; return toast('Already on the list'); }
+      try { await put({ senders: [...d.senders, ...fresh] }); toast(`Added ${fresh.join(', ')}`); this.rules(); } catch (er) { toast(er.message); }
+    };
+    if (box) box.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); add.click(); } };
+    const lim = $('#iru-lim', el); if (lim) lim.onclick = async () => { try { await put({ limits: { invoice: $('#iru-inv', el).value, bill: $('#iru-bill', el).value } }); toast('Saved'); this.rules(); } catch (er) { toast(er.message); } };
+    el.onclick = async e => {
+      const del = e.target.closest('[data-irudel]'); if (!del) return; const x = del.dataset.irudel;
+      if (this.ruArm !== x) { this.ruArm = x; return this.rules(); }
+      try { await put({ senders: d.senders.filter(y => y !== x) }); toast(`${x} taken off`); } catch (er) { toast(er.message); }
+      this.ruArm = null; this.rules();
+    };
+  },
+  /* a document held only because its sender isn't listed: trust the sender, then read it again (it files if everything else lines up) */
+  async trust(b) {
+    const [addr, id] = b.dataset.itrust.split('|'); b.disabled = true;
+    try { const d = await api('/dash/inbox/rules'); if (!d.senders.includes(addr)) await api('/dash/inbox/rules', { method: 'PUT', body: { senders: [...d.senders, addr] } });
+      await api(`/dash/inbox/${id}/reread`, { method: 'POST', body: {} }); toast(`${addr} added to the document senders. Reading it again…`); this.load(); this.poll(); }
+    catch (e) { toast(e.message); b.disabled = false; }
+  },
   stateNote(d) {
     const m = d.mail;
     $('#ib-state').innerHTML = `<div class="notice small">${m.configured ? `Email: checking <b>${esc(m.account)}</b> every few minutes${m.lastCheck ? ` (last ${new Date(m.lastCheck).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})` : ''}.${m.lastError ? ` <span style="color:var(--bad)">Last check failed: ${esc(m.lastError)}</span>` : ''}` : "Email isn't connected yet: PDFs dropped here are read and filed the same way."}
@@ -5844,11 +5880,11 @@ MODULES.push({
   /* while documents are being read, check back every few seconds */
   poll() { clearTimeout(this.pt); this.pt = setTimeout(async () => { if (S.view?.id !== 'inbox') return; await this.load(); if ((this.d?.docs || []).some(d => !d.data)) this.poll(); }, 4000); },
   async load() {
-    if (iq.status === 'reports') { // the Reports tab: its own list (the documents' buttons and Delete all don't apply)
+    if (iq.status === 'reports' || iq.status === 'rules') { // the Reports and Auto-filing tabs: their own screens (the documents' buttons and Delete all don't apply)
       document.querySelectorAll('#body [data-is]').forEach(b => b.classList.toggle('pri', b.dataset.is === iq.status));
       const a = $('#ib-all'); if (a) a.hidden = true;
       if (!$('#ib-state')?.innerHTML) api('/dash/inbox?status=review').then(x => { this.d = x; this.stateNote(x); document.querySelectorAll('#body [data-isn]').forEach(b => { if (b.dataset.isn !== 'reports') b.textContent = x.counts[b.dataset.isn] ? x.counts[b.dataset.isn].toLocaleString() : ''; }); }).catch(() => {});
-      return this.reports();
+      return iq.status === 'rules' ? this.rules() : this.reports();
     }
     try { this.d = await api('/dash/inbox?status=' + iq.status); } catch (e) { $('#ib-list').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     if (!$('#ib-list')) return;
@@ -5894,7 +5930,9 @@ MODULES.push({
       job: `<div class="row">${inp('job', 'Job #', (r.job_numbers || [])[0], ' list="ib-jobs"')}<label class="f">Kind of file<select data-ik="category">${['Other', 'Vendor bill', 'Contract', 'Report', 'Photo', 'Permit', 'Invoice'].map(c => `<option>${c}</option>`).join('')}</select></label>${inp('description', 'Description', r.summary)}</div>
         <div style="text-align:right"><button class="btn pri sm" data-ifile="job">File to the job</button></div>`,
     };
-    return `<div class="card" style="margin-bottom:10px;border-color:var(--warn)" data-icard="${x.id}">${head}
+    const untrusted = String(x.note || '').match(/([^\s:;]+@[^\s:;]+) isn't on the list of document senders/);
+    const trustBtn = untrusted ? `<div class="small" style="margin-top:6px"><button class="btn sm" data-itrust="${esc(untrusted[1])}|${x.id}" title="Documents from this address will file by themselves from now on (when Gmail confirms the sender)">Trust ${esc(untrusted[1])} and read it again</button></div>` : '';
+    return `<div class="card" style="margin-bottom:10px;border-color:var(--warn)" data-icard="${x.id}">${head}${trustBtn}
       <div style="display:flex;gap:6px;margin:10px 0 8px;flex-wrap:wrap">${[...(B.length ? [['bills', 'Vendor bills']] : []), ['invoice', 'It is an invoice'], ['permit', 'It is a permit'], ['job', 'Just file it to a job']].map(([k, l]) => `<button class="btn sm${tab === k ? ' pri' : ''}" data-itab="${k}">${l}</button>`).join('')}<span style="flex:1"></span><button class="btn sm" data-ireread="${x.id}">Read again</button><button class="btn sm" data-iignore="${x.id}">Ignore</button><button class="btn sm" data-idel="${x.id}" style="color:var(--bad)">Delete</button></div>
       <div data-iform="${tab}">${forms[tab]}</div><div class="small" data-imsg></div></div>`;
   },
