@@ -20,6 +20,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS ask_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, question TEXT NOT NULL, answer TEXT, tools TEXT, in_tokens INTEGER, out_tokens INTEGER,
   error TEXT, at TEXT NOT NULL DEFAULT (datetime('now')));
   CREATE INDEX IF NOT EXISTS idx_ask_log_user ON ask_log(user_id, at);`);
+// prompt caching (2026-11-12): how much of each question's input was read back from the cache, and how much was written to it
+for (const c of ["cache_read INTEGER", "cache_write INTEGER"]) { try { db.exec(`ALTER TABLE ask_log ADD COLUMN ${c}`); } catch { /* there already */ } }
 
 const MODEL = () => process.env.ASK_MODEL || "claude-opus-5-5";
 const DAILY = () => Math.max(1, Number(process.env.ASK_DAILY_LIMIT) || 40);
@@ -178,19 +180,24 @@ askRouter.post("/", express.json(), handle(async (req) => {
     const runner = client.beta.messages.toolRunner({
       model: MODEL(), max_tokens: 16000, max_iterations: 8,
       betas: ["server-side-fallback-2026-07-01"], fallbacks: "default", // a declined answer is retried on the fallback model, inside the same call
-      system: SYSTEM, tools: T,
+      /* Prompt caching (the owner, 2026-11-12): the look-ups and these instructions are the same for every question (from logins with the
+         same look-ups), so a marker on the instructions keeps them (with the look-ups before them) for 5 minutes; and the top-level marker
+         keeps the growing conversation, so each look-up round inside a question re-reads the rounds before it from the cache. The date and
+         the person come after the marker, so they don't spoil it. */
+      system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }], tools: T,
+      cache_control: { type: "ephemeral" },
       messages: [{ role: "user", content: [
         { type: "text", text: `Today is ${dow} ${today} (Central time). The person asking: ${w.name}${unlimited(w) ? " (sees every company)" : ` (held to ${w.limit === "own" ? "their own time" : coName(w.company) || "their company"})`}. The look-ups they can use: ${T.map((t) => t.name).join(", ") || "none"}${seesMoney(w) ? "" : " (no dollar amounts)"}.` },
         { type: "text", text: q }] }],
     });
     // each turn of the loop (Claude asks for look-ups, gets them, answers): the tokens add up for the log
-    let inT = 0, outT = 0, msg: Anthropic.Beta.BetaMessage | undefined;
-    for await (const m of runner) { inT += (m.usage?.input_tokens ?? 0) + (m.usage?.cache_read_input_tokens ?? 0); outT += m.usage?.output_tokens ?? 0; msg = m; }
+    let inT = 0, outT = 0, cRead = 0, cWrite = 0, msg: Anthropic.Beta.BetaMessage | undefined;
+    for await (const m of runner) { const u = m.usage; cRead += u?.cache_read_input_tokens ?? 0; cWrite += u?.cache_creation_input_tokens ?? 0; inT += (u?.input_tokens ?? 0) + (u?.cache_read_input_tokens ?? 0) + (u?.cache_creation_input_tokens ?? 0); outT += u?.output_tokens ?? 0; msg = m; }
     if (!msg) throw new HttpError(502, "No answer came back. Try asking it another way.");
     if (msg.stop_reason === "refusal") throw new HttpError(422, "That question couldn't be answered. Try asking it another way.");
     if (msg.stop_reason === "tool_use") throw new HttpError(422, "That question needed too many look-ups. Try asking for less at once.");
     const answer = msg.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim() || "No answer came back. Try asking it another way.";
-    db.prepare("UPDATE ask_log SET answer = ?, tools = ?, in_tokens = ?, out_tokens = ? WHERE id = ?").run(answer.slice(0, 20000), JSON.stringify(used), inT, outT, id);
+    db.prepare("UPDATE ask_log SET answer = ?, tools = ?, in_tokens = ?, out_tokens = ?, cache_read = ?, cache_write = ? WHERE id = ?").run(answer.slice(0, 20000), JSON.stringify(used), inT, outT, cRead, cWrite, id);
     return { answer, used: used.length, left: DAILY() - n - 1 };
   } catch (e) {
     const m = e instanceof HttpError ? e.message : e instanceof Anthropic.RateLimitError ? "The AI service is busy right now. Try again in a minute."
