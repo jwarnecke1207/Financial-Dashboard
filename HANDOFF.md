@@ -154,6 +154,9 @@ These are choices the company made. Keep them unless someone decides otherwise.
   Money tag). Each change is in the access history. If they can't open that page, the line says so when clicked.
 - New job numbers: every superintendent gets a line when job numbers are added in their areas (the jobs upload, or any job entered).
   It opens the list (each job opens its page); Got it clears it until more come in. Others can be given it like any line.
+- OQs running out (owner, 2026-11-12): superintendents (their company and areas) and foremen (their crew from recent time) get a line
+  when their people's required OQs run out in the next 7 days or ran out in the last 30, from the OQs company without the OQ pages.
+  Tapping it lists the people; tapping a person shows their OQs (customer, task, date, and the OQ team's status). Names only, no IDs.
 
 **Permits**
 - The Permits page replaced the Poly Permits workbook. **Each company has its own permits** (all existing ones are Poly

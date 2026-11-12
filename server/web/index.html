@@ -5492,6 +5492,24 @@ async function attGiveDrawer(uid) {
     try { await api(`/dash/attention/for/${uid}`, { method: 'PUT', body: { given } }); toast(`Saved for ${r.name}`); attCatsDrawer(); } catch (er) { toast(er.message); }
   };
 }
+/** OQs running out for my people (oqDue.ts), opened in the Needs-your-attention box itself (the owner, 2026-11-12: "they should be able to click on
+   the employee in the tile and it drop down his OQs in the tile"): the line opens the people; a person opens their OQs */
+async function attOqDue(a) {
+  const box = a.closest('div')?.nextElementSibling; if (!box?.hasAttribute('data-attx')) return;
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false; box.innerHTML = '<div class="small mute">Loading…</div>';
+  let r; try { r = await api('/dash/attention/oqdue'); } catch (e) { box.innerHTML = `<div class="small mute">${esc(e.message)}</div>`; return; }
+  const left = x => { const n = Math.round((new Date(x + 'T00:00:00') - new Date(TODAY + 'T00:00:00')) / 864e5); const md = `${+x.slice(5, 7)}/${+x.slice(8, 10)}`; return n < 0 ? `ran out ${md} (${-n} day${n === -1 ? '' : 's'} ago)` : n === 0 ? 'runs out today' : `runs out ${md} (in ${n} day${n === 1 ? '' : 's'})`; };
+  box.innerHTML = r.people.length ? r.people.map((p, i) => { const out = p.tasks.some(t => t.expires < TODAY);
+    return `<div style="border-top:1px solid var(--line)"><button type="button" class="linkish" data-oqd="${i}" aria-expanded="false" style="display:flex;gap:8px;align-items:center;width:100%;text-align:left;padding:7px 0;background:none;border:0;color:inherit;font:inherit;cursor:pointer">
+      <span style="flex:none;width:8px;height:8px;border-radius:50%;background:${out ? 'var(--bad)' : 'var(--warn)'}"></span><span style="flex:1;min-width:0"><b>${esc(p.name)}</b>
+      <span class="small mute" style="display:block">${p.tasks.length} OQ${p.tasks.length === 1 ? '' : 's'} · ${esc(left(p.tasks[0].expires))}</span></span><span class="mute" aria-hidden="true">▾</span></button>
+      <div data-oqdl hidden style="padding:0 0 8px 16px">${p.status.length ? `<div style="margin:2px 0 6px">${oqPills(p.status)}</div>` : ''}${p.tasks.map(t => `<div class="small" style="display:flex;flex-wrap:wrap;gap:2px 8px;padding:3px 0">
+        <span style="flex:1 1 200px"><b>${esc(t.client)}</b>${t.task ? ` <span class="mono">${esc(t.task)}</span>` : ' OQs'}${t.desc ? ` <span class="mute">${esc(t.desc)}</span>` : ''}</span>
+        <span style="white-space:nowrap;color:${t.expires < TODAY ? 'var(--bad)' : 'var(--warn)'}">${esc(left(t.expires))}</span></div>`).join('')}</div></div>`; }).join('')
+    : '<div class="small mute">Nothing running out now.</div>';
+  box.onclick = e => { const b = e.target.closest('[data-oqd]'); if (!b) return; e.preventDefault(); e.stopPropagation(); const l = b.nextElementSibling, open = l.hidden; l.hidden = !open; b.setAttribute('aria-expanded', String(open)); };
+}
 /** New job numbers in my areas (routes/attention.ts newJobsFor): the list, each opening its job; Got it clears the line until more come in */
 async function newJobsDrawer() {
   const d = openDrawer('<div class="empty small">Loading…</div>'); let jobs;
@@ -5523,7 +5541,7 @@ function attHomeBox() {
           <input type="checkbox" data-atthide="${i}" ${it.hidden ? 'checked' : ''} title="${it.hidden ? 'Untick to show it again' : 'I know about this: hide it until something new comes in'}" aria-label="Hide this line" style="flex:none;margin-top:4px;cursor:pointer">
           <a href="#" data-att="${i}" style="flex:1;display:flex;gap:10px;align-items:flex-start;color:inherit;text-decoration:none">
           <span style="flex:none;width:9px;height:9px;border-radius:50%;margin-top:6px;background:${tone(it.tone)}"></span>
-          <span style="flex:1">${esc(it.text)}${w.co ? ` <span class="small mute">(in ${esc(w.co)})</span>` : ''}</span><span class="mute" aria-hidden="true">›</span></a></div>`; }).join('')}</div>`
+          <span style="flex:1">${esc(it.text)}${w.co ? ` <span class="small mute">(in ${esc(w.co)})</span>` : ''}</span><span class="mute" aria-hidden="true">${it.key === 'oqdue' ? '▾' : '›'}</span></a></div>${it.key === 'oqdue' ? `<div data-attx hidden style="padding:0 0 8px 30px"></div>` : ''}`; }).join('')}</div>`
         : `<div class="small mute" style="margin-top:4px">${nHid ? 'Nothing new needs you.' : 'Nothing needs you right now.'}</div>`}
       ${items.length && !attShowHidden ? '<div class="small mute" style="margin-top:6px">Tick a box to hide a line you already know about. It comes back when something new comes in.</div>' : ''}</div>`;
     el.onchange = async e => {
@@ -5541,6 +5559,7 @@ function attHomeBox() {
       // (the link's number is its place in every line, hidden ones too: reading it from the shown ones opened the wrong line once one was hidden)
       const it = all[+a.dataset.att]; if (!it) return; const w = where(it), page = pg(it);
       if (it.key === 'newjobs') return newJobsDrawer(); // (the list itself, each opening its job)
+      if (it.key === 'oqdue') return attOqDue(a); // (opens in the box: the people, each opening their OQs)
       ATT_OPEN[it.key]?.(); S.keepFilters = !!ATT_OPEN[it.key]; // (the page opens with these filters instead of its usual ones)
       if (it.set?.inboxTab) iq.status = it.set.inboxTab; // the Document Inbox's Reports tab
       if (w.here) return go(page);

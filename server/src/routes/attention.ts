@@ -6,6 +6,8 @@ import { approvalNeeds } from "./approval";
 import { permitSummary } from "./permits";
 import { isBoreApprover } from "./boreLogs";
 import { lineupAreas } from "./lineup";
+import { crewOf } from "./oq";
+import { oqDueFor, isSuperRole, isForemanRole } from "../oqDue";
 import { addDays } from "../shared";
 import { reportsWaiting, mayReports } from "../agent/reports";
 import "../permitCo"; // in_co(): the page's company (mounted behind permitCoScope)
@@ -44,6 +46,7 @@ export const ATT_CATS: { id: string; label: string; keys: string[] }[] = [
   { id: "fleet", label: "Fleet: work orders and services overdue", keys: ["wo", "pm"] },
   { id: "safety", label: "Safety: open incident reports and audits", keys: ["inc", "aud"] },
   { id: "newjobs", label: "New job numbers in my areas", keys: ["newjobs"] },
+  { id: "oqdue", label: "OQs running out for my people (this week, or already out)", keys: ["oqdue"] },
 ];
 const catOf = (key: string) => ATT_CATS.find((c) => c.keys.includes(key))?.id ?? "";
 /* Lines given to a person (the owner, 2026-11-12: "I want to be able to assign notifications to people ... the ones that are automatically
@@ -65,6 +68,7 @@ const AUTO: Record<string, { page: string; on: (w: Who) => boolean; money?: bool
   fleet: { page: "fleet", on: (w) => can(w, "fleet") },
   safety: { page: "incidents", on: (w) => can(w, "incidents", "edit") || can(w, "audits", "edit") },
   newjobs: { page: "jobs", on: (w) => isSuper(w) },
+  oqdue: { page: "", on: (w) => isSuperRole(w) || isForemanRole(w) }, // (the line opens in the box itself: no page needed; oqDue.ts)
 };
 /* New job numbers (the owner, 2026-11-12: "when i upload jobs for any area, the superintendents of that area should all see updates on new job
    numbers"): every superintendent (a role whose name says superintendent) sees the job numbers added in their areas (lineupAreas: their
@@ -184,6 +188,15 @@ function itemsFor(w: Who): Item[] {
     if (n) out.push({ key: "aud", n, go: "audits", tone: "info", text: `${plural(n, "daily safety audit")} with follow-up still open.` });
   });
 
+  // OQs running out this week (or already out) for the people they're over, from the OQs company (superintendents: their areas; foremen:
+  // their crew; anyone it's given to: their areas). Opens in the box: each person, then their OQs (oqDue.ts).
+  if (AUTO.oqdue.on(w) || g("oqdue")) add(() => {
+    const r = oqDueFor(w, lineupAreas, crewOf, g("oqdue") && !AUTO.oqdue.on(w)); if (!r.people.length) return;
+    const today = iso(), gone = r.people.filter((p) => p.tasks.some((t) => t.expires < today)).length, n = r.people.length;
+    const whose = r.who === "crew" ? (n === 1 ? "person on your crew has" : "people on your crew have") : r.who === "areas" ? (n === 1 ? "person in your areas has" : "people in your areas have") : (n === 1 ? "of your people has" : "of your people have");
+    out.push({ key: "oqdue", n, go: "", tone: gone ? "bad" : "warn", text: `${n} ${whose} OQs running out this week${gone ? ` (${gone} already out)` : ""}.` });
+  });
+
   // New job numbers in their areas since they last pressed "Got it" (superintendents; anyone it's given to)
   if (AUTO.newjobs.on(w) || g("newjobs")) add(() => {
     const l = newJobsFor(w); if (!l.length) return;
@@ -234,7 +247,7 @@ attentionRouter.get("/for/:uid", (req, res) => send(res, () => {
   needFullW(req);
   const t = whoIs(Number(req.params.uid)); if (!t) throw Object.assign(new Error("That login isn't active"), { status: 404 });
   const given = givenFor(t.id), money = seesMoney(t);
-  return { name: t.name, full: !!t.full, money, cats: ATT_CATS.map((c) => { const a = AUTO[c.id]; return { id: c.id, label: c.label, auto: !!a?.on(t), given: given.has(c.id), opens: a ? can(t, a.page) : true, page: a?.page ?? "", needMoney: !!a?.money && !money }; }) };
+  return { name: t.name, full: !!t.full, money, cats: ATT_CATS.map((c) => { const a = AUTO[c.id]; return { id: c.id, label: c.label, auto: !!a?.on(t), given: given.has(c.id), opens: a?.page ? can(t, a.page) : true, page: a?.page ?? "", needMoney: !!a?.money && !money }; }) };
 }));
 attentionRouter.put("/for/:uid", express.json(), (req, res) => send(res, () => {
   const by = needFullW(req);
@@ -247,6 +260,13 @@ attentionRouter.put("/for/:uid", express.json(), (req, res) => send(res, () => {
   const name = (id: string) => ATT_CATS.find((c) => c.id === id)?.label ?? id;
   if (was.join() !== now.join()) logAccess({ id: by.id, name: by.name }, t.id, "Needs your attention: lines given", `${was.map(name).join(", ") || "none"} → ${now.map(name).join(", ") || "none"}`);
   return { ok: true, given: now };
+}));
+/** the people behind the OQ line, each with their OQs running out (names, customers, tasks and dates only) */
+attentionRouter.get("/oqdue", (req, res) => send(res, () => {
+  const w = whoIs(req.user!.id); if (!w) throw Object.assign(new Error("Account is inactive"), { status: 401 });
+  const auto = AUTO.oqdue.on(w), given = givenFor(w.id).has("oqdue");
+  if (!auto && !given) throw Object.assign(new Error("Not for your login"), { status: 403 });
+  return oqDueFor(w, lineupAreas, crewOf, given && !auto);
 }));
 /** the new job numbers behind the line, and "Got it" (they're seen: the line goes until more come in) */
 attentionRouter.get("/newjobs", (req, res) => send(res, () => {

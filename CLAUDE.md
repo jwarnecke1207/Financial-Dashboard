@@ -70,7 +70,10 @@ the technical background for working on the code.
   logged with logAccess); given lines use the person's own reach, and money lines still need the Money tag. With a side panel open,
   the two round buttons move beside it (`tbAside`). New job numbers: superintendents (role name has "superintendent") get a line for
   jobs added in their areas (`newJobsFor`: `lineupAreas`, `jobs.created_at` after `users.jobs_seen_at` / meta `job_news_start`, last
-  14 days); it opens `newJobsDrawer()`, whose Got it sets `jobs_seen_at`.
+  14 days); it opens `newJobsDrawer()`, whose Got it sets `jobs_seen_at`. OQs running out for my people (`oqdue`): `src/oqDue.ts`
+  repeats the OQ page's required-task rule (oqPrep / oqTaskPerson / oqReqFor in index.html) on the server: change one, change the other
+  (checked equal on the test copy 2026-11-12); supers = their company + `lineupAreas`, foremen = `crewOf` (oq.ts); opens in the box
+  (`attOqDue`).
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).

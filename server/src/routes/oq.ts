@@ -258,7 +258,7 @@ oqRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), handl
 
 /** A foreman's crew: the people on the same job on the same days in the two weeks up to the foreman's last day of time, on at least
     two of those days (or the one, if the foreman only has one or two days). */
-function crewOf(uid: number): { id: number; days: number }[] {
+export function crewOf(uid: number): { id: number; days: number }[] {
   const last = (db.prepare("SELECT MAX(date) AS d FROM time_entries WHERE user_id = ?").get(uid) as { d: string | null }).d; if (!last) return [];
   const mine = (db.prepare("SELECT COUNT(DISTINCT date) AS n FROM time_entries WHERE user_id = ? AND date > date(?, '-14 days')").get(uid, last) as { n: number }).n;
   const rows = db.prepare(`SELECT b.user_id AS id, COUNT(DISTINCT b.date) AS days FROM time_entries a JOIN time_entries b ON b.job_id = a.job_id AND b.date = a.date AND b.user_id <> a.user_id
