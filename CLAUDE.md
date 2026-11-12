@@ -61,7 +61,7 @@ the technical background for working on the code.
 - Every page's tile rows (`.kpis`) can be shown/hidden/reordered per person (`tilesScan` watches the page; `users.tile_prefs`); Home's
   grid has chart tiles (`HT_CHARTS`: `chCols` columns over time, `chRank` ranked bars, one hue `--bar`/`--bar-mute`; `alt` pairs a
   number tile with its chart). The two round buttons top right (`tbSync`): Pop out (the only one) and Edit (Arrange / Add tiles /
-  Light-Dark, `themeSet`, localStorage `bobcat-theme`), on every screen once signed in (Choose a company too); the menu offers only
+  Light-Dark, `themeSet`; kept on the login in `users.theme` via `PUT /dash/me/theme` so it follows the person to every device, with localStorage `bobcat-theme` as the device's copy), on every screen once signed in (Choose a company too); the menu offers only
   what the person can do there. Columns on any table: `colsScan`/`colsApply`/`colsDrawer`, saved in the same `tile_prefs` under
   `<page>#t<colHash of the titles>`; header cells keep `data-cio`/`data-cid`; tables whose header spans columns are skipped.
 - Needs your attention: full-access logins pick which kinds of lines show (`ATT_CATS` in routes/attention.ts, `users.att_off`,

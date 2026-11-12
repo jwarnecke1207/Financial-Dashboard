@@ -164,6 +164,7 @@ dashRouter.get("/me", wrap((req) => {
   return {
     user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, invoices: canInvoice(c.id), architect: isArchitect(c.id),
       attOff: !!(db.prepare("SELECT home_att_off AS v FROM users WHERE id = ?").get(c.id) as { v: number | null } | undefined)?.v,
+      theme: (db.prepare("SELECT theme AS v FROM users WHERE id = ?").get(c.id) as { v: string | null } | undefined)?.v || null,
       tilePrefs: ((r) => { try { const v = JSON.parse(r?.t || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })(db.prepare("SELECT tile_prefs AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined),
       tiles: ((r) => { try { const v = JSON.parse(r?.t || "null"); return Array.isArray(v) ? v : null; } catch { return null; } })(db.prepare("SELECT home_tiles AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined),
       home: ((u) => u?.home || (c.kind === "admin" ? "" : positionsOf(c.id).find((p) => p.home)?.home) || "")(db.prepare("SELECT home FROM users WHERE id = ?").get(c.id) as { home: string } | undefined) },
@@ -1418,6 +1419,14 @@ dashRouter.put("/me/att", wrap((req) => {
   const c = ctxOf(req); if (c.kind !== "admin") throw new HttpError(403, "Superintendents always see their own area's daily time entry");
   db.prepare("UPDATE users SET home_att_off = ? WHERE id = ?").run(req.body?.on === false ? 1 : null, c.id);
   return { ok: true, off: req.body?.on === false };
+}));
+
+/** Light / Dark / Auto, kept on the login (the owner, 2026-11-12: "when i log in i want it to be dark everytime"), so it follows them to every device. */
+dashRouter.put("/me/theme", wrap((req) => {
+  const c = ctxOf(req), t = String(req.body?.theme ?? "");
+  if (!["light", "dark", "auto"].includes(t)) throw new HttpError(400, "Light, Dark or Auto?");
+  db.prepare("UPDATE users SET theme = ? WHERE id = ?").run(t, c.id);
+  return { ok: true, theme: t };
 }));
 
 /* Every page's tiles, picked and arranged by each person (the owner, 2026-11-12: "i want every page to have selectable and arrangeable

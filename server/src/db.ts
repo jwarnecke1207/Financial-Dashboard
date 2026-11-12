@@ -247,6 +247,7 @@ addColumn("jobs", "closed_by", "TEXT");
 addColumn("jobs", "opened", "TEXT"); // the day the job was really made (YYYY-MM-DD), from the jobs file (zzDateCreated / Date Created)
 addColumn("users", "rank", "TEXT");
 addColumn("users", "home_tiles", "TEXT");
+addColumn("users", "theme", "TEXT"); // Light/Dark/Auto picked on the Edit button, kept on the login so every device opens that way (dash.ts /me/theme); NULL = never picked
 addColumn("users", "tile_prefs", "TEXT"); // each page's tiles as the person arranged them: {"<page>#<row>": {order, hidden}} (dash.ts /me/tile-prefs)
 addColumn("users", "home_att_off", "INTEGER"); // 1: the Daily time entry card on Home is turned off for this (every-company) login // the tiles a person picked for their Home (JSON list of tile ids; NULL = the standard ones)
 // A job position that carries a named level of access. "PM" = project manager: an admin login with a project-manager label.

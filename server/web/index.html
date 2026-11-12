@@ -7547,7 +7547,7 @@ function tbOpen() {
 $('#tb-ann').onclick = () => { tbClose(); annNewDrawer(); };
 $('#tb-edit').onclick = () => { const g = document.querySelector('.home-grid'); if (g?._hg?.arranging) { homeArrangeToggle(); return; } tbOpen(); };
 $('#tb-menu').addEventListener('click', e => {
-  const t = e.target.closest('[data-tbt]'); if (t) { themeSet(t.dataset.tbt); $('#tb-menu').querySelectorAll('[data-tbt]').forEach(b => b.classList.toggle('pri', b === t)); return; }
+  const t = e.target.closest('[data-tbt]'); if (t) { themeSet(t.dataset.tbt); if (!S.previewing) api('/dash/me/theme', { method: 'PUT', body: { theme: t.dataset.tbt } }).catch(() => {}); /* (kept on the login too) */ $('#tb-menu').querySelectorAll('[data-tbt]').forEach(b => b.classList.toggle('pri', b === t)); return; }
   const b = e.target.closest('[data-tbm]'); if (!b) return; tbClose();
   if (b.dataset.tbm === 'harr') return homeArrangeToggle();
   if (b.dataset.tbm === 'hadd') return homeTilesEdit(homeKind());
@@ -13025,6 +13025,9 @@ document.addEventListener('click', e => { if (e.target.closest('[data-gorush]'))
 async function start() {
   const me = await api('/dash/me');
   S.uid = me.user.id; S.canInvoice = !!me.user.invoices; S.kind = me.user.kind; S.userName = me.user.name; S.userExt = me.user.ext || ''; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.tilePrefs = me.user.tilePrefs || {};
+  // Light/Dark follows the login (the owner, 2026-11-12): the one saved on it wins; never picked on the login yet, this device's pick is saved to it
+  if (me.user.theme) themeSet(me.user.theme);
+  else { let t0 = null; try { t0 = localStorage.getItem('bobcat-theme'); } catch {} if (t0 === 'light' || t0 === 'dark') api('/dash/me/theme', { method: 'PUT', body: { theme: t0 } }).catch(() => {}); }
   S.access = me.access || { full: me.user.kind === 'admin', pages: {}, limit: 'own' }; S.full = !!S.access.full; S.architect = !!me.user.architect; S.isAdmin = S.full; S.unlimited = S.full || S.access.limit === 'none';
   S.myScope = me.scope; S.archiveBefore = me.archiveBefore || S.archiveBefore;
   if (me.equipment?.length) EQUIPMENT = me.equipment;
