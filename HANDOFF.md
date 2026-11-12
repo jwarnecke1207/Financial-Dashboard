@@ -144,7 +144,12 @@ These are choices the company made. Keep them unless someone decides otherwise.
 **Screens (owner, 2026-11-12)**
 - Two round buttons top right of every page: Pop out, and Edit (Arrange / Add tiles on Home, Arrange tiles on other pages, Light /
   Dark / Match my device). Each person picks and orders the tiles on every page (saved on their login). Home has chart tiles
-  (Add tiles → Charts; while arranging, 📊 turns a number tile into its chart and # back).
+  (Add tiles → Charts; while arranging, 📊 turns a number tile into its chart and # back). The buttons are on every screen for
+  everyone, Choose a company too; the Edit menu only offers what that person can do there.
+- Columns: the Edit menu lists the tables on the page; each person ticks which columns show and drags them into order (saved on
+  their login; Reset puts the page's own back).
+- Needs your attention: each line opens the right page with the right filter. Full-access logins choose which kinds of lines show in
+  their own box (Edit menu on Home, or "Choose what shows" in the box).
 
 **Permits**
 - The Permits page replaced the Poly Permits workbook. **Each company has its own permits** (all existing ones are Poly

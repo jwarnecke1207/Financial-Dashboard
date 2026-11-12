@@ -61,7 +61,11 @@ the technical background for working on the code.
 - Every page's tile rows (`.kpis`) can be shown/hidden/reordered per person (`tilesScan` watches the page; `users.tile_prefs`); Home's
   grid has chart tiles (`HT_CHARTS`: `chCols` columns over time, `chRank` ranked bars, one hue `--bar`/`--bar-mute`; `alt` pairs a
   number tile with its chart). The two round buttons top right (`tbSync`): Pop out (the only one) and Edit (Arrange / Add tiles /
-  Light-Dark, `themeSet`, localStorage `bobcat-theme`).
+  Light-Dark, `themeSet`, localStorage `bobcat-theme`), on every screen once signed in (Choose a company too); the menu offers only
+  what the person can do there. Columns on any table: `colsScan`/`colsApply`/`colsDrawer`, saved in the same `tile_prefs` under
+  `<page>#t<colHash of the titles>`; header cells keep `data-cio`/`data-cid`; tables whose header spans columns are skipped.
+- Needs your attention: full-access logins pick which kinds of lines show (`ATT_CATS` in routes/attention.ts, `users.att_off`,
+  `GET/PUT /dash/attention/cats`); each line opens its page with its filter (`ATT_PAGE`/`ATT_OPEN`, `S.keepFilters`).
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).
