@@ -288,7 +288,7 @@ try { db.exec("ALTER TABLE users ADD COLUMN push_att_state TEXT"); } catch { /* 
 const centralHour = () => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", hourCycle: "h23" }).format(new Date()));
 export async function pushAttention(force = false) {
   if (!force) { const h = centralHour(); if (h < 6 || h >= 19) return; }
-  const ids = (db.prepare("SELECT DISTINCT s.user_id AS u FROM push_subs s JOIN users u ON u.id = s.user_id WHERE COALESCE(u.push_att, 1) = 1 AND u.active = 1").all() as { u: number }[]).map((r) => r.u);
+  const ids = (db.prepare("SELECT DISTINCT s.user_id AS u FROM push_subs s JOIN users u ON u.id = s.user_id WHERE COALESCE(u.push_att, 1) = 1 AND u.active = 1 AND COALESCE(u.login_off, 0) = 0 AND u.merged_into IS NULL").all() as { u: number }[]).map((r) => r.u);
   for (const uid of ids) {
     try {
       const w = whoIs(uid); if (!w) continue;
