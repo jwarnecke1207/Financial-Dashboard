@@ -215,6 +215,13 @@ mark.lc-chg{background:color-mix(in srgb,#f59f00 45%,transparent);color:inherit;
 .home-grid .ht-mapcell{padding:10px}
 .ht-mapin{display:flex;flex-direction:column;height:100%;gap:6px}
 .bl-dz{border:2px dashed var(--line);border-radius:10px;padding:14px;text-align:center;margin:0 0 12px;font-size:13px;color:var(--mute);cursor:pointer}
+.ht-chart{flex:1;min-height:0;display:flex;flex-direction:column;margin-top:6px}
+.chc{flex:1;min-height:60px;display:flex;gap:4px;align-items:stretch}.chc-c{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center}
+.chc-t{flex:1;width:100%;display:flex;align-items:flex-end;justify-content:center;border-bottom:1px solid var(--line)}.chc-b{width:100%;max-width:24px;min-height:2px;background:var(--bar-mute);border-radius:4px 4px 0 0}.chc-c.on .chc-b{background:var(--bar)}
+.chc-c:hover .chc-b{background:var(--bar)}.chc-v{font-size:11px;font-weight:700;min-height:14px;line-height:14px;font-variant-numeric:tabular-nums}.chc-l{font-size:10.5px;color:var(--mute);margin-top:3px;white-space:nowrap;overflow:hidden;max-width:100%}
+.chr{display:grid;gap:5px;overflow:auto}.chr-r{display:grid;grid-template-columns:minmax(70px,38%) 1fr auto;gap:8px;align-items:center;font-size:12.5px}.chr-r .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chr-r .b{height:12px;background:var(--line);border-radius:0 4px 4px 0;position:relative;overflow:hidden}.chr-r .b i{position:absolute;inset:0 auto 0 0;background:var(--bar);border-radius:0 4px 4px 0}.chr-r .v{font-weight:700;font-variant-numeric:tabular-nums;min-width:28px;text-align:right}
+.ht-sw{display:none;position:absolute;top:6px;right:36px;z-index:3;font-size:12px;padding:2px 7px;border:1px solid var(--line);background:var(--panel);border-radius:6px;cursor:pointer}.home-arranging .ht-sw{display:block}
 .ta-bar{display:flex;justify-content:flex-end;margin:-10px 0 4px}.ta-bar button{font-size:12px;padding:2px 9px;background:none;border:0;color:var(--mute);cursor:pointer;border-radius:6px}.ta-bar button:hover{color:var(--ink);background:var(--panel2)}
 .ta-list{list-style:none;margin:10px 0;padding:0}.ta-list li{display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:6px;background:var(--panel)}.ta-list li.off{opacity:.55}.ta-list li.drag-over{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}.ta-list .h{cursor:grab;color:var(--mute);user-select:none}
 .own-drop.drag .bl-dz,#bl-page.drag .bl-dz{border-color:var(--accent);background:var(--accent-soft);color:inherit;padding:34px 14px;font-weight:700}
@@ -1345,6 +1352,7 @@ const HT_SRC = {
   pmlist: () => api('/dash/permits'),
   lk: () => api('/dash/leaks/timing'),
   bid: () => api('/dash/bids'),
+  tcp: () => fetch('/dash/tcp', { headers: { Authorization: 'Bearer ' + S.token, 'X-Bobcat-Company': encodeURIComponent('Poly Distribution') } }).then(r => r.ok ? r.json() : Promise.reject(new Error('Traffic control'))),
   bore: () => fetch('/dash/bore-logs', { headers: { Authorization: 'Bearer ' + S.token, 'X-Bobcat-Company': encodeURIComponent('Poly Distribution') } }).then(r => r.ok ? r.json() : Promise.reject(new Error('Bore logs'))),
 };
 const htCache = {}; // src -> { at, p }
@@ -1358,7 +1366,42 @@ const htWeek = () => { const ws = weekStart(TODAY), lw = addDays(ws, -7);
 const htPermits = (stage, view) => { pq.view = view || 'open'; pq.stage = stage || ''; pq.q = ''; go('permits'); };
 const htIn = (co, page, before) => { if (before) before(); if (S.company !== co && COMPANIES.includes(co)) chooseCompany(co).then(() => go(page)); else go(page); };
 const htStage = (rows, k) => (rows || []).filter(p => p.status === 'open' && pmStage(p) === k).length;
+/* Chart tiles (the owner, 2026-11-12: "can we get some graph tiles... or give the option to make it a chart"): one hue, the hours
+   chart's; the latest period in full color, the rest lighter; hover a bar for its number. Columns for a count over time, ranked bars for
+   parts of a whole. Each sits on Home like any tile (Add tiles, Arrange, size), and a number tile with a chart version flips to it (📊). */
+const chN = v => Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 1 });
+/** columns over time: pts [{ l: label under it, v, t: what hovering says }], the last one (now) emphasized; at most the room allows */
+const chCols = (pts, unit = '', hi = pts.length - 1) => { const max = Math.max(1, ...pts.map(p => p.v)), last = hi; // hi: the column to stand out (now)
+  if (!pts.some(p => p.v)) return `<div class="small mute" style="margin:auto">None in ${esc(pts[0]?.l || '')} to ${esc(pts[pts.length - 1]?.l || '')}.</div>`;
+  return `<div class="chc" role="img" aria-label="${esc(pts.map(p => `${p.t || p.l}: ${chN(p.v)}${unit}`).join('; '))}">${pts.map((p, i) => `<div class="chc-c${i === last ? ' on' : ''}" title="${esc(`${p.t || p.l}: ${chN(p.v)}${unit}`)}"><span class="chc-v">${i === last || p.v === max ? chN(p.v) : ''}</span><div class="chc-t"><div class="chc-b" style="height:${(p.v / max * 100).toFixed(1)}%"></div></div><span class="chc-l">${esc(p.l)}</span></div>`).join('')}</div>`; };
+/** ranked bars, largest first: rows [{ l, v }] */
+const chRank = rows => { const R = rows.filter(r => r.v > 0).sort((a, b) => b.v - a.v), max = Math.max(1, ...R.map(r => r.v));
+  return R.length ? `<div class="chr">${R.map(r => `<div class="chr-r" title="${esc(r.l)}: ${chN(r.v)}"><span class="n">${esc(r.l)}</span><span class="b"><i style="width:${(r.v / max * 100).toFixed(1)}%"></i></span><span class="v">${chN(r.v)}</span></div>`).join('')}</div>` : '<div class="small mute" style="margin:auto">Nothing to show yet.</div>'; };
+const chMd = d => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`, chMon = ym => new Date(+ym.slice(0, 4), +ym.slice(5, 7) - 1, 1).toLocaleString(undefined, { month: 'short' });
+const chMonths = (n, from = 0) => { const t = new Date(+TODAY.slice(0, 4), +TODAY.slice(5, 7) - 1, 1); return Array.from({ length: n }, (_, i) => { const d = new Date(t.getFullYear(), t.getMonth() + from + i, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }); };
+const chWeeks = n => { const ws = weekStart(TODAY); return Array.from({ length: n }, (_, i) => addDays(ws, -7 * (n - 1 - i))); };
+const CHART_DEF = { w: 6, h: 2, minW: 3, minH: 2 };
+const HT_CHARTS = [
+  { id: 'ch_hrs_day', g: 'Charts', label: 'Hours by day', alt: 'hrs_wk', ok: () => may('overview'), sub: () => 'the last 14 days',
+    chart: () => { const days = Array.from({ length: 14 }, (_, i) => addDays(TODAY, i - 13)), by = new Map(days.map(d => [d, 0])); for (const x of S.ENT) if (by.has(x.d)) by.set(x.d, by.get(x.d) + x.h); return chCols(days.map(d => ({ l: chMd(d), v: Math.round(by.get(d) * 10) / 10, t: fmtD(d) })), ' hrs'); }, open: () => go('history') },
+  { id: 'ch_hrs_wk', g: 'Charts', label: 'Hours by week', alt: 'hrs_lw', ok: () => may('overview'), sub: () => 'the last 10 weeks',
+    chart: () => { const W = chWeeks(10), by = new Map(W.map(w => [w, 0])); for (const x of S.ENT) { const w = weekStart(x.d); if (by.has(w)) by.set(w, by.get(w) + x.h); } return chCols(W.map(w => ({ l: chMd(w), v: Math.round(by.get(w)), t: `Week of ${fmtD(w)}` })), ' hrs'); }, open: () => go('history') },
+  { id: 'ch_pm_stage', g: 'Charts', label: 'Open permits by stage', alt: 'pm_need', ok: () => may('permits'), src: 'pmsum', sub: () => 'every open permit',
+    chart: d => chRank([['need', 'Permit needed'], ['city', 'Waiting on city'], ['locates', 'Needs locates'], ['ready', 'Ready to work']].map(([k, l]) => ({ l, v: d.stages?.[k] || 0 }))), open: () => htPermits('', 'open') },
+  { id: 'ch_tcp', g: 'Charts', label: 'Traffic control on the street', ok: () => may('permits'), src: 'tcp', sub: () => 'by barricade company',
+    chart: d => { const by = {}; for (const x of d.setups) if (x.status === 'On street' || x.status === 'Overdue removal') by[x.vendor || 'Not set'] = (by[x.vendor || 'Not set'] || 0) + 1; return chRank(Object.entries(by).map(([l, v]) => ({ l, v }))); }, open: () => { tq.view = 'street'; htIn('Poly Distribution', 'tcp'); } },
+  { id: 'ch_oq_mon', g: 'Charts', label: 'OQ expirations by month', alt: 'oq_30', ok: () => may('oq'), src: 'oq', sub: () => 'next expiration of each person, the next 6 months',
+    chart: d => { const M = chMonths(6), by = new Map(M.map(m => [m, 0])); let late = 0; for (const p of d.people) { if (!p.in_sheet || p.noOq || !p.soon) continue; if (p.soon < TODAY) { late++; continue; } const m = p.soon.slice(0, 7); if (by.has(m)) by.set(m, by.get(m) + 1); }
+      return chCols([{ l: 'Expired', v: late, t: 'Already expired' }, ...M.map(m => ({ l: chMon(m), v: by.get(m), t: `Expiring in ${chMon(m)} ${m.slice(0, 4)}` }))], ' people', 0); }, open: () => htIn(OQ_CO, 'oq') },
+  { id: 'ch_bore_wk', g: 'Charts', label: 'Bore footage by week', alt: 'bl_week', ok: () => may('borelogs'), src: 'bore', sub: () => 'the last 10 weeks',
+    chart: d => { const W = chWeeks(10), by = new Map(W.map(w => [w, 0])); for (const b of d.logs) { if (b.status === 'void' || !b.log_date) continue; const w = weekStart(b.log_date); if (by.has(w)) by.set(w, by.get(w) + (boreFt(b) || 0)); } return chCols(W.map(w => ({ l: chMd(w), v: Math.round(by.get(w)), t: `Week of ${fmtD(w)}` })), ' ft'); }, open: () => htIn('Poly Distribution', 'borelogs') },
+  { id: 'ch_inc_mon', g: 'Charts', label: 'Incident reports by month', alt: 'inc_open', ok: () => may('incidents'), src: 'inc', sub: () => 'the last 6 months',
+    chart: d => { const M = chMonths(6, -5), by = new Map(M.map(m => [m, 0])); for (const r of d.incidents) { const m = String(r.incident_date || '').slice(0, 7); if (by.has(m)) by.set(m, by.get(m) + 1); } return chCols(M.map(m => ({ l: chMon(m), v: by.get(m), t: `${chMon(m)} ${m.slice(0, 4)}` })), ' reports'); }, open: () => htIn(SAFETY_CO, 'incidents') },
+  { id: 'ch_jobs_wk', g: 'Charts', label: 'Jobs worked by week', alt: 'jobs_wk', ok: () => may('overview'), sub: () => 'jobs with time on them, the last 10 weeks',
+    chart: () => { const W = chWeeks(10), by = new Map(W.map(w => [w, new Set()])); for (const x of S.ENT) { if (!x.j) continue; const w = weekStart(x.d); if (by.has(w)) by.get(w).add(x.j); } return chCols(W.map(w => ({ l: chMd(w), v: by.get(w).size, t: `Week of ${fmtD(w)}` })), ' jobs'); }, open: () => go('jobs') },
+].map(t => ({ ...t, def: CHART_DEF, get: () => ({ v: '', sub: t.sub() }) }));
 const HT = [
+  ...HT_CHARTS,
   // Time
   { id: 'hrs_wk', g: 'Time', label: 'Hours this week', ok: () => may('overview'), get: () => { const { ws, wk, pw } = htWeek(), wh = sum(wk), ph = sum(pw), dl = ph ? Math.round((wh - ph) / ph * 100) : null; return { v: fmtH(wh), sub: dl == null ? `week of ${fmtD(ws)}` : `${dl >= 0 ? '+' : ''}${dl}% vs last week` }; }, open: () => entriesDrill('Hours this week', htWeek().wk) },
   { id: 'hrs_lw', g: 'Time', label: 'Hours last week', ok: () => may('overview'), get: () => { const { lw, pw } = htWeek(); return { v: fmtH(sum(pw)), sub: `week of ${fmtD(lw)}` }; }, open: () => entriesDrill('Hours last week', htWeek().pw) },
@@ -1417,6 +1460,7 @@ const HT = [
   { id: 'bl_draft', g: 'Bore Logs', label: 'Bore logs not submitted', ok: () => may('borelogs'), src: 'bore', get: d => { const n = d.logs.filter(b => b.status === 'draft').length; return { v: n, sub: 'saved, not signed yet', tone: n ? 'var(--warn)' : '' }; }, open: () => htIn('Poly Distribution', 'borelogs', () => Object.assign(bq, { when: '', status: 'draft', q: '', foreman: '' })) },
 ];
 const HT_BY = new Map(HT.map(t => [t.id, t]));
+for (const c of HT_CHARTS) if (c.alt && HT_BY.get(c.alt)) HT_BY.get(c.alt).alt = c.id; // a number tile and its chart: each flips to the other (📊 / #)
 /* the standard tiles for each Home (what shows until a person arranges their own) */
 const HT_STD = { general: ['hrs_wk', 'hrs_lw', 'crew_wk', 'jobs_wk', 'lk_days'], permits: ['pm_need', 'pm_city', 'pm_locates', 'pm_ready', 'pm_done7'], field: ['rq_need', 'rq_city', 'rq_locates', 'rq_ready'], billing: [] };
 /* Home is a grid the person arranges (the user asked 2026-11-06: "drag and format... if they drag the corner to a certain size, the rest of
@@ -1511,6 +1555,13 @@ const HT_LIST = {
 /** one tile's inside: its label, number and note; with room (taller than one row), the list behind the number under it */
 async function htFill(item) {
   const id = item.getAttribute('gs-id'), t = HT_BY.get(id), box = item.querySelector('.ht-card'); if (!t || !box || t.wide) return;
+  const sw = t.alt && HT_BY.get(t.alt)?.ok() ? `<button class="ht-sw" data-htsw title="${t.chart ? 'Show it as a number' : 'Show it as a chart'}">${t.chart ? '#' : '📊'}</button>` : '';
+  if (t.chart) {
+    const cd = t.src ? await htLoad(t.src) : null; if (!item.isConnected) return;
+    let html; try { html = t.src && !cd ? '<div class="small mute">Couldn\'t load.</div>' : t.chart(cd); } catch { html = '<div class="small mute">Couldn\'t load.</div>'; }
+    box.innerHTML = `<button class="ht-rm" data-htrm title="Take this tile off" aria-label="Take ${esc(t.label)} off">✕</button>${sw}<div class="ht-top" data-htopen title="Open the page"><span class="ht-l">${esc(t.label)}</span><i style="display:block;margin-top:1px">${esc(t.sub())}</i></div><div class="ht-chart">${html}</div>`;
+    return;
+  }
   const h = item.gridstackNode?.h || +item.getAttribute('gs-h') || 1, L = h >= 2 ? HT_LIST[id] : null;
   const [d, ld] = await Promise.all([t.src ? htLoad(t.src) : null, L?.src ? htLoad(L.src) : null]);
   if (!item.isConnected) return;
@@ -1518,7 +1569,7 @@ async function htFill(item) {
   let rows = null; if (L) { try { rows = L.src && !ld ? null : L.rows(ld); } catch { rows = null; } }
   item._rows = rows || [];
   const scroll = box.querySelector('.ht-rows')?.scrollTop || 0;
-  box.innerHTML = `<button class="ht-rm" data-htrm title="Take this tile off" aria-label="Take ${esc(t.label)} off">✕</button>
+  box.innerHTML = `<button class="ht-rm" data-htrm title="Take this tile off" aria-label="Take ${esc(t.label)} off">✕</button>${sw}
     <div class="ht-top" data-htopen title="Open the full list"><span class="ht-l">${esc(t.label)}</span><b style="${r.tone ? 'color:' + r.tone : ''}">${typeof r.v === 'number' ? r.v.toLocaleString() : r.v}</b><i>${esc(r.sub || '')}</i></div>
     ${L ? (rows ? (rows.length ? `<div class="ht-rows"><table><thead><tr>${L.head.map(x => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.slice(0, 200).map((row, n) => `<tr class="click" data-htrow="${n}">${row.c.map(c => `<td class="small">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="ht-rows small mute" style="padding:8px 0">Nothing here right now.</div>') : '<div class="ht-rows small mute" style="padding:8px 0">The list couldn\'t load.</div>') : ''}`;
   const rb = box.querySelector('.ht-rows'); if (rb) rb.scrollTop = scroll;
@@ -1543,6 +1594,8 @@ async function homeTileRow(el, kind, seed = {}) {
     if (e.target.closest('.leaflet-container')) return;
     const it = e.target.closest('.grid-stack-item'), id = it?.getAttribute('gs-id');
     if (e.target.closest('[data-htrm]') && it) { e.preventDefault(); grid.removeWidget(it); return; }
+    if (e.target.closest('[data-htsw]') && it) { e.preventDefault(); const to = HT_BY.get(id)?.alt; if (!to) return; if (el.querySelector(`.grid-stack-item[gs-id="${to}"]`)) return toast(`${HT_BY.get(to).label} is already on your Home`);
+      const d0 = htDef(to); it.setAttribute('gs-id', to); if (it.gridstackNode) it.gridstackNode.id = to; grid.update(it, { w: d0.w, h: d0.h, minW: d0.minW, minH: d0.minH }); htFill(it); return; }
     if (el._hg.arranging) return; // while arranging, a click is a drag
     const row = e.target.closest('[data-htrow]'); if (row && it) return it._rows?.[+row.dataset.htrow]?.go();
     if (e.target.closest('[data-htopen]') && id) return HT_BY.get(id)?.open();
