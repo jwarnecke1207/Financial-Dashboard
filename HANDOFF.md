@@ -147,7 +147,8 @@ These are choices the company made. Keep them unless someone decides otherwise.
 - Expedite jobs are shown first everywhere. Locate tickets over 14 days old and permits expiring within 14 days are
   flagged. Permits are cancelled, not deleted (office can delete; deleted ones can be brought back).
 
-**Traffic Control** (owner, 2026-11-12; Jared runs it; `routes/tcp.ts`)
+**Traffic Control** (owner, 2026-11-12; Jared runs it; `routes/tcp.ts`): a tab on the Permits page (Permits | Traffic Control).
+- Status changes in one step (Change… on each row: set up today, taken off today, not set up yet, cancel); it fills in the dates.
 - Replaces Jared's "TCP Tracker Poly" workbook: one row per setup (a job can have several). Status from the dates like the
   sheet's: Removed > Overdue removal (on street past planned removal) > On street > Pending setup > Scheduled. Permits page access.
 - While Jared still uploads the sheet, each upload matches rows by street then setup date; the sheet's filled-in cells win and
