@@ -149,6 +149,8 @@ These are choices the company made. Keep them unless someone decides otherwise.
 
 **Traffic Control** (owner, 2026-11-12; Jared runs it; `routes/tcp.ts`): a tab on the Permits page (Permits | Traffic Control).
 - Status changes in one step (Change… on each row: set up today, taken off today, not set up yet, cancel); it fills in the dates.
+- Sidebar folder **Permits**: Permits, Traffic Control, Permit Requests (also tabs on each). Owner-asked data corrections live in
+  `TCP_FIXES` (tcp.ts): applied at start-up and to each tracker upload, so the sheet can't bring the old value back.
 - Replaces Jared's "TCP Tracker Poly" workbook: one row per setup (a job can have several). Status from the dates like the
   sheet's: Removed > Overdue removal (on street past planned removal) > On street > Pending setup > Scheduled. Permits page access.
 - While Jared still uploads the sheet, each upload matches rows by street then setup date; the sheet's filled-in cells win and
