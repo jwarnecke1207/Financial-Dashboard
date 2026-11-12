@@ -18,11 +18,11 @@ import { db } from "./db";
 */
 export type Level = "view" | "edit";
 export type Limit = "none" | "company" | "own" | "companies";
-export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "permits", "requests", "customers", "costing", "jobfiles", "employees", "import", "inbox", "fleet", "incidents", "audits", "jsas", "oq", "borelogs", "jobmap", "jobrequests", "bids", "money", "boreapprove", "jobenter", "ask", "jsanew"] as const;
+export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "permits", "requests", "customers", "costing", "jobfiles", "employees", "import", "inbox", "fleet", "incidents", "audits", "jsas", "oq", "borelogs", "jobmap", "jobrequests", "bids", "money", "boreapprove", "jobenter", "ask", "jsanew", "tcpask"] as const;
 export const PAGE_LABEL: Record<string, string> = {
   overview: "Home", entry: "Time Entry", history: "Time History", approval: "Payroll Approval", crews: "Crews", lineup: "Lineup", permits: "Permits", requests: "Permit Requests", jobrequests: "Job Requests", bids: "Bids", payroll: "Payroll", jobs: "Jobs", customers: "Customers",
   costing: "Job Costing", jobfiles: "Job files", employees: "Employees", import: "Import", inbox: "Document Inbox", fleet: "Fleet Assets", incidents: "Incident Reports", audits: "Daily Safety Audits", jsas: "JSAs", oq: "OQs", borelogs: "Bore Logs", jobmap: "Job maps",
-  money: "Money", boreapprove: "Approve bore logs", jobenter: "Enter job requests", ask: "Ask the dashboard", jsanew: "New JSA button",
+  money: "Money", boreapprove: "Approve bore logs", jobenter: "Enter job requests", ask: "Ask the dashboard", jsanew: "New JSA button", tcpask: "Ask for traffic control",
 };
 export const EMPLOYEE_DEFAULT: Record<string, Level> = { entry: "edit", history: "edit" };
 /** Pages the Employee card (everyone with no role) can never give: money, the every-company office pages, and OQs (OQ records for
@@ -38,7 +38,7 @@ export function employeePages(): Record<string, Level> {
     return p && Object.keys(p).length ? p : { ...EMPLOYEE_DEFAULT };
   } catch { return { ...EMPLOYEE_DEFAULT }; }
 }
-export const SUPER_DEFAULT: Record<string, Level> = { overview: "view", entry: "edit", jobs: "view", history: "edit", crews: "view", lineup: "edit", requests: "edit", approval: "edit", payroll: "view", jobmap: "edit", jobrequests: "edit", jsanew: "edit" };
+export const SUPER_DEFAULT: Record<string, Level> = { overview: "view", entry: "edit", jobs: "view", history: "edit", crews: "view", lineup: "edit", requests: "edit", approval: "edit", payroll: "view", jobmap: "edit", jobrequests: "edit", jsanew: "edit", tcpask: "edit" };
 
 export interface Who {
   id: number; name: string; ext: string; full: boolean; pm: boolean; // ext: their employee number ("" when they have none)
@@ -399,4 +399,16 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'jsanew_tag'").get()) {
     db.prepare("INSERT INTO access_log (by_name, user_name, what, detail) VALUES ('Dashboard update', '', ?, ?)").run(`Role changed: ${p.name}`, "New JSA button: added (only foremen and superintendents have the + New JSA button now)");
   }
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('jsanew_tag', datetime('now'))").run();
+}
+/* 2026-11-12 (the owner: superintendents and foremen ask Jared for a traffic-control setup or removal from the dashboard): the tag "Ask for
+   traffic control" (routes/tcp.ts POST /ask). The foreman and superintendent roles get it once; tick it on any other role in Logins. */
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'tcpask_tag'").get()) {
+  const rows = db.prepare("SELECT id, name, access FROM access_positions WHERE lower(name) LIKE '%foreman%' OR lower(name) LIKE '%superintendent%'").all() as { id: number; name: string; access: string }[];
+  for (const p of rows) {
+    let a: { pages?: Record<string, string> }; try { a = JSON.parse(p.access); } catch { continue; }
+    a.pages = { ...(a.pages ?? {}), tcpask: "edit" };
+    db.prepare("UPDATE access_positions SET access = ? WHERE id = ?").run(JSON.stringify(a), p.id);
+    db.prepare("INSERT INTO access_log (by_name, user_name, what, detail) VALUES ('Dashboard update', '', ?, ?)").run(`Role changed: ${p.name}`, "Ask for traffic control: added (foremen and superintendents ask for TCP setups and removals)");
+  }
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('tcpask_tag', datetime('now'))").run();
 }

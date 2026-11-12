@@ -17,6 +17,7 @@ import { crewLineupRouter } from "./routes/crewLineup";
 import { lineupRouter } from "./routes/lineup";
 import { permitsRouter } from "./routes/permits";
 import { permitCoScope } from "./permitCo";
+import { tcpRouter } from "./routes/tcp";
 import { permitRequestsRouter } from "./routes/permitRequests";
 import { jobRequestsRouter } from "./routes/jobRequests";
 import { attentionRouter } from "./routes/attention";
@@ -100,6 +101,7 @@ app.use("/dash/lineup", requireAuth, lineupRouter);
 app.use("/dash/permits", requireAuth, permitCoScope, permitsRouter); // each company's own permits (permitCo.ts)
 app.use("/maps", mapsRouter); // map pictures for the Permits map: checks its own pass (see maps.ts)
 app.use("/dash/permit-requests", requireAuth, permitCoScope, permitRequestsRouter);
+app.use("/dash/tcp", requireAuth, permitCoScope, tcpRouter); // Traffic Control: setups, asks, the barricade rent check (routes/tcp.ts)
 app.use("/dash/job-requests", requireAuth, permitCoScope, jobRequestsRouter); // new jobs sent in by supers, entered by the office (2026-11-10)
 app.use("/dash/email-reports", requireAuth, reportsRouter); // reports emailed to the Document Inbox (its Reports tab, 2026-11-11)
 app.use("/dash/attention", requireAuth, permitCoScope, attentionRouter); // "Needs your attention" on Home (2026-11-11); in the page's company like permits
