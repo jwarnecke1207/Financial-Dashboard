@@ -330,6 +330,10 @@ invoices.ts; each added once and logged)
   address) is **on** (documents.bobcat@gmail.com). Only clear bills file themselves: anything the reader marks unsure, a job
   matched only by address, a missing bill # or total, or a file it was under 90% sure of waits on the card, where every field
   (pages, vendor, bill #, date, total, job #) can be changed before filing; a filed bill has Change (takes it back out).
+  Safety (owner said go 2026-11-12): an emailed document files by itself only when its sender is on the **Auto-filing** tab's
+  list AND Gmail confirms it really came from them, nothing in it gives the reader instructions, and it's under the limits
+  (invoice $50,000, vendor bill $10,000; changeable there). Otherwise it waits with the reason; "Trust … and read it again"
+  adds a held sender. PDFs a person drops on the page skip the sender check.
 - Supers/foremen OQ alerts (90 days ahead, on their Home) are built as a preview but not turned on.
 - Usability ideas not built yet: "needs attention" cards on each person's Home; loading OQ workbook + ISN exports in one
   drop; several leak-sheet PDFs at once; Tenna scheduled emails through the Document Inbox.
