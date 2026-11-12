@@ -11736,10 +11736,10 @@ function oqIsnPreview(d, file, send, after) {
     <ul class="small" style="padding-left:18px;line-height:1.55">
       <li>ISN Qualification Summary for <b>${esc(d.client)}</b>${d.project ? `, ${esc(d.project)}` : ''}, as of <b>${fmtD(d.asOf)}</b>.${d.col ? '' : ` It's shown as its own customer (${esc(c)}); the workbook has no column for it.`}</li>
       <li><b>${n(d.people)}</b> people with <b>${n(d.tasks)}</b> task dates across ${n(d.codes)} tasks. ISN counts ${n(d.qualified)} as qualified and ${n(d.notQualified)} as not.</li>
-      <li>${d.first ? `The first ${esc(c)} ISN export, so there's nothing to compare it with yet.` : `Since the last ${esc(c)} ISN export: <b>${n(d.renewed)}</b> tasks renewed, ${n(d.added)} new, ${n(d.dropped)} dropped off (expired or taken off).`}</li>
+      <li>${d.first ? `The first ${esc(c)} ISN export, so there's nothing to compare it with yet.` : `For the people in this file, since their last ${esc(c)} ISN export: <b>${n(d.renewed)}</b> tasks renewed, ${n(d.added)} new, ${n(d.dropped)} dropped off (expired or taken off).`}</li>
       <li>Matched to the OQ tracker by ISN ID: <b>${n(d.onTracker)}</b>.${d.byName ? ` ${n(d.byName)} more found in Employees by name.` : ''}${d.unmatched ? ` <b>${n(d.unmatched)}</b> aren't on the tracker or in Employees: ${some(d.unmatchedList, d.unmatched)}.` : ''}</li>
       ${d.differ ? `<li><b>${n(d.differ)}</b> have a different ${esc(c)} date on the workbook than ISN's next task to expire. The dashboard will use ISN's and flag them: ${some(d.differList, d.differ)}.</li>` : ''}
-      <li>This replaces the last ${esc(c)} ISN export. Other customers' exports and the workbook stay as they are.</li>
+      <li>This updates the ${n(d.people)} people in this file${d.fromName ? ` (${esc(d.fromName)} to ${esc(d.toName)})` : ''}.${d.kept ? ` The <b>${n(d.kept)}</b> other people already loaded from earlier ${esc(c)} exports stay as they were, ${n(d.total)} in all. ISN's export only saves the page that's on screen, so upload each page.` : ''} Other customers' exports and the workbook stay as they are.</li>
     </ul>
     <button class="btn pri" id="oq-go">Load it</button>`);
   dr.querySelector('[data-close]').onclick = closeDrawer;

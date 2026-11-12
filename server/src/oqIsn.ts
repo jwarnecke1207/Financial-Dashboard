@@ -31,45 +31,60 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_oq_task_log_ext ON oq_task_log(ext_id, id);
 `);
+// the "as of" date of the ISN export each person was last in (ISN's export only saves the page on screen, so uploads add up; 2026-11-12)
+try { db.exec("ALTER TABLE oq_task_people ADD COLUMN as_of TEXT"); } catch { /* there already */ }
 
 export class TaskError extends Error { constructor(public status: number, message: string) { super(message); } }
-type Cell = string | number | boolean | null;
+type Cell = string | number | boolean | Date | null;
 const text = (v: Cell) => (v == null ? "" : String(v)).replace(/\s+/g, " ").trim();
 const two = (n: number) => String(n).padStart(2, "0");
-const dateOf = (v: Cell) => { if (typeof v !== "number" || v < 20000 || v > 80000) return ""; const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${two(d.m)}-${two(d.d)}` : ""; };
+/** a date cell: an Excel date number, or (ISN's newer export is a web page saved as .xls) the date as shown, 06/05/2027 */
+const dateOf = (v: Cell, shown?: Cell) => {
+  if (typeof v === "number") { if (v < 20000 || v > 80000) return ""; const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${two(d.m)}-${two(d.d)}` : ""; }
+  const s = text(shown ?? (v instanceof Date ? null : v));
+  let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\b/); if (m) return `${m[3]}-${two(+m[1])}-${two(+m[2])}`;
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  if (v instanceof Date && !isNaN(+v)) { const d = new Date(+v + 12 * 3600e3); return `${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`; }
+  return "";
+};
+const sheetRows = (wb: XLSX.WorkBook, name: string, raw: boolean) => XLSX.utils.sheet_to_json<Cell[]>(wb.Sheets[name], { header: 1, defval: null, raw });
+const isHead = (r: Cell[] | undefined) => /^employee$/i.test(text(r?.[0] ?? null)) && /^isn_?id$/i.test(text(r?.[1] ?? null));
+/** the sheet with the people (ISN's newer export has the report's heading on Sheet1 and the people on Sheet2) */
+const peopleSheet = (wb: XLSX.WorkBook) => wb.SheetNames.find((n) => sheetRows(wb, n, true).slice(0, 25).some(isHead));
 export const isnKey = (s: unknown) => String(s ?? "").toUpperCase().replace(/\s+/g, "");
 /** "Allen, Jackson" → "Jackson Allen" */
 export const firstLast = (s: string) => { const m = s.match(/^([^,]+),\s*(.+)$/); return m ? `${m[2]} ${m[1]}`.replace(/\s+/g, " ").trim() : s.trim(); };
 
 /** an ISN Qualification Summary: has an Employee / ISN_ID heading row */
-export function isIsnExport(wb: XLSX.WorkBook) {
-  const ws = wb.Sheets[wb.SheetNames[0]]; if (!ws) return false;
-  const rows = XLSX.utils.sheet_to_json<Cell[]>(ws, { header: 1, defval: null, raw: true }).slice(0, 25);
-  return rows.some((r) => /^employee$/i.test(text(r?.[0] ?? null)) && /^isn_?id$/i.test(text(r?.[1] ?? null)));
-}
+export function isIsnExport(wb: XLSX.WorkBook) { return !!peopleSheet(wb); }
 
 /** an ISN Owner Client to the name the OQ pages use and the workbook column it stands for (Energy Transfer is ETC on the workbook) */
 export const CLIENTS: [RegExp, string, string][] = [[/atmos/i, "Atmos", "atmos"], [/enterprise/i, "Enterprise", "enterprise"], [/energy transfer|\betc\b|sunoco|panhandle/i, "ETC", "etc"], [/oneok/i, "OneOK", "oneok"], [/explorer/i, "Explorer", ""]];
 export const clientOf = (name: string) => { const c = CLIENTS.find(([re]) => re.test(name)); return c ? { key: c[1], col: c[2] || null } : { key: name.replace(/\s+/g, " ").trim().slice(0, 60) || "Unknown", col: null as string | null }; };
 type Row = { ext: string; name: string; location: string; qualified: string; tasksText: string; tasks: Map<string, string> };
 function readIsn(wb: XLSX.WorkBook) {
-  const rows = XLSX.utils.sheet_to_json<Cell[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: null, raw: true });
-  const label = (re: RegExp) => { const r = rows.slice(0, 15).find((x) => re.test(text(x?.[0] ?? null))); return r ? r.slice(1).find((v) => v != null && text(v)) ?? null : null; };
-  const client = text(label(/^owner client$/i)), project = text(label(/^project$/i)), asOf = dateOf(label(/qualification status as of/i) as Cell);
+  const ps = peopleSheet(wb)!, rows = sheetRows(wb, ps, true);
+  // task numbers and dates as ISN shows them (Enterprise's 7.10 stays 7.10, not the number 7.1)
+  const shown = sheetRows(wb, ps, false);
+  // the report's heading (Owner Client, Project, as of): on any sheet, above the people or on a sheet of its own
+  const label = (re: RegExp): [Cell, Cell] => {
+    for (const n of wb.SheetNames) { const R = sheetRows(wb, n, true), V = sheetRows(wb, n, false); const i = R.slice(0, 15).findIndex((x) => re.test(text(x?.[0] ?? null))); if (i < 0) continue; const j = R[i].findIndex((v, k) => k > 0 && v != null && text(v)); if (j > 0) return [R[i][j], V[i]?.[j] ?? null]; }
+    return [null, null];
+  };
+  const client = text(label(/^owner client$/i)[0]), project = text(label(/^project$/i)[0]), asOf = dateOf(...label(/qualification status as of/i));
   if (!client) throw new TaskError(400, "That ISN report has no Owner Client");
-  // task numbers as ISN shows them (Enterprise's 7.10 stays 7.10, not the number 7.1)
-  const shown = XLSX.utils.sheet_to_json<Cell[]>(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: null, raw: false });
-  const h = rows.findIndex((r) => /^employee$/i.test(text(r?.[0] ?? null))); const hdr = (shown[h] ?? rows[h]).map((v) => text(v));
+  const h = rows.findIndex((r) => isHead(r)); const hdr = (shown[h] ?? rows[h]).map((v) => text(v));
   const first = hdr.findIndex((v) => /^tasks qualified$/i.test(v)) + 1; if (first <= 0) throw new TaskError(400, "That ISN report has no Tasks Qualified column");
   const codes = hdr.slice(first).map((c, i) => [c, first + i] as const).filter(([c]) => c);
   const socRow = rows.slice(h + 1, h + 4).find((r) => /span of control/i.test(text(r?.[0] ?? null))) ?? [];
   const soc: Record<string, string> = {}; for (const [c, i] of codes) { const s = text(socRow[i] ?? null).replace(/^(\d+)\s*to\s*(\d+)$/i, "$1:$2"); if (s) soc[c] = s; }
   const people: Row[] = [], seen = new Set<string>();
-  for (const r of rows.slice(h + 1)) {
+  for (let j = h + 1; j < rows.length; j++) {
+    const r = rows[j], sr = shown[j] ?? [];
     const name = text(r?.[0] ?? null), ext = isnKey(r?.[1]);
     if (!name || /^(site summary|span of control)$/i.test(name) || /^please note/i.test(name)) continue;
     if (!/^ISN-/.test(ext) || seen.has(ext)) continue; seen.add(ext);
-    const tasks = new Map<string, string>(); for (const [c, i] of codes) { const d = dateOf(r[i] ?? null); if (d) tasks.set(c, d); }
+    const tasks = new Map<string, string>(); for (const [c, i] of codes) { const d = dateOf(r[i] ?? null, sr[i] ?? null); if (d) tasks.set(c, d); }
     people.push({ ext, name, location: text(r[2] ?? null).replace(/^-$/, ""), qualified: text(r[3] ?? null), tasksText: text(r[4] ?? null), tasks });
   }
   const c = clientOf(client);
@@ -102,8 +117,12 @@ export function importIsn(wb: XLSX.WorkBook, by: string, dry: boolean, file: str
     for (const [t, d] of p.tasks) { const o = was.get(t); if (o === d) continue; if (!o) added++; else if (d > o) renewed++; log.push([p.ext, p.name, t, o ?? null, d]); }
     for (const [t, o] of was) if (!p.tasks.has(t)) { dropped++; log.push([p.ext, p.name, t, o, null]); }
   }
-  const inFile = new Set(x.people.map((p) => p.ext)), gone = [...before.keys()].filter((e) => !inFile.has(e));
-  for (const e of gone) for (const [t, o] of before.get(e)!) { dropped++; log.push([e, "", t, o, null]); }
+  /* ISN's export only saves the page that's on screen (200 people at a time, or one letter), so an upload updates the people in it and
+     everyone already loaded from other pages keeps what they had (the owner's upload of 2026-11-12 had only last names starting with G; a
+     replace would have wiped the rest). A task gone from someone who IS in the file is still a drop. */
+  const inFile = new Set(x.people.map((p) => p.ext));
+  const kept = (db.prepare("SELECT ext_id AS e FROM oq_task_people WHERE source = ? AND client = ?").all(source, x.client) as { e: string }[]).filter((r) => !inFile.has(r.e)).length;
+  const names = x.people.map((p) => p.name).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
   const tracker = x.people.filter((p) => byIsn.has(p.ext)), named = x.people.filter((p) => !byIsn.has(p.ext) && byName(p.name) != null), none = x.people.filter((p) => !byIsn.has(p.ext) && byName(p.name) == null);
   const soonest = (p: Row) => [...p.tasks.values()].sort()[0] ?? "";
   const book = (p: Row) => (x.col ? String(byIsn.get(p.ext)![x.col] ?? "") : ""); // the workbook's date for this customer
@@ -113,15 +132,17 @@ export function importIsn(wb: XLSX.WorkBook, by: string, dry: boolean, file: str
     qualified: x.people.filter((p) => /^yes$/i.test(p.qualified)).length, notQualified: x.people.filter((p) => /^no$/i.test(p.qualified)).length,
     onTracker: tracker.length, byName: named.length, unmatched: none.length, unmatchedList: none.slice(0, 40).map((p) => `${firstLast(p.name)} (${p.ext})`),
     differ: differ.length, differList: differ.slice(0, 10).map((p) => `${firstLast(p.name)}: workbook ${book(p) || "blank"}, ISN ${soonest(p) || "no tasks"}`),
-    first, renewed, added: first ? 0 : added, dropped, goneList: gone.slice(0, 20),
+    first, renewed, added: first ? 0 : added, dropped, kept, fromName: names[0] ? firstLast(names[0]) : "", toName: names.length ? firstLast(names[names.length - 1]) : "", total: kept + x.people.length,
   };
   if (dry) return summary;
   db.exec("BEGIN");
   try {
-    db.prepare("DELETE FROM oq_tasks WHERE source = ? AND client = ?").run(source, x.client);
-    db.prepare("DELETE FROM oq_task_people WHERE source = ? AND client = ?").run(source, x.client);
-    const pp = db.prepare("INSERT INTO oq_task_people (source, client, ext_id, name, location, qualified, tasks_text) VALUES (?, ?, ?, ?, ?, ?, ?)"), tt = db.prepare("INSERT INTO oq_tasks (source, client, ext_id, task, expires) VALUES (?, ?, ?, ?, ?)");
-    for (const p of x.people) { pp.run(source, x.client, p.ext, p.name, p.location || null, p.qualified || null, p.tasksText || null); for (const [t, d] of p.tasks) tt.run(source, x.client, p.ext, t, d); }
+    const dt = db.prepare("DELETE FROM oq_tasks WHERE source = ? AND client = ? AND ext_id = ?"), dp = db.prepare("DELETE FROM oq_task_people WHERE source = ? AND client = ? AND ext_id = ?");
+    const pp = db.prepare("INSERT INTO oq_task_people (source, client, ext_id, name, location, qualified, tasks_text, as_of) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"), tt = db.prepare("INSERT INTO oq_tasks (source, client, ext_id, task, expires) VALUES (?, ?, ?, ?, ?)");
+    for (const p of x.people) { dt.run(source, x.client, p.ext); dp.run(source, x.client, p.ext); pp.run(source, x.client, p.ext, p.name, p.location || null, p.qualified || null, p.tasksText || null, x.asOf || null); for (const [t, d] of p.tasks) tt.run(source, x.client, p.ext, t, d); }
+    // the task list and spans of control: every page's, the latest winning
+    const old = (() => { try { return JSON.parse((db.prepare("SELECT value FROM meta WHERE key = ?").get(`oq_tasks_${source}_${x.client}`) as { value: string } | undefined)?.value || "{}"); } catch { return {}; } })() as { codes?: string[]; soc?: Record<string, string> };
+    x.codes = [...new Set([...(old.codes ?? []), ...x.codes])]; x.soc = { ...(old.soc ?? {}), ...x.soc };
     if (!first) { const l = db.prepare("INSERT INTO oq_task_log (source, client, ext_id, name, task, before, after, by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"); for (const r of log) l.run(source, x.client, ...r, by); }
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(`oq_tasks_${source}_${x.client}`, JSON.stringify({ source, client: x.client, col: x.col, clientName: x.clientName, project: x.project, asOf: x.asOf, soc: x.soc, codes: x.codes, at: new Date().toISOString(), by, file }));
     db.prepare("INSERT INTO oq_imports (by, file, summary) VALUES (?, ?, ?)").run(by, file, JSON.stringify(summary));
