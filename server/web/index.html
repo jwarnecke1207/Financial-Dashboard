@@ -1128,7 +1128,7 @@ document.addEventListener('click', e => { if (e.target.closest('#navback')) navB
 new MutationObserver(() => navDraw()).observe(document.getElementById('layer') || document.body, { childList: true });
 function go(id, back) {
   if (!drawerMayClose()) return; // a panel with unsaved changes (Roles and access): warned once, the next try goes ahead
-  S.navBack = !!back; // going back to a page keeps the filters it had (the owner, 2026-11-11); opening it fresh sets them as usual
+  S.navBack = !!back || !!S.keepFilters; S.keepFilters = false; // going back to a page keeps the filters it had (the owner, 2026-11-11); opening it fresh sets them as usual; a Needs-your-attention line sets them (keepFilters)
   if (id === 'access') id = 'logins'; // the Access page was folded into Logins (2026-11-10): old links and bookmarks
   const ok = allowedModules(); if (!ok.includes(id)) id = ok[0];
   // remember where you were before going somewhere else (the same page, job or person again isn't a new place)
@@ -5364,6 +5364,18 @@ const jrChartHtml = list => {
    Home, a short list of what's waiting on this person, worked out on the server for what they can open (routes/attention.ts). A line
    opens its page; a page that lives in another company (Fleet, Safety, OQs, Poly's Bore Logs) switches to that company first. */
 let attShowHidden = false; // Needs your attention: show the lines hidden with their box
+/* Where each "Needs your attention" line opens (the owner, 2026-11-12: "the needs attention lines dont take you to the correct tab"):
+   the page, and the tab or filter that shows just those things. By the line's key (routes/attention.ts). */
+const ATT_PAGE = { wo: 'fleethome', pm: 'fleethome' }; // work orders and services overdue: summed up on Fleet Home
+const ATT_OPEN = {
+  rush: () => Object.assign(pq, { view: 'open', stage: '', q: '' }), newreq: () => Object.assign(pq, { view: 'open', stage: '', q: '' }),
+  expiring: () => Object.assign(pq, { view: 'attn', stage: '', q: '' }), mine: () => Object.assign(pq, { view: 'open', stage: '', q: S.userName || '' }),
+  boreok: () => Object.assign(bq, { status: 'submitted', when: '', year: '', q: '', foreman: '', shown: 200 }),
+  boreback: () => Object.assign(bq, { status: '', when: '', year: '', q: '', foreman: '', shown: 200 }),
+  oq: () => Object.assign(oqq, { due: '30', q: '', list: 'all', cust: '', co: '', pos: '', rank: '', st: '', shown: 200 }),
+  inc: () => Object.assign(inq, { status: 'open', year: '', q: '', cls: '', flag: '', shown: 200 }),
+  aud: () => Object.assign(auq, { status: 'open', year: '', q: '', flag: '', entity: '', shown: 200 }),
+};
 function attHomeBox() {
   const body = $('#body'); if (!body) return;
   let el = $('#home-att'); if (!el) { body.insertAdjacentHTML('beforebegin', '<div id="home-att"></div>'); el = $('#home-att'); }
@@ -5371,7 +5383,8 @@ function attHomeBox() {
     if (!el.isConnected) return;
     const all = d.items || [], tone = t => (t === 'bad' ? 'var(--bad)' : t === 'warn' ? 'var(--warn)' : 'var(--info)');
     const items = all.filter(i => !i.hidden), nHid = all.length - items.length, shown = attShowHidden ? all : items;
-    const where = it => { if (allowedModules().includes(it.go)) return { here: true }; const co = MODULES.find(m => m.id === it.go)?.cos?.[0]; return co && co !== S.company ? { co } : {}; };
+    const pg = it => ATT_PAGE[it.key] || it.go;
+    const where = it => { if (allowedModules().includes(pg(it))) return { here: true }; const co = MODULES.find(m => m.id === pg(it))?.cos?.[0]; return co && co !== S.company ? { co } : {}; };
     const worst = items.some(i => i.tone === 'bad') ? 'var(--bad)' : items.length ? 'var(--warn)' : 'var(--good)';
     // the box in front of a line hides it (it comes back when something new comes in); a hidden line shown again has its box ticked: untick to bring it back
     el.innerHTML = `<div class="card" style="margin-bottom:14px;padding:12px 14px;border-left:4px solid ${worst}">
@@ -5396,11 +5409,12 @@ function attHomeBox() {
     el.onclick = e => {
       if (e.target.closest('#att-hid')) { e.preventDefault(); attShowHidden = !attShowHidden; return attHomeBox(); }
       const a = e.target.closest('[data-att]'); if (!a) return; e.preventDefault();
-      const it = items[+a.dataset.att], w = where(it);
-      if (it.go === 'permits') { pq.view = 'open'; pq.stage = ''; pq.q = ''; }
+      // (the link's number is its place in every line, hidden ones too: reading it from the shown ones opened the wrong line once one was hidden)
+      const it = all[+a.dataset.att]; if (!it) return; const w = where(it), page = pg(it);
+      ATT_OPEN[it.key]?.(); S.keepFilters = !!ATT_OPEN[it.key]; // (the page opens with these filters instead of its usual ones)
       if (it.set?.inboxTab) iq.status = it.set.inboxTab; // the Document Inbox's Reports tab
-      if (w.here) return go(it.go);
-      if (w.co) { S.startPage = it.go; return chooseCompany(w.co); }
+      if (w.here) return go(page);
+      if (w.co) { S.startPage = page; return chooseCompany(w.co); }
       toast('That page opens from another company: switch company first.');
     };
   }).catch(() => {});
