@@ -726,7 +726,7 @@ function empHit(id, name, q) {
 function searchEmps(q) {
   const ql = q.trim().toLowerCase(), num = /^\d+$/.test(ql);
   let list = [...S.EMPS.values()].filter(e => !e.term && (q ? (num ? (e.ext || '').startsWith(ql) : e.name.toLowerCase().includes(ql)) : true)); // dismissed people can't have time entered
-  list.sort((a, b) => (num ? ((a.ext === ql) ? -1 : (b.ext === ql) ? 1 : 0) : 0) || (a.term - b.term) || (b.last > a.last ? 1 : b.last < a.last ? -1 : a.name.localeCompare(b.name)));
+  list.sort((a, b) => (num ? ((a.ext === ql) ? -1 : (b.ext === ql) ? 1 : 0) : 0) || (a.term - b.term) || (b.last > a.last ? 1 : b.last < a.last ? -1 : bySortName(a.name, b.name)));
   return list.slice(0, 12).map(e => ({ value: e.id, label: e.name, sub: `${e.ext ? '#' + e.ext : 'no employee #'} · ${e.term ? 'DISMISSED · ' : ''}${e.comp || ''} ${e.rank || ''} · last worked ${fmtD(e.last)}` }));
 }
 
@@ -1561,7 +1561,7 @@ function attPeople(area) {
   const draw = () => {
     let rows = area ? v.list.filter(r => r.area === area) : v.list; const all = rows.length;
     if (S.attMiss) rows = rows.filter(r => r.miss); if (S.attNotes) rows = rows.filter(r => r.nm);
-    rows = rows.slice().sort((a, b) => b.miss - a.miss || a.e.name.localeCompare(b.e.name));
+    rows = rows.slice().sort((a, b) => b.miss - a.miss || bySortName(a.e.name, b.e.name));
     return `<div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><h3 style="margin:0">Daily time entry · ${esc(area || 'All areas')}</h3><div class="small mute">${esc(v.range)} · ${all} ${all === 1 ? 'person' : 'people'} expected</div></div><button class="btn sm" data-close>Close</button></div>
       <div style="margin:10px 0 6px"><label class="archive" style="margin:0 18px 6px 0"><input type="checkbox" data-attf="miss" ${S.attMiss ? 'checked' : ''}> Only people with missing days</label><label class="archive" style="margin:0 0 6px"><input type="checkbox" data-attf="nt" ${S.attNotes ? 'checked' : ''}> Only people with entries missing notes</label></div>
       <div class="tablewrap att">${rows.length ? `<table><thead><tr><th>Employee</th>${v.head}<th class="num">Week hrs</th></tr></thead><tbody>${rows.map(r => `<tr><td><a href="#" data-emp="${esc(r.e.id)}" style="color:inherit;font-weight:600">${esc(r.e.name)}</a><div class="mute small">${esc(rankWord(r.e.rank) || '')}</div></td>${v.days.map((_, i) => v.cell(r, i)).join('')}<td class="num">${fmtH(r.total)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Nobody to show with these boxes ticked.</div>'}</div>`;
@@ -1906,7 +1906,7 @@ MODULES.push({
     combo($('#t-emp'), searchEmps, it => { if (!S.crew.find(c => c.id === it.value)) S.crew.push({ id: it.value, name: it.label }); $('#t-emp').value = ''; crew(); $('#t-emp').focus(); });
     this.favs = () => {
       if (!$('#t-favs')) return;
-      const list = [...S.favs].map(id => S.EMPS.get(id)).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+      const list = [...S.favs].map(id => S.EMPS.get(id)).filter(Boolean).sort((a, b) => bySortName(a.name, b.name));
       $('#t-favs').innerHTML = list.length ? `<span class="mute small">Favorites:</span> ${list.map(e => `<button type="button" class="chip fav" data-addfav="${esc(e.id)}">${esc(e.name)}</button>`).join('')} <button type="button" class="btn sm" data-addall>Add all</button>` : '<span class="mute small">Tip: tap ☆ on a crew member to save them to your favorites for next time.</span>';
       crew();
     };
@@ -2329,7 +2329,7 @@ MODULES.push({
     $('#jp-wk').innerHTML = wk.length ? hbars(wk) : '<div class="empty small">No time on this job yet.</div>';
     // crew
     const byE = new Map(); ents.forEach(x => { const r = byE.get(x.e) || { e: x.e, name: x.en, h: 0, n: 0, days: new Set(), last: x.d }; r.h += x.h; r.n++; r.days.add(x.d); if (x.d > r.last) r.last = x.d; byE.set(x.e, r); });
-    const cl = sortList([...byE.values()].map(r => ({ ...r, dn: r.days.size })), this.csort, { name: r => r.name.toLowerCase(), hours: r => r.h, days: r => r.dn, entries: r => r.n, last: r => r.last });
+    const cl = sortList([...byE.values()].map(r => ({ ...r, dn: r.days.size })), this.csort, { name: r => sortName(r.name), hours: r => r.h, days: r => r.dn, entries: r => r.n, last: r => r.last });
     $('#jp-csub').textContent = `${cl.length.toLocaleString()} ${cl.length === 1 ? 'person' : 'people'}. Click a name to open their page.`;
     $('#jp-crew').innerHTML = cl.length ? `<table><thead><tr>${thSort(this.csort, 'name', 'Employee')}${thSort(this.csort, 'hours', 'Hours', 'num')}${thSort(this.csort, 'days', 'Days', 'num')}${thSort(this.csort, 'entries', 'Entries', 'num')}${thSort(this.csort, 'last', 'Last worked')}</tr></thead><tbody>${cl.map(r => `<tr><td><a href="#" data-emp="${esc(r.e)}" style="color:inherit;font-weight:600">${esc(r.name)}</a></td><td class="num">${fmtH(r.h)}</td><td class="num">${r.dn}</td><td class="num">${r.n}</td><td class="mono">${fmtD(r.last)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No time on this job yet.</div>';
     // daily notes
@@ -2974,7 +2974,7 @@ MODULES.push({
     const wk = weekStart(TODAY), wkh = new Map(); S.ENT.forEach(x => { if (x.d >= wk) wkh.set(x.e, (wkh.get(x.e) || 0) + x.h); });
     const ar = S.empArea || '';
     let list = [...S.EMPS.values()].filter(e => (!scopeCodes() || e.count || e.new) && (mode === 'all' || (mode === 'active' && !e.term) || (mode === 'term' && e.term) || (mode === 'sal' && e.salaried) || (mode === '90' && e.last >= cut)) && (!comp || e.comp === comp) && (!ar || (ar === '-' ? !e.areas.length : e.areas.includes(ar))) && (!S.empRank || (S.empRank === '-' ? !e.rank : rankWord(e.rank) === S.empRank)) && empHit(e.id, e.name, q));
-    list = sortList(list, S.empSort, { name: e => e.name.toLowerCase(), ext: e => (e.ext || '').padStart(12, '0'), comp: e => (e.comp || '').toLowerCase(), rank: e => rankWord(e.rank).toLowerCase(), area: e => e.areas.join(','), start: e => e.start || '', week: e => wkh.get(e.id) || 0, hours: e => e.hours, last: e => e.last || '' });
+    list = sortList(list, S.empSort, { name: e => sortName(e.name), ext: e => (e.ext || '').padStart(12, '0'), comp: e => (e.comp || '').toLowerCase(), rank: e => rankWord(e.rank).toLowerCase(), area: e => e.areas.join(','), start: e => e.start || '', week: e => wkh.get(e.id) || 0, hours: e => e.hours, last: e => e.last || '' });
     const total = list.length; list.length = Math.min(total, 400); this.shown = list;
     const pick = may('employees', 'edit'), allOn = list.length && list.every(e => S.empSel.has(String(e.id))); if (pick) { for (const id of [...S.empSel]) if (!S.EMPS.has(id)) S.empSel.delete(id); this.drawSel(); }
     $('#et').innerHTML = `<table><thead><tr>${pick ? `<th style="width:28px"><input type="checkbox" data-eselall ${allOn ? 'checked' : ''} aria-label="Tick everyone shown" title="Tick everyone shown"></th>` : ''}${thSort(S.empSort, 'name', 'Name')}${thSort(S.empSort, 'ext', 'Employee #')}${thSort(S.empSort, 'comp', 'Company')}${thSort(S.empSort, 'rank', 'Rank')}${thSort(S.empSort, 'area', 'Area')}${thSort(S.empSort, 'start', 'Start date')}${thSort(S.empSort, 'week', 'This week', 'num')}${thSort(S.empSort, 'hours', 'All-time hrs', 'num')}${thSort(S.empSort, 'last', 'Last worked')}</tr></thead><tbody>${list.map(e => `<tr class="click" data-e="${esc(e.id)}">${pick ? `<td><input type="checkbox" data-esel="${esc(e.id)}" ${S.empSel.has(String(e.id)) ? 'checked' : ''} aria-label="Tick ${esc(e.name)}"></td>` : ''}<td style="font-weight:600">${esc(e.name)}${e.term ? ` <span class="pill warn" title="Kept here; not offered for time entry">Dismissed${e.dis ? ' ' + fmtD(e.dis) : ''}</span>` : ''}${e.salaried ? ' <span class="pill" title="Not on Payroll Approval">Salaried</span>' : ''}</td><td class="mono small">${e.ext ? esc(e.ext) : '<span class="mute">none</span>'}</td><td class="small">${esc(e.comp)}</td><td${e.rank ? ` title="${esc(e.rank)}"` : ''}>${esc(rankWord(e.rank))}</td><td class="mono small">${esc(e.areas.join(', '))}</td><td class="mono">${e.start ? fmtD(e.start) : ''}</td><td class="num">${fmtH(wkh.get(e.id) || 0)}</td><td class="num">${fmtH(e.hours)}</td><td class="mono">${fmtD(e.last)}</td></tr>`).join('')}</tbody></table>${total > 400 ? `<div class="empty small">Showing 400 of ${total.toLocaleString()}. Search to narrow it down.</div>` : ''}`;
@@ -3305,7 +3305,7 @@ function crewAreasDrawer(after) {
       const top = list[0][0], share = list[0][1] / hours, cur = e.areas || [];
       const kind = cur.length === 1 && cur[0] === top ? 'same' : !cur.length ? 'new' : cur.length === 1 ? 'change' : 'multi';
       return { id, name: e.name, ext: e.ext, rank: e.rank, full: e.full, cur, top, share, hours, list, kind };
-    }).filter(Boolean).sort((a, b) => a.top.localeCompare(b.top) || a.name.localeCompare(b.name));
+    }).filter(Boolean).sort((a, b) => a.top.localeCompare(b.top) || bySortName(a.name, b.name));
     // ticked to start with: people with no area, and a clear change (most of their hours somewhere else); never office logins or people with several areas
     st.on = {}; for (const r of st.rows) if (!r.full && (r.kind === 'new' || (r.kind === 'change' && r.share >= 0.6))) st.on[r.id] = 1;
     st.busy = false; draw();
@@ -3510,7 +3510,7 @@ function findDupes() {
     const [x, y] = a.id < b.id ? [a, b] : [b, a];
     out.push({ key: x.id + '|' + y.id, a: x, b: y, score, level, why, hrs: [hrs.get(x.id) || 0, hrs.get(y.id) || 0], days: [days.get(x.id), days.get(y.id)] });
   }
-  return out.sort((p, q) => q.score - p.score || p.a.name.localeCompare(q.a.name));
+  return out.sort((p, q) => q.score - p.score || bySortName(p.a.name, q.a.name));
 }
 /* the login worth keeping: a plain username (aramirez) over one with a number added (aramirez2) over a made-up one (emp4865); a full-access record keeps its own */
 const loginRank = e => !e.username || /^emp[0-9a-f]+x*$/.test(e.username) ? 2 : /\d$/.test(e.username) ? 1 : 0;
@@ -3586,7 +3586,7 @@ MODULES.push({
     const groups = new Map(); for (const id of recs.keys()) { const r = find(id); (groups.get(r) || groups.set(r, []).get(r)).push(id); }
     const ok = [], skip = [];
     for (const ids of groups.values()) {
-      const members = ids.map(id => ({ e: recs.get(id), h: hrs.get(id) })).sort((a, b) => (b.e.full - a.e.full) || b.h - a.h || (!!b.e.ext - !!a.e.ext) || a.e.name.localeCompare(b.e.name)); // a full-access record is always the one kept
+      const members = ids.map(id => ({ e: recs.get(id), h: hrs.get(id) })).sort((a, b) => (b.e.full - a.e.full) || b.h - a.h || (!!b.e.ext - !!a.e.ext) || bySortName(a.e.name, b.e.name)); // a full-access record is always the one kept
       const timed = members.filter(m => m.h > 0);
       if (timed.length > 1) { skip.push({ members, why: 'More than one of these records has time' }); continue; }
       const keep = members[0], login = keep.e.full ? keep : [...members].sort((a, b) => loginRank(a.e) - loginRank(b.e) || (a === keep ? -1 : b === keep ? 1 : 0))[0];
@@ -3854,7 +3854,7 @@ const wireSort = (el, getState, setState, firstDesc, rowClick) => {
 /** the quick date ranges on Time History: [from, to] */
 const histRange = k => { const ws = weekStart(TODAY); if (k === 'week') return [ws, addDays(ws, 6)]; if (k === 'last') return [addDays(ws, -7), addDays(ws, -1)];
   if (k === 'month') { const a = TODAY.slice(0, 8) + '01', d = new Date(a + 'T00:00:00'); d.setMonth(d.getMonth() + 1); d.setDate(0); return [a, ymd(d)]; } return ['', '']; };
-const SORT_KEYS = { date: x => x.d + String(x.s ?? 0).padStart(5, '0'), employee: x => x.en.toLowerCase(), job: x => x.j, rank: x => x.r, in: x => x.s ?? -1, out: x => x.f ?? -1, block: x => x.b || 0, hours: x => x.h };
+const SORT_KEYS = { date: x => x.d + String(x.s ?? 0).padStart(5, '0'), employee: x => sortName(x.en), job: x => x.j, rank: x => x.r, in: x => x.s ?? -1, out: x => x.f ?? -1, block: x => x.b || 0, hours: x => x.h };
 const sortRows = (rows, st) => { const f = SORT_KEYS[st.key] || SORT_KEYS.date, m = st.dir === 'asc' ? 1 : -1; return rows.slice().sort((a, b) => { const x = f(a), y = f(b); return (x < y ? -1 : x > y ? 1 : 0) * m || (a.d < b.d ? 1 : a.d > b.d ? -1 : 0); }); };
 function histFilter() {
   const f = S.hf, en = f.emp.toLowerCase(), jq = f.job.toLowerCase();
@@ -3955,6 +3955,28 @@ MODULES.push({
 });
 
 /* ============ archive (entries before 2026 load only on request) ============ */
+/* Sort names by first or last name (the owner, 2026-11-12: "give all sorting of names the option to sort by last name"). One choice for
+   every list (sortable Name / Employee / Who / Foreman columns, employee pickers, OQ lists...), kept on this browser; names show as they are.
+   Last name: everything after the first name, so two surnames sort by the first one (Miguel Pardo Sanchez under Pardo), leaving out
+   middle initials (Kevin M Sulak under Sulak) and Jr / Sr / II / III / (jr); "Last, First" (ISN) is already last-first. */
+let NAME_BY = lsGet('bobcat-name-sort', 'first') === 'last' ? 'last' : 'first';
+const NAME_SKIP = /^(\(?(jr|sr|ii|iii|iv)\.?\)?|[a-z]\.?)$/i;
+const sortName = n => {
+  const s0 = String(n ?? '').replace(/\s+/g, ' ').trim().toLowerCase(); if (NAME_BY !== 'last' || !s0 || s0.includes(',')) return s0;
+  const t = s0.split(' ').filter(w => !/^["'(].*["')]$/.test(w) || NAME_SKIP.test(w)); // nicknames in quotes or brackets ("JD") don't count
+  const k = t.length > 2 && /^[a-z]\.?$/.test(t[0]) ? 2 : 1, first = t.slice(0, k).join(' '), rest = t.slice(k).filter(w => !NAME_SKIP.test(w)); // C Alex Perez: Perez
+  return rest.length ? `${rest.join(' ')}, ${first} ${s0}` : s0; // (the full name after it keeps the same surnames in a steady order)
+};
+const bySortName = (a, b) => sortName(a).localeCompare(sortName(b));
+const nameBox = () => `<label class="archive">Sort names by <select class="nameby-sel in" style="width:auto;padding:2px 6px;font-size:12px" aria-label="Sort names by"><option value="first"${NAME_BY === 'first' ? ' selected' : ''}>first name</option><option value="last"${NAME_BY === 'last' ? ' selected' : ''}>last name</option></select></label>`;
+document.addEventListener('change', e => {
+  if (!e.target.classList?.contains('nameby-sel')) return;
+  NAME_BY = e.target.value === 'last' ? 'last' : 'first'; lsSet('bobcat-name-sort', NAME_BY);
+  document.querySelectorAll('.nameby-sel').forEach(x => x.value = NAME_BY);
+  const P = $('#body') && S.view?.update ? S.view : null; // the page redraws its lists; an open panel uses it the next time it opens
+  try { if (P) P.update(); else if (S.view) go(S.view.id, true); } catch { /* the next draw uses it */ }
+  toast(NAME_BY === 'last' ? 'Names sort by last name' : 'Names sort by first name');
+});
 const archBox = () => `<label class="archive"><input type="checkbox" class="arch-cb" ${S.useArchive ? 'checked' : ''}> Include archive (entries before ${esc(S.archiveBefore.slice(0, 4))} and dismissed employees)</label>`;
 async function setArchive(on) {
   S.useArchive = on; lsSet('bobcat-archive', on);
@@ -4142,7 +4164,7 @@ MODULES.push({
     }
     const L = cq.loaded, n = cq.lineup.length, unmatched = cq.lineup.filter(c => c.userId == null);
     if (!(may('crews', 'edit') && S.unlimited)) { el.innerHTML = n ? `<div class="mute small" style="margin:0 0 10px">Crews and foremen from the crew lineup${L ? ` loaded ${fmtD(L.at.slice(0, 10))}` : ''}.</div>` : ''; return; }
-    if (!this.empOpts) { const act = [...S.EMPS.values()].filter(e => !e.term).sort((a, b) => a.name.localeCompare(b.name)); this.empIds = new Set(act.map(e => String(e.id)));
+    if (!this.empOpts) { const act = [...S.EMPS.values()].filter(e => !e.term).sort((a, b) => bySortName(a.name, b.name)); this.empIds = new Set(act.map(e => String(e.id)));
       this.empOpts = act.map(e => `<option value="${esc(e.id)}">${esc(e.name)}${e.ext ? ' · #' + esc(e.ext) : ''}${e.rank ? ' · ' + esc(e.rank) : ''}</option>`).join(''); }
     el.innerHTML = `<div class="card" style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><div><h2 style="margin:0">Crew lineup</h2><div class="csub" style="margin:4px 0 0">${n ? `${n} crews${L?.file ? ' from ' + esc(L.file) : ''}${L ? `, loaded ${fmtD(L.at.slice(0, 10))} by ${esc(L.by)}` : ''}. Each crew is its foreman plus the people who worked alongside that foreman.` : 'No lineup loaded, so crews are grouped automatically. Upload the Distribution Lineup workbook to use your crew names (LV #) and foremen.'}</div></div>
       <div><input type="file" id="cr-file" accept=".xlsx,.xls" hidden><button class="btn ${n ? '' : 'pri'}" id="cr-up">${n ? 'Upload a new lineup' : 'Upload lineup'}</button></div></div>
@@ -6556,7 +6578,7 @@ MODULES.push({
     const isNew = this.posOpen === 'new', p = isNew ? { id: 'new', name: '', pages: { overview: 'view' }, limit: 'company', companies: [], mva: false, home: '', people: [] } : posById(this.posOpen);
     if (!p) { el.innerHTML = ''; return; }
     const lim = (v, d) => `<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0"><input type="radio" name="lplim" value="${v}"${p.limit === v ? ' checked' : ''} style="margin-top:4px"><span><b>${POS_LIMIT[v]}</b><br><span class="mute small">${d}</span></span></label>`;
-    const people = p.people.slice().sort((a, b) => (b.on - a.on) || a.name.localeCompare(b.name));
+    const people = p.people.slice().sort((a, b) => (b.on - a.on) || bySortName(a.name, b.name));
     el.innerHTML = `<div style="border-top:1px solid var(--line);margin-top:14px;padding-top:12px">
       <div class="row" style="align-items:end"><label class="f" style="flex:2 1 220px">Role name<input id="lp-name" value="${esc(p.name)}" placeholder="Superintendent, Foreman, Office…" autocomplete="off"></label>
         <label class="f">Home screen<select id="lp-home">${HOME_OPTS.map(([v, l]) => `<option value="${v}"${v === p.home ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
@@ -6654,7 +6676,7 @@ MODULES.push({
     const rows = (this.rows || []).filter(r => (!f.q || (r.name + ' ' + r.username + ' ' + (r.empNo || '')).toLowerCase().includes(f.q)) && (!f.status || (f.status === 'on' ? can(r) : !can(r)))
       && kindOk(r) && pageOk(r) && (!f.company || (r.company || '') === f.company || (r.scopeCompany || '') === f.company) && (!f.rank || (f.rank === '-' ? !r.rank : r.rank === f.rank))
       && (!f.mfa || (f.mfa === 'off' ? !r.mfa : f.mfa === 'on' ? r.mfa : r.locked > 0)));
-    rows.sort((a, b) => (can(b) - can(a)) || (+b.access.full - +a.access.full) || a.name.localeCompare(b.name));
+    rows.sort((a, b) => (can(b) - can(a)) || (+b.access.full - +a.access.full) || bySortName(a.name, b.name));
     this.shown = rows.slice(0, 300);
     const act = (this.rows || []).filter(can), off = (this.rows || []).length - act.length;
     const nSel = this.sel.size, allSel = this.shown.length > 0 && this.shown.every(r => this.sel.has(r.id));
@@ -7713,7 +7735,7 @@ MODULES.push({
     const tm = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? `${m[1].padStart(2, '0')}:${m[2]}` : ''; };
     const dayOpt = sel => d.days.map(x => `<option value="${x}"${x === sel ? ' selected' : ''}>${invDay(x)} ${fmtD(x).slice(0, -5)}</option>`).join('');
     const body = d.days.map(day => {
-      const es = d.details.map((e, i) => [e, i]).filter(([e]) => e.date === day).sort((x, y) => String(x[0].s || '').localeCompare(String(y[0].s || '')) || String(x[0].name).localeCompare(String(y[0].name))), ns = (d.notes || {})[day] || [];
+      const es = d.details.map((e, i) => [e, i]).filter(([e]) => e.date === day).sort((x, y) => String(x[0].s || '').localeCompare(String(y[0].s || '')) || bySortName(x[0].name, y[0].name)), ns = (d.notes || {})[day] || [];
       if (!es.length && !ns.length) return '';
       return es.map(([e, i]) => `<tr data-dti="${i}"><td><select class="in" data-dt="date" style="padding:4px 6px;min-width:118px" aria-label="Date">${dayOpt(e.date)}</select></td><td class="mono small">${esc(e.ext)}</td><td style="white-space:nowrap">${esc(e.name)}</td><td><input class="in" data-dt="title" value="${esc(e.title)}" style="width:58px;padding:4px 6px" aria-label="Title"></td><td><input class="in" type="time" data-dt="s" value="${tm(e.s)}" style="padding:4px 6px;min-width:104px" aria-label="Start"></td><td><input class="in" type="time" data-dt="f" value="${tm(e.f)}" style="padding:4px 6px;min-width:104px" aria-label="End"></td><td class="num"><input class="in" data-dt="h" value="${e.h}" style="width:58px;text-align:right;padding:4px 6px" aria-label="Hours"></td><td><button class="btn sm" type="button" data-dtrm title="Take this line off the invoice">✕</button></td></tr>`).join('')
         + ns.map(t => `<tr><td></td><td colspan="7" class="small mute" style="font-style:italic">${esc(t)}</td></tr>`).join('');
@@ -7757,7 +7779,7 @@ MODULES.push({
   },
   /* Add employee: one person (or anyone), on the days ticked, start to end */
   addLines() {
-    const d = INV.d, emps = [...S.EMPS.values()].filter(e => e.name).sort((a, b) => a.name.localeCompare(b.name)), label = e => `${e.name}${e.ext ? ' · #' + e.ext : ''}`;
+    const d = INV.d, emps = [...S.EMPS.values()].filter(e => e.name).sort((a, b) => bySortName(a.name, b.name)), label = e => `${e.name}${e.ext ? ' · #' + e.ext : ''}`;
     const dr = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px;align-items:start"><div><h3 style="margin:0">Add to this invoice</h3><div class="small mute">Time lines on this invoice only: nobody's time or pay changes. The crew hours are worked out again.</div></div><button class="btn" data-close>Close</button></div>
       <label class="f" style="margin-top:10px">Employee<input id="ia-emp" list="ia-emps" placeholder="Start typing a name or employee #" autocomplete="off"><datalist id="ia-emps">${emps.map(e => `<option value="${esc(label(e))}">`).join('')}</datalist></label>
       <div style="font-weight:600;margin:10px 0 4px">Days</div><div style="display:flex;flex-wrap:wrap;gap:6px 16px">${d.days.map(x => `<label style="display:flex;gap:5px;align-items:center"><input type="checkbox" data-iaday="${x}"${d.days.length === 1 ? ' checked' : ''}> ${invDay(x)} ${fmtD(x).slice(0, -5)}</label>`).join('')}</div>
@@ -8139,8 +8161,8 @@ let pf = { from: '', to: '', company: '', area: '', job: '', emp: '', view: 'lin
 /** the pay type of a pay line as a colored tag (its full name stays in the downloads) */
 const PAY_TAG = { 'Regular Hourly Pay': ['Regular', '#4f6d8f'], 'Double Time': ['Double Time', '#b5476b'], 'Per Diem': ['Per Diem', '#13867f'], 'Welders Rig Reimbursement': ['Rig', '#8a5a2b'] };
 const payTag = id => { const t = PAY_TAG[id] || (/rig/i.test(id) ? ['Rig', '#8a5a2b'] : /diem/i.test(id) ? ['Per Diem', '#13867f'] : null); return t ? `<span class="pill kind" style="--k:${t[1]}" title="${esc(id)}">${esc(t[0])}</span>` : esc(id); };
-const LINE_KEYS = { date: r => r[0], empNo: r => Number(r[1]) || r[1], employee: r => r[2].toLowerCase(), job: r => (r[5] || '~').toLowerCase(), payId: r => r[6], units: r => r[7] ?? -1, amount: r => r[8] ?? -1 };
-const EMP_KEYS = { empNo: r => Number(r.empNo) || r.empNo, employee: r => r.employee.toLowerCase(), company: r => (r.company || '').toLowerCase(), regular: r => r.regular, double: r => r.double, total: r => r.total, perDiem: r => r.perDiem, rig: r => r.rig, jobCount: r => r.jobCount };
+const LINE_KEYS = { date: r => r[0], empNo: r => Number(r[1]) || r[1], employee: r => sortName(r[2]), job: r => (r[5] || '~').toLowerCase(), payId: r => r[6], units: r => r[7] ?? -1, amount: r => r[8] ?? -1 };
+const EMP_KEYS = { empNo: r => Number(r.empNo) || r.empNo, employee: r => sortName(r.employee), company: r => (r.company || '').toLowerCase(), regular: r => r.regular, double: r => r.double, total: r => r.total, perDiem: r => r.perDiem, rig: r => r.rig, jobCount: r => r.jobCount };
 const JOB_KEYS = { job: r => r.jobDesc.toLowerCase(), regular: r => r.regular, double: r => r.double, total: r => r.total, perDiem: r => r.perDiem, rig: r => r.rig, people: r => r.people, hrsPerMan: r => r.hrsPerMan };
 MODULES.push({
   id: 'payroll', admin: 1, label: 'Payroll', title: 'Payroll', sub: 'Pay lines like your payroll workbook: regular and double-time hours, per diem and rig reimbursement. Admins only.',
@@ -8311,7 +8333,7 @@ MODULES.push({
       const foot = `<tr><td colspan="14" class="small mute" style="padding-top:10px">Each person's week (Monday to Sunday) is counted in the order worked: the first 40 hours are regular and every hour past 40 is time-and-a-half, however long the week. Grade 1 night hours are double time already and still count toward the 40. <b>Premium hours</b> are the extra pay above straight time in hours: every 1.5× hour counts 0.5, every Grade 1 double-time hour counts 1. Overtime is charged to the job being worked when the hours were reached. Orange = hours at 1.5×. First OT day = the first day in this period those hours reached overtime.${rate ? ` Est. premium $ = premium hours × $${rate}.` : ' Enter an average pay rate above to see an estimated dollar cost.'}</td></tr>`;
       let html;
       if (pf.otBy === 'emp') {
-        const rows = sortList(o.byEmployee.map(r => ({ ...r, firstOt: firstE.get(r.empNo + '|' + r.employee) || '' })), st, { ...base, employee: r => r.employee.toLowerCase(), weeksOver: r => r.weeksOver, firstOt: r => r.firstOt });
+        const rows = sortList(o.byEmployee.map(r => ({ ...r, firstOt: firstE.get(r.empNo + '|' + r.employee) || '' })), st, { ...base, employee: r => sortName(r.employee), weeksOver: r => r.weeksOver, firstOt: r => r.firstOt });
         $('#pcount').textContent = `${rows.length.toLocaleString()} employees. Click a name to see where they worked.`;
         html = `<table><thead><tr>${thSort(st, 'employee', 'Employee')}${thSort(st, 'total', 'Total hrs', 'num')}${thSort(st, 'regular', 'Regular (to 40)', 'num')}${thSort(st, 'ot15', '1.5× (over 40)', 'num')}${thSort(st, 'g1', '2× Grade 1', 'num')}${thSort(st, 'over40', 'Hrs over 40', 'num')}${thSort(st, 'firstOt', 'First OT day')}${thSort(st, 'weeksOver', 'Weeks over 40', 'num')}${thSort(st, 'premium', 'Premium hrs', 'num')}${estTh}</tr></thead><tbody>${rows.map(r => `<tr><td><a href="#" data-pemp="${esc(r.empNo ? r.employee + ' #' + r.empNo : r.employee)}" style="color:inherit;font-weight:600">${esc(r.employee)}</a> <a href="#" data-pemppage="${esc(r.empNo)}" title="Open employee page" style="color:var(--accent-text);text-decoration:none">↗</a><div class="mute small">${esc(r.empNo)}</div></td>${common(r)}<td class="mono small">${r.firstOt ? dayLbl(r.firstOt) : ''}</td><td class="num">${r.weeksOver || ''}</td><td class="num"><b>${f(r.premium)}</b></td>${est(r)}</tr>`).join('')}${tail('')}<td class="num"></td><td class="num"></td><td class="num"><b>${f(T.premium)}</b></td>${rate ? `<td class="num"><b>${money(T.premium * rate)}</b></td>` : ''}</tr>${foot}</tbody></table>`;
       } else if (pf.otBy === 'area') {
@@ -8713,7 +8735,7 @@ MODULES.push({
       + tapTile('flk', '30', 'Run out in 30 days', warn(n(a => a.dueK === '30')), `assets · registration, inspection or permit`)
       + tapTile('flk', '60', 'In 31–60 days', n(a => a.dueK === '60').toLocaleString(), 'assets')
       + tapTile('flk', 'gone', 'Sold / returned', this.d.assets.filter(a => a.gone).length.toLocaleString(), 'kept for the history');
-    const list = sortList(this.filtered(), fq.sort, { ref: a => a.ref.toLowerCase(), name: a => a.name.toLowerCase(), cat: a => (a.category || '') + (a.sub1 || ''), status: a => a.status || '', who: a => a.who.toLowerCase(), div: a => (a.org_div || '').toLowerCase(), plate: a => a.plate || '', reg: a => a.reg, insp: a => a.insp, due: a => a.next, hrs: a => a.hours ?? -1 });
+    const list = sortList(this.filtered(), fq.sort, { ref: a => a.ref.toLowerCase(), name: a => a.name.toLowerCase(), cat: a => (a.category || '') + (a.sub1 || ''), status: a => a.status || '', who: a => sortName(a.who), div: a => (a.org_div || '').toLowerCase(), plate: a => a.plate || '', reg: a => a.reg, insp: a => a.insp, due: a => a.next, hrs: a => a.hours ?? -1 });
     const shown = list.slice(0, fq.shown);
     $('#fl-count').textContent = `${list.length.toLocaleString()} asset${list.length === 1 ? '' : 's'}`;
     const exp = d => !d ? '<span class="mute">—</span>' : d < TODAY ? `<b style="color:var(--bad)">${flMd(d)}</b><div class="small" style="color:var(--bad)">expired</div>` : d <= FL_DAYS(TODAY, 30) ? `<b style="color:var(--warn)">${flMd(d)}</b>` : flMd(d);
@@ -8798,7 +8820,7 @@ MODULES.push({
     const qq = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
     const titles = [...new Set(this.d.docs.map(x => x.title))].sort((a, b) => (b === 'Registration') - (a === 'Registration') || (b === 'Inspection') - (a === 'Inspection') || a.localeCompare(b));
     const rows = [['Asset #', 'Asset', 'Status', 'Designation', 'Category', 'Subcategory 1', 'Subcategory 2', 'Assigned to', 'Employee #', 'Title', 'Assigned since', 'Tenna company', 'Division', 'Department', 'Plate', 'Site', 'Driver', 'Year', 'Make', 'Model', 'Hours', 'Hours From', 'Hours As Of', 'Miles', 'Miles From', 'Miles As Of', 'Yard', 'Tenna Tracker', 'Service Every', 'Service Unit', 'Last Service', 'Next Service At', 'Left', ...titles, 'Notes'],
-      ...sortList(this.filtered(), fq.sort, { ref: a => a.ref, name: a => a.name, cat: a => a.category || '', status: a => a.status || '', who: a => a.who, div: a => a.org_div || '', plate: a => a.plate || '', reg: a => a.reg, insp: a => a.insp, due: a => a.next })
+      ...sortList(this.filtered(), fq.sort, { ref: a => a.ref, name: a => a.name, cat: a => a.category || '', status: a => a.status || '', who: a => sortName(a.who), div: a => a.org_div || '', plate: a => a.plate || '', reg: a => a.reg, insp: a => a.insp, due: a => a.next })
         .map(a => [a.ref, a.name, a.status, a.designation, a.category, a.sub1, a.sub2, a.who, a.emp_no, a.emp_title, (a.assigned_at || '').slice(0, 10), a.org_sub, a.org_div, a.org_dept, a.plate, a.site, a.driver_label, a.year, a.make, a.model, a.hours ?? '', a.hours == null ? '' : a.hours_ecu ? 'engine' : 'estimate', a.hours_at || '', a.miles ?? '', a.miles == null ? '' : a.miles_ecu ? 'odometer' : 'estimate', a.miles_at || '', a.yard, a.tracker, a.svc?.every ?? '', a.svc?.unit || '', a.svc?.last?.date || '', a.svc?.next ?? '', a.svc?.left ?? '', ...titles.map(t => a.docs.find(x => x.title === t)?.expires || ''), a.notes])];
     saveBlob(new Blob(['﻿' + rows.map(r => r.map(qq).join(',')).join('\r\n')], { type: 'text/csv' }), `fleet-assets-${TODAY}.csv`);
   },
@@ -9369,7 +9391,7 @@ const fleetDocPage = (id, doc, plural, sub, more = {}) => {
       return this.rows.filter(({ a, win }) => (!f.win || win === f.win) && (!f.cat || a.category === f.cat) && (!f.org || a.org_sub === f.org) && (!f.div || a.org_div === f.div) && (!f.who || (f.who === 'yes') === !!a.emp_no)
         && (!q || (no ? String(a.emp_no || '').toLowerCase() === no : [a.name, a.plate, a.who, a.emp_name, a.emp_no, a.category, a.sub1, a.org_div, a.org_dept, a.site].some(v => String(v || '').toLowerCase().includes(q)))));
     },
-    sorted(list) { return sortList(list, f.sort, { ref: r => r.a.ref.toLowerCase(), cat: r => (r.a.category || '') + (r.a.sub1 || ''), who: r => r.a.who.toLowerCase(), div: r => (r.a.org_div || '').toLowerCase(), plate: r => r.a.plate || '', exp: r => r.exp }); },
+    sorted(list) { return sortList(list, f.sort, { ref: r => r.a.ref.toLowerCase(), cat: r => (r.a.category || '') + (r.a.sub1 || ''), who: r => sortName(r.a.who), div: r => (r.a.org_div || '').toLowerCase(), plate: r => r.a.plate || '', exp: r => r.exp }); },
     update() {
       if (!this.rows || !$('#fd-t')) return;
       const cnt = k => this.rows.filter(r => r.win === k).length;
@@ -9458,7 +9480,7 @@ MODULES.push({
       && (!fpq.div || r.a.org_div === fpq.div) && (!fpq.copy || (fpq.copy === 'yes') === !!r.files.length)
       && (!q || (no ? String(r.a.emp_no || '').toLowerCase() === no : [r.a.name, r.a.plate, r.a.who, r.a.emp_no, r.d.title, r.d.permit_no, r.d.notes, r.a.org_div, r.state].some(v => String(v || '').toLowerCase().includes(q)))));
   },
-  sorted(list) { return sortList(list, fpq.sort, { ref: r => r.a.ref.toLowerCase(), doc: r => r.d.title.toLowerCase(), state: r => r.state, permit: r => r.d.permit_no || '', who: r => r.a.who.toLowerCase(), plate: r => r.a.plate || '', exp: r => r.exp }); },
+  sorted(list) { return sortList(list, fpq.sort, { ref: r => r.a.ref.toLowerCase(), doc: r => r.d.title.toLowerCase(), state: r => r.state, permit: r => r.d.permit_no || '', who: r => sortName(r.a.who), plate: r => r.a.plate || '', exp: r => r.exp }); },
   update() {
     if (!this.rows || !$('#fp-t')) return;
     const n = f => this.rows.filter(f).length, col = (v, c) => v && c ? `<b style="color:${c}">${v.toLocaleString()}</b>` : v.toLocaleString();
@@ -9657,7 +9679,7 @@ MODULES.push({
       && (!inq.flag || (r.status !== 'void' && IN_FLAGS[inq.flag].f(r)))
       && (!q || (no ? String(r.emp_no || '').toLowerCase() === no : [r.who, r.emp_name, r.emp_no, r.isn_no, r.job_no, r.customer, r.job_name, r.location, r.county_state, r.highway, r.yard_location, r.asset_ref, r.vehicle_id, r.trailer_id, r.equipment_id, r.damage_desc, r.description, r.follow_up, r.super_notified, r.completed_by, r.ticket_811, r.dig_up_no, r.tp_vehicle_plate, r.source_folder].some(v => String(v || '').toLowerCase().includes(q)))));
   },
-  sorted(list) { return sortList(list, inq.sort, { date: r => (r.incident_date || '') + (r.incident_time || ''), who: r => r.who.toLowerCase(), job: r => (r.job_no || '').toLowerCase(), where: r => (r.location || r.county_state || '').toLowerCase(), status: r => r.status }); },
+  sorted(list) { return sortList(list, inq.sort, { date: r => (r.incident_date || '') + (r.incident_time || ''), who: r => sortName(r.who), job: r => (r.job_no || '').toLowerCase(), where: r => (r.location || r.county_state || '').toLowerCase(), status: r => r.status }); },
   update() {
     if (!this.d || !$('#in-t')) return;
     const y = TODAY.slice(0, 4), live = this.d.incidents.filter(r => r.status !== 'void'), yr = live.filter(r => (r.incident_date || '').startsWith(y)), n = f => yr.filter(f).length;
@@ -10078,7 +10100,7 @@ MODULES.push({
       && (!auq.flag || (a.status !== 'void' && AU_FLAGS[auq.flag].f(a)))
       && (!q || (no ? String(a.foreman_emp_no || '').toLowerCase() === no : [a.job_no, a.location, a.foreman, a.crew_foreman, a.foreman_emp_no, a.inspector, a.entity, a.job_notes, a.signature, ...Object.values(a.items || {}).map(m => m.c)].some(v => String(v || '').toLowerCase().includes(q)))));
   },
-  sorted(list) { return sortList(list, auq.sort, { date: a => (a.audit_date || '') + String(a.id).padStart(8, '0'), job: a => (a.job_no || '').toLowerCase(), foreman: a => a.foreman.toLowerCase(), inspector: a => (a.inspector || '').toLowerCase(), observed: a => a.observed ?? -1, dev: a => a.deviations ?? -1, score: a => a.score ?? 999, open: a => a.open_items ?? -1 }); },
+  sorted(list) { return sortList(list, auq.sort, { date: a => (a.audit_date || '') + String(a.id).padStart(8, '0'), job: a => (a.job_no || '').toLowerCase(), foreman: a => sortName(a.foreman), inspector: a => (a.inspector || '').toLowerCase(), observed: a => a.observed ?? -1, dev: a => a.deviations ?? -1, score: a => a.score ?? 999, open: a => a.open_items ?? -1 }); },
   update() {
     if (!this.d || !$('#au-t')) return;
     const y = TODAY.slice(0, 4), goal = this.d.form.goal, live = this.d.audits.filter(a => a.status !== 'void' && (a.audit_date || '').startsWith(y)), n = f => live.filter(f).length;
@@ -10369,7 +10391,7 @@ MODULES.push({
       && (!jsq.flag || (j.status !== 'void' && JS_FLAGS[jsq.flag].f(j)))
       && (!q || [j.job, j.emz, j.description, j.weather, j.other_companies, j.competent_name, j.competent_emp_no, ...j.crew.flatMap(c => [c.name, c.emp_no, c.company]), ...j.tasks.flatMap(t => [t.task, t.hazards, t.mitigation]), ...Object.values(j.permits || {}).map(p => p.no)].some(v => String(v || '').toLowerCase().includes(q))));
   },
-  sorted(list) { return sortList(list, jsq.sort, { date: j => (j.jsa_date || '') + String(j.id).padStart(8, '0'), job: j => (j.job || '').toLowerCase(), hz: j => Object.values(j.hazards || {}).filter(v => v === 'y').length, crew: j => j.crew.length, who: j => (j.competent_name || '').toLowerCase() }); },
+  sorted(list) { return sortList(list, jsq.sort, { date: j => (j.jsa_date || '') + String(j.id).padStart(8, '0'), job: j => (j.job || '').toLowerCase(), hz: j => Object.values(j.hazards || {}).filter(v => v === 'y').length, crew: j => j.crew.length, who: j => sortName(j.competent_name) }); },
   update() {
     if (!this.d || !$('#js-t')) return;
     const y = TODAY.slice(0, 4), live = this.d.jsas.filter(j => j.status !== 'void' && (j.jsa_date || '').startsWith(y)), n = f => live.filter(f).length;
@@ -10809,7 +10831,7 @@ MODULES.push({
       && (!bq.when || (bq.when === 'week' ? (b.log_date || '') >= wk : (b.log_date || '').slice(0, 7) === TODAY.slice(0, 7)) && b.status !== 'void')
       && (!q || [b.address, b.city, b.job_no, b.leak_no, b.project_no, b.machine, b.foreman, b.foreman_emp_no, b.bore_no, b.soil, b.comments].some(v => String(v || '').toLowerCase().includes(q))));
   },
-  sorted(list) { return sortList(list, bq.sort, { date: b => (b.log_date || '') + String(b.id).padStart(8, '0'), job: b => (b.job_no || '').toLowerCase(), addr: b => (b.address || '').toLowerCase(), fm: b => (b.foreman || '').toLowerCase(), ft: boreFt, rods: b => b.rods.length, deep: boreDeep }); },
+  sorted(list) { return sortList(list, bq.sort, { date: b => (b.log_date || '') + String(b.id).padStart(8, '0'), job: b => (b.job_no || '').toLowerCase(), addr: b => (b.address || '').toLowerCase(), fm: b => sortName(b.foreman), ft: boreFt, rods: b => b.rods.length, deep: boreDeep }); },
   update() {
     if (!this.d || !$('#bl-t')) return;
     const live = this.d.logs.filter(b => b.status !== 'void'), wk = blWeek(), ft = l => l.reduce((t, b) => t + boreFt(b), 0).toLocaleString();
@@ -11257,7 +11279,7 @@ MODULES.push({
         + tapTile('oqk', 't:in90', 'Tasks in 31–90 Days', (tN('60').length + tN('90').length).toLocaleString(), `${tP([...tN('60'), ...tN('90')])} people`) : '');
     if (oqq.view === 'tasks') return this.drawTasks(oqq.allTasks ? this.taskRows(true).filter(r => !LK || r.m.client === LN) : TA);
     const custs = oqq.cust ? [] : oqCusts(this.d), cm = oqq.cust ? this.d.T.clients.find(m => (m.col || 'x:' + m.client) === oqq.cust) : null; // a Customer picked: just its date (Expires)
-    const list = sortList(this.filtered(), oqq.sort, { name: p => p.name.toLowerCase(), rank: p => (p.rank ? '0' : '1') + oqRank(p), emp: p => +p.emp_no || 0, soon: p => oqSoon(p), ...Object.fromEntries(oqAllCust(this.d).map(([k]) => [k, p => p[k] || ''])) });
+    const list = sortList(this.filtered(), oqq.sort, { name: p => sortName(p.name), rank: p => (p.rank ? '0' : '1') + oqRank(p), emp: p => +p.emp_no || 0, soon: p => oqSoon(p), ...Object.fromEntries(oqAllCust(this.d).map(([k]) => [k, p => p[k] || ''])) });
     const shown = list.slice(0, oqq.shown);
     $('#oq-count').textContent = `${list.length.toLocaleString()} ${list.length === 1 ? 'person' : 'people'}`;
     const ids = p => [p.isn, p.ewn, p.nccer && 'NCCER ' + p.nccer, p.veriforce && 'VF ' + p.veriforce].filter(Boolean).map(v => `<div>${esc(v)}</div>`).join('');
@@ -11279,7 +11301,7 @@ MODULES.push({
   tasksShown(TA) {
     const T = this.d.T, q = oqq.q.trim().toLowerCase(), no = empNoIn(oqq.q);
     const hit = r => !q || (no ? String(r.p?.emp_no || '').toLowerCase() === no : [r.t.name, r.t.ext, r.p?.emp_no, r.p?.title, r.p?.company, r.c, r.m.desc[r.c], r.m.client].some(v => String(v || '').toLowerCase().includes(q)));
-    return sortList(TA.filter(r => (!oqq.win || (oqq.win === 'fser' ? oqFser(r) && OQ_SOON.includes(r.w) : oqq.win === 'in90' ? OQ_SOON.includes(r.w) : r.w === oqq.win)) && (!oqq.cl || r.m.client === oqq.cl) && (!oqq.code || `${r.m.client}|${r.c}` === oqq.code) && hit(r)), oqq.tsort, { name: r => r.t.name.toLowerCase(), task: r => r.m.client + ' ' + r.c, exp: r => r.x });
+    return sortList(TA.filter(r => (!oqq.win || (oqq.win === 'fser' ? oqFser(r) && OQ_SOON.includes(r.w) : oqq.win === 'in90' ? OQ_SOON.includes(r.w) : r.w === oqq.win)) && (!oqq.cl || r.m.client === oqq.cl) && (!oqq.code || `${r.m.client}|${r.c}` === oqq.code) && hit(r)), oqq.tsort, { name: r => sortName(r.t.name), task: r => r.m.client + ' ' + r.c, exp: r => r.x });
   },
   drawTaskFilters() {
     const T = this.d.T, many = T.clients.length > 1, codes = [...new Set(T.people.filter(t => t.m && (!oqq.cl || t.client === oqq.cl)).flatMap(t => t.tasks.map(x => `${t.client}|${x[0]}`)))].sort();
@@ -11301,7 +11323,7 @@ MODULES.push({
     $('#oq-count').textContent = `${rows.length.toLocaleString()} task${rows.length === 1 ? '' : 's'} · ${new Set(rows.map(r => r.t.ext)).size} people`;
     if (oqq.win === 'fser') { // the F Series tile: one row per person, their F tasks and dates together, soonest first
       const G = new Map(); for (const r of rows) (G.get(r.t.ext) || G.set(r.t.ext, { r, list: [] }).get(r.t.ext)).list.push(r);
-      const ppl = [...G.values()].map(g => ({ ...g, first: g.list.map(r => r.x).sort()[0] })).sort((x, y) => x.first.localeCompare(y.first) || x.r.t.name.localeCompare(y.r.t.name));
+      const ppl = [...G.values()].map(g => ({ ...g, first: g.list.map(r => r.x).sort()[0] })).sort((x, y) => x.first.localeCompare(y.first) || bySortName(x.r.t.name, y.r.t.name));
       $('#oq-t').innerHTML = ppl.length ? `<table><thead><tr><th>Person</th><th>F Tasks Running Out</th><th>First Expires</th><th>Status</th></tr></thead><tbody>${ppl.map(({ r, list, first }) => `<tr class="click" data-oqid="${r.p.id}">
         <td><b>${esc(r.t.name)}</b><div class="small mute">${[r.p.emp_no && '#' + r.p.emp_no, r.p.title, r.p.company].filter(Boolean).map(esc).join(' · ')}</div>${r.p.isnOnly ? '<div class="small" style="color:var(--warn)">Not on the OQ tracker workbook</div>' : ''}</td>
         <td class="small">${list.sort((x, y) => x.c.localeCompare(y.c)).map(x => `<div style="margin-bottom:3px"><b class="mono">${esc(x.c)}</b>${this.reqOf(x) ? ' <span class="pill">required</span>' : ''} <span style="color:${oqColor(x.x) || 'inherit'};font-weight:${oqColor(x.x) ? 700 : 400}">${flMd(x.x)}</span> <span class="mute">${esc(x.m.desc[x.c] || '')}</span></div>`).join('')}</td>
@@ -11374,7 +11396,7 @@ MODULES.push({
     const expiring = this.d.people.filter(p => p.in_sheet && OQ_SOON.includes(p.win)), nobody = expiring.filter(p => !told.has(p.id));
     const q = oqn.q.trim().toLowerCase();
     const leads = all.filter(l => (oqn.who === 'all' || (oqn.who === 'super') === (l.role === 'Superintendent')) && (!q || l.name.toLowerCase().includes(q) || l.due.some(p => p.name.toLowerCase().includes(q))))
-      .sort((a, b) => b.due.filter(p => p.win === 'expired').length - a.due.filter(p => p.win === 'expired').length || b.due.length - a.due.length || a.name.localeCompare(b.name));
+      .sort((a, b) => b.due.filter(p => p.win === 'expired').length - a.due.filter(p => p.win === 'expired').length || b.due.length - a.due.length || bySortName(a.name, b.name));
     $('#on-k').innerHTML = tapTile('onk', 'super', 'Superintendents', all.filter(l => l.role === 'Superintendent' && l.due.length).length + ' of ' + all.filter(l => l.role === 'Superintendent').length, 'have someone expiring')
       + tapTile('onk', 'foreman', 'Foremen', all.filter(l => l.role === 'Foreman' && l.due.length).length + ' of ' + all.filter(l => l.role === 'Foreman').length, 'have someone expiring')
       + tapTile('onk', 'all', 'Expiring in 90 Days', expiring.length.toLocaleString(), 'people on the tracker')
@@ -11428,7 +11450,7 @@ oqListPage({
   sort: { key: 'test', dir: 'asc' },
   tiles: r => [['all', 'On the List', r.length.toLocaleString(), 'people'], ['pending', 'Not Evaluated Yet', r.filter(l => !l.data.evaluated).length.toLocaleString(), 'waiting on an evaluation'], ['done', 'Test Done, Eval Pending', r.filter(l => l.data.done && !l.data.evaluated).length.toLocaleString(), 'ready for the evaluator'], ['evaluated', 'Evaluated', r.filter(l => l.data.evaluated).length.toLocaleString(), 'finished']],
   filter: { label: 'Status', opts: [['pending', 'Not Evaluated Yet'], ['done', 'Test Done, Eval Pending'], ['evaluated', 'Evaluated']], test: (l, x) => x === 'pending' ? !l.data.evaluated : x === 'done' ? l.data.done && !l.data.evaluated : !!l.data.evaluated },
-  cols: [['name', 'Name', l => oqWho(l, l.data.foreman && 'Foreman: ' + esc(l.data.foreman)), l => l.name.toLowerCase(), ' '],
+  cols: [['name', 'Name', l => oqWho(l, l.data.foreman && 'Foreman: ' + esc(l.data.foreman)), l => sortName(l.name), ' '],
     ['test', 'Test Date', l => oqWhen(l.data.test), l => oqWhenKey(l.data.test)],
     ['for', 'For', l => esc(['Atmos', 'Poly', 'ETC', 'Enterprise', 'OneOK', 'Explorer'].filter(k => l.data[k]).join(', '))],
     ['done', 'Test Complete', l => oqTick(l.data.done)], ['ev', 'Evaluated', l => `${oqTick(l.data.evaluated)}${l.data.evalDate ? ` ${oqWhen(l.data.evalDate)}` : ''}`],
@@ -11494,7 +11516,7 @@ MODULES.push({
     const pill = w => `<span class="pill" style="${OO_ST[w][1] ? `color:${OO_ST[w][1]};border-color:transparent;background:color-mix(in srgb,${OO_ST[w][1]} 14%,transparent)` : ''}">${OO_ST[w][0]}</span>`;
     const who = (name, emp, p) => `<b>${esc(name)}</b>${emp ? ` <span class="mono mute small">#${esc(emp)}</span>` : ''}<div class="small mute">${[p?.title, p?.company].filter(Boolean).map(esc).join(' · ')}</div>${!p && !emp ? '' : !p ? '<div class="small" style="color:var(--warn)">Not on the OQ tracker</div>' : !p.uid ? '<div class="small" style="color:var(--warn)">Not in Employees</div>' : p.active === false ? '<div class="small" style="color:var(--warn)">Terminated in Employees</div>' : ''}`;
     if (ooq.show === 'needs') {
-      const list = sortList(needs.filter(x => coOk(x.p) && hitP(x.p.name, x.p.emp_no, [x.p.title, x.p.company])), ooq.sort, { name: x => x.p.name.toLowerCase(), ent: x => x.p.enterprise || '', exp: x => x.o?.data.expires || '' });
+      const list = sortList(needs.filter(x => coOk(x.p) && hitP(x.p.name, x.p.emp_no, [x.p.title, x.p.company])), ooq.sort, { name: x => sortName(x.p.name), ent: x => x.p.enterprise || '', exp: x => x.o?.data.expires || '' });
       $('#oo-count').textContent = `${list.length} ${list.length === 1 ? 'person' : 'people'}`;
       $('#oo-t').innerHTML = list.length ? `<table><thead><tr>${thSort(ooq.sort, 'name', 'Name')}${thSort(ooq.sort, 'ent', 'Enterprise OQs Expire')}<th>Orientation</th>${thSort(ooq.sort, 'exp', 'Orientation Expired')}<th>OQ Department Status</th></tr></thead><tbody>${list.map(x => `<tr class="click" data-pid="${x.p.id}">
         <td>${who(x.p.name, x.p.emp_no, x.p)}</td><td class="small">${oqDate(x.p.enterprise, true)}</td><td>${x.o ? pill(ooWin(x.o)) : '<span class="pill" style="color:var(--bad);border-color:transparent;background:color-mix(in srgb,var(--bad) 14%,transparent)">Not on the List</span>'}</td>
@@ -11503,7 +11525,7 @@ MODULES.push({
     }
     const keep = l => ooq.show === 'all' ? true : ooq.show === 'soon' ? ['expired', '30', '60', '90'].includes(ooWin(l)) : ooq.show === 'scheduled' ? !!l.data.scheduled : ooWin(l) === ooq.show;
     const list = sortList(L.filter(l => keep(l) && coOk(l.person) && (!ooq.sch || !!l.data.scheduled === (ooq.sch === 'yes')) && hitP(l.name, l.emp_no, [l.data.council, l.data.notes, l.data.email, l.person?.title, l.person?.company])), ooq.sort,
-      { name: l => l.name.toLowerCase(), council: l => l.data.council || '', exp: l => l.data.expires || '', st: l => ['expired', '30', '60', '90', 'none', 'ok'].indexOf(ooWin(l)), ent: l => l.person?.enterprise || '', sch: l => (l.data.scheduled ? '0' : '1') + oqWhenKey(l.data.date) });
+      { name: l => sortName(l.name), council: l => l.data.council || '', exp: l => l.data.expires || '', st: l => ['expired', '30', '60', '90', 'none', 'ok'].indexOf(ooWin(l)), ent: l => l.person?.enterprise || '', sch: l => (l.data.scheduled ? '0' : '1') + oqWhenKey(l.data.date) });
     $('#oo-count').textContent = `${list.length} ${list.length === 1 ? 'person' : 'people'}`;
     $('#oo-t').innerHTML = list.length ? `<table><thead><tr>${thSort(ooq.sort, 'name', 'Name')}${thSort(ooq.sort, 'st', 'Status')}${thSort(ooq.sort, 'exp', 'Expires')}${thSort(ooq.sort, 'sch', 'Class Scheduled')}${thSort(ooq.sort, 'council', 'Council ID')}${thSort(ooq.sort, 'ent', 'Enterprise OQs')}<th>Contact</th><th>Notes</th></tr></thead><tbody>${list.map(l => `<tr${l.person ? ` class="click" data-pid="${l.person.id}"` : l.uid ? ` class="click" data-uid="${l.uid}"` : ''}>
       <td>${who(l.name, l.emp_no, l.person)}</td><td>${pill(ooWin(l))}</td><td class="small">${l.data.expires ? oqDate(l.data.expires, true) : '<span class="mute">—</span>'}</td>
@@ -11524,7 +11546,7 @@ oqListPage({
   sort: { key: 'due', dir: 'asc' },
   tiles: r => [['all', 'New Hires', r.length.toLocaleString(), 'on the lists'], ['Atmos', 'Atmos', r.filter(l => l.data.list === 'Atmos').length.toLocaleString(), 'need OQs in 90 days'], ['Poly', 'Poly', r.filter(l => l.data.list === 'Poly').length.toLocaleString(), 'need OQs in 180 days'], ['late', 'Past Their OQ Date', r.filter(l => l.data.due && l.data.due < TODAY && !l.person?.soon).length ? `<b style="color:var(--bad)">${r.filter(l => l.data.due && l.data.due < TODAY && !l.person?.soon).length}</b>` : '0', 'with no OQ dates on the tracker'], ['30', 'Due in 30 Days', r.filter(l => oqWin(l.data.due) === '30').length.toLocaleString(), 'OQs Required By']],
   filter: { label: 'Show', opts: [['Atmos', 'Atmos New Hires'], ['Poly', 'Poly New Hires'], ['late', 'Past Their OQ Date, No OQs Yet'], ['30', 'OQs Due in 30 Days']], test: (l, x) => x === 'late' ? !!l.data.due && l.data.due < TODAY && !l.person?.soon : x === '30' ? oqWin(l.data.due) === '30' : l.data.list === x },
-  cols: [['name', 'Name', l => oqWho(l, [l.data.title, l.data.foreman && 'Foreman: ' + l.data.foreman].filter(Boolean).map(esc).join(' · ')), l => l.name.toLowerCase(), ' '],
+  cols: [['name', 'Name', l => oqWho(l, [l.data.title, l.data.foreman && 'Foreman: ' + l.data.foreman].filter(Boolean).map(esc).join(' · ')), l => sortName(l.name), ' '],
     ['list', 'List', l => esc(l.data.list || ''), l => l.data.list || ''], ['hired', 'Hired', l => l.data.hired ? fmtD(l.data.hired) : '', l => l.data.hired || ''],
     ['due', 'OQs Required By', l => !l.data.due ? '' : l.person?.soon ? fmtD(l.data.due) : oqDate(l.data.due, true).replace(/expired ([\d,]+ days?) ago/, 'overdue by $1'), l => l.data.due || ''],
     ['have', 'On the Tracker', l => l.person ? (l.person.soon ? `OQs to ${oqDate(l.person.soon)}` : '<span class="mute">no dates yet</span>') : '<span class="mute">not on it yet</span>', l => l.person?.soon || ''],
@@ -11572,7 +11594,7 @@ MODULES.push({
     const q = oqs.q.trim().toLowerCase();
     const rows = this.d.lists.filter(l => l.kind === 'sched').map(l => ({ l, days: oqSchedDays(l), time: oqSchedTime(l), what: oqSchedFor(l) }))
       .filter(r => !q || [r.l.name, r.l.emp_no, ...Object.values(r.l.data)].some(v => String(v ?? '').toLowerCase().includes(q)));
-    const ev = rows.flatMap(r => r.days.map(day => ({ ...r, day }))).sort((a, b) => a.day.localeCompare(b.day) || (a.time || '99').localeCompare(b.time || '99') || a.l.name.localeCompare(b.l.name));
+    const ev = rows.flatMap(r => r.days.map(day => ({ ...r, day }))).sort((a, b) => a.day.localeCompare(b.day) || (a.time || '99').localeCompare(b.time || '99') || bySortName(a.l.name, b.l.name));
     const wk = FL_DAYS(TODAY, 6), up = ev.filter(e => e.day >= TODAY), noDate = rows.filter(r => !r.days.length);
     $('#os-k').innerHTML = tapTile('osk', 'up', 'On the Schedule', rows.length.toLocaleString(), 'people')
       + tapTile('osk', 'up', 'Today', ev.filter(e => e.day === TODAY).length.toLocaleString(), 'testing today')
@@ -12022,7 +12044,7 @@ function buildRail() {
   const canSwitch = COMPANIES.length > 0 && !S.previewing; // everyone can go back to Choose a company (their companies, New JSA...)
   $('#rail').innerHTML = `<div class="brand"><button type="button" class="home-logo" data-home title="Home" aria-label="Go to your Home page"><img src="logo.png" alt="Bobcat Contracting L.L.C."></button><small>${esc(sub)}</small></div><div class="gsearch"><input id="gs" type="search" placeholder="Search everything" aria-label="Search everything (Ctrl+K)" title="Ctrl+K or / to search from anywhere" autocomplete="off"></div>${canSwitch ? '<button data-switch class="switch">← Switch company</button>' : ''}${S.company === FLEET_CO ? flYardSel() : jsaBtn() ? '<button data-jsanew class="switch" title="Fill in and submit a Job Safety Analysis">+ New JSA</button>' : ''}${S.previewing ? '' : '<button data-popout id="pop-out" class="switch" title="Open the page you\'re on in its own window, to drag to another monitor">⧉ Pop out this page</button>'}` +
     railMenu() +
-    `<div class="foot">${archBox()}</div><div class="foot" id="foot" style="margin-top:0">${esc(S.userName)} · <a href="#" data-signout style="color:inherit">Sign out</a></div>`;
+    `<div class="foot">${archBox()}${nameBox()}</div><div class="foot" id="foot" style="margin-top:0">${esc(S.userName)} · <a href="#" data-signout style="color:inherit">Sign out</a></div>`;
   $('#rail').onclick = e => { if (e.target.closest('[data-signout]')) { e.preventDefault(); return signOut(); } if (e.target.closest('[data-switch]')) return showLanding(); if (e.target.closest('[data-home]')) return goHome(); const g = e.target.closest('button[data-grp]'); if (g) return railGroup(g.dataset.grp, g.getAttribute('aria-expanded') !== 'true'); const b = e.target.closest('button[data-id]'); if (b) go(b.dataset.id); };
   $('#rail').querySelectorAll('button[data-id]').forEach(b => b.setAttribute('aria-current', S.view && b.dataset.id === (S.view.parent || S.view.id) ? 'page' : 'false'));
   gsWire();
