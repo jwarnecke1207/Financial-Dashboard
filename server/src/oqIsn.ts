@@ -165,7 +165,7 @@ export function taskData() {
     return { source: p.source, client: p.client, ext: p.ext_id, name: firstLast(p.name), location: p.location || "", qualified: p.qualified || "", tq: p.tasks_text || "", pid: t?.id ?? null, uid: t ? null : byName(p.name), tasks: tasks.get(`${p.source}|${p.client}|${p.ext_id}`) ?? [] };
   });
   let roles: Record<string, string> = {}; try { roles = JSON.parse((db.prepare("SELECT value FROM meta WHERE key = 'oq_roles'").get() as { value: string } | undefined)?.value || "{}"); } catch { /* none */ }
-  return { metas, people, roles, posTasks: metaJson<Record<string, string[]>>("oq_pos_tasks", {}), posMerge: metaJson<Record<string, string>>("oq_pos_merge", {}), rankTasks: metaJson<Record<string, string[]>>("oq_rank_tasks", {}), customTasks: customTasks(),
+  return { metas, people, roles, posTasks: metaJson<Record<string, string[]>>("oq_pos_tasks", {}), posMerge: metaJson<Record<string, string>>("oq_pos_merge", {}), rankTasks: metaJson<Record<string, string[]>>("oq_rank_tasks", {}), customTasks: customTasks(), personTasks: personTasks(),
     reprints: db.prepare("SELECT id, client, company, rank, task, isn_ext AS ext, emp_no, name, expires, dropped_at, by FROM oq_reprints WHERE done_at IS NULL ORDER BY expires").all() };
 }
 
@@ -244,6 +244,22 @@ export function setCustomTask(client: unknown, id: unknown, desc: unknown, soc: 
   putMeta("oq_custom_tasks", all);
   console.log(`OQ task ${remove === true ? "removed" : "saved"}: ${c} ${t} by ${by}`);
   return { ok: true, customTasks: all };
+}
+/* One person's own changes to their required tasks (the owner, 2026-11-12, on the person's OQ panel: "if certain individuals need one
+   specific task added or removed"): meta oq_person_tasks {"<customer>|<person key>": {add: [ids], drop: [ids], by, at}}, on top of
+   what their rank (or position) requires. Kept by the person's key on the tracker, so a re-upload or a rank change doesn't lose them. */
+type PersonTasks = { add: string[]; drop: string[]; by: string; at: string };
+export const personTasks = () => metaJson<Record<string, PersonTasks>>("oq_person_tasks", {});
+export function setPersonTasks(client: unknown, pkey: unknown, add: unknown, drop: unknown, by: string) {
+  const c = posStr(client, 60), k = posStr(pkey, 120);
+  if (!c || !k) throw new TaskError(400, "Pick the person and customer");
+  if (!db.prepare("SELECT 1 AS x FROM oq_people WHERE pkey = ?").get(k)) throw new TaskError(404, "That person isn't on the OQ tracker");
+  const list = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map((x) => posStr(x, 30)).filter(Boolean))].slice(0, 200) : []);
+  const all = personTasks(), key = `${c}|${k}`, a = list(add), d = list(drop).filter((x) => !a.includes(x));
+  if (!a.length && !d.length) delete all[key]; else all[key] = { add: a, drop: d, by, at: new Date().toISOString().slice(0, 10) };
+  putMeta("oq_person_tasks", all);
+  console.log(`OQ person tasks: ${key} +[${a.join(",")}] -[${d.join(",")}] by ${by}`);
+  return { ok: true, personTasks: all };
 }
 export function reprintDone(id: number, by: string) {
   const r = db.prepare("UPDATE oq_reprints SET done_at = datetime('now'), done_by = ? WHERE id = ? AND done_at IS NULL").run(by, id);

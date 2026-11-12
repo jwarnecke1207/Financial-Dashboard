@@ -2,7 +2,7 @@ import express, { Router, Request } from "express";
 import * as XLSX from "xlsx";
 import { db } from "../db";
 import { whoIs, positionsOf, splitAreas, Who, can, deniedMessage, Level } from "../access";
-import { isIsnExport, importIsn, taskData, taskLog, setRole, setPosMerge, setRankTasks, reprintDone, setCustomTask, TaskError } from "../oqIsn";
+import { isIsnExport, importIsn, taskData, taskLog, setRole, setPosMerge, setRankTasks, reprintDone, setCustomTask, setPersonTasks, TaskError } from "../oqIsn";
 import { HttpError } from "../shared";
 
 /*
@@ -311,6 +311,8 @@ oqRouter.put("/roles", handle((req) => {
 /** A company's rank's required tasks for a customer (OQ Matrix): {client, company, rank, tasks: [ids] | null (back to each position's role)} */
 /** add, change or remove a task added by hand (OQ Matrix's whole task list) */
 oqRouter.put("/custom-task", handle((req) => { const w = admin(req, "edit"), b = req.body ?? {}; return setCustomTask(b.client, b.id, b.desc, b.soc, b.remove, w.name); }));
+/** one person's own required-task changes (their OQ panel) */
+oqRouter.put("/person-tasks", handle((req) => { const w = admin(req, "edit"), b = req.body ?? {}; return setPersonTasks(b.client, b.pkey, b.add, b.drop, w.name); }));
 oqRouter.put("/rank-tasks", handle((req) => { const w = admin(req, "edit"), b = req.body ?? {}; return setRankTasks(b.client, b.company, b.rank, b.tasks, b.drops, b.adds, w.name); }));
 /** A re-print is done (OQ person's record) */
 oqRouter.put("/reprints/:id(\\d+)/done", handle((req) => { const w = admin(req, "edit"); return reprintDone(Number(req.params.id), w.name); }));

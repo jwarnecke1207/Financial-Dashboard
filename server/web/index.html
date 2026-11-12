@@ -1131,6 +1131,18 @@ setInterval(verCheck, 5 * 60e3);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') verCheck(); });
 window.addEventListener('focus', verCheck);
 window.addEventListener('beforeunload', e => { if (typeof oqm !== 'undefined' && oqm.drafts && Object.keys(oqm.drafts).length) { e.preventDefault(); e.returnValue = ''; } }); // unsaved OQ Matrix ticks
+/* a person's own required tasks (their OQ panel): take one off, add one from the list, or undo either */
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-oqpdrop],[data-oqpadd],[data-oqpundo]'); if (!b) return; e.preventDefault();
+  const pid = +b.dataset.oqpid, p = OQ.d?.byId.get(pid), client = b.dataset.oqpc || b.dataset.oqpadd; if (!p || !client) return;
+  const o = OQ.d.T.personTasks?.[`${client}|${p.pkey}`] || { add: [], drop: [] }, add = new Set(o.add || []), drop = new Set(o.drop || []);
+  if (b.matches('[data-oqpdrop]')) { const c = b.dataset.oqpdrop; if (add.has(c)) add.delete(c); else drop.add(c); }
+  else if (b.matches('[data-oqpundo]')) { const c = b.dataset.oqpt; b.dataset.oqpundo === 'add' ? add.delete(c) : drop.delete(c); }
+  else { const inp = b.closest('.row')?.querySelector('[data-oqpin]'), c = String(inp?.value || '').trim().split(/\s*·\s*/)[0].toUpperCase(); if (!c) return toast('Pick a task from the list'); drop.delete(c); add.add(c); }
+  b.disabled = true;
+  try { await api('/dash/oq/person-tasks', { method: 'PUT', body: { client, pkey: p.pkey, add: [...add], drop: [...drop] } }); await oqData(true); toast(`Saved for ${p.name}`); S.view?.update?.(); oqPerson(pid); }
+  catch (er) { b.disabled = false; toast(er.message); }
+});
 document.addEventListener('click', async e => { // OQ record: a re-print is done
   const b = e.target.closest('[data-oqrpdone]'); if (!b) return; b.disabled = true;
   try { await api(`/dash/oq/reprints/${b.dataset.oqrpdone}/done`, { method: 'PUT' }); toast('Re-print marked done'); await oqData(true); closeDrawer(); S.view?.load ? S.view.load(true) : S.view?.update?.(); } catch (er) { b.disabled = false; toast(er.message); }
@@ -11960,7 +11972,14 @@ function oqRank(p) {
     : /driver/.test(t) ? 'Driver' : (p.title || p.rawTitle || '(no position)');
 }
 const oqRankKey = (m, p) => `${m.client}|${oqCo(p)}|${oqRank(p)}`;
+/** what a person must hold for a customer: their rank's (or position's) list, with their own added and taken-off tasks (their OQ panel) */
 function oqReqFor(d, m, p) {
+  const b = oqReqBase(d, m, p), o = d.T.personTasks?.[`${m.client}|${p.pkey}`]; if (!o) return b;
+  const drop = new Set(o.drop || []), add = (o.add || []).filter(c => !b.req.includes(c));
+  return { ...b, req: [...b.req.filter(c => !drop.has(c)), ...add], own: { add, drop: [...drop].filter(c => b.req.includes(c)), by: o.by, at: o.at } };
+}
+/** what a person's rank (or position) requires, without their own changes (the OQ Matrix uses this) */
+function oqReqBase(d, m, p) {
   const r = d.T.rankTasks?.[oqRankKey(m, p)]; if (r) return { req: r, custom: true, customFor: `${oqRank(p)} at ${oqCo(p)}` };
   const t = d.T.posTasks[oqPosKey(m, p.list, p.title)]; return t ? { req: t, custom: true, customFor: p.title || 'their position' } : { req: oqReq(m, oqRoleOf(d, m, p)), custom: false };
 }
@@ -11970,7 +11989,8 @@ function oqTaskPerson(d, p) {
     const t = m.by.get(p.id) || null, rf = oqReqFor(d, m, p), role = oqRoleOf(d, m, p) || (rf.custom ? 'ticked' : ''), req = rf.req, x = { m, t, role, req, custom: rf.custom, customFor: rf.customFor, missing: [] };
     // doesn't need this customer's OQs (the user, 2026-11-05: "since he's a super ... he no longer needs it"): a Superintendent unless tasks are
     // ticked for their rank, or a rank saved with nothing ticked. Their dates show greyed, and nothing about them counts or is flagged.
-    x.none = rf.custom ? !rf.req.length : oqRank(p) === 'Superintendent';
+    x.none = (rf.custom ? !rf.req.length : oqRank(p) === 'Superintendent') && !rf.own?.add.length; // (a task added for this person counts)
+    x.own = rf.own || null;
     if (x.none) { const col = m.col || 'x:' + m.client; p.noneCols.add(col); if (col === 'atmos' && oqPolyOnly(p)) p.noneCols.add('fusion'); if (t) { t.person = p; if (m.col) { const sn = t.tasks[0]?.[1] || ''; p[m.col] = sn || p[m.col] || null; } } p.tk.push(x); continue; }
     if (t) {
       // required tasks are checked only for people the workbook tracks for that customer (a date in its column); a customer with no
@@ -12003,13 +12023,20 @@ function oqTaskBlock(p, only) {
     const rps = (p.reprints || []).filter(r => r.client === m.client), rpHtml = rps.length ? `<div class="notice small" style="margin-bottom:8px">${rps.map(r => `<div style="margin:2px 0"><b>${esc(r.task)} Re-print</b> ${r.expires <= TODAY ? `<b style="color:var(--warn)">due since ${fmtD(r.expires)}</b>` : `on ${fmtD(r.expires)}, when it expires`} · ${esc(r.client)} no longer requires it for ${esc(r.rank || '')}${r.company ? ' at ' + esc(r.company) : ''} (taken off ${fmtD(String(r.dropped_at).slice(0, 10))})${may('oq', 'edit') ? ` <button class="btn sm" data-oqrpdone="${r.id}">Re-printed</button>` : ''}</div>`).join('')}</div>` : '';
     if (!t) return p.isnOnly ? (rpHtml ? head + rpHtml : '') : head + rpHtml + `<div class="small mute">${p.isn ? `Not in ${esc(m.client)}'s ISN export (ISN ID ${esc(p.isn)}).` : 'No ISN ID on the workbook, so they can\'t be matched to the ISN exports.'}</div>`;
     const diffs = p.diffs.filter(z => z.m === m), req = new Set(x.req), soc = c => esc(m.soc?.[c] || '');
+    const ed = may('oq', 'edit') && !x.notMine && !p.isnOnly, own = x.own, key = esc(m.client), off = c => ed && req.has(c) ? `<button class="btn sm" data-oqpdrop="${esc(c)}" data-oqpc="${key}" data-oqpid="${p.id}" title="Not needed for ${esc(p.name)}">✕</button>` : '';
+    const ownLine = own && (own.add.length || own.drop.length) ? `<div class="small" style="margin:8px 0">Just for ${esc(p.name)}${own.by ? ` <span class="mute">(${esc(own.by)}, ${fmtD(own.at)})</span>` : ''}: ${[
+        ...own.add.map(c => `<b class="mono">+${esc(c)}</b>${ed ? ` <a href="#" data-oqpundo="add" data-oqpt="${esc(c)}" data-oqpc="${key}" data-oqpid="${p.id}">take back</a>` : ''}`),
+        ...own.drop.map(c => `<b class="mono" style="text-decoration:line-through">${esc(c)}</b> not needed${ed ? ` <a href="#" data-oqpundo="drop" data-oqpt="${esc(c)}" data-oqpc="${key}" data-oqpid="${p.id}">put back</a>` : ''}`)].join(' · ')}</div>` : '';
+    const pick = ed ? (() => { const ids = [...new Set([...m.roles.flatMap(r => r.items.filter(i => i.id).map(i => i.id)), ...(m.codes || []), ...Object.keys(m.custom || {})])].filter(c => !req.has(c)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      return `<div class="row" style="gap:8px;align-items:end;flex-wrap:wrap;margin-top:10px"><label class="f" style="flex:1 1 260px">Add a required ${key} task for ${esc(p.name)}<input list="oqp-dl-${key}" data-oqpin="${key}" placeholder="Search by task ID or name"></label><button class="btn" data-oqpadd="${key}" data-oqpid="${p.id}">Add task</button>
+        <datalist id="oqp-dl-${key}">${ids.map(c => `<option value="${esc(c)}">${esc(c)} · ${esc(m.desc[c] || '')}</option>`).join('')}</datalist></div>`; })() : '';
     return head + rpHtml + `${diffs.map(diff => `<div class="notice small" style="margin-bottom:8px">The workbook's ${diff.col === 'fusion' ? 'Fusion' : esc(m.client)} date is <b>${diff.book ? fmtD(diff.book) : 'blank'}</b>; ISN's next ${diff.col === 'fusion' ? 'F task' : diff.col === 'atmos' && x.fusion ? 'non-F task' : 'task'} to expire is <b>${diff.isn ? fmtD(diff.isn) : 'none'}</b>. The dashboard uses ISN's.</div>`).join('')}
       <div class="small" style="margin-bottom:8px">${x.none ? `<b>Not counted:</b> ${esc(oqRank(p))} at ${esc(oqCo(p))} doesn't need ${esc(m.client)} OQs${x.custom ? ' (nothing is ticked for it on the OQ Matrix)' : ' (superintendents don\'t; tick tasks for their rank on the OQ Matrix if one does)'}, so these tasks and dates don't count.` : x.notMine ? `<b>Not counted:</b> ${esc(p.title || 'Poly')} works only for Atmos, so their ${esc(m.client)} tasks aren't checked or counted.` : x.role && !x.checked ? `Required ${esc(m.client)} tasks aren't checked: the workbook has no ${esc(m.client)} date for them, so they aren't tracked for ${esc(m.client)}.` : x.role ? `${esc(p.title || 'Their position')} needs ${x.custom ? `the <b>${x.req.length}</b> ${esc(m.client)} tasks ticked for ${esc(x.customFor || 'it')} on the OQ Matrix` : `the ${esc(m.client)} <b>${esc(x.role)}</b> tasks (${x.req.length})`}. ${x.missing.length ? `<b style="color:var(--bad)">Missing ${x.missing.length}: ${esc(x.missing.join(', '))}</b> (expired or never qualified).` : x.req.length ? '<span style="color:var(--good)">Has every one.</span>' : ''}` : `No required ${esc(m.client)} tasks are set for "${esc(p.title || 'no position')}"${m.roles.length ? ' (set them on the OQ Matrix page)' : ''}.`}
         ISN: ${/^yes$/i.test(t.qualified) ? 'qualified' : /^no$/i.test(t.qualified) ? 'not qualified' : esc(t.qualified || '')}${t.tq ? ` · ${esc(t.tq)} tasks` : ''}${t.location ? ' · ' + esc(t.location) : ''}.</div>
-      <div class="tablewrap"><table><thead><tr><th>Task</th><th>What</th><th>SOC</th><th>Expires</th><th></th></tr></thead><tbody>
-        ${x.missing.map(c => `<tr><td class="mono"><b>${esc(c)}</b></td><td class="small">${esc(m.desc[c] || '')}</td><td class="mono small">${soc(c)}</td><td colspan="2" class="small" style="color:var(--bad);font-weight:700">Required, not qualified</td></tr>`).join('')}
-        ${t.tasks.map(([c, e]) => `<tr${req.size && !req.has(c) ? ' style="opacity:.55"' : ''}><td class="mono">${req.has(c) ? `<b>${esc(c)}</b>` : esc(c)}</td><td class="small">${esc(m.desc[c] || '')}${req.has(c) ? ' <span class="pill">required</span>' : req.size ? ` <span class="small mute">not required${x.customFor ? ' for ' + esc(x.customFor) : ''}, not counted</span>` : ''}</td><td class="mono small">${soc(c)}</td><td class="small">${fmtD(e)}</td><td class="small" style="color:${oqColor(e) || 'inherit'}">${oqLeft(e)}</td></tr>`).join('')}
-      </tbody></table></div>`;
+      ${ownLine}<div class="tablewrap"><table><thead><tr><th>Task</th><th>What</th><th>SOC</th><th>Expires</th><th></th>${ed ? '<th></th>' : ''}</tr></thead><tbody>
+        ${x.missing.map(c => `<tr><td class="mono"><b>${esc(c)}</b></td><td class="small">${esc(m.desc[c] || '')}${own?.add.includes(c) ? ' <span class="pill info">added for them</span>' : ''}</td><td class="mono small">${soc(c)}</td><td colspan="2" class="small" style="color:var(--bad);font-weight:700">Required, not qualified</td>${ed ? `<td>${off(c)}</td>` : ''}</tr>`).join('')}
+        ${t.tasks.map(([c, e]) => `<tr${req.size && !req.has(c) ? ' style="opacity:.55"' : ''}><td class="mono">${req.has(c) ? `<b>${esc(c)}</b>` : esc(c)}</td><td class="small">${esc(m.desc[c] || '')}${req.has(c) ? ' <span class="pill">required</span>' : req.size ? ` <span class="small mute">not required${x.customFor ? ' for ' + esc(x.customFor) : ''}, not counted</span>` : ''}</td><td class="mono small">${soc(c)}</td><td class="small">${fmtD(e)}</td><td class="small" style="color:${oqColor(e) || 'inherit'}">${oqLeft(e)}</td>${ed ? `<td>${off(c)}</td>` : ''}</tr>`).join('')}
+      </tbody></table></div>${pick}`;
   }).join('');
 }
 /* an ISN upload: what it would load first */
@@ -12093,7 +12120,7 @@ MODULES.push({
     if (!cs.some(m => m.client === oqm.cl)) oqm.cl = cs[0].client;
     const m = cs.find(x => x.client === oqm.cl), key = `${m.client}|${g.co}|${g.rank}`, saved = T.rankTasks[key];
     // until it's ticked: what each person gets now (their position's Matrix role); the most common list shows as the starting point
-    const now = new Map(); for (const p of g.people) { const r = saved ? null : oqReqFor(this.d, m, p), k = r ? r.req.slice().sort().join(',') : ''; if (r) (now.get(k) || now.set(k, { req: r.req, n: 0, role: oqRoleOf(this.d, m, p) }).get(k)).n++; }
+    const now = new Map(); for (const p of g.people) { const r = saved ? null : oqReqBase(this.d, m, p), k = r ? r.req.slice().sort().join(',') : ''; if (r) (now.get(k) || now.set(k, { req: r.req, n: 0, role: oqRoleOf(this.d, m, p) }).get(k)).n++; }
     const common = [...now.values()].sort((a, b) => b.n - a.n)[0], base = new Set(saved || common?.req || []);
     // ticks are a draft until Save (the user asked 2026-11-05 for a Save button); drafts are kept per customer/company/rank while you look around
     const drafts = oqm.drafts || (oqm.drafts = {}), draft = drafts[key] ? new Set(drafts[key]) : null, on = draft || base;
@@ -12203,7 +12230,7 @@ MODULES.push({
     if (t.matches('[data-omcol]')) { (oqm.cols || (oqm.cols = {}))[this.cur.key] = t.value; return this.setDraft(new Set(oqReq(m, t.value))); }
     if (t.matches('[data-omt]')) { const n = new Set(on); t.checked ? n.add(t.dataset.omt) : n.delete(t.dataset.omt); return this.setDraft(n); }
     if (t.matches('[data-omaddrole]') && t.value) { const r = m.roles.find(x => x.name === t.value), n = new Set(on); for (const i of r?.items || []) if (i.id) n.add(i.id); return this.setDraft(n); }
-    if (t.matches('[data-omsame]') && t.value) { const o = this.groups().find(x => x.key === t.value), saved = o && this.d.T.rankTasks[`${m.client}|${o.co}|${o.rank}`]; if (o) return this.setDraft(new Set(saved || oqReqFor(this.d, m, o.people[0]).req)); }
+    if (t.matches('[data-omsame]') && t.value) { const o = this.groups().find(x => x.key === t.value), saved = o && this.d.T.rankTasks[`${m.client}|${o.co}|${o.rank}`]; if (o) return this.setDraft(new Set(saved || oqReqBase(this.d, m, o.people[0]).req)); }
   },
   async posClick(e) {
     const b = e.target.closest('[data-omnone],[data-omback],[data-ommgo],[data-ommundo],[data-ommgroup],[data-omrole],[data-omsave],[data-omdiscard],[data-omsaveall],[data-omlist],[data-omshow],[data-omadd],[data-omcancel],[data-omedit],[data-omdel]'); if (!b) return;
