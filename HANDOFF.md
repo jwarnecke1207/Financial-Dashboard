@@ -288,6 +288,9 @@ invoices.ts; each added once and logged)
   loaded: the people in the file are updated, everyone else keeps theirs (2026-11-12). Upload every page, or show all on one page.
 - Required tasks are set on the **OQ Matrix** by **company → rank → customer** (rank = the Employees profile rank, not the
   workbook position). Only required tasks count toward dates. Superintendents need no OQs unless tasks are ticked for them.
+- OQ Matrix **Every task**: one list per customer (workbook Matrix + ISN + tasks the OQ team adds or describes, meta `oq_custom_tasks`)
+  to tick per company/rank. On a person's OQ panel the OQ team adds or takes off a required task **just for that person**
+  (meta `oq_person_tasks`, on top of the rank's list; the Matrix shows the rank's own list). Owner, 2026-11-12.
 - Poly people work **Atmos only**; for them the F series is the Fusion column.
 - Unticking a task for a rank records a **Re-print** for everyone holding it: a blue "I05 Re-print 11/9" tag until it
   runs out, then "I05 Re-print" until marked Re-printed.
