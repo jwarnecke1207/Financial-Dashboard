@@ -74,6 +74,11 @@ the technical background for working on the code.
   repeats the OQ page's required-task rule (oqPrep / oqTaskPerson / oqReqFor in index.html) on the server: change one, change the other
   (checked equal on the test copy 2026-11-12); supers = their company + `lineupAreas`, foremen = `crewOf` (oq.ts); opens in the box
   (`attOqDue`).
+- Announcements and phone notifications (`routes/notify.ts`, `src/push.ts`, `web/sw.js`, `web/manifest.webmanifest`): announcements go
+  to everyone or companies/areas/roles (recipients fixed at send: `announcement_to`; read receipts `announcement_reads`); senders = full
+  access or the `announce` tag. Web push is done by hand (RFC 8291 encryption checked against the RFC's example; VAPID key pair made
+  once in meta `vapid_keys`, never shown); only real push-service hosts are sent to (`PUSH_HOSTS`). `pushAttention()` every 30 min,
+  6 AM-7 PM Central, sends new or grown attention lines (`users.push_att_state`). The service worker caches nothing.
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).

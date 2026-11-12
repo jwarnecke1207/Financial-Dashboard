@@ -1,6 +1,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><!-- phones use their own width, so the phone layout (the @media max-width:860px rules) applies (2026-11-05) -->
 <title>Bobcat Contracting LLC</title>
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Bobcat"><!-- added to a phone's Home Screen it opens like an app, and can get phone notifications (2026-11-12) -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&family=Dancing+Script:wght@600&display=swap">
 <style>
 /* Layout: black left rail of modules, one airy working area, slide-in detail drawer. */
@@ -774,7 +775,7 @@ function renderLanding() {
   if (S.chosen) return;
   $('#rail').hidden = true; $('.app').classList.add('landing');
   $('#main').innerHTML = `<div class="landing-wrap"><img class="logo-big" src="logo.png" alt="Bobcat Contracting L.L.C.">
-    <h1>Choose a company</h1><p class="mute" style="margin:6px 0 18px">Each company shows only its own data.</p>
+    <h1>Choose a company</h1><p class="mute" style="margin:6px 0 18px">Each company shows only its own data.</p><div id="land-ann" style="text-align:left;margin:0 0 4px"></div>
     <div class="tiles">${COMPANIES.map(c => `<button class="tile" data-co="${esc(c)}"><span class="tn">${esc(c)}</span></button>`).join('')}</div>
     <div style="margin-top:22px;display:flex;gap:16px;flex-wrap:wrap;align-items:center">${S.full && !S.previewing ? '<button class="btn" data-co="">All companies (admin view)</button>' : ''}${may('incidents', 'edit') ? '<button class="btn pri" data-newinc>+ New incident report</button>' : ''}${jsaBtn() ? '<button class="btn pri" data-newjsa>+ New JSA</button>' : ''}${archBox()} <button class="btn sm" data-signout>Sign out</button></div></div>`;
   $('#main').onclick = e => {
@@ -783,6 +784,7 @@ function renderLanding() {
     if (e.target.closest('[data-newjsa]')) { if (!may('jsas')) return newJsa(); S.newJsa = true; return chooseCompany(SAFETY_CO).then(() => go('jsas')); } // opens Safety's JSAs with a blank JSA
     const b = e.target.closest('[data-co]'); if (b) chooseCompany(b.dataset.co || null);
   };
+  annBox($('#land-ann'));
 }
 /** the + New JSA button (Choose a company, the sidebar): foremen and superintendents, by the "New JSA button" tag on their role (the owner,
     2026-11-12); full access doesn't get it (the JSAs page has its own) */
@@ -5445,6 +5447,151 @@ const ATT_OPEN = {
   inc: () => Object.assign(inq, { status: 'open', year: '', q: '', cls: '', flag: '', shown: 200 }),
   aud: () => Object.assign(auq, { status: 'open', year: '', q: '', flag: '', entity: '', shown: 200 }),
 };
+/* Announcements (routes/notify.ts; the owner, 2026-11-12: "send out one message to the whole company"): the ones not read yet show at the
+   top of Choose a company and Home until Got it; Important ones in red. Senders (full access, the Send announcements tag) write them from the
+   pencil menu or the card, to everyone or to companies, areas or roles, and see who has read each. */
+const annMaySend = () => S.full || may('announce');
+const annWhen = at => { const t = new Date(String(at).replace(' ', 'T') + 'Z'); return isNaN(t) ? '' : t.toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
+const annBodyHtml = b => esc(b || '').replace(/\n/g, '<br>');
+async function annBox(el) {
+  if (!el) return; let d;
+  try { d = await api('/dash/notify/ann'); } catch { return; }
+  if (!el.isConnected) return;
+  const unread = d.items.filter(a => !a.read).sort((a, b) => (b.important - a.important) || String(b.at).localeCompare(String(a.at)));
+  if (!unread.length) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="card" style="margin-bottom:14px;padding:12px 14px;border-left:4px solid ${unread.some(a => a.important) ? 'var(--bad)' : 'var(--accent)'}">
+    <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;flex-wrap:wrap"><h2 style="margin:0;font-size:16px">Announcements</h2>
+      <span class="small mute"><a href="#" data-annpast>Past ones</a>${d.maySend && !S.previewing ? ' · <a href="#" data-annnew>+ New</a>' : ''}</span></div>
+    ${unread.map(a => `<div style="padding:9px 2px;border-top:1px solid var(--line);margin-top:6px">
+      <div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">${a.important ? '<span class="pill" style="background:var(--bad);color:#fff;border-color:var(--bad)">Important</span>' : ''}<b style="flex:1">${esc(a.title)}</b><span class="small mute">${esc(a.by || '')} · ${annWhen(a.at)}</span></div>
+      ${a.body ? `<div style="margin:6px 0;white-space:normal">${annBodyHtml(a.body)}</div>` : ''}
+      <button class="btn sm pri" data-annok="${a.id}">Got it</button></div>`).join('')}</div>`;
+  el.onclick = async e => {
+    if (e.target.closest('[data-annpast]')) { e.preventDefault(); return annPastDrawer(); }
+    if (e.target.closest('[data-annnew]')) { e.preventDefault(); return annNewDrawer(); }
+    const b = e.target.closest('[data-annok]'); if (!b) return; b.disabled = true;
+    try { await api(`/dash/notify/ann/${b.dataset.annok}/read`, { method: 'POST' }); } catch (er) { b.disabled = false; return toast(er.message); }
+    annBox(el);
+  };
+}
+const annRefresh = () => { annBox($('#land-ann')); annBox($('#home-ann')); };
+async function annPastDrawer() {
+  const d = openDrawer('<div class="empty small">Loading…</div>'); let r;
+  try { r = await api('/dash/notify/ann'); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Announcements</h3><div class="small mute">The last 60 days.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    ${r.items.length ? r.items.map(a => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">${a.important ? '<span class="pill" style="background:var(--bad);color:#fff;border-color:var(--bad)">Important</span>' : ''}<b style="flex:1">${esc(a.title)}</b><span class="small mute">${esc(a.by || '')} · ${annWhen(a.at)}</span></div>${a.body ? `<div style="margin-top:6px">${annBodyHtml(a.body)}</div>` : ''}</div>`).join('') : '<div class="empty small">No announcements yet.</div>'}
+    ${r.maySend && !S.previewing ? '<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-annnew>+ New announcement</button><button class="btn" data-annsent>Sent, and who has read them</button></div>' : ''}`;
+  d.querySelector('[data-close]').onclick = closeDrawer;
+  d.querySelector('[data-annnew]')?.addEventListener('click', annNewDrawer); d.querySelector('[data-annsent]')?.addEventListener('click', annSentDrawer);
+}
+async function annNewDrawer() {
+  const d = openDrawer('<div class="empty small">Loading…</div>'); let o;
+  try { o = await api('/dash/notify/ann/options'); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const box = (k, v, label, n) => `<label style="display:inline-flex;gap:6px;align-items:center;margin:3px 12px 3px 0;cursor:pointer"><input type="checkbox" data-aud="${k}" value="${esc(String(v))}">${esc(label)}${n != null ? ` <span class="small mute">${n}</span>` : ''}</label>`;
+  d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><h3>New announcement</h3><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <label class="small mute" style="display:block;margin-top:8px">Title</label><input class="in" data-antitle maxlength="120" style="width:100%" placeholder="Shop closed Friday">
+    <label class="small mute" style="display:block;margin-top:10px">Message</label><textarea class="in" data-anbody rows="6" maxlength="4000" style="width:100%" placeholder="What everyone needs to know"></textarea>
+    <label style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" data-animp> <span><b>Important</b> <span class="small mute">(shows in red, and buzzes phones right away)</span></span></label>
+    <h4 style="margin:14px 0 4px">Who it's for</h4>
+    <label style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="radio" name="anwho" value="all" checked> Everyone <span class="small mute">${o.everyone} people</span></label>
+    <label style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="radio" name="anwho" value="pick"> Only some <span class="small mute">(anyone in any of the ones you tick)</span></label>
+    <div data-anpick hidden style="padding:4px 0 0 24px">
+      ${o.cos.length ? `<div class="small mute" style="margin-top:6px">Companies</div>${o.cos.map(c => box('cos', c, c)).join('')}` : ''}
+      ${o.areas.length ? `<div class="small mute" style="margin-top:6px">Areas</div>${o.areas.map(a => box('areas', a, a)).join('')}` : ''}
+      ${o.roles.length ? `<div class="small mute" style="margin-top:6px">Roles</div>${o.roles.map(x => box('roles', x.id, x.name, x.n)).join('')}` : ''}
+    </div>
+    <div data-ancount class="small" style="margin:12px 0"></div>
+    <button class="btn pri" data-ansend>Send</button>`;
+  const aud = () => d.querySelector('input[name=anwho]:checked').value === 'all' ? { all: true } : ['cos', 'areas', 'roles'].reduce((a, k) => (a[k] = [...d.querySelectorAll(`[data-aud="${k}"]:checked`)].map(x => k === 'roles' ? +x.value : x.value), a), {});
+  let last = 0; const count = async () => { const n = ++last; let c; try { c = await api('/dash/notify/ann/count', { method: 'POST', body: { aud: aud() } }); } catch { return; } if (n !== last) return;
+    d.querySelector('[data-ancount]').innerHTML = c.people ? `Goes to <b>${c.people}</b> ${c.people === 1 ? 'person' : 'people'}; ${c.phones} of them get it on their phone too.` : '<span class="mute">Nobody yet: tick who it\'s for.</span>'; };
+  d.addEventListener('change', e => { if (e.target.name === 'anwho') d.querySelector('[data-anpick]').hidden = e.target.value !== 'pick'; if (e.target.name === 'anwho' || e.target.dataset.aud) count(); });
+  d.querySelector('[data-close]').onclick = closeDrawer; count();
+  d._canClose = () => !d.querySelector('[data-antitle]').value.trim() && !d.querySelector('[data-anbody]').value.trim() || confirm('Leave without sending this announcement?');
+  d.querySelector('[data-ansend]').onclick = async e => {
+    const title = d.querySelector('[data-antitle]').value.trim(), body = d.querySelector('[data-anbody]').value, important = d.querySelector('[data-animp]').checked;
+    if (!title) return toast('Give it a title');
+    const n = d.querySelector('[data-ancount] b')?.textContent; if (!n) return toast("Pick who it's for");
+    if (!confirm(`Send "${title}" to ${n} ${n === '1' ? 'person' : 'people'}?`)) return;
+    e.target.disabled = true;
+    try { const r = await api('/dash/notify/ann', { method: 'POST', body: { title, body, important, aud: aud() } }); d._canClose = null; toast(`Sent to ${r.people} ${r.people === 1 ? 'person' : 'people'}`); closeDrawer(true); annRefresh(); }
+    catch (er) { e.target.disabled = false; toast(er.message); }
+  };
+}
+async function annSentDrawer() {
+  const d = openDrawer('<div class="empty small">Loading…</div>'); let r;
+  try { r = await api('/dash/notify/ann/sent'); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Sent announcements</h3><div class="small mute">Tap one to see who has read it.</div></div><div style="display:flex;gap:6px;align-self:flex-start"><button class="btn sm pri" data-annnew>+ New</button><button class="btn sm" data-close>Close</button></div></div>
+    ${r.items.length ? `<div class="tablewrap"><table><thead><tr><th>Announcement</th><th>For</th><th>Read</th><th>Sent</th></tr></thead><tbody>${r.items.map(a => `<tr style="${a.removed ? 'opacity:.55' : ''}"><td><a href="#" data-annr="${a.id}">${esc(a.title)}</a>${a.important ? ' <span class="small" style="color:var(--bad)">Important</span>' : ''}${a.removed ? ' <span class="small mute">(taken down)</span>' : ''}</td><td class="small">${esc(a.aud)}</td><td>${a.reads} of ${a.people}</td><td class="small">${esc(a.by || '')}, ${annWhen(a.at)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty small">Nothing sent yet.</div>'}`;
+  d.querySelector('[data-close]').onclick = closeDrawer; d.querySelector('[data-annnew]').onclick = annNewDrawer;
+  d.addEventListener('click', e => { const a = e.target.closest('[data-annr]'); if (a) { e.preventDefault(); annReadersDrawer(+a.dataset.annr); } });
+}
+async function annReadersDrawer(id) {
+  const d = openDrawer('<div class="empty small">Loading…</div>'); let r;
+  try { r = await api(`/dash/notify/ann/${id}/readers`); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const read = r.people.filter(p => p.read).sort((a, b) => bySortName(a.name, b.name)), not = r.people.filter(p => !p.read).sort((a, b) => bySortName(a.name, b.name)), a = r.ann;
+  d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(a.title)}</h3><div class="small mute">${esc(a.by || '')}, ${annWhen(a.at)} · for ${esc(a.aud)}${a.removed ? ' · taken down' : ''}</div></div><div style="display:flex;gap:6px;align-self:flex-start"><button class="btn sm" data-back>Back</button><button class="btn sm" data-close>Close</button></div></div>
+    ${a.body ? `<div style="margin:10px 0">${annBodyHtml(a.body)}</div>` : ''}
+    <h4 style="margin:14px 0 4px">Not read yet (${not.length})</h4><div class="small">${not.map(p => esc(p.name)).join(', ') || '<span class="mute">Everyone has read it.</span>'}</div>
+    <h4 style="margin:14px 0 4px">Read (${read.length})</h4><div class="small">${read.map(p => `${esc(p.name)} <span class="mute">${annWhen(p.read)}</span>`).join(' · ') || '<span class="mute">Nobody yet.</span>'}</div>
+    <div style="margin-top:16px">${a.removed ? '<button class="btn" data-annback>Put it back up</button>' : '<button class="btn" data-anndown>Take it down</button> <span class="small mute">It stops showing; it\'s kept here.</span>'}</div>`;
+  d.querySelector('[data-close]').onclick = closeDrawer; d.querySelector('[data-back]').onclick = annSentDrawer;
+  const act = async back => { try { await api(`/dash/notify/ann/${id}/remove${back ? '?back=1' : ''}`, { method: 'POST' }); toast(back ? 'Put back up' : 'Taken down'); annReadersDrawer(id); annRefresh(); } catch (er) { toast(er.message); } };
+  d.querySelector('[data-anndown]')?.addEventListener('click', () => confirm('Take this announcement down? It stops showing for everyone.') && act(false));
+  d.querySelector('[data-annback]')?.addEventListener('click', () => act(true));
+}
+
+/* Phone notifications (server/src/push.ts, web/sw.js): each device turns them on for itself. Announcements always come; Needs your attention
+   lines too unless turned off. An iPhone gets them only from the dashboard added to its Home Screen (iOS 16.4 or later). */
+const pushOk = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
+const swReady = () => navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready);
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {}); // (just the notification helper: it keeps nothing)
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data?.type === 'open') { annRefresh(); if (/[?&]att=1/.test(e.data.url) && S.chosen && S.view?.id === 'overview') attHomeBox(); } });
+}
+try { const q = new URLSearchParams(location.search); if (q.has('ann') || q.has('att')) { q.delete('ann'); q.delete('att'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); } } catch { /* fine */ } // (opened from a notification: the card shows it)
+async function pushDrawer() {
+  const d = openDrawer('<div class="empty small">Loading…</div>');
+  const head = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Phone notifications</h3><div class="small mute">Announcements, and the things in your Needs your attention box, on this phone or computer even when the dashboard is closed.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>`;
+  const draw = async () => {
+    let info; try { info = await api('/dash/notify/push'); } catch (e) { d.innerHTML = head + `<div class="empty">${esc(e.message)}</div>`; return bind(); }
+    let sub = null; if (pushOk()) { try { sub = await (await swReady()).pushManager.getSubscription(); } catch { sub = null; } }
+    const perm = 'Notification' in window ? Notification.permission : 'default';
+    const why = isIos() && !isStandalone() ? `<div class="notice small" style="margin:12px 0">On an iPhone or iPad, notifications only work from the dashboard on your Home Screen:<ol style="margin:6px 0 0 18px;padding:0"><li>In Safari, tap the Share button (the square with the arrow).</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open <b>Bobcat</b> from your Home Screen, sign in, and come back here.</li></ol></div>`
+      : !pushOk() ? '<div class="notice small" style="margin:12px 0">This browser can\'t get notifications. Try Chrome, Edge, Safari or Firefox (an up-to-date one).</div>'
+      : perm === 'denied' ? '<div class="notice small" style="margin:12px 0">Notifications are blocked for this site in this browser. Allow them in the browser\'s site settings (the lock or settings icon next to the address), then come back.</div>' : '';
+    d.innerHTML = head + `<div style="margin:14px 0">${sub ? '<b style="color:var(--good)">On for this device.</b>' : '<b>Off for this device.</b>'} <span class="small mute">${info.devices ? `You have ${info.devices} device${info.devices === 1 ? '' : 's'} turned on.` : ''}</span></div>
+      ${why}
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${sub ? '<button class="btn" data-poff>Turn off for this device</button><button class="btn" data-ptest>Send me a test</button>' : why ? '' : '<button class="btn pri" data-pon>Turn on for this device</button>'}</div>
+      <label style="display:flex;gap:8px;align-items:center;margin:16px 0 4px"><input type="checkbox" data-patt${info.att ? ' checked' : ''}> Also tell me when something new shows in my Needs your attention box</label>
+      <div class="small mute">Announcements always come. Needs-your-attention notifications come between 6 AM and 7 PM.</div>`;
+    bind();
+  };
+  const bind = () => {
+    d.querySelector('[data-close]').onclick = closeDrawer;
+    d.querySelector('[data-pon]')?.addEventListener('click', async e => {
+      e.target.disabled = true;
+      try {
+        if (await Notification.requestPermission() !== 'granted') { toast('Notifications weren\'t allowed'); return draw(); }
+        const { key } = await api('/dash/notify/push'), raw = atob(key.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - key.length % 4) % 4));
+        const sub = await (await swReady()).pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, c => c.charCodeAt(0)) });
+        await api('/dash/notify/push/sub', { method: 'POST', body: { sub: sub.toJSON() } });
+        toast('Phone notifications are on'); api('/dash/notify/push/test', { method: 'POST' }).catch(() => {});
+      } catch (er) { toast(er.message || 'Could not turn them on'); }
+      draw();
+    });
+    d.querySelector('[data-poff]')?.addEventListener('click', async () => {
+      try { const sub = await (await swReady()).pushManager.getSubscription(); if (sub) { await api('/dash/notify/push/unsub', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {}); await sub.unsubscribe(); } toast('Turned off for this device'); } catch (er) { toast(er.message); }
+      draw();
+    });
+    d.querySelector('[data-ptest]')?.addEventListener('click', async () => { try { const r = await api('/dash/notify/push/test', { method: 'POST' }); toast(r.ok ? 'Sent: it should show in a few seconds' : 'It didn\'t go through: turn it off and on again'); } catch (er) { toast(er.message); } });
+    d.querySelector('[data-patt]')?.addEventListener('change', async e => { try { await api('/dash/notify/push/prefs', { method: 'PUT', body: { att: e.target.checked } }); toast('Saved'); } catch (er) { toast(er.message); } });
+  };
+  draw();
+}
+
 /** Needs your attention, for full access (routes/attention.ts): which kinds of lines show in their own box (ATT_CATS, users.att_off), and
    lines given to other people on top of what their access gives them (users.att_give; the owner, 2026-11-12: "if i want to give someone
    one or multiple notifications") */
@@ -5525,6 +5672,7 @@ async function newJobsDrawer() {
 function attHomeBox() {
   const body = $('#body'); if (!body) return;
   let el = $('#home-att'); if (!el) { body.insertAdjacentHTML('beforebegin', '<div id="home-att"></div>'); el = $('#home-att'); }
+  if (!$('#home-ann')) el.insertAdjacentHTML('beforebegin', '<div id="home-ann"></div>'); annBox($('#home-ann')); // (announcements first)
   api('/dash/attention').then(d => {
     if (!el.isConnected) return;
     const all = d.items || [], tone = t => (t === 'bad' ? 'var(--bad)' : t === 'warn' ? 'var(--warn)' : 'var(--info)');
@@ -6630,6 +6778,7 @@ const ACCESS_PAGES = [
   { id: 'jobrequests', g: 'Jobs', label: 'Job Requests', edit: 'send in new jobs with their files (the office, with full access and Change on Jobs or the Enter job requests tag, enters them or sends them back as Missing Info)' },
   { id: 'ask', g: 'Time', label: 'Ask the dashboard', edit: '', note: 'questions in plain words, answered from the data this login already sees (no Money tag: no dollars); uses the AI key, a small cost per question' },
   { id: 'tcpask', g: 'Jobs', label: 'Ask for traffic control', edit: '', note: 'a tag: ask Jared for a TCP setup or removal from a job page (foremen and superintendents)' },
+  { id: 'announce', g: 'Time', label: 'Send announcements', edit: '', note: 'a tag: write announcements to everyone, or to companies, areas or roles (they also go to phones with notifications on), and see who has read them' },
   { id: 'jsanew', g: 'Safety', label: 'New JSA button', edit: '', note: 'a tag: the + New JSA button on Choose a company and in the sidebar (foremen and superintendents)' },
   { id: 'jobenter', g: 'Jobs', label: 'Enter job requests', edit: '', note: 'a tag (with Change on Job Requests): see every job request in the company, enter them as jobs (their files go to the job\'s Files), mark Missing Info and send them to Permits' },
   { id: 'borelogs', g: 'Jobs', label: 'Bore Logs', edit: 'fill in, save and submit bore logs', note: 'Poly Distribution' },
@@ -7335,7 +7484,8 @@ function tbOpen() {
   const att = home && S.full && !S.previewing ? '<button class="tb-i" data-tbm="attcats">Needs your attention: choose what shows</button>' : '';
   const tbls = S.chosen && !S.previewing ? pageTables().filter(t => t.dataset.colkey && t.offsetParent) : []; // (the tables showing now)
   const cols = tbls.map((t, i) => `<button class="tb-i" data-tbm="cols" data-tbc="${esc(t.dataset.colkey)}">Columns${tbls.length > 1 || home ? `<div class="small mute" style="font-weight:500">${esc(tableName(t))}</div>` : ''}</button>`).join('');
-  m.innerHTML = `${S.chosen ? `<h5>This page</h5>${(arrange + att + cols) || '<div class="small mute" style="padding:4px 10px 8px">Nothing to arrange on this page.</div>'}` : ''}<h5>Look</h5><div class="tb-seg">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match my device']].map(([v, l]) => `<button class="btn sm${cur === v ? ' pri' : ''}" data-tbt="${v}">${l}</button>`).join('')}</div>`;
+  const msgs = `<button class="tb-i" data-tbm="annpast">Announcements</button>${annMaySend() && !S.previewing ? '<button class="tb-i" data-tbm="annnew">+ New announcement</button><button class="tb-i" data-tbm="annsent">Sent announcements <span class="small mute">(who has read them)</span></button>' : ''}<button class="tb-i" data-tbm="push">Phone notifications</button>`;
+  m.innerHTML = `${S.chosen ? `<h5>This page</h5>${(arrange + att + cols) || '<div class="small mute" style="padding:4px 10px 8px">Nothing to arrange on this page.</div>'}` : ''}<h5>Messages</h5>${msgs}<h5>Look</h5><div class="tb-seg">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match my device']].map(([v, l]) => `<button class="btn sm${cur === v ? ' pri' : ''}" data-tbt="${v}">${l}</button>`).join('')}</div>`;
   m.hidden = false; $('#tb-edit').setAttribute('aria-expanded', 'true');
 }
 $('#tb-edit').onclick = () => { const g = document.querySelector('.home-grid'); if (g?._hg?.arranging) { homeArrangeToggle(); return; } tbOpen(); };
@@ -7345,6 +7495,10 @@ $('#tb-menu').addEventListener('click', e => {
   if (b.dataset.tbm === 'harr') return homeArrangeToggle();
   if (b.dataset.tbm === 'hadd') return homeTilesEdit(homeKind());
   if (b.dataset.tbm === 'attcats') return attCatsDrawer();
+  if (b.dataset.tbm === 'annpast') return annPastDrawer();
+  if (b.dataset.tbm === 'annnew') return annNewDrawer();
+  if (b.dataset.tbm === 'annsent') return annSentDrawer();
+  if (b.dataset.tbm === 'push') return pushDrawer();
   if (b.dataset.tbm === 'cols') { const t = document.querySelector(`#main table[data-colkey="${CSS.escape(b.dataset.tbc)}"]`); if (t) colsDrawer(t); }
   if (b.dataset.tbm === 'row') { const x = [...document.querySelectorAll('#main .kpis')].filter(y => y.dataset.takey)[+b.dataset.tbr]; if (x) tilesDrawer(x); }
 });

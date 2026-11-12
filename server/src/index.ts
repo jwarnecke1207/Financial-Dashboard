@@ -27,6 +27,8 @@ import { inboxRouter, resumePending } from "./agent/inbox";
 import { askRouter } from "./agent/ask";
 import { startMailAgent } from "./agent/mail";
 import { startPayrollChecker } from "./payrollCheck";
+import { notifyRouter } from "./routes/notify";
+import { startAttentionPush } from "./routes/attention";
 import { approvalRouter, marksRouter } from "./routes/approval";
 import { backupRouter } from "./routes/backup";
 import { timeDupesRouter } from "./routes/timeDupes";
@@ -101,6 +103,7 @@ app.use("/dash/lineup", requireAuth, lineupRouter);
 app.use("/dash/permits", requireAuth, permitCoScope, permitsRouter); // each company's own permits (permitCo.ts)
 app.use("/maps", mapsRouter); // map pictures for the Permits map: checks its own pass (see maps.ts)
 app.use("/dash/permit-requests", requireAuth, permitCoScope, permitRequestsRouter);
+app.use("/dash/notify", requireAuth, notifyRouter); // announcements and phone notifications (routes/notify.ts, push.ts)
 app.use("/dash/tcp", requireAuth, permitCoScope, tcpRouter); // Traffic Control: setups, asks, the barricade rent check (routes/tcp.ts)
 app.use("/dash/job-requests", requireAuth, permitCoScope, jobRequestsRouter); // new jobs sent in by supers, entered by the office (2026-11-10)
 app.use("/dash/email-reports", requireAuth, reportsRouter); // reports emailed to the Document Inbox (its Reports tab, 2026-11-11)
@@ -110,7 +113,7 @@ app.use("/dash/inbox", requireAuth, requireMoney, inboxRouter);
 app.use("/dash/ask", requireAuth, askRouter); // Ask the dashboard (agent/ask.ts): each look-up checks the asker's own access
 app.use("/dash/approval", requireAuth, approvalRouter);
 app.use("/dash/day-marks", requireAuth, marksRouter);
-if (!readOnly) { resumePending(); startMailAgent(); startPayrollChecker(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); } // the Major St. as-built on its job's map, once (2026-11-10)
+if (!readOnly) { resumePending(); startMailAgent(); startPayrollChecker(); startAttentionPush(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); } // the Major St. as-built on its job's map, once (2026-11-10)
 app.use("/dash/payroll", requireAuth, payrollRouter);
 app.use("/dash/time-dupes", requireAuth, timeDupesRouter);
 app.use("/dash/fleet", requireAuth, fleetRouter);

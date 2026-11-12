@@ -2,6 +2,8 @@ import express, { Router } from "express";
 import { db, jobArea } from "../db";
 import { whoIs, can, unlimited, seesMoney, Who, requestCompanyName } from "../access";
 import { logAccess } from "../accessLog";
+import { pushTo } from "../push";
+import { inPermitCo } from "../permitCo";
 import { approvalNeeds } from "./approval";
 import { permitSummary } from "./permits";
 import { isBoreApprover } from "./boreLogs";
@@ -278,6 +280,34 @@ attentionRouter.post("/newjobs/seen", (req, res) => send(res, () => {
   const w = whoIs(req.user!.id); if (!w) throw Object.assign(new Error("Account is inactive"), { status: 401 });
   db.prepare("UPDATE users SET jobs_seen_at = datetime('now') WHERE id = ?").run(w.id); return { ok: true };
 }));
+/* Phone notifications for new lines (the owner, 2026-11-12: phone push): every 30 minutes from 6 AM to 7 PM Central, each person with a
+   device turned on (push.ts) and push_att on gets a notification for each line that's new, grew, or started over (a new payroll week), as
+   their own box would show it (their company; their categories; lines they hid stay quiet). users.push_att_state: what was last told
+   ({key: [n, sig]}); the first look only notes it, so turning it on doesn't send everything already waiting. */
+try { db.exec("ALTER TABLE users ADD COLUMN push_att_state TEXT"); } catch { /* there already */ }
+const centralHour = () => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", hourCycle: "h23" }).format(new Date()));
+export async function pushAttention(force = false) {
+  if (!force) { const h = centralHour(); if (h < 6 || h >= 19) return; }
+  const ids = (db.prepare("SELECT DISTINCT s.user_id AS u FROM push_subs s JOIN users u ON u.id = s.user_id WHERE COALESCE(u.push_att, 1) = 1 AND u.active = 1").all() as { u: number }[]).map((r) => r.u);
+  for (const uid of ids) {
+    try {
+      const w = whoIs(uid); if (!w) continue;
+      const co = unlimited(w) ? null : w.company ?? w.subsidiaryId ?? null, off = offFor(w);
+      const hid = db.prepare("SELECT key, MAX(n) AS n FROM attention_hidden WHERE user_id = ? GROUP BY key").all(uid) as { key: string; n: number }[], hidN = new Map(hid.map((h) => [h.key, h.n]));
+      const items = inPermitCo(co, () => itemsFor(w)).filter((it) => !off.has(catOf(it.key)) && !(hidN.has(it.key) && it.n <= hidN.get(it.key)!));
+      const raw = (db.prepare("SELECT push_att_state AS v FROM users WHERE id = ?").get(uid) as { v: string | null }).v;
+      let prev: Record<string, [number, string]> | null = null; try { prev = raw ? JSON.parse(raw) : null; } catch { prev = null; }
+      const now: Record<string, [number, string]> = {}; for (const it of items) now[it.key] = [it.n, it.sig ?? ""];
+      db.prepare("UPDATE users SET push_att_state = ? WHERE id = ?").run(JSON.stringify(now), uid);
+      if (!prev) continue; // (the first look: just note what's there)
+      const fresh = items.filter((it) => !prev![it.key] || it.n > prev![it.key][0] || (it.sig ?? "") !== prev![it.key][1]);
+      if (!fresh.length) continue;
+      await pushTo([uid], fresh.length === 1 ? { title: "Needs your attention", body: fresh[0].text, url: "/?att=1", tag: "att-" + fresh[0].key }
+        : { title: `${fresh.length} new things need your attention`, body: fresh.map((x) => "• " + x.text).join("\n"), url: "/?att=1", tag: "att" });
+    } catch (e) { console.error("attention push:", e); }
+  }
+}
+export function startAttentionPush() { setTimeout(() => void pushAttention(), 2 * 60e3).unref?.(); setInterval(() => void pushAttention(), 30 * 60e3).unref(); }
 /** Hide a line ({key, n, sig} as the box showed it), or show it again ({key, show: true}) */
 attentionRouter.post("/hide", express.json(), (req, res) => {
   const w = whoIs(req.user!.id); if (!w) return res.status(401).json({ error: "Account is inactive" });
