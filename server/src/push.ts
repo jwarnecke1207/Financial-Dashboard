@@ -72,7 +72,7 @@ async function sendOne(s: Sub, msg: PushMsg) {
     const r = await fetch(s.endpoint, { method: "POST", headers: { Authorization: vapidHeader(s.endpoint), "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", TTL: String(3 * 86400), Urgency: msg.urgent ? "high" : "normal" }, body: Buffer.concat([e.header, e.body]), signal: AbortSignal.timeout(15e3) });
     if (r.status === 404 || r.status === 410) { db.prepare("DELETE FROM push_subs WHERE id = ?").run(s.id); return false; } // the device turned it off or is gone
     if (r.ok) { db.prepare("UPDATE push_subs SET last_ok = datetime('now'), fails = 0 WHERE id = ?").run(s.id); return true; }
-    console.error("push:", r.status, (await r.text().catch(() => "")).slice(0, 200));
+    console.error(`push: ${new URL(s.endpoint).hostname} said ${r.status}`, (await r.text().catch(() => "")).slice(0, 200));
   } catch (er) { console.error("push:", (er as Error).message); }
   const f = db.prepare("UPDATE push_subs SET fails = fails + 1 WHERE id = ? RETURNING fails").get(s.id) as { fails: number } | undefined;
   if (f && f.fails >= 20) db.prepare("DELETE FROM push_subs WHERE id = ?").run(s.id); // (a device that keeps failing is let go)

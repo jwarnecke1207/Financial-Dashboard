@@ -159,7 +159,7 @@ These are choices the company made. Keep them unless someone decides otherwise.
   Tapping it lists the people; tapping a person shows their OQs (customer, task, date, and the OQ team's status). Names only, no IDs.
 
 **Announcements and phone notifications (owner, 2026-11-12)**
-- Pencil menu → Messages: + New announcement (to everyone, or picked companies, areas or roles; Important shows red and buzzes phones),
+- Pencil menu → Messages: + New announcement (to everyone, or picked people, companies, areas or roles; Important shows red and buzzes phones),
   Sent announcements (who has read each; take one down or put it back). Who can send: full access and roles with the Send
   announcements tag. Unread ones show at the top of Choose a company and Home until Got it.
 - Phone notifications: each person turns them on per device (pencil menu → Phone notifications). iPhones: add the dashboard to the

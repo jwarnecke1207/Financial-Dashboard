@@ -5494,15 +5494,29 @@ async function annNewDrawer() {
     <label style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" data-animp> <span><b>Important</b> <span class="small mute">(shows in red, and buzzes phones right away)</span></span></label>
     <h4 style="margin:14px 0 4px">Who it's for</h4>
     <label style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="radio" name="anwho" value="all" checked> Everyone <span class="small mute">${o.everyone} people</span></label>
-    <label style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="radio" name="anwho" value="pick"> Only some <span class="small mute">(anyone in any of the ones you tick)</span></label>
+    <label style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="radio" name="anwho" value="pick"> Only some: certain people, companies, areas or roles <span class="small mute">(anyone in any of them)</span></label>
     <div data-anpick hidden style="padding:4px 0 0 24px">
+      <div class="small mute" style="margin-top:6px">People</div>
+      <input class="in" data-anpq placeholder="Find a person to add" autocomplete="off" style="width:100%;max-width:340px">
+      <div data-anpres></div><div data-anpchips style="margin:4px 0"></div>
       ${o.cos.length ? `<div class="small mute" style="margin-top:6px">Companies</div>${o.cos.map(c => box('cos', c, c)).join('')}` : ''}
       ${o.areas.length ? `<div class="small mute" style="margin-top:6px">Areas</div>${o.areas.map(a => box('areas', a, a)).join('')}` : ''}
       ${o.roles.length ? `<div class="small mute" style="margin-top:6px">Roles</div>${o.roles.map(x => box('roles', x.id, x.name, x.n)).join('')}` : ''}
     </div>
     <div data-ancount class="small" style="margin:12px 0"></div>
     <button class="btn pri" data-ansend>Send</button>`;
-  const aud = () => d.querySelector('input[name=anwho]:checked').value === 'all' ? { all: true } : ['cos', 'areas', 'roles'].reduce((a, k) => (a[k] = [...d.querySelectorAll(`[data-aud="${k}"]:checked`)].map(x => k === 'roles' ? +x.value : x.value), a), {});
+  const chosen = new Map(); // people picked one by one (the owner, 2026-11-12: "send a message to a specific person")
+  const aud = () => d.querySelector('input[name=anwho]:checked').value === 'all' ? { all: true } : ['cos', 'areas', 'roles'].reduce((a, k) => (a[k] = [...d.querySelectorAll(`[data-aud="${k}"]:checked`)].map(x => k === 'roles' ? +x.value : x.value), a), { people: [...chosen.keys()] });
+  const chips = () => { d.querySelector('[data-anpchips]').innerHTML = [...chosen].map(([id, n]) => `<span class="pill on" style="margin:0 6px 4px 0">${esc(n)} <a href="#" data-anpx="${id}" aria-label="Take ${esc(n)} off" style="margin-left:4px">✕</a></span>`).join(''); };
+  d.querySelector('[data-anpq]').addEventListener('input', e => {
+    const q = e.target.value.trim().toLowerCase(), l = q ? o.people.filter(p => p.name.toLowerCase().includes(q) && !chosen.has(p.id)).sort((a, b) => bySortName(a.name, b.name)).slice(0, 8) : [];
+    d.querySelector('[data-anpres]').innerHTML = l.map(p => `<button type="button" class="btn sm" data-anpadd="${p.id}" style="margin:4px 6px 0 0">+ ${esc(p.name)}</button>`).join('') || (q ? '<div class="small mute">Nobody by that name uses the dashboard.</div>' : '');
+  });
+  d.addEventListener('click', e => {
+    const a = e.target.closest('[data-anpadd]'), x = e.target.closest('[data-anpx]');
+    if (a) { const p = o.people.find(y => y.id === +a.dataset.anpadd); if (p) chosen.set(p.id, p.name); d.querySelector('[data-anpq]').value = ''; d.querySelector('[data-anpres]').innerHTML = ''; chips(); count(); d.querySelector('[data-anpq]').focus(); }
+    if (x) { e.preventDefault(); chosen.delete(+x.dataset.anpx); chips(); count(); }
+  });
   let last = 0; const count = async () => { const n = ++last; let c; try { c = await api('/dash/notify/ann/count', { method: 'POST', body: { aud: aud() } }); } catch { return; } if (n !== last) return;
     d.querySelector('[data-ancount]').innerHTML = c.people ? `Goes to <b>${c.people}</b> ${c.people === 1 ? 'person' : 'people'}; ${c.phones} of them get it on their phone too.` : '<span class="mute">Nobody yet: tick who it\'s for.</span>'; };
   d.addEventListener('change', e => { if (e.target.name === 'anwho') d.querySelector('[data-anpick]').hidden = e.target.value !== 'pick'; if (e.target.name === 'anwho' || e.target.dataset.aud) count(); });

@@ -41,26 +41,28 @@ const sender = (req: Request) => { const w = me(req); if (!maySend(w)) throw new
 const str = (v: unknown, n: number) => (v == null ? "" : String(v)).replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, n);
 
 /* ---------- who an announcement is for ---------- */
-type Aud = { all?: boolean; cos?: string[]; areas?: string[]; roles?: number[] };
+type Aud = { all?: boolean; cos?: string[]; areas?: string[]; roles?: number[]; people?: number[] }; // (people: one person or a few, by login; the owner, 2026-11-12)
 /** people who use the dashboard: on, not merged, sign-in not turned off, and set up to sign in (two-step codes or Microsoft) */
 const USERS = "u.active = 1 AND u.merged_into IS NULL AND COALESCE(u.login_off, 0) = 0 AND (COALESCE(u.mfa_on, 0) = 1 OR COALESCE(u.ms_email, '') <> '')";
 function cleanAud(b: unknown): Aud {
   const a = (b ?? {}) as Record<string, unknown>; if (a.all === true) return { all: true };
   const list = (v: unknown) => (Array.isArray(v) ? v : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 100);
-  return { cos: list(a.cos), areas: list(a.areas).map((x) => x.toUpperCase()), roles: list(a.roles).map(Number).filter((n) => Number.isInteger(n) && n > 0) };
+  const ids = (v: unknown) => list(v).map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  return { cos: list(a.cos), areas: list(a.areas).map((x) => x.toUpperCase()), roles: ids(a.roles), people: ids(a.people) };
 }
-const audEmpty = (a: Aud) => !a.all && !a.cos?.length && !a.areas?.length && !a.roles?.length;
+const audEmpty = (a: Aud) => !a.all && !a.cos?.length && !a.areas?.length && !a.roles?.length && !a.people?.length;
 function recipients(a: Aud): number[] {
   const rows = db.prepare(`SELECT u.id, u.areas, s.name AS co FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE ${USERS}`).all() as { id: number; areas: string | null; co: string | null }[];
   if (a.all) return rows.map((r) => r.id);
-  const cos = new Set((a.cos || []).map((c) => c.toLowerCase())), areas = new Set(a.areas || []);
+  const cos = new Set((a.cos || []).map((c) => c.toLowerCase())), areas = new Set(a.areas || []), people = new Set(a.people || []);
   const inRole = new Set<number>(); if (a.roles?.length) for (const r of db.prepare(`SELECT DISTINCT user_id AS u FROM user_positions WHERE pos_id IN (${a.roles.map(() => "?").join(",")})`).all(...a.roles) as { u: number }[]) inRole.add(r.u);
-  return rows.filter((r) => (r.co && cos.has(r.co.toLowerCase())) || splitAreas(r.areas).some((x) => areas.has(x)) || inRole.has(r.id)).map((r) => r.id);
+  return rows.filter((r) => people.has(r.id) || (r.co && cos.has(r.co.toLowerCase())) || splitAreas(r.areas).some((x) => areas.has(x)) || inRole.has(r.id)).map((r) => r.id);
 }
 function audText(a: Aud) {
   if (a.all) return "Everyone";
   const roleName = (id: number) => (db.prepare("SELECT name FROM access_positions WHERE id = ?").get(id) as { name: string } | undefined)?.name ?? `role ${id}`;
-  return [a.cos?.length ? a.cos.join(", ") : "", a.areas?.length ? `areas ${a.areas.join(", ")}` : "", a.roles?.length ? a.roles.map(roleName).join(", ") : ""].filter(Boolean).join("; ");
+  const who = (id: number) => (db.prepare("SELECT name FROM users WHERE id = ?").get(id) as { name: string } | undefined)?.name ?? `#${id}`;
+  return [a.people?.length ? (a.people.length > 5 ? `${a.people.slice(0, 5).map(who).join(", ")} and ${a.people.length - 5} more` : a.people.map(who).join(", ")) : "", a.cos?.length ? a.cos.join(", ") : "", a.areas?.length ? `areas ${a.areas.join(", ")}` : "", a.roles?.length ? a.roles.map(roleName).join(", ") : ""].filter(Boolean).join("; ");
 }
 
 /* ---------- reading ---------- */
@@ -85,7 +87,8 @@ notifyRouter.get("/ann/options", handle((req) => {
   const cos = (db.prepare(`SELECT DISTINCT s.name FROM users u JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE ${USERS} ORDER BY s.name`).all() as { name: string }[]).map((r) => r.name);
   const areas = [...new Set((db.prepare(`SELECT u.areas FROM users u WHERE ${USERS}`).all() as { areas: string | null }[]).flatMap((r) => splitAreas(r.areas)))].sort();
   const roles = db.prepare(`SELECT p.id, p.name, COUNT(DISTINCT u.id) AS n FROM access_positions p JOIN user_positions up ON up.pos_id = p.id JOIN users u ON u.id = up.user_id WHERE ${USERS} GROUP BY p.id ORDER BY p.sort, p.name`).all();
-  return { cos, areas, roles, everyone: recipients({ all: true }).length };
+  const people = db.prepare(`SELECT u.id, u.name FROM users u WHERE ${USERS} ORDER BY u.name`).all();
+  return { cos, areas, roles, people, everyone: recipients({ all: true }).length };
 }));
 notifyRouter.post("/ann/count", express.json(), handle((req) => { sender(req); const a = cleanAud(req.body?.aud); const ids = audEmpty(a) ? [] : recipients(a); return { people: ids.length, phones: ids.length ? (db.prepare(`SELECT COUNT(DISTINCT user_id) AS n FROM push_subs WHERE user_id IN (${ids.map(() => "?").join(",")})`).get(...ids) as { n: number }).n : 0 }; }));
 notifyRouter.post("/ann", express.json(), handle(async (req) => {
@@ -100,8 +103,8 @@ notifyRouter.post("/ann", express.json(), handle(async (req) => {
   db.prepare("INSERT OR IGNORE INTO announcement_reads (ann_id, user_id) VALUES (?, ?)").run(id, w.id); // (the sender has read it)
   logAccess({ id: w.id, name: w.name }, null, "Announcement sent", `${title} → ${text} (${ids.length} people)`);
   // phones: in the background (the send doesn't wait on the push services)
-  void pushTo(ids.filter((u) => u !== w.id), { title: `${important ? "Important: " : ""}${title}`, body: body || "Open the dashboard to read it.", url: "/?ann=" + id, tag: "ann" + id, urgent: important })
-    .then((n) => db.prepare("UPDATE announcements SET phones = ? WHERE id = ?").run(n, id)).catch((e) => console.error("announcement push:", e));
+  void pushTo(ids, { title: `${important ? "Important: " : ""}${title}`, body: body || "Open the dashboard to read it.", url: "/?ann=" + id, tag: "ann" + id, urgent: important })
+    .then((n) => { db.prepare("UPDATE announcements SET phones = ? WHERE id = ?").run(n, id); console.log(`Announcement ${id}: ${ids.length} ${ids.length === 1 ? "person" : "people"}, ${n} phone${n === 1 ? "" : "s"} reached`); }).catch((e) => console.error("announcement push:", e));
   return { ok: true, id, people: ids.length };
 }));
 /** what was sent (everyone who sends sees all of them), with how many have read each */
@@ -128,10 +131,11 @@ notifyRouter.post("/ann/:id(\\d+)/remove", handle((req) => {
 notifyRouter.get("/push", handle((req) => { const w = me(req); return { key: pushPublicKey(), devices: devicesOf(w.id), att: (db.prepare("SELECT push_att AS v FROM users WHERE id = ?").get(w.id) as { v: number }).v !== 0 }; }));
 notifyRouter.post("/push/sub", express.json(), handle((req) => {
   const w = me(req), ua = String(req.headers["user-agent"] || ""), device = /iphone|ipad/i.test(ua) ? "iPhone / iPad" : /android/i.test(ua) ? "Android" : /windows/i.test(ua) ? "Windows" : /mac os/i.test(ua) ? "Mac" : "Browser";
-  if (!saveSub(w.id, req.body?.sub, device)) throw new HttpError(400, "That device's notification details weren't usable");
+  if (!saveSub(w.id, req.body?.sub, device)) { console.log(`Phone notifications: a ${device} couldn't be turned on (details not usable)`); throw new HttpError(400, "That device's notification details weren't usable"); }
+  console.log(`Phone notifications: turned on (${device})`);
   return { ok: true, devices: devicesOf(w.id) };
 }));
 notifyRouter.post("/push/unsub", express.json(), handle((req) => { const w = me(req); dropSub(w.id, req.body?.endpoint); return { ok: true, devices: devicesOf(w.id) }; }));
 notifyRouter.put("/push/prefs", express.json(), handle((req) => { const w = me(req); db.prepare("UPDATE users SET push_att = ? WHERE id = ?").run(req.body?.att === false ? 0 : 1, w.id); return { ok: true }; }));
 /** a test notification to my own devices */
-notifyRouter.post("/push/test", handle(async (req) => { const w = me(req); const n = await pushTo([w.id], { title: "Bobcat dashboard", body: "Phone notifications are on for this device.", tag: "test" }); return { ok: n > 0, devices: n }; }));
+notifyRouter.post("/push/test", handle(async (req) => { const w = me(req); const n = await pushTo([w.id], { title: "Bobcat dashboard", body: "Phone notifications are on for this device.", tag: "test" }); console.log(`Phone notifications: test reached ${n} device${n === 1 ? "" : "s"}`); return { ok: n > 0, devices: n }; }));
