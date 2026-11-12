@@ -250,7 +250,7 @@ leaksRouter.post("/create", express.json({ limit: "2mb" }), handle(async (req) =
   if (!items.length) throw new HttpError(400, "Tick at least one leak to create");
   const s = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
   const rows = items.map((x) => ({ job: s(x.job, 40).toUpperCase(), area: s(x.area, 10).toUpperCase(), company: s(x.company, 80), leakNo: s(x.leakNo, 20), address: s(x.address, 200), city: s(x.city, 60),
-    found: /^\d{4}-\d{2}-\d{2}$/.test(String(x.found)) ? String(x.found) : "", desc: s(x.desc, 300), fcc: s(x.fcc, 80), notes: s(x.notes, 2000), permits: x.permits === true, pages: (Array.isArray(x.pages) ? x.pages : []).map(Number).filter((n: number) => Number.isInteger(n) && n >= 0).slice(0, 10) }));
+    found: /^\d{4}-\d{2}-\d{2}$/.test(String(x.found)) ? String(x.found) : "", desc: s(x.desc, 300), fcc: s(x.fcc, 80), notes: s(x.notes, 2000), permits: x.permits === true, locates: x.locates === true, pages: (Array.isArray(x.pages) ? x.pages : []).map(Number).filter((n: number) => Number.isInteger(n) && n >= 0).slice(0, 10) }));
   // check everything before making anything
   const seen = new Set<string>();
   for (const r of rows) {
@@ -262,7 +262,7 @@ leaksRouter.post("/create", express.json({ limit: "2mb" }), handle(async (req) =
     if (!db.prepare("SELECT 1 AS x FROM subsidiaries WHERE name = ? COLLATE NOCASE").get(r.company)) throw new HttpError(400, `Pick the company for ${r.job}`);
     if (own && r.company.toLowerCase() !== own.toLowerCase()) throw new HttpError(403, `You can only make ${own} jobs`);
     if (own && w.codes.length && !allAreas(w) && !w.codes.includes(r.area)) throw new HttpError(403, `${r.area} isn't one of your areas (${w.codes.join(", ")})`);
-    if (r.permits && !can(w, "permits", "edit")) r.permits = false; // adding to Permits needs change access to Permits
+    if ((r.permits || r.locates) && !can(w, "permits", "edit")) r.permits = r.locates = false; // adding to Permits needs change access to Permits
   }
   const src = await PDFDocument.load(fs.readFileSync(file));
   const sheets = await Promise.all(rows.map(async (r) => { // that leak's page(s) of the PDF, for its Job files
@@ -283,15 +283,16 @@ leaksRouter.post("/create", express.json({ limit: "2mb" }), handle(async (req) =
         const stored = crypto.randomUUID(); fs.writeFileSync(path.join(dir, stored), pdf);
         db.prepare("INSERT INTO job_files (job_id, name, stored, category, description, size, uploaded_by) VALUES (?, ?, ?, 'Report', ?, ?, ?)").run(jid, `Leak sheet ${r.leakNo || r.job}.pdf`, stored, `Atmos leak sheet (loaded ${today})`, pdf.length, w.name);
       }
-      if (r.permits) { // a Leak job on Permits; one already open at that address gets the job and leak # instead
+      if (r.permits || r.locates) { // a Leak job on Permits (Locates only: no city permit, starts at Needs locates); one already open at that address gets the job and leak # instead
         const key = addrKey(r.address), old = key && /\d/.test(key) ? findPermit.get(key, sid) as { id: number; job_no: string; leak_no: string; notes: string } | undefined : undefined;
         if (old) {
           db.prepare("UPDATE permits SET job_no = CASE WHEN job_no = '' THEN ? ELSE job_no END, leak_no = CASE WHEN leak_no = '' THEN ? ELSE leak_no END, fcc = CASE WHEN fcc = '' THEN ? ELSE fcc END, notes = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?")
             .run(r.job, r.leakNo, r.fcc, [old.notes, `Job ${r.job} made from the leak sheet ${today}`].filter(Boolean).join("; ").slice(0, 2000), w.name, old.id);
           permits.push({ job: r.job, id: old.id, added: false });
         } else {
-          const id = Number(db.prepare(`INSERT INTO permits (key, area, kind, address, city, fcc, job_no, leak_no, req_date, notes, status, sources, entered_by, updated_by, reviewed, subsidiary_id)
-            VALUES (?, ?, 'Leak', ?, ?, ?, ?, ?, ?, ?, 'open', 'Leak sheet', ?, ?, 1, ?)`).run(key, r.area, r.address, r.city, r.fcc, r.job, r.leakNo, r.found || today, "Needs permits/locates (from the leak sheet)", w.name, w.name, sid).lastInsertRowid);
+          const only = r.locates && !r.permits ? 1 : 0;
+          const id = Number(db.prepare(`INSERT INTO permits (key, area, kind, address, city, fcc, job_no, leak_no, req_date, notes, status, sources, entered_by, updated_by, reviewed, subsidiary_id, no_permit)
+            VALUES (?, ?, 'Leak', ?, ?, ?, ?, ?, ?, ?, 'open', 'Leak sheet', ?, ?, 1, ?, ?)`).run(key, r.area, r.address, r.city, r.fcc, r.job, r.leakNo, r.found || today, only ? "Needs locates only, no city permit (from the leak sheet)" : "Needs permits/locates (from the leak sheet)", w.name, w.name, sid, only).lastInsertRowid);
           permits.push({ job: r.job, id, added: true });
         }
       }

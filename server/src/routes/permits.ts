@@ -98,7 +98,7 @@ function toIso(v: unknown, ref = ""): string {
 /* ---- the fields of a permit ---- */
 const TEXT = ["area", "list", "kind", "address", "city", "fcc", "job_no", "permit_no", "locate_no", "city_locates", "tcp_closure", "contact", "assignee", "action", "status_note", "tag", "notes", "leak_no"] as const;
 const DATES = ["req_date", "issued_date", "expires", "locate_date", "tcp_on", "tcp_off", "cut_sheet_date", "need_by"] as const;
-const FLAGS = ["submitted", "issued", "cut_sheet", "rush"] as const;
+const FLAGS = ["submitted", "issued", "cut_sheet", "rush", "no_permit"] as const; // no_permit: locates only, no city permit
 const ENUMS: Record<string, string[]> = {
   list: ["", "Project", "Bore", "Grade 1"], tcp_drawn: ["", "Yes", "No"], tcp_used: ["", "Yes", "No", "Called Off"], cut: ["", "Yes", "No"],
   sent_to: ["", "Boardwalk", "Driver"], status: ["open", "done", "cancelled"],
@@ -510,7 +510,7 @@ permitsRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), 
 /** The search bar: permits by address, city, permit #, locate #, job # or FCC, fuzzy (only the areas this login sees). */
 permitsRouter.get("/search", handle((req) => {
   const w = who(req), A = areasOf(w), q = String(req.query.q ?? "").trim(); if (q.length < 2) return [];
-  return (db.prepare("SELECT id, area, address, city, permit_no, locate_no, job_no, fcc, status, submitted, issued, rush FROM permits WHERE in_co(subsidiary_id)").all() as unknown as Record<string, any>[])
+  return (db.prepare("SELECT id, area, address, city, permit_no, locate_no, job_no, fcc, status, submitted, issued, no_permit, rush FROM permits WHERE in_co(subsidiary_id)").all() as unknown as Record<string, any>[])
     .filter((r) => !A || A.has(String(r.area).toUpperCase()))
     .map((r) => ({ r, s: Math.max(fuzzy(q, r.address, r.city), fuzzy(q, r.permit_no), fuzzy(q, r.locate_no), fuzzy(q, r.job_no), fuzzy(q, r.fcc) * 0.8) + (r.status === "open" ? 2 : 0) }))
     .filter((x) => x.s >= 45).sort((a, b) => b.s - a.s).slice(0, 8).map((x) => ({ ...x.r, score: x.s }));
@@ -521,9 +521,9 @@ permitsRouter.get("/search", handle((req) => {
 export function permitSummary(w: Who) {
   const A = areasOf(w), today = new Date().toISOString().slice(0, 10);
   const add = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-  const open = (db.prepare("SELECT id, area, list, kind, address, city, fcc, permit_no, submitted, issued, locate_no, locate_date, expires, rush, reviewed, assignee, contact, action, req_date, req_by, req_at, need_by FROM permits WHERE in_co(subsidiary_id) AND status = 'open'").all() as unknown as Record<string, any>[])
+  const open = (db.prepare("SELECT id, area, list, kind, address, city, fcc, permit_no, submitted, issued, no_permit, locate_no, locate_date, expires, rush, reviewed, assignee, contact, action, req_date, req_by, req_at, need_by FROM permits WHERE in_co(subsidiary_id) AND status = 'open'").all() as unknown as Record<string, any>[])
     .filter((p) => !A || A.has(String(p.area).toUpperCase()));
-  const stage = (p: Record<string, any>) => (!p.submitted && !p.issued ? "need" : !p.issued ? "city" : !p.locate_no ? "locates" : "ready");
+  const stage = (p: Record<string, any>) => (!p.locate_no && p.no_permit ? "locates" : p.no_permit ? "ready" : !p.submitted && !p.issued ? "need" : !p.issued ? "city" : !p.locate_no ? "locates" : "ready"); // (as permitStage, permitAlerts.ts)
   const stages: Record<string, number> = { need: 0, city: 0, locates: 0, ready: 0 }; for (const p of open) stages[stage(p)]++;
   const me = w.name.toLowerCase(), first = me.split(" ")[0];
   const pick = (f: (p: Record<string, any>) => boolean, sort: (a: Record<string, any>, b: Record<string, any>) => number, n = 12) => { const l = open.filter(f).sort(sort); return { count: l.length, list: l.slice(0, n) }; };
@@ -559,7 +559,7 @@ permitsRouter.get("/person/:id", handle((req) => {
     if (x === full || (x.split(" ").length > 1 && x.split(" ")[0] === first && toks.includes(x.split(" ").pop()!))) return true;
     return (x === first || x === last) && shortOk(group, x); };
   const since = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
-  const rows = (db.prepare("SELECT id, area, kind, list, address, city, permit_no, submitted, issued, locate_no, locate_date, expires, rush, status, assignee, contact, action, req_date, req_by_id, done_at FROM permits WHERE in_co(subsidiary_id) AND (status = 'open' OR done_at >= ?)").all(since) as unknown as Record<string, any>[])
+  const rows = (db.prepare("SELECT id, area, kind, list, address, city, permit_no, submitted, issued, no_permit, locate_no, locate_date, expires, rush, status, assignee, contact, action, req_date, req_by_id, done_at FROM permits WHERE in_co(subsidiary_id) AND (status = 'open' OR done_at >= ?)").all(since) as unknown as Record<string, any>[])
     .filter((p) => !A || A.has(String(p.area).toUpperCase()));
   const take = (f: (p: Record<string, any>) => boolean) => { const l = rows.filter(f).sort((a, b) => (a.status === "open" ? 0 : 1) - (b.status === "open" ? 0 : 1) || Number(b.rush) - Number(a.rush) || String(a.req_date).localeCompare(String(b.req_date))); return { count: l.filter((p) => p.status === "open").length, list: l.slice(0, 40) }; };
   return { first, assigned: take((p) => hit(p.assignee, office)), superintendent: take((p) => hit(p.contact, supers)), requested: take((p) => p.req_by_id === uid) };

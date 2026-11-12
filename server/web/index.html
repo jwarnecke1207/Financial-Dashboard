@@ -607,7 +607,7 @@ const rankLabel = r => r || '—';
 
 /* ============ Leak sheets to jobs (Jobs page, office): the server reads the Atmos leak sheets (routes/leaks.ts); this is the review
    list: each leak with its area, a suggested job number (the next in that area, counting the ones above it), its company, and
-   "Needs Permits/Locates" (also adds it to Permits). A leak with a job already at that address starts unticked. ============ */
+   Permits (needs a city permit) and Locates (needs locates; ticked alone it goes on Permits with no city permit), either adds it to Permits. A leak with a job already at that address starts unticked. ============ */
 async function leakSheets(file) {
   toast('Reading the leak sheets…');
   let d;
@@ -619,7 +619,7 @@ async function leakSheets(file) {
   const areas = new Map(d.areas.map(a => [a.area, a]));
   // loaded inside a company: every job is for that company (the user asked 2026-11-05); from All companies, each area's usual company
   const here = dataCo() && !OWN_PAGES_CO.includes(S.company) && COMPANIES.includes(S.company) ? S.company : '';
-  const rows = d.leaks.map(l => ({ ...l, make: !l.already, permits: false, job: '', touched: false, company: here || areas.get(l.area)?.company || COMPANIES[0] }));
+  const rows = d.leaks.map(l => ({ ...l, make: !l.already, permits: false, locates: false, job: '', touched: false, company: here || areas.get(l.area)?.company || COMPANIES[0] }));
   /* "Same for all" on Area and FCC (the owner, 2026-11-10: "these groups of sheets will all have the same FCC and will all go to the same area"):
      ticked, the first leak's value goes on every leak, and changing any row changes them all */
   const same = { area: false, fcc: false };
@@ -634,17 +634,18 @@ async function leakSheets(file) {
     const n = rows.filter(r => r.make).length;
     return `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Leak sheets: ${esc(decodeURIComponent(d.name || file.name))}</h3><div class="small mute">${rows.length} leak${rows.length === 1 ? '' : 's'} read${here ? ` for <b style="color:var(--ink)">${esc(here)}</b>${S.unlimited ? " (the company you're in; change a row's Company if one isn't)" : ''}` : ''}. Check each one's area and job number (the next free number in that area is filled in; type over it to use another), then make the jobs. Each job gets the leak's details in its notes, the FCC (Tech Assigned to Repair Leak) as its contact, and its page of the PDF in Job files.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
       ${(() => { // one screen wide, no sideways scrolling (the user asked 2026-11-05): fixed columns, the inputs fill them, Company under Area
-        const mk = rows.filter(r => r.make), allP = mk.length > 0 && mk.every(r => r.permits);
-        return `<div class="tablewrap" style="margin-top:10px;max-height:none;overflow-x:hidden"><table style="table-layout:fixed;width:100%"><colgroup><col style="width:48px"><col style="width:12%"><col><col style="width:15%"><col style="width:16%"><col style="width:15%"><col style="width:74px"></colgroup>
-        <thead><tr><th title="Make a job">Make</th><th>Leak</th><th>Address</th><th>Area${S.unlimited ? ' / Company' : ''}<div><label class="small" style="font-weight:400;display:inline-flex;gap:4px;align-items:center" title="One area for every leak: change any row and they all change"><input type="checkbox" data-lkall="area"${same.area ? ' checked' : ''}> Same for all</label></div></th><th>Job #</th><th title="Tech Assigned to Repair Leak on the sheet: the job's contact and the FCC on Permits">FCC / Contact<div><label class="small" style="font-weight:400;display:inline-flex;gap:4px;align-items:center" title="One FCC for every leak: change any row and they all change"><input type="checkbox" data-lkall="fcc"${same.fcc ? ' checked' : ''}> Same for all</label></div></th><th style="text-align:center" title="Also add it to the Permits page as a Leak job">Permits<div><input type="checkbox" data-lkpall${allP ? ' checked' : ''}${mk.length ? '' : ' disabled'} title="Every leak being made needs permits/locates" aria-label="Every leak needs permits or locates"></div></th></tr></thead><tbody>${rows.map((r, i) => `<tr${r.make ? '' : ' style="opacity:.55"'}>
+        const mk = rows.filter(r => r.make), allP = mk.length > 0 && mk.every(r => r.permits), allL = mk.length > 0 && mk.every(r => r.locates);
+        return `<div class="tablewrap" style="margin-top:10px;max-height:none;overflow-x:hidden"><table style="table-layout:fixed;width:100%"><colgroup><col style="width:48px"><col style="width:12%"><col><col style="width:15%"><col style="width:16%"><col style="width:15%"><col style="width:74px"><col style="width:74px"></colgroup>
+        <thead><tr><th title="Make a job">Make</th><th>Leak</th><th>Address</th><th>Area${S.unlimited ? ' / Company' : ''}<div><label class="small" style="font-weight:400;display:inline-flex;gap:4px;align-items:center" title="One area for every leak: change any row and they all change"><input type="checkbox" data-lkall="area"${same.area ? ' checked' : ''}> Same for all</label></div></th><th>Job #</th><th title="Tech Assigned to Repair Leak on the sheet: the job's contact and the FCC on Permits">FCC / Contact<div><label class="small" style="font-weight:400;display:inline-flex;gap:4px;align-items:center" title="One FCC for every leak: change any row and they all change"><input type="checkbox" data-lkall="fcc"${same.fcc ? ' checked' : ''}> Same for all</label></div></th><th style="text-align:center" title="Needs a city permit (and locates): added to the Permits page as a Leak job">Permits<div><input type="checkbox" data-lkpall${allP ? ' checked' : ''}${mk.length ? '' : ' disabled'} title="Every leak being made needs permits" aria-label="Every leak needs permits"></div></th><th style="text-align:center" title="Needs locates. Ticked without Permits: added to the Permits page with no city permit, starting at Needs locates">Locates<div><input type="checkbox" data-lklall${allL ? ' checked' : ''}${mk.length ? '' : ' disabled'} title="Every leak being made needs locates" aria-label="Every leak needs locates"></div></th></tr></thead><tbody>${rows.map((r, i) => `<tr${r.make ? '' : ' style="opacity:.55"'}>
         <td><input type="checkbox" data-lk="make" data-i="${i}" ${r.make ? 'checked' : ''} aria-label="Make a job for leak ${esc(r.leakNo)}"></td>
         <td class="small" style="overflow-wrap:anywhere">${r.pic ? `<input class="in mono" data-lk="leakNo" data-i="${i}" value="${esc(r.leakNo)}" style="width:100%;box-sizing:border-box;padding:4px 6px;font-size:12px" aria-label="Leak number"><span class="pill warn" title="This sheet was a picture: Claude read it. Check the leak #, address and town against the sheet.">check it</span>` : `<b class="mono">${esc(r.leakNo)}</b>`}<div class="mute">${r.found ? fmtD(r.found) : ''}${r.source ? ' · ' + esc(r.source) : ''}${r.grade ? ' · gr ' + esc(r.grade) : ''}</div></td>
         <td style="overflow-wrap:anywhere">${r.pic ? `<div style="display:flex;gap:4px;flex-wrap:wrap"><input class="in" data-lk="address" data-i="${i}" value="${esc(r.address)}" style="flex:2 1 140px;padding:4px 6px" aria-label="Address"><input class="in" data-lk="city" data-i="${i}" value="${esc(r.city)}" style="flex:1 1 90px;padding:4px 6px" aria-label="Town"></div>` : `<div style="font-weight:600">${esc(r.desc)}</div>`}${r.already ? `<div class="small" style="color:var(--warn)">Already a job here: <span class="mono">${esc(r.already)}</span></div>` : ''}${r.permit ? `<div class="small mute">On Permits already${r.permit.job ? ' (job ' + esc(r.permit.job) + ')' : ''}, ${esc(r.permit.status)}</div>` : ''}</td>
         <td><select class="in" data-lk="area" data-i="${i}" style="width:100%;box-sizing:border-box;padding:5px 6px"><option value="">Pick…</option>${d.areas.map(a => `<option${a.area === r.area ? ' selected' : ''}>${esc(a.area)}</option>`).join('')}</select>${r.areaGuess ? '<div class="small mute" title="Fewer than 3 jobs in this town (for this company): the area most of the other leaks in this file are in. Check it.">guessed</div>' : ''}${S.unlimited ? `<select class="in small" data-lk="company" data-i="${i}" style="width:100%;box-sizing:border-box;padding:4px 6px;margin-top:4px;font-size:12px" title="Company">${COMPANIES.map(c => `<option${c === r.company ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}</td>
         <td><input class="in mono" data-lk="job" data-i="${i}" value="${esc(r.job)}" placeholder="01-D02-00559" style="width:100%;box-sizing:border-box;padding:5px 6px;font-size:12.5px" ${r.make ? '' : 'disabled'}></td>
         <td><input class="in" data-lk="fcc" data-i="${i}" value="${esc(r.fcc || '')}" placeholder="First Last" style="width:100%;box-sizing:border-box;padding:5px 6px" ${r.make ? '' : 'disabled'}></td>
-        <td style="text-align:center"><input type="checkbox" data-lk="permits" data-i="${i}" ${r.permits ? 'checked' : ''} ${r.make ? '' : 'disabled'} aria-label="Needs permits or locates"></td></tr>`).join('')}</tbody></table></div>
-      <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" data-lkgo ${n ? '' : 'disabled'}>Make ${n} job${n === 1 ? '' : 's'}</button><button class="btn" data-lkpall ${mk.length ? '' : 'disabled'}>${allP ? 'None need permits' : 'All need permits/locates'}</button>${rows.some(r => r.permits && r.make) ? `<span class="small mute">${rows.filter(r => r.permits && r.make).length} also go on Permits.</span>` : ''}</div>`; })()}`;
+        <td style="text-align:center"><input type="checkbox" data-lk="permits" data-i="${i}" ${r.permits ? 'checked' : ''} ${r.make ? '' : 'disabled'} aria-label="Needs permits"></td>
+        <td style="text-align:center"><input type="checkbox" data-lk="locates" data-i="${i}" ${r.locates ? 'checked' : ''} ${r.make ? '' : 'disabled'} aria-label="Needs locates"></td></tr>`).join('')}</tbody></table></div>
+      <div style="margin-top:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn pri" data-lkgo ${n ? '' : 'disabled'}>Make ${n} job${n === 1 ? '' : 's'}</button><button class="btn" data-lkpall ${mk.length ? '' : 'disabled'}>${allP ? 'None need permits' : 'All need permits'}</button><button class="btn" data-lklall ${mk.length ? '' : 'disabled'}>${allL ? 'None need locates' : 'All need locates'}</button>${(() => { const on = rows.filter(r => r.make && (r.permits || r.locates)), lo = on.filter(r => !r.permits).length; return on.length ? `<span class="small mute">${on.length} also go on Permits${lo ? ` (${lo} locates only)` : ''}.</span>` : ''; })()}</div>`; })()}`;
   };
   number();
   const dr = openDrawer(html()); dr.style.width = 'min(1240px, 100%)';
@@ -657,6 +658,7 @@ async function leakSheets(file) {
     const k = t.dataset.lk, r = rows[+t.dataset.i]; if (!k || !r) return;
     if (k === 'make') { r.make = t.checked; number(); }
     else if (k === 'permits') r.permits = t.checked;
+    else if (k === 'locates') r.locates = t.checked;
     else if (k === 'company') r.company = t.value;
     else if (k === 'fcc') { const v = t.value.trim(); (same.fcc ? rows : [r]).forEach(x => { x.fcc = v; }); }
     else if (k === 'address' || k === 'city') { r[k] = t.value.replace(/\s+/g, ' ').trim(); r.desc = `${r.address} - ${r.city}, TX`; }
@@ -669,12 +671,15 @@ async function leakSheets(file) {
     if (e.target.closest('[data-lkpall]')) { // every leak being made needs permits/locates (or, when they all do, none)
       const mk = rows.filter(r => r.make), all = mk.every(r => r.permits); mk.forEach(r => { r.permits = !all; }); draw(); return;
     }
+    if (e.target.closest('[data-lklall]')) { // every leak being made needs locates (or, when they all do, none)
+      const mk = rows.filter(r => r.make), all = mk.every(r => r.locates); mk.forEach(r => { r.locates = !all; }); draw(); return;
+    }
     const b = e.target.closest('[data-lkgo]'); if (!b) return;
     const items = rows.filter(r => r.make);
     const bad = items.find(r => !r.area || !r.job); if (bad) return toast(`Pick the area and job number for ${bad.address}.`);
     b.disabled = true; b.textContent = 'Making the jobs…';
     try {
-      const res = await api('/dash/leaks/create', { method: 'POST', body: { upload: d.upload, items: items.map(r => ({ job: r.job, area: r.area, company: r.company, leakNo: r.leakNo, address: r.address, city: r.city, found: r.found, desc: r.desc, fcc: r.fcc, notes: r.notes, permits: r.permits, pages: r.pages })) } });
+      const res = await api('/dash/leaks/create', { method: 'POST', body: { upload: d.upload, items: items.map(r => ({ job: r.job, area: r.area, company: r.company, leakNo: r.leakNo, address: r.address, city: r.city, found: r.found, desc: r.desc, fcc: r.fcc, notes: r.notes, permits: r.permits, locates: r.locates, pages: r.pages })) } });
       closeDrawer();
       const added = res.permits.filter(p => p.added).length, joined = res.permits.length - added;
       toast(`Made ${res.jobs.length} job${res.jobs.length === 1 ? '' : 's'}: ${res.jobs.join(', ')}.${added ? ` ${added} added to Permits.` : ''}${joined ? ` ${joined} already on Permits got the job #.` : ''}`);
@@ -4873,7 +4878,7 @@ MODULES.push({
    its expiry needs renewing. Superintendents see and change their own areas (as on the Lineup); the office sees everything. */
 const PM_STAGES = [['need', 'Permit needed'], ['city', 'Waiting on city'], ['locates', 'Needs locates'], ['ready', 'Ready to work'], ['done', 'Done'], ['cancelled', 'Cancelled']];
 const PM_STAGE_LABEL = Object.fromEntries(PM_STAGES);
-const pmStage = p => p.status === 'done' ? 'done' : p.status === 'cancelled' ? 'cancelled' : !p.submitted && !p.issued ? 'need' : !p.issued ? 'city' : !p.locate_no ? 'locates' : 'ready';
+const pmStage = p => p.status === 'done' ? 'done' : p.status === 'cancelled' ? 'cancelled' : !p.locate_no && p.no_permit ? 'locates' : p.no_permit ? 'ready' : !p.submitted && !p.issued ? 'need' : !p.issued ? 'city' : !p.locate_no ? 'locates' : 'ready'; // no_permit: locates only (permits.ts stage)
 const pmLocOld = p => p.status === 'open' && !!p.locate_date && p.locate_date < addDays(TODAY, -14);
 const pmExp = p => p.status === 'open' && !!p.expires && p.expires <= addDays(TODAY, 14);
 const pmFlags = p => [p.rush && 'Expedite', pmExp(p) && (p.expires < TODAY ? 'Permit expired' : 'Permit expires soon'), pmLocOld(p) && pmStage(p) === 'ready' && 'Locate over 14 days old'].filter(Boolean);
@@ -5082,7 +5087,7 @@ MODULES.push({
       <div class="tablewrap"><table><thead><tr><th>Area</th><th>Address</th><th>Came in</th><th>Stage</th><th>Permit</th><th>Locate</th><th>Next</th><th>FCC</th></tr></thead><tbody>${rs.map(p => `<tr class="click" data-pid="${p.id}">
         <td class="mono">${esc(p.area || '')}</td><td><div style="font-weight:700">${esc(p.address)}</div><div class="small mute">${esc(p.city || '')}${pmFlags(p).filter(f => f !== 'Expedite').length ? ` · <span style="color:var(--bad);font-weight:600">${esc(pmFlags(p).filter(f => f !== 'Expedite').join(', '))}</span>` : ''}</div></td>
         <td class="mono small">${pmMd(p.req_date)}${p.req_date ? `<div class="mute">${Math.max(0, Math.round((new Date(TODAY) - new Date(p.req_date)) / 864e5))} days</div>` : ''}</td>
-        <td><b>${esc(PM_STAGE_LABEL[pmStage(p)])}</b></td><td class="small">${p.permit_no ? `<span class="mono">${esc(p.permit_no)}</span>` : ''}<div class="mute">${p.issued ? 'Issued' : p.submitted ? 'Submitted' : 'Not submitted'}</div></td>
+        <td><b>${esc(PM_STAGE_LABEL[pmStage(p)])}</b></td><td class="small">${p.permit_no ? `<span class="mono">${esc(p.permit_no)}</span>` : ''}<div class="mute">${p.no_permit ? 'No permit needed' : p.issued ? 'Issued' : p.submitted ? 'Submitted' : 'Not submitted'}</div></td>
         <td class="small">${p.locate_no ? `<span class="mono">${esc(p.locate_no)}</span>` : '<span class="mute">none</span>'}${p.locate_date ? `<div class="${pmLocOld(p) ? '' : 'mute'}" style="${pmLocOld(p) ? 'color:var(--bad);font-weight:600' : ''}">${pmMd(p.locate_date)}</div>` : ''}</td>
         <td class="small">${esc(p.action || '')}${p.status_note ? `<div class="mute">${esc(p.status_note)}</div>` : ''}${p.assignee || p.contact ? `<div class="mute">${esc([p.assignee, p.contact].filter(Boolean).join(' · '))}</div>` : ''}</td><td class="small">${esc(p.fcc || '')}</td></tr>`).join('')}</tbody></table></div></div>` : '';
   },
@@ -5169,7 +5174,7 @@ MODULES.push({
       <div class="row">${inp('fcc', 'FCC', ' list="pm-fccs"')}${inp('job_no', 'Atmos job #', ' placeholder="01-D04-00961"')}${inp('req_date', 'Came in', '', 'date')}</div>
       <div class="row">${inp('leak_no', 'Leak #')}${inp('need_by', 'Needed by', '', 'date')}</div>
       <div class="small mute" id="pm-fcc-info" style="margin:-6px 0 8px">${contact()}</div>
-      ${h('Permit')}${chk('submitted', 'Permit submitted')}${chk('issued', 'Permit issued')}
+      ${h('Permit')}${chk('no_permit', 'No city permit needed (locates only)')}${chk('submitted', 'Permit submitted')}${chk('issued', 'Permit issued')}
       <div class="row">${inp('permit_no', 'Permit #')}${inp('issued_date', 'Date issued', '', 'date')}${inp('expires', 'Expires', '', 'date')}</div>
       ${h('Locates')}<div class="row">${inp('locate_no', 'Locate # (811 ticket)')}${inp('locate_date', 'Called in', '', 'date')}${inp('city_locates', 'City locates')}</div>
       <div class="small mute" style="margin:-6px 0 8px">A ticket over 14 days old needs calling in again before work.</div>

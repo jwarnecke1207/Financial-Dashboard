@@ -481,6 +481,7 @@ addColumn("permits", "req_emp", "TEXT");
 addColumn("permits", "req_at", "TEXT");
 addColumn("permits", "need_by", "TEXT NOT NULL DEFAULT ''");
 addColumn("permits", "leak_no", "TEXT NOT NULL DEFAULT ''");
+addColumn("permits", "no_permit", "INTEGER NOT NULL DEFAULT 0"); // 1: only locates needed, no city permit (the leak sheet's Locates box, 2026-11-12): starts at Needs locates
 addColumn("permits", "reviewed", "INTEGER NOT NULL DEFAULT 1");
 
 // Document inbox: PDFs that came in by email (or were dropped on the Document Inbox page), read and filed by the inbox agent (agent/inbox.ts).

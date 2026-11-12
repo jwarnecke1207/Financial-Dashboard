@@ -36,6 +36,8 @@ the technical background for working on the code.
   and `/wdr/draw` match and draw them (`wdrPlan`, `wdrMatches`); front end `wdrDrawer()`.
 - `server/src/permitCo.ts` — permits per company: SQL functions `in_co(subsidiary_id)` / `cur_co()`; every permits query
   must use `in_co(subsidiary_id)` and inserts set `subsidiary_id`.
+  `permits.no_permit` = locates only (no city permit; the leak sheet load's Locates box): the step skips the permit stages. The step rule
+  is written three times and must match: `pmStage` (index.html), `stage` in `permitSummary` (permits.ts), `permitStage` (permitAlerts.ts).
 - `server/src/oqIsn.ts` — ISN exports, rank tasks (`meta oq_rank_tasks`), re-prints (`oq_reprints`).
 - `server/src/fleetHours.ts` — Tenna hours/miles/PM/work orders/fuel/idling imports.
 - `server/web/index.html` — the entire front end (~9k lines, vanilla JS). Key pieces: `S` (state), `api()` (fetch

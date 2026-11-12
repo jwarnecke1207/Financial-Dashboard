@@ -33,7 +33,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 export const REQUEST_TYPES = ["Leak", "Cathodic Protection", "Copper Service", "Valve Maintenance", "Line Verification", "Replace/Retire", "Bore", "Other"];
 
 /** What a superintendent sees of a permit: where it stands, not the office's notes. */
-const COLS = "id, area, list, kind, address, city, fcc, job_no, leak_no, req_date, need_by, rush, submitted, issued, permit_no, issued_date, expires, locate_no, locate_date, status, done_at, req_by, req_by_id, req_at, reviewed, updated_at";
+const COLS = "id, area, list, kind, address, city, fcc, job_no, leak_no, req_date, need_by, rush, submitted, issued, no_permit, permit_no, issued_date, expires, locate_no, locate_date, status, done_at, req_by, req_by_id, req_at, reviewed, updated_at";
 
 permitRequestsRouter.get("/", handle((req) => {
   const w = who(req), all = unlimited(w), A = all ? null : lineupAreas(w);
