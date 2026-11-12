@@ -58,6 +58,8 @@ the technical background for working on the code.
 - Store rank codes, show words (`rankWord`).
 - Pages must fit a 375 px phone (wide tables inside `.tablewrap`).
 - Tiles: `tapTile` + `drillDrawer`, list total = tile number.
+- A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
+  anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).
   A page with its own drop zone must call `preventDefault()` on drop so the shared one leaves it alone.
 - Colors are CSS variables in three theme blocks (light, dark media query, `[data-theme=dark]`); add new ones to all three.
