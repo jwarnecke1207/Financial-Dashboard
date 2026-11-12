@@ -6266,6 +6266,7 @@ const ACCESS_PAGES = [
   { id: 'requests', g: 'Jobs', label: 'Permit Requests', edit: 'send in addresses for permits' },
   { id: 'bids', g: 'Jobs', label: 'Bids', note: 'needs the Money tag too (bid prices)', edit: 'add bids and their packets, read packets with Claude, turn bids in and mark them won or lost (making the job from a won bid is for the office)' },
   { id: 'jobrequests', g: 'Jobs', label: 'Job Requests', edit: 'send in new jobs with their files (the office, with full access and Change on Jobs or the Enter job requests tag, enters them or sends them back as Missing Info)' },
+  { id: 'ask', g: 'Time', label: 'Ask the dashboard', edit: '', note: 'questions in plain words, answered from the data this login already sees (no Money tag: no dollars); uses the AI key, a small cost per question' },
   { id: 'jobenter', g: 'Jobs', label: 'Enter job requests', edit: '', note: 'a tag (with Change on Job Requests): see every job request in the company, enter them as jobs (their files go to the job\'s Files), mark Missing Info and send them to Permits' },
   { id: 'borelogs', g: 'Jobs', label: 'Bore Logs', edit: 'fill in, save and submit bore logs', note: 'Poly Distribution' },
   { id: 'customers', g: 'Jobs', label: 'Customers', edit: 'edit customer details' },
@@ -6888,6 +6889,65 @@ function billCharts(wk, nr) {
     cbox('Jobs to bill by area', 'Billed (green) and still open (gold).', legend([['var(--good)', 'Billed'], [GOLD, 'To bill']]) + stackBars(byArea)) +
     cbox('Costs with no revenue, by area', 'Where unbilled costs are sitting.', stackBars(nrArea));
 }
+
+/* ============ MODULE: Ask the dashboard (agents review item 5, 2026-11-12; server: agent/ask.ts). A question in plain words, answered by
+   Claude from the dashboard's data through look-ups that each check this login's own access (no Money tag: no dollars; held to a company or
+   areas: only those). Every question is kept with its answer; each person has a daily limit. ============ */
+/** an answer's simple formatting, made safe (escaped first): bold, short code, bullet lists, headings and small tables */
+const askMd = t => {
+  const lines = esc(String(t || '')).split('\n'); let html = '', i = 0;
+  const inl = s => s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`([^`]+)`/g, '<span class="mono">$1</span>');
+  const isRow = l => /^\s*\|.*\|\s*$/.test(l), cells = r => r.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  while (i < lines.length) {
+    const l = lines[i];
+    if (isRow(l)) { const rows = []; while (i < lines.length && isRow(lines[i])) rows.push(lines[i++]);
+      const body = rows.filter(r => !/^\s*\|[\s:|-]+\|\s*$/.test(r));
+      html += `<div class="tablewrap" style="margin:6px 0"><table>${body.map((r, k) => `<tr>${cells(r).map(c => k === 0 ? `<th>${inl(c)}</th>` : `<td>${inl(c)}</td>`).join('')}</tr>`).join('')}</table></div>`; continue; }
+    if (/^\s*([-*]|\d+\.)\s+/.test(l)) { const items = []; while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, ''));
+      html += `<ul style="margin:6px 0 6px 20px">${items.map(x => `<li>${inl(x)}</li>`).join('')}</ul>`; continue; }
+    if (/^#{1,4}\s+/.test(l)) { html += `<h4 style="margin:10px 0 4px">${inl(l.replace(/^#+\s+/, ''))}</h4>`; i++; continue; }
+    if (l.trim()) html += `<p style="margin:5px 0">${inl(l)}</p>`; i++;
+  }
+  return html;
+};
+const ASK_EXAMPLES = { job_costing: ['Which active jobs are losing the most money?', 'What is the profit margin in D01 compared to D04?'], hours: ['Who worked the most hours last week?', 'How many hours went on each area this month?'],
+  permits: ['Which permits are expiring in the next 30 days?', 'How many permits are waiting on the city in each area?'], find_jobs: ['What open jobs do we have in Mesquite?'] };
+MODULES.push({
+  id: 'ask', label: 'Ask the dashboard', title: 'Ask the dashboard', sub: "Ask a question in plain words. The answer comes from the dashboard's own data, and only what your login can see.",
+  async mount(root) {
+    root.innerHTML = `<div class="card"><form id="ask-f"><textarea id="ask-q" rows="2" class="in" style="width:100%;box-sizing:border-box;font-size:15px" maxlength="1000" placeholder="e.g. Which active jobs are losing the most money?"></textarea>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><button class="btn pri" type="submit" id="ask-go">Ask</button><span id="ask-ex" style="display:contents"></span></div></form>
+        <div id="ask-meta" class="small mute" style="margin-top:8px"></div></div>
+      <div id="ask-out"></div><h3 style="margin:18px 0 8px">Your recent questions</h3><div id="ask-recent"><div class="empty small">Loading…</div></div>`;
+    $('#ask-q').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#ask-f').requestSubmit(); } };
+    $('#ask-f').onsubmit = e => { e.preventDefault(); this.ask($('#ask-q').value.trim()); };
+    $('#ask-ex').onclick = e => { const b = e.target.closest('[data-askex]'); if (b) { $('#ask-q').value = b.dataset.askex; this.ask(b.dataset.askex); } };
+    await this.load();
+  },
+  async load() {
+    let d; try { d = await api('/dash/ask'); } catch (e) { $('#ask-recent').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    this.d = d; if (!$('#ask-meta')) return;
+    const what = { find_jobs: 'jobs', hours: 'hours worked', job_costing: 'job costing', permits: 'permits' };
+    $('#ask-meta').innerHTML = !d.on ? '<span style="color:var(--warn)">This isn\'t switched on yet: the AI key isn\'t set on the server.</span>'
+      : `It can look up: ${d.lookups.map(k => what[k] || k).join(', ') || 'nothing for your login yet'}${d.money ? '' : ' (no dollar amounts for your login)'}. ${d.left} question${d.left === 1 ? '' : 's'} left today. Answers take 5 to 30 seconds; check anything important on its page.`;
+    $('#ask-ex').innerHTML = d.lookups.flatMap(k => ASK_EXAMPLES[k] || []).slice(0, 4).map(x => `<button class="btn sm" type="button" data-askex="${esc(x)}">${esc(x)}</button>`).join('');
+    $('#ask-recent').innerHTML = d.recent.length ? d.recent.map(r => `<details class="card" style="margin-bottom:8px;padding:10px 14px"><summary style="cursor:pointer"><b>${esc(r.question)}</b> <span class="small mute">${esc(new Date(r.at.replace(' ', 'T') + 'Z').toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}</span></summary>
+        <div style="margin-top:8px">${r.answer ? askMd(r.answer) : `<span style="color:var(--bad)">${esc(r.error || 'No answer')}</span>`}</div></details>`).join('') : '<div class="empty small">No questions yet.</div>';
+  },
+  async ask(q) {
+    if (!q || q.length < 3) return toast('Type a question first');
+    const go = $('#ask-go'); if (go.disabled) return; go.disabled = true; go.textContent = 'Thinking…';
+    $('#ask-out').innerHTML = `<div class="card" style="margin-top:14px"><b>${esc(q)}</b><div class="mute small" style="margin-top:6px">Looking it up… (usually 5 to 30 seconds)</div></div>`;
+    try {
+      const r = await api('/dash/ask', { method: 'POST', body: { question: q } });
+      if (!$('#ask-out')) return;
+      $('#ask-out').innerHTML = `<div class="card" style="margin-top:14px;border-color:var(--accent)"><b>${esc(q)}</b><div style="margin-top:8px">${askMd(r.answer)}</div></div>`;
+      $('#ask-q').value = '';
+    } catch (e) { if ($('#ask-out')) $('#ask-out').innerHTML = `<div class="card" style="margin-top:14px"><b>${esc(q)}</b><div style="color:var(--bad);margin-top:6px">${esc(e.message)}</div></div>`; }
+    finally { const b = $('#ask-go'); if (b) { b.disabled = false; b.textContent = 'Ask'; } }
+    this.load();
+  },
+});
 
 /* ============ MODULE: Job Costing (admins) ============ */
 /* Rows come from the NetSuite Job Profit report an admin uploads here: [number, description, lastUpdate, revenue, costs, profit, manager, w/o, department, inactive, state, class, company, appHours, inApp] */

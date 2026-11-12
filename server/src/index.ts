@@ -23,6 +23,7 @@ import { attentionRouter } from "./routes/attention";
 import { reportsRouter } from "./agent/reports";
 import { bidsRouter } from "./routes/bids";
 import { inboxRouter, resumePending } from "./agent/inbox";
+import { askRouter } from "./agent/ask";
 import { startMailAgent } from "./agent/mail";
 import { startPayrollChecker } from "./payrollCheck";
 import { approvalRouter, marksRouter } from "./routes/approval";
@@ -104,6 +105,7 @@ app.use("/dash/email-reports", requireAuth, reportsRouter); // reports emailed t
 app.use("/dash/attention", requireAuth, permitCoScope, attentionRouter); // "Needs your attention" on Home (2026-11-11); in the page's company like permits
 app.use("/dash/bids", requireAuth, requireMoney, bidsRouter); // the bid schedule and job packets (2026-11-10)
 app.use("/dash/inbox", requireAuth, requireMoney, inboxRouter);
+app.use("/dash/ask", requireAuth, askRouter); // Ask the dashboard (agent/ask.ts): each look-up checks the asker's own access
 app.use("/dash/approval", requireAuth, approvalRouter);
 app.use("/dash/day-marks", requireAuth, marksRouter);
 if (!readOnly) { resumePending(); startMailAgent(); startPayrollChecker(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); } // the Major St. as-built on its job's map, once (2026-11-10)
