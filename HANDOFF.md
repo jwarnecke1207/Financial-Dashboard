@@ -336,7 +336,8 @@ invoices.ts; each added once and logged)
   adds a held sender. PDFs a person drops on the page skip the sender check.
 - **Ask the dashboard** (owner said go 2026-11-12; `agent/ask.ts`, page id `ask`, full access has it, others by the Logins box): a question in
   plain words, answered by Claude through read-only look-ups (jobs, hours, job costing, permits) that each run as the person asking (no
-  Money tag: no job costing; company/area/own-time limits kept). A round **Ask** button bottom right on every page pops out a question box.
+  Money tag: no job costing; company/area/own-time limits kept). A round **Ask** button bottom right on every page pops out a question box
+  (the only way in: the full page is off the menu, owner 2026-11-12).
   Every question is kept (ask_log); 40 per person per day (ASK_DAILY_LIMIT); model claude-opus-5-5 (ASK_MODEL) with the fallback on.
 - Supers/foremen OQ alerts (90 days ahead, on their Home) are built as a preview but not turned on.
 - Usability ideas not built yet: "needs attention" cards on each person's Home; loading OQ workbook + ISN exports in one
