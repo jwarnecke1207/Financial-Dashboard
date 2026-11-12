@@ -1,6 +1,7 @@
 import express, { Router } from "express";
 import { db } from "../db";
 import { whoIs, can, unlimited, seesMoney, Who, requestCompanyName } from "../access";
+import { logAccess } from "../accessLog";
 import { approvalNeeds } from "./approval";
 import { permitSummary } from "./permits";
 import { isBoreApprover } from "./boreLogs";
@@ -43,6 +44,25 @@ export const ATT_CATS: { id: string; label: string; keys: string[] }[] = [
   { id: "safety", label: "Safety: open incident reports and audits", keys: ["inc", "aud"] },
 ];
 const catOf = (key: string) => ATT_CATS.find((c) => c.keys.includes(key))?.id ?? "";
+/* Lines given to a person (the owner, 2026-11-12: "I want to be able to assign notifications to people ... the ones that are automatically
+   assumed, but if i want to give someone one or multiple notifications"): users.att_give, a JSON list of category ids a full-access login
+   gave them on top of what their access gives. A given category shows its lines with the person's own reach (their company and areas),
+   counts only, as every line is. Money stays money: a given category's money lines (bids, invoices) still need the Money tag. */
+try { db.exec("ALTER TABLE users ADD COLUMN att_give TEXT"); } catch { /* there already */ }
+const givenFor = (uid: number) => { try { const v = JSON.parse((db.prepare("SELECT att_give AS v FROM users WHERE id = ?").get(uid) as { v: string | null } | undefined)?.v || "[]"); return new Set<string>(Array.isArray(v) ? v.map(String) : []); } catch { return new Set<string>(); } };
+/** whether a category's lines come with the person's access (without anything given), and the page its lines open */
+const AUTO: Record<string, { page: string; on: (w: Who) => boolean; money?: boolean }> = {
+  payroll: { page: "approval", on: (w) => can(w, "approval", "edit") },
+  permits: { page: "permits", on: (w) => can(w, "permits") },
+  preq: { page: "requests", on: (w) => can(w, "requests") },
+  jobreq: { page: "jobrequests", on: (w) => can(w, "jobrequests") },
+  inbox: { page: "inbox", on: (w) => mayReports(w, true) || (can(w, "inbox") && seesMoney(w)) },
+  bore: { page: "borelogs", on: (w) => can(w, "borelogs") },
+  bids: { page: "bids", on: (w) => can(w, "bids") && seesMoney(w), money: true },
+  oq: { page: "oq", on: (w) => can(w, "oq") },
+  fleet: { page: "fleet", on: (w) => can(w, "fleet") },
+  safety: { page: "incidents", on: (w) => can(w, "incidents", "edit") || can(w, "audits", "edit") },
+};
 const offFor = (w: Who) => { if (!w.full) return new Set<string>(); try { const v = JSON.parse((db.prepare("SELECT att_off AS v FROM users WHERE id = ?").get(w.id) as { v: string | null } | undefined)?.v || "[]"); return new Set<string>(Array.isArray(v) ? v.map(String) : []); } catch { return new Set<string>(); } };
 const iso = () => new Date().toISOString().slice(0, 10);
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
@@ -50,9 +70,10 @@ const fmt = (d: string) => { const [y, m, dd] = d.split("-"); return `${+m}/${+d
 
 function itemsFor(w: Who): Item[] {
   const out: Item[] = [], today = iso(), add = (fn: () => void) => { try { fn(); } catch (e) { console.error("attention:", e); } };
+  const given = w.full ? new Set<string>() : givenFor(w.id), g = (cat: string) => given.has(cat); // (categories given to this person: their gates open)
 
   // Payroll Approval: last week's areas not approved yet (change access: the ones who approve)
-  if (can(w, "approval", "edit")) add(() => {
+  if (can(w, "approval", "edit") || g("payroll")) add(() => {
     const a = approvalNeeds(w); if (!a.open.length) return;
     const many = a.open.length > 4 ? plural(a.open.length, "area") : a.open.join(", ");
     out.push({ key: "approval", n: a.open.length, sig: a.week, go: "approval", tone: "bad",
@@ -60,7 +81,7 @@ function itemsFor(w: Who): Item[] {
   });
 
   // Permits: expedites, new requests to look at, permits about to expire, the ones assigned to you (their areas)
-  if (can(w, "permits")) add(() => {
+  if (can(w, "permits") || g("permits")) add(() => {
     const p = permitSummary(w);
     if (p.rush.count) out.push({ key: "rush", n: p.rush.count, go: "permits", tone: "bad", text: `${plural(p.rush.count, "permit")} marked Expedite.`, set: { pq: { view: "open", stage: "" } } });
     if (p.newReq.count) out.push({ key: "newreq", n: p.newReq.count, go: "permits", tone: "warn", text: `${plural(p.newReq.count, "new permit request")} to look over.` });
@@ -69,16 +90,16 @@ function itemsFor(w: Who): Item[] {
   });
 
   // Permit Requests: updates on the addresses this person sent in, not seen yet
-  if (can(w, "requests")) add(() => {
+  if (can(w, "requests") || g("preq")) add(() => {
     const n = (db.prepare("SELECT COUNT(*) AS n FROM permit_alerts WHERE user_id = ? AND seen_at IS NULL").get(w.id) as { n: number }).n;
     if (n) out.push({ key: "preq", n, go: "requests", tone: "info", text: `${plural(n, "update")} on permits you asked for.` });
   });
 
   // Job Requests: yours waiting on info (Missing Info); the office: requests to enter and info sent back
-  if (can(w, "jobrequests")) add(() => {
+  if (can(w, "jobrequests") || g("jobreq")) add(() => {
     const miss = (db.prepare("SELECT COUNT(*) AS n FROM job_requests WHERE in_co(subsidiary_id) AND req_by_id = ? AND needs_info = 1 AND status <> 'cancelled'").get(w.id) as { n: number }).n;
     if (miss) out.push({ key: "jrmiss", n: miss, go: "jobrequests", tone: "bad", text: `${plural(miss, "of your job requests", "of your job requests")} marked Missing Info: send what's missing.` });
-    if (unlimited(w) && can(w, "jobs", "edit")) {
+    if ((unlimited(w) && can(w, "jobs", "edit")) || g("jobreq")) {
       const r = db.prepare("SELECT SUM(status = 'new' AND needs_info = 0) AS n, SUM(info_back = 1) AS b FROM job_requests WHERE in_co(subsidiary_id) AND status <> 'cancelled'").get() as { n: number | null; b: number | null };
       if (r.n) out.push({ key: "jrnew", n: r.n, go: "jobrequests", tone: "warn", text: `${plural(r.n, "job request")} waiting to be entered.` });
       if (r.b) out.push({ key: "jrback", n: r.b, go: "jobrequests", tone: "warn", text: `${plural(r.b, "entered job")} with the missing info sent back.` });
@@ -86,21 +107,21 @@ function itemsFor(w: Who): Item[] {
   });
 
   // Reports emailed to the Document Inbox that wait for a person (Document Inbox, Reports tab)
-  if (mayReports(w, true)) add(() => {
+  if (mayReports(w, true) || g("inbox")) add(() => {
     const r = reportsWaiting();
     if (r.w) out.push({ key: "rep", n: r.w, go: "inbox", tone: "warn", text: `${plural(r.w, "emailed report")} waiting to be loaded.`, set: { inboxTab: "reports" } });
     if (r.f) out.push({ key: "repf", n: r.f, go: "inbox", tone: "bad", text: `${plural(r.f, "emailed report")} couldn't be loaded.`, set: { inboxTab: "reports" } });
   });
 
   // Document Inbox: documents the reader wasn't sure of (money: invoices and bills)
-  if (can(w, "inbox") && seesMoney(w)) add(() => {
+  if ((can(w, "inbox") || g("inbox")) && seesMoney(w)) add(() => {
     const n = (db.prepare("SELECT COUNT(*) AS n FROM inbox_docs WHERE status = 'review'").get() as { n: number }).n;
     if (n) out.push({ key: "inbox", n, go: "inbox", tone: "warn", text: `${plural(n, "document")} in the Document Inbox waiting for a person.` });
   });
 
   // Bore Logs: submitted ones to approve (the approvers); ones sent back to you to fix (whoever filled them in)
-  if (can(w, "borelogs")) add(() => {
-    if (can(w, "borelogs", "edit") && isBoreApprover(w)) {
+  if (can(w, "borelogs") || g("bore")) add(() => {
+    if ((can(w, "borelogs", "edit") && isBoreApprover(w)) || g("bore")) {
       const n = (db.prepare("SELECT COUNT(*) AS n FROM bore_logs WHERE in_co(subsidiary_id) AND status = 'submitted'").get() as { n: number }).n;
       if (n) out.push({ key: "boreok", n, go: "borelogs", tone: "warn", text: `${plural(n, "bore log")} submitted and waiting for approval.` });
     }
@@ -109,13 +130,13 @@ function itemsFor(w: Who): Item[] {
   });
 
   // Bids: open bids due in the next 7 days (bids are money)
-  if (can(w, "bids") && seesMoney(w)) add(() => {
+  if ((can(w, "bids") || g("bids")) && seesMoney(w)) add(() => {
     const n = (db.prepare("SELECT COUNT(*) AS n FROM bids WHERE removed_at IS NULL AND status = 'open' AND bid_date BETWEEN ? AND ?").get(today, addDays(today, 7)) as { n: number }).n;
     if (n) out.push({ key: "bids", n, go: "bids", tone: "warn", text: `${plural(n, "bid")} due in the next 7 days.` });
   });
 
   // OQs: people whose soonest OQ runs out in the next 30 days (the OQ team; everyone's OQs)
-  if (can(w, "oq")) add(() => {
+  if (can(w, "oq") || g("oq")) add(() => {
     const until = addDays(today, 30), cols = ["atmos", "enterprise", "etc", "oneok", "fusion"];
     const rows = db.prepare(`SELECT ${cols.join(", ")} FROM oq_people WHERE in_sheet = 1`).all() as Record<string, string | null>[];
     const n = rows.filter((r) => cols.some((c) => { const d = String(r[c] || ""); return /^\d{4}-\d{2}-\d{2}$/.test(d) && d >= today && d <= until; })).length;
@@ -123,7 +144,7 @@ function itemsFor(w: Who): Item[] {
   });
 
   // Fleet: work orders past their scheduled end, and service Tenna reported overdue (on the last report loaded)
-  if (can(w, "fleet")) add(() => {
+  if (can(w, "fleet") || g("fleet")) add(() => {
     const wo = (db.prepare(`SELECT COUNT(*) AS n FROM fleet_wo o JOIN fleet_assets a ON a.id = o.asset_id WHERE a.designation IS NOT 'Disposed'
       AND COALESCE(o.status, '') <> 'Completed' AND o.completed IS NULL AND o.sched_end IS NOT NULL AND substr(o.sched_end, 1, 10) < ?`).get(today) as { n: number }).n;
     if (wo) out.push({ key: "wo", n: wo, go: "fleet", tone: "warn", text: `${plural(wo, "open work order")} past the scheduled date.` });
@@ -132,13 +153,13 @@ function itemsFor(w: Who): Item[] {
   });
 
   // Safety: incident reports still open; daily audits with follow-up still open (the safety pages, change access)
-  if (can(w, "incidents", "edit")) add(() => {
+  if (can(w, "incidents", "edit") || g("safety")) add(() => {
     // as the Incident Reports page: car accidents only for an MVA-only role, or a login held to the Fleet company (incidents.ts mvaOnly)
     const fleet = (db.prepare("SELECT id FROM subsidiaries WHERE name = 'Fleet' COLLATE NOCASE").get() as { id: number } | undefined)?.id;
     const mva = !!w.mvaOnly || (!unlimited(w) && w.company != null && w.company === fleet), n = (db.prepare(`SELECT COUNT(*) AS n FROM incidents WHERE status = 'open'${mva ? ` AND classes LIKE '%"MVA"%'` : ""}`).get() as { n: number }).n;
     if (n) out.push({ key: "inc", n, go: "incidents", tone: "warn", text: `${plural(n, mva ? "car accident report" : "incident report")} still open.` });
   });
-  if (can(w, "audits", "edit")) add(() => {
+  if (can(w, "audits", "edit") || g("safety")) add(() => {
     const n = (db.prepare("SELECT COUNT(*) AS n FROM safety_audits WHERE status = 'open'").get() as { n: number }).n;
     if (n) out.push({ key: "aud", n, go: "audits", tone: "info", text: `${plural(n, "daily safety audit")} with follow-up still open.` });
   });
@@ -173,6 +194,33 @@ attentionRouter.put("/cats", express.json(), (req, res) => {
   db.prepare("UPDATE users SET att_off = ? WHERE id = ?").run(off.length ? JSON.stringify(off) : null, w.id);
   res.json({ ok: true, off });
 });
+/* Giving lines to people: full access only. /people lists the logins (and what each was given); /for/:uid shows one person's
+   categories: which come with their access (auto), which were given, and whether they can open the page the lines go to. */
+const needFullW = (req: express.Request) => { const w = whoIs(req.user!.id); if (!w) throw Object.assign(new Error("Account is inactive"), { status: 401 }); if (!w.full) throw Object.assign(new Error("Giving lines to people is for full access"), { status: 403 }); return w; };
+const send = (res: express.Response, fn: () => unknown) => { try { res.json(fn()); } catch (e) { const er = e as { status?: number; message: string }; res.status(er.status || 500).json({ error: er.status ? er.message : "Something went wrong" }); if (!er.status) console.error("attention:", e); } };
+attentionRouter.get("/people", (req, res) => send(res, () => {
+  needFullW(req);
+  const rows = db.prepare("SELECT id, name, att_give AS g FROM users WHERE active = 1 AND merged_into IS NULL").all() as { id: number; name: string; g: string | null }[];
+  return { people: rows.map((r) => { let given: string[] = []; try { const v = JSON.parse(r.g || "[]"); if (Array.isArray(v)) given = v.map(String).filter((x) => AUTO[x]); } catch { /* none */ } return { id: r.id, name: r.name, given }; }) };
+}));
+attentionRouter.get("/for/:uid", (req, res) => send(res, () => {
+  needFullW(req);
+  const t = whoIs(Number(req.params.uid)); if (!t) throw Object.assign(new Error("That login isn't active"), { status: 404 });
+  const given = givenFor(t.id), money = seesMoney(t);
+  return { name: t.name, full: !!t.full, money, cats: ATT_CATS.map((c) => { const a = AUTO[c.id]; return { id: c.id, label: c.label, auto: !!a?.on(t), given: given.has(c.id), opens: a ? can(t, a.page) : true, page: a?.page ?? "", needMoney: !!a?.money && !money }; }) };
+}));
+attentionRouter.put("/for/:uid", express.json(), (req, res) => send(res, () => {
+  const by = needFullW(req);
+  const t = whoIs(Number(req.params.uid)); if (!t) throw Object.assign(new Error("That login isn't active"), { status: 404 });
+  if (t.full) throw Object.assign(new Error("Full access already gets every line; they choose what shows themselves"), { status: 400 });
+  const money = seesMoney(t), want = Array.isArray(req.body?.given) ? [...new Set((req.body.given as unknown[]).map(String))] : [];
+  const keep = want.filter((x) => AUTO[x] && !(AUTO[x].money && !money) && !AUTO[x].on(t)); // (what their access gives already isn't stored)
+  const was = [...givenFor(t.id)].filter((x) => AUTO[x]).sort(), now = keep.sort();
+  db.prepare("UPDATE users SET att_give = ? WHERE id = ?").run(now.length ? JSON.stringify(now) : null, t.id);
+  const name = (id: string) => ATT_CATS.find((c) => c.id === id)?.label ?? id;
+  if (was.join() !== now.join()) logAccess({ id: by.id, name: by.name }, t.id, "Needs your attention: lines given", `${was.map(name).join(", ") || "none"} → ${now.map(name).join(", ") || "none"}`);
+  return { ok: true, given: now };
+}));
 /** Hide a line ({key, n, sig} as the box showed it), or show it again ({key, show: true}) */
 attentionRouter.post("/hide", express.json(), (req, res) => {
   const w = whoIs(req.user!.id); if (!w) return res.status(401).json({ error: "Account is inactive" });

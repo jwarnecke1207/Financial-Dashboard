@@ -264,7 +264,7 @@ body:has(.map-full) .scrim{z-index:57}body:has(.map-full) .drawer{z-index:58}
 .map-fs{display:flex;align-items:center;gap:6px;font:600 13px var(--f-body,Arial);padding:6px 10px;background:#fff;color:#222;border:0;cursor:pointer}
 .kpi-tap{all:unset;cursor:pointer;display:block}.kpi-tap:hover .kpi,.kpi-tap:focus-visible .kpi{border-color:var(--accent)}.kpi-tap .kpi>span::after{content:" ›";color:var(--accent-text,var(--accent))}
 .pl-sub{background:var(--panel)}.pl-sub th{position:static}
-#tb-btns{position:fixed;top:14px;right:18px;z-index:46;display:flex;gap:8px}#tb-btns[hidden]{display:none}body:has(#layer #drawer) #tb-btns{display:none} /* a side panel open: the two buttons step aside (they'd cover its Close on a phone) */
+#tb-btns{position:fixed;top:14px;right:18px;z-index:46;display:flex;gap:8px}#tb-btns[hidden]{display:none}
 .tb-btn{width:38px;height:38px;border-radius:50%;border:0;background:var(--accent);color:var(--accent-ink,#fff);font:800 17px/1 var(--f-body);box-shadow:0 6px 18px rgba(20,23,43,.25);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
 .tb-btn:hover{transform:translateY(-1px)}.tb-btn:focus-visible{outline:3px solid var(--ink);outline-offset:2px}.tb-btn.on{background:var(--good);color:#fff}
 #tb-menu{position:fixed;top:60px;right:18px;z-index:47;width:min(300px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 48px rgba(20,23,43,.3);padding:10px}
@@ -1227,10 +1227,22 @@ function drawerBtn() {
   const f = d.classList.contains('full'); b.textContent = f ? '⤡ Side panel' : '⤢ Full screen'; b.title = f ? 'Back to a panel on the side' : 'Open this full screen';
   b.style.right = f ? '' : (d.offsetWidth + 10) + 'px'; b.style.left = f ? '12px' : '';
   b.style.display = !f && d.offsetWidth > window.innerWidth - 140 ? 'none' : ''; // no room beside a panel that's nearly the whole screen
+  tbAside();
 }
 window.addEventListener('resize', drawerBtn);
+/** the two round buttons with a side panel open (the owner, 2026-11-12: "make the buttons move to the other side of the screen ... as long as
+   theyre small and out of the way"): just left of the panel, under its Full screen button; when the panel fills the screen (a phone, Full
+   screen), at the bottom right above the Ask button (the bottom left has Back / Close and Full screen). Back to the top right when it closes. */
+function tbAside() {
+  const t = $('#tb-btns'), m = $('#tb-menu'), d = document.getElementById('drawer'); if (!t || !m) return;
+  for (const k of ['top', 'right', 'bottom', 'left']) { t.style[k] = ''; m.style[k] = ''; }
+  if (!d) return;
+  const full = d.classList.contains('full') || d.offsetWidth > window.innerWidth - 140;
+  if (!full) { t.style.right = m.style.right = (d.offsetWidth + 10) + 'px'; t.style.top = '54px'; m.style.top = '100px'; return; }
+  Object.assign(t.style, { right: '14px', top: 'auto', bottom: '76px' }); Object.assign(m.style, { right: '14px', top: 'auto', bottom: '124px' });
+}
 function bindDrawer(d) { d.querySelector('[data-close]')?.addEventListener('click', closeDrawer); d._bind?.(d); }
-function closeDrawer(force) { const d = $('#drawer'); if (force !== true && d?._canClose && !d._canClose()) return false; const after = d?._onClose; $('#layer').innerHTML = ''; after?.(); return true; }
+function closeDrawer(force) { const d = $('#drawer'); if (force !== true && d?._canClose && !d._canClose()) return false; const after = d?._onClose; $('#layer').innerHTML = ''; tbAside(); after?.(); return true; }
 /** may the open panel go? (it can hold unsaved changes: the first try warns, the next one goes ahead) */
 function drawerMayClose() { const d = $('#drawer'); return !d?._canClose || d._canClose(); }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
@@ -5433,18 +5445,51 @@ const ATT_OPEN = {
   inc: () => Object.assign(inq, { status: 'open', year: '', q: '', cls: '', flag: '', shown: 200 }),
   aud: () => Object.assign(auq, { status: 'open', year: '', q: '', flag: '', entity: '', shown: 200 }),
 };
-/** a full-access login picks which kinds of lines its "Needs your attention" shows (routes/attention.ts ATT_CATS, users.att_off) */
+/** Needs your attention, for full access (routes/attention.ts): which kinds of lines show in their own box (ATT_CATS, users.att_off), and
+   lines given to other people on top of what their access gives them (users.att_give; the owner, 2026-11-12: "if i want to give someone
+   one or multiple notifications") */
 async function attCatsDrawer() {
-  const d = openDrawer('<div class="empty small">Loading…</div>'); let cats;
-  try { cats = (await api('/dash/attention/cats')).cats; } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
-  d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Needs your attention</h3><div class="small mute">Tick what you want in your box. Just for you; everyone else's stays as their access gives them.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+  const d = openDrawer('<div class="empty small">Loading…</div>'); let cats, people;
+  try { [cats, people] = await Promise.all([api('/dash/attention/cats').then(x => x.cats), api('/dash/attention/people').then(x => x.people)]); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const catName = id => cats.find(c => c.id === id)?.label || id, byName = (a, b) => bySortName(a.name, b.name);
+  const given = people.filter(p => p.given.length).sort(byName);
+  const found = q => { q = q.trim().toLowerCase(); if (!q) return ''; const l = people.filter(p => p.name.toLowerCase().includes(q)).sort(byName).slice(0, 8);
+    return l.length ? `<ul class="ta-list">${l.map(p => `<li><a href="#" data-attp="${p.id}" style="flex:1">${esc(p.name)}</a>${p.given.length ? `<span class="small mute">${esc(p.given.map(catName).join(', '))}</span>` : ''}</li>`).join('')}</ul>` : '<div class="small mute">Nobody by that name.</div>'; };
+  d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><h3>Needs your attention</h3><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <h4 style="margin:12px 0 2px">Your box</h4><div class="small mute">Tick what you want in your box. Just for you.</div>
     <ul class="ta-list">${cats.map(c => `<li class="${c.on ? '' : 'off'}"><label style="display:flex;gap:10px;align-items:center;flex:1;cursor:pointer"><input type="checkbox" data-attcat="${c.id}"${c.on ? ' checked' : ''}><span style="flex:1">${esc(c.label)}</span><span class="small mute">${c.now ? `${c.now} now` : ''}</span></label></li>`).join('')}</ul>
-    <button class="btn pri" data-attsave>Save</button>`;
+    <button class="btn pri" data-attsave>Save my box</button>
+    <h4 style="margin:24px 0 2px">Give lines to someone</h4><div class="small mute">Everyone gets the lines their access gives them. Give someone more here; they see the counts for their own company and areas.</div>
+    <input type="search" data-attq placeholder="Find a person" autocomplete="off" style="width:100%;margin:8px 0">
+    <div data-attres></div>
+    ${given.length ? `<div class="small mute" style="margin-top:10px">Given now</div><ul class="ta-list">${given.map(p => `<li><a href="#" data-attp="${p.id}" style="flex:1">${esc(p.name)}</a><span class="small mute">${esc(p.given.map(catName).join(', '))}</span></li>`).join('')}</ul>` : ''}`;
   d.querySelector('[data-close]').onclick = closeDrawer;
+  d.querySelector('[data-attq]').addEventListener('input', e => { d.querySelector('[data-attres]').innerHTML = found(e.target.value); });
   d.addEventListener('change', e => { const c = e.target.closest('[data-attcat]'); if (c) c.closest('li').classList.toggle('off', !c.checked); });
+  d.addEventListener('click', e => { const p = e.target.closest('[data-attp]'); if (p) { e.preventDefault(); attGiveDrawer(+p.dataset.attp); } });
   d.querySelector('[data-attsave]').onclick = async () => {
     const off = [...d.querySelectorAll('[data-attcat]')].filter(c => !c.checked).map(c => c.dataset.attcat);
     try { await api('/dash/attention/cats', { method: 'PUT', body: { off } }); toast('Saved'); closeDrawer(); attHomeBox(); } catch (er) { toast(er.message); }
+  };
+}
+/** one person's lines: what their access gives (ticked, fixed), what's given on top (tick to give, untick to take back) */
+async function attGiveDrawer(uid) {
+  const d = openDrawer('<div class="empty small">Loading…</div>'); let r;
+  try { r = await api(`/dash/attention/for/${uid}`); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const pageName = id => ACCESS_PAGES.find(p => p.id === id)?.label || id;
+  d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(r.name)}: Needs your attention</h3><div class="small mute">${r.full ? '' : 'Tick a kind of line to give it to them. The ones that come with their access are ticked already.'}</div></div>
+      <div style="display:flex;gap:6px;align-self:flex-start"><button class="btn sm" data-back>Back</button><button class="btn sm" data-close>Close</button></div></div>
+    ${r.full ? '<div class="empty small">Full access already gets every line; they choose what shows in their own box.</div>' : `<ul class="ta-list">${r.cats.map(c => {
+      const why = c.auto ? 'comes with their access' : c.needMoney ? 'needs the Money tag' : !c.opens ? `they can't open ${esc(pageName(c.page))}: they'll see the count, not the page` : '';
+      return `<li class="${c.auto || c.given ? '' : 'off'}"><label style="display:flex;gap:10px;align-items:center;flex:1;cursor:${c.auto || c.needMoney ? 'default' : 'pointer'}"><input type="checkbox" data-attgive="${c.id}"${c.auto || c.given ? ' checked' : ''}${c.auto || c.needMoney ? ' disabled' : ''}><span style="flex:1">${esc(c.label)}${why ? `<div class="small mute">${why}</div>` : ''}</span></label></li>`; }).join('')}</ul>
+    <button class="btn pri" data-givesave>Save</button>`}`;
+  d.querySelector('[data-close]').onclick = closeDrawer;
+  d.querySelector('[data-back]').onclick = () => attCatsDrawer();
+  d.addEventListener('change', e => { const c = e.target.closest('[data-attgive]'); if (c) c.closest('li').classList.toggle('off', !c.checked); });
+  const sv = d.querySelector('[data-givesave]');
+  if (sv) sv.onclick = async () => {
+    const given = [...d.querySelectorAll('[data-attgive]')].filter(c => c.checked && !c.disabled).map(c => c.dataset.attgive);
+    try { await api(`/dash/attention/for/${uid}`, { method: 'PUT', body: { given } }); toast(`Saved for ${r.name}`); attCatsDrawer(); } catch (er) { toast(er.message); }
   };
 }
 function attHomeBox() {
@@ -5455,7 +5500,7 @@ function attHomeBox() {
     const all = d.items || [], tone = t => (t === 'bad' ? 'var(--bad)' : t === 'warn' ? 'var(--warn)' : 'var(--info)');
     const items = all.filter(i => !i.hidden), nHid = all.length - items.length, shown = attShowHidden ? all : items;
     const pg = it => ATT_PAGE[it.key] || it.go;
-    const where = it => { if (allowedModules().includes(pg(it))) return { here: true }; const co = MODULES.find(m => m.id === pg(it))?.cos?.[0]; return co && co !== S.company ? { co } : {}; };
+    const where = it => { if (allowedModules().includes(pg(it))) return { here: true }; const co = MODULES.find(m => m.id === pg(it))?.cos?.[0]; return co && co !== S.company && COMPANIES.includes(co) ? { co } : {}; }; // (only a company they can open: a line given to them can be for a page they can't)
     const worst = items.some(i => i.tone === 'bad') ? 'var(--bad)' : items.length ? 'var(--warn)' : 'var(--good)';
     // the box in front of a line hides it (it comes back when something new comes in); a hidden line shown again has its box ticked: untick to bring it back
     el.innerHTML = `<div class="card" style="margin-bottom:14px;padding:12px 14px;border-left:4px solid ${worst}">
@@ -5487,7 +5532,7 @@ function attHomeBox() {
       if (it.set?.inboxTab) iq.status = it.set.inboxTab; // the Document Inbox's Reports tab
       if (w.here) return go(page);
       if (w.co) { S.startPage = page; return chooseCompany(w.co); }
-      toast('That page opens from another company: switch company first.');
+      toast("You can't open that page: ask for access to it if you need it.");
     };
   }).catch(() => {});
 }

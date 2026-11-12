@@ -149,7 +149,9 @@ These are choices the company made. Keep them unless someone decides otherwise.
 - Columns: the Edit menu lists the tables on the page; each person ticks which columns show and drags them into order (saved on
   their login; Reset puts the page's own back).
 - Needs your attention: each line opens the right page with the right filter. Full-access logins choose which kinds of lines show in
-  their own box (Edit menu on Home, or "Choose what shows" in the box).
+  their own box (Edit menu on Home, or "Choose what shows" in the box). The same panel has "Give lines to someone": pick a person and
+  tick extra kinds of lines on top of what their access gives them (they see counts for their own company and areas; Bids needs the
+  Money tag). Each change is in the access history. If they can't open that page, the line says so when clicked.
 
 **Permits**
 - The Permits page replaced the Poly Permits workbook. **Each company has its own permits** (all existing ones are Poly

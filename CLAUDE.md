@@ -65,7 +65,10 @@ the technical background for working on the code.
   what the person can do there. Columns on any table: `colsScan`/`colsApply`/`colsDrawer`, saved in the same `tile_prefs` under
   `<page>#t<colHash of the titles>`; header cells keep `data-cio`/`data-cid`; tables whose header spans columns are skipped.
 - Needs your attention: full-access logins pick which kinds of lines show (`ATT_CATS` in routes/attention.ts, `users.att_off`,
-  `GET/PUT /dash/attention/cats`); each line opens its page with its filter (`ATT_PAGE`/`ATT_OPEN`, `S.keepFilters`).
+  `GET/PUT /dash/attention/cats`); each line opens its page with its filter (`ATT_PAGE`/`ATT_OPEN`, `S.keepFilters`). Full access can
+  give a person more kinds of lines on top of their access (`users.att_give`, `AUTO` gates in attention.ts, `/people`, `/for/:uid`,
+  logged with logAccess); given lines use the person's own reach, and money lines still need the Money tag. With a side panel open,
+  the two round buttons move beside it (`tbAside`).
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).
