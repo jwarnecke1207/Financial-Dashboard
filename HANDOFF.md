@@ -79,9 +79,10 @@ Backups page (full access: download a zip any time), and the nightly PC copy if 
 - **Positions** are named sets of boxes shared by everyone in them: Superintendent, Foreman, Permits team, Safety team,
   Fleet Manager, OQ Team. A person can be in several; they get every page any gives and the **widest** whose-data.
 - Superintendents are held to their company and areas (job codes + areas set on Employees + where they were on the
-  Lineup in the last 30 days). They go straight into their company with no chooser.
-- **Choose a company** shows only companies the login can open something in. The dashboard reopens on the last company
-  and page used.
+  Lineup in the last 30 days).
+- **Everyone starts on Choose a company** (the owner, 2026-11-12), even with one company; it shows only the companies the
+  login can open something in, and everyone has "Switch company" in the sidebar. A refresh of the same tab stays on its page;
+  a new sign-in or new tab starts on the chooser. A login that opens no company goes straight in.
 - **Two-step sign-in** (authenticator app) is required for every login; 5 wrong tries locks it. Sign in with Microsoft
   works for linked office logins.
 - Every access change is recorded (Logins → Access change log / a person's History).
