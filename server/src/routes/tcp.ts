@@ -52,6 +52,26 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS tcp_uploads (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, file TEXT, by TEXT, at TEXT NOT NULL DEFAULT (datetime('now')), summary TEXT);
 `);
 
+/* Corrections the owner asked for, kept here so a tracker upload that still has the old value doesn't bring it back: each is applied at
+   start-up and after every tracker upload, only while the cell still has the wrong value, with a note on the setup. */
+const TCP_FIXES: { street: string; field: "on_date" | "off_date" | "sched_on" | "sched_off"; from: string; to: string; why: string }[] = [
+  { street: "1712 Gus Thomasson Rd", field: "on_date", from: "2026-01-10", to: "2026-11-10", why: "the owner, 11/12/2026: the set-up date was a typo for 11/10" },
+];
+function applyFixes(by = "Dashboard update") {
+  let n = 0;
+  for (const f of TCP_FIXES) {
+    const rows = db.prepare(`SELECT id FROM tcp_setups WHERE key = ? AND ${f.field} = ?`).all(addrKey(f.street), f.from) as { id: number }[];
+    for (const r of rows) {
+      db.prepare(`UPDATE tcp_setups SET ${f.field} = ?, notes = trim(notes || char(10) || ?), updated_by = ?, updated_at = datetime('now') WHERE id = ?`).run(f.to, `${f.field.replace("_", " ")} corrected from ${f.from} to ${f.to} (${f.why})`, by, r.id);
+      console.log(`Traffic Control: ${f.street} ${f.field} corrected ${f.from} -> ${f.to}`); n++;
+    }
+  }
+  return n;
+}
+applyFixes();
+/** the same corrections on a row read from the tracker, before it's matched (so it still finds the corrected setup) */
+const fixRow = (v: Record<string, string>) => { for (const f of TCP_FIXES) if (addrKey(v.address) === addrKey(f.street) && v[f.field] === f.from) v[f.field] = f.to; return v; };
+
 export const tcpRouter = Router();
 const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
   try { res.json(fn(req)); } catch (e) {
@@ -302,6 +322,7 @@ tcpRouter.post("/import", express.raw({ type: () => true, limit: "20mb" }), hand
     const sp = splitAddr(loc), notes = at(r, c.notes, 2000), ven = at(r, c.ven, 60);
     const v: Record<string, string> = { job_no: JOB_RE.test(job) ? job : "", address: sp.street, city: sp.city, vendor: /^none$/i.test(ven) ? "" : ven, closure: /^none$/i.test(at(r, c.clo)) ? "" : at(r, c.clo, 60),
       sched_on: dt(r, c.son), on_date: dt(r, c.on), sched_off: dt(r, c.soff), off_date: dt(r, c.off), contact: /^none$/i.test(at(r, c.who)) ? "" : at(r, c.who, 80), notes, checked: at(r, c.ok, 10), contract_no: contractIn(notes) };
+    fixRow(v);
     const key = addrKey(v.address);
     // the same setup: the same address (or job # with no address), then the same setup date, else one not set up yet
     const cand = have.filter((s) => !used.has(s.id) && (key ? s.key === key : !!v.job_no && s.job_no === v.job_no));
@@ -332,6 +353,7 @@ tcpRouter.post("/import", express.raw({ type: () => true, limit: "20mb" }), hand
         db.prepare("UPDATE tcp_setups SET permit_id = ? WHERE id = ? AND permit_id IS NULL").run(permitFor(v.job_no ?? "", key ?? ""), x.id);
       }
     }
+    applyFixes(w.name); // (a correction the sheet still has wrong)
     db.prepare("INSERT INTO tcp_uploads (kind, file, by, summary) VALUES ('tracker', ?, ?, ?)").run(fileName(req), w.name, JSON.stringify(summary));
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }

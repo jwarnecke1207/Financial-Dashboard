@@ -5025,7 +5025,7 @@ const rqBlank = () => ({ address: '', city: '', leak: '', notes: '' });
 MODULES.push({
   id: 'requests', label: 'Permit Requests', title: 'Permit Requests', sub: 'Send in the addresses that need a permit, then follow them here until they are ready to work.',
   mount(root) {
-    root.innerHTML = `<div id="rq-upd"></div><div id="rq-form"></div><div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-end"><div><h2 style="margin:0">Where they stand</h2><div class="small mute" id="rq-sub"></div></div>
+    root.innerHTML = `${allowedModules().includes('permits') ? pmTabs('requests') : ''}<div id="rq-upd"></div><div id="rq-form"></div><div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-end"><div><h2 style="margin:0">Where they stand</h2><div class="small mute" id="rq-sub"></div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><select id="rq-show" class="in" style="width:auto"></select><input id="rq-q" class="in" type="search" placeholder="Address, city or permit #" style="width:220px" value="${esc(rq.q)}"></div></div>
       <div class="tablewrap" id="rq-t" style="margin-top:10px"><div class="empty small">Loading…</div></div></div>`;
     $('#rq-q').oninput = debounce(e => { rq.q = e.target.value; this.drawList(); }, 200);
@@ -7105,10 +7105,10 @@ async function tcpPermitBox(box, id) {
   box.onclick = e => { if (e.target.closest('[data-tcpp]')) { e.preventDefault(); closeDrawer(); tq.q = d.setups[0].job_no || d.setups[0].address; tq.view = 'all'; go('tcp'); } };
 }
 /* Permits and Traffic Control are two tabs of one page (the owner, 2026-11-12: "Id prefer if we could roll this into the permit page") */
-const pmTabs = cur => `<div class="bar" style="gap:6px;margin-bottom:12px" role="tablist">${[['permits', 'Permits'], ['tcp', 'Traffic Control']].map(([id, l]) => `<button class="btn${cur === id ? ' pri' : ''}" data-pmtab="${id}" role="tab" aria-selected="${cur === id}">${l}</button>`).join('')}</div>`;
+const pmTabs = cur => `<div class="bar" style="gap:6px;margin-bottom:12px" role="tablist">${[['permits', 'Permits'], ['tcp', 'Traffic Control'], ['requests', 'Permit Requests']].filter(([id]) => id === cur || allowedModules().includes(id)).map(([id, l]) => `<button class="btn${cur === id ? ' pri' : ''}" data-pmtab="${id}" role="tab" aria-selected="${cur === id}">${l}</button>`).join('')}</div>`;
 document.addEventListener('click', e => { const b = e.target.closest('[data-pmtab]'); if (b && S.view?.id !== b.dataset.pmtab) go(b.dataset.pmtab); });
 MODULES.push({
-  id: 'tcp', page: 'permits', hidden: 1, parent: 'permits', label: 'Traffic Control', title: 'Permits',
+  id: 'tcp', page: 'permits', label: 'Traffic Control', title: 'Permits',
   sub: 'Traffic control: whose barricades are out, when they went up and when they come off. Superintendents and foremen ask for setups and removals from their job pages.',
   async mount(root) {
     const ed = may('permits', 'edit');
@@ -12192,7 +12192,8 @@ async function epOq(id) {
 /* Side menu groups. A page not listed here sits on its own at the top; a group with only one page you can open shows that page on its own. */
 const RAIL_GROUPS = [
   { label: 'Time', ids: ['entry', 'history', 'approval', 'crews', 'lineup', 'payroll'] },
-  { label: 'Jobs', ids: ['jobs', 'bids', 'permits', 'requests', 'jobrequests', 'customers', 'costing'] },
+  { label: 'Jobs', ids: ['jobs', 'bids', 'jobrequests', 'customers', 'costing'] },
+  { label: 'Permits', ids: ['permits', 'tcp', 'requests'] }, // its own folder (the owner, 2026-11-12: "roll permit requests under the permit thing... its own little folder")
   { label: 'Admin', ids: ['employees', 'logins', 'import', 'inbox', 'backup'] },
   { label: 'Fleet', ids: ['fleethome', 'fleet', 'fleetsvc', 'fleetreg'], fleet: 1 }, // in All companies
   { label: 'Safety', ids: ['incidents', 'audits', 'jsas'], fleet: 1 },
