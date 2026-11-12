@@ -147,6 +147,17 @@ These are choices the company made. Keep them unless someone decides otherwise.
 - Expedite jobs are shown first everywhere. Locate tickets over 14 days old and permits expiring within 14 days are
   flagged. Permits are cancelled, not deleted (office can delete; deleted ones can be brought back).
 
+**Traffic Control** (owner, 2026-11-12; Jared runs it; `routes/tcp.ts`)
+- Replaces Jared's "TCP Tracker Poly" workbook: one row per setup (a job can have several). Status from the dates like the
+  sheet's: Removed > Overdue removal (on street past planned removal) > On street > Pending setup > Scheduled. Permits page access.
+- While Jared still uploads the sheet, each upload matches rows by street then setup date; the sheet's filled-in cells win and
+  nothing is deleted. Cancel keeps the row (restorable).
+- Foremen and superintendents ask for a setup or removal from the job page (tag "Ask for traffic control", on the Foreman and
+  Superintendent roles); planning the date answers it.
+- **Rent check:** upload Site Barricade's Open Job Report; each open contract is matched to a setup (contract #, then street,
+  then job #) and listed if still renting while our setup is off, not on Traffic Control, no PO, or another company's (ATM-) job.
+  A contract missing from the newest report is closed on their side. Jared's note per contract is kept. Longhorn: not yet (no report seen).
+
 **Jobs and leak sheets**
 - The Jobs list has a **Created** column and a Created from/to filter (More filters). The date comes from the jobs file's
   date-created column (zzDateCreated / Date Created, loaded on Import → Jobs; it fills blank dates), else the day the job was
