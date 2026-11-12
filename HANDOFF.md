@@ -158,6 +158,10 @@ These are choices the company made. Keep them unless someone decides otherwise.
   when their people's required OQs run out in the next 7 days or ran out in the last 30, from the OQs company without the OQ pages.
   Tapping it lists the people; tapping a person shows their OQs (customer, task, date, and the OQ team's status). Names only, no IDs.
 
+**Everyone has a Home (owner, 2026-11-12)**
+- Home is in everyone's menu. A role whose access doesn't include the Home page gets a simple Home: Needs your attention (with
+  announcements) and a button for each page they can open; no hours or time numbers. Fleet and Safety keep their own first pages.
+
 **Announcements and phone notifications (owner, 2026-11-12)**
 - Pencil menu → Messages: + New announcement (to everyone, or picked people, companies, areas or roles; Important shows red and buzzes phones),
   Sent announcements (who has read each; take one down or put it back). Who can send: full access and roles with the Send

@@ -979,7 +979,7 @@ const mvaLogin = () => S.previewing ? !!S.previewing.mva : !S.full && !!S.access
 const cosOf = id => MODULES.find(m => m.id === id)?.cos, ownsPage = id => !!cosOf(id)?.includes(S.company);
 const OQ_SHARED = ['jobs', 'job', 'employees', 'employee', 'dupes']; // Jobs and Employees in OQs, every company's (the user asked 2026-11-05)
 const MONEY_MODS = new Set(['costing', 'inbox', 'invoices', 'payroll', 'bids']); // money pages: full access or the Money tag (the owner, 2026-11-11)
-const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'invoices' ? !!S.canInvoice && !S.previewing : m.id === 'logins' ? !!S.architect && !S.previewing : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id)).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
+const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'overview' ? true : m.id === 'invoices' ? !!S.canInvoice && !S.previewing : m.id === 'logins' ? !!S.architect && !S.previewing : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id)).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
   .filter(id => !NOT_ROLLED_OUT.has(id))
   .filter(id => OWN_PAGES_CO.includes(S.company) ? ownsPage(id) || id === 'logins' || id === 'backup' || (S.company === OQ_CO && OQ_SHARED.includes(id)) : !(S.company && cosOf(id) && !cosOf(id).includes(S.company)))
   .sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b) - ownsPage(a) : 0); // Fleet and Safety open on their own first page
@@ -1763,6 +1763,7 @@ MODULES.push({
       };
       return k === 'permits' ? homePermits(root) : homeField(root);
     }
+    if (!may('overview')) return homeBasic(root); // (no Home page in their access: the simple one)
     this.mountGeneral(root);
   },
   mountGeneral(root) {
@@ -1777,6 +1778,16 @@ MODULES.push({
     attUpdate();
   }
 });
+/* Everyone has a Home (the owner, 2026-11-12: "everyone should have some sort of home page"). A login whose access doesn't include the Home
+   page (its hours and time numbers) gets this one: Needs your attention (with announcements) above, then a button for each page they can open.
+   Nothing here loads data their access doesn't already give them. */
+function homeBasic(root) {
+  const sub = $('#main .head p'); if (sub) sub.textContent = 'What needs you, and your pages.';
+  $('#head-actions').innerHTML = '';
+  const mine = allowedModules().filter(id => id !== 'overview').map(id => MODULES.find(m => m.id === id)).filter(m => m && !m.hidden);
+  root.innerHTML = mine.length ? `<h2 style="font-size:16px;margin:4px 0 10px">Your pages</h2><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px">${mine.map(m => `<button class="card" data-hbgo="${esc(m.id)}" style="text-align:left;cursor:pointer;padding:14px 16px;border:1px solid var(--line);font:inherit;color:inherit"><b style="font-size:15px">${esc(m.title || m.label)}</b>${typeof m.sub === 'string' && m.sub ? `<div class="small mute" style="margin-top:4px">${esc(m.sub)}</div>` : ''}</button>`).join('')}</div>` : '';
+  root.onclick = e => { const b = e.target.closest('[data-hbgo]'); if (b) go(b.dataset.hbgo); };
+}
 /** the Daily time entry tile: its week arrows, the two filters and the table (attUpdate fills them) */
 function attMount(box) {
   box.classList.add('att-tile');

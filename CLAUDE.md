@@ -74,6 +74,8 @@ the technical background for working on the code.
   repeats the OQ page's required-task rule (oqPrep / oqTaskPerson / oqReqFor in index.html) on the server: change one, change the other
   (checked equal on the test copy 2026-11-12); supers = their company + `lineupAreas`, foremen = `crewOf` (oq.ts); opens in the box
   (`attOqDue`).
+- Everyone has Home (`allowedModules`: overview always); without the `overview` page in their access it's `homeBasic()` (attention box +
+  page buttons, no time data). Don't make Home load data a page's own access doesn't give.
 - Announcements and phone notifications (`routes/notify.ts`, `src/push.ts`, `web/sw.js`, `web/manifest.webmanifest`): announcements go
   to everyone or companies/areas/roles (recipients fixed at send: `announcement_to`; read receipts `announcement_reads`); senders = full
   access or the `announce` tag. Web push is done by hand (RFC 8291 encryption checked against the RFC's example; VAPID key pair made
