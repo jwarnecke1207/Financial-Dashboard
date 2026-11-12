@@ -264,7 +264,7 @@ body:has(.map-full) .scrim{z-index:57}body:has(.map-full) .drawer{z-index:58}
 .map-fs{display:flex;align-items:center;gap:6px;font:600 13px var(--f-body,Arial);padding:6px 10px;background:#fff;color:#222;border:0;cursor:pointer}
 .kpi-tap{all:unset;cursor:pointer;display:block}.kpi-tap:hover .kpi,.kpi-tap:focus-visible .kpi{border-color:var(--accent)}.kpi-tap .kpi>span::after{content:" ›";color:var(--accent-text,var(--accent))}
 .pl-sub{background:var(--panel)}.pl-sub th{position:static}
-#tb-btns{position:fixed;top:14px;right:18px;z-index:46;display:flex;gap:8px}#tb-btns[hidden]{display:none}
+#tb-btns{position:fixed;top:14px;right:18px;z-index:46;display:flex;gap:8px}#tb-btns[hidden]{display:none}body:has(#layer #drawer) #tb-btns{display:none} /* a side panel open: the two buttons step aside (they'd cover its Close on a phone) */
 .tb-btn{width:38px;height:38px;border-radius:50%;border:0;background:var(--accent);color:var(--accent-ink,#fff);font:800 17px/1 var(--f-body);box-shadow:0 6px 18px rgba(20,23,43,.25);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
 .tb-btn:hover{transform:translateY(-1px)}.tb-btn:focus-visible{outline:3px solid var(--ink);outline-offset:2px}.tb-btn.on{background:var(--good);color:#fff}
 #tb-menu{position:fixed;top:60px;right:18px;z-index:47;width:min(300px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 48px rgba(20,23,43,.3);padding:10px}
