@@ -262,6 +262,9 @@ invoices.ts; each added once and logged)
 **Safety** (company "Safety")
 - Incident Reports follow the First Call form; the Fleet company shows only vehicle accidents (MVA).
 - JSAs and Daily Safety Audits are **Submit and lock**: after submitting, only full access can change them.
+- **+ New JSA** (Choose a company and the sidebar) is only for foremen and superintendents (the owner, 2026-11-12): the "New JSA
+  button" tag on a role in Logins (Foreman, Superintendent, Bore Superintendent have it). The server takes a new JSA only from that
+  tag, the JSAs page with Change, or full access.
 - Every signature can be drawn or typed.
 
 **OQs** (company "OQs")
