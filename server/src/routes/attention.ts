@@ -1,10 +1,11 @@
 import express, { Router } from "express";
-import { db } from "../db";
+import { db, jobArea } from "../db";
 import { whoIs, can, unlimited, seesMoney, Who, requestCompanyName } from "../access";
 import { logAccess } from "../accessLog";
 import { approvalNeeds } from "./approval";
 import { permitSummary } from "./permits";
 import { isBoreApprover } from "./boreLogs";
+import { lineupAreas } from "./lineup";
 import { addDays } from "../shared";
 import { reportsWaiting, mayReports } from "../agent/reports";
 import "../permitCo"; // in_co(): the page's company (mounted behind permitCoScope)
@@ -42,6 +43,7 @@ export const ATT_CATS: { id: string; label: string; keys: string[] }[] = [
   { id: "oq", label: "OQs running out", keys: ["oq"] },
   { id: "fleet", label: "Fleet: work orders and services overdue", keys: ["wo", "pm"] },
   { id: "safety", label: "Safety: open incident reports and audits", keys: ["inc", "aud"] },
+  { id: "newjobs", label: "New job numbers in my areas", keys: ["newjobs"] },
 ];
 const catOf = (key: string) => ATT_CATS.find((c) => c.keys.includes(key))?.id ?? "";
 /* Lines given to a person (the owner, 2026-11-12: "I want to be able to assign notifications to people ... the ones that are automatically
@@ -62,7 +64,25 @@ const AUTO: Record<string, { page: string; on: (w: Who) => boolean; money?: bool
   oq: { page: "oq", on: (w) => can(w, "oq") },
   fleet: { page: "fleet", on: (w) => can(w, "fleet") },
   safety: { page: "incidents", on: (w) => can(w, "incidents", "edit") || can(w, "audits", "edit") },
+  newjobs: { page: "jobs", on: (w) => isSuper(w) },
 };
+/* New job numbers (the owner, 2026-11-12: "when i upload jobs for any area, the superintendents of that area should all see updates on new job
+   numbers"): every superintendent (a role whose name says superintendent) sees the job numbers added in their areas (lineupAreas: their
+   assigned areas and job codes, and the areas they run on the Lineup) since they last pressed "Got it" (users.jobs_seen_at), at most the
+   last 14 days, and never from before this went in (meta job_news_start). Any new job number counts: the jobs file upload, a job entered
+   by hand, a job request entered. Others can be given it like any line. */
+try { db.exec("ALTER TABLE users ADD COLUMN jobs_seen_at TEXT"); } catch { /* there already */ }
+db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('job_news_start', datetime('now'))").run();
+function isSuper(w: Who) { return !!db.prepare("SELECT 1 AS x FROM user_positions up JOIN access_positions a ON a.id = up.pos_id WHERE up.user_id = ? AND lower(a.name) LIKE '%superintendent%' LIMIT 1").get(w.id); }
+export function newJobsFor(w: Who) {
+  const start = (db.prepare("SELECT value AS v FROM meta WHERE key = 'job_news_start'").get() as { v: string } | undefined)?.v ?? "";
+  const seen = (db.prepare("SELECT jobs_seen_at AS v FROM users WHERE id = ?").get(w.id) as { v: string | null } | undefined)?.v ?? "";
+  const floor = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 19).replace("T", " ");
+  const since = [start, seen, floor].sort().pop()!, A = unlimited(w) && !w.areas.length ? null : lineupAreas(w);
+  const rows = db.prepare(`SELECT j.job_number AS no, j.description AS d, j.created_at AS at, s.name AS co FROM jobs j LEFT JOIN subsidiaries s ON s.id = j.subsidiary_id
+    WHERE j.active = 1 AND j.created_at > ? ORDER BY j.created_at DESC, j.job_number LIMIT 2000`).all(since) as { no: string; d: string; at: string; co: string | null }[];
+  return rows.map((r) => ({ ...r, area: jobArea(r.no) })).filter((r) => !A || A.has(r.area));
+}
 const offFor = (w: Who) => { if (!w.full) return new Set<string>(); try { const v = JSON.parse((db.prepare("SELECT att_off AS v FROM users WHERE id = ?").get(w.id) as { v: string | null } | undefined)?.v || "[]"); return new Set<string>(Array.isArray(v) ? v.map(String) : []); } catch { return new Set<string>(); } };
 const iso = () => new Date().toISOString().slice(0, 10);
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
@@ -163,6 +183,13 @@ function itemsFor(w: Who): Item[] {
     const n = (db.prepare("SELECT COUNT(*) AS n FROM safety_audits WHERE status = 'open'").get() as { n: number }).n;
     if (n) out.push({ key: "aud", n, go: "audits", tone: "info", text: `${plural(n, "daily safety audit")} with follow-up still open.` });
   });
+
+  // New job numbers in their areas since they last pressed "Got it" (superintendents; anyone it's given to)
+  if (AUTO.newjobs.on(w) || g("newjobs")) add(() => {
+    const l = newJobsFor(w); if (!l.length) return;
+    const areas = [...new Set(l.map((x) => x.area))].sort();
+    out.push({ key: "newjobs", n: l.length, go: "jobs", tone: "info", text: `${plural(l.length, "new job number")} in ${areas.length > 4 ? "your areas" : areas.join(", ")}: ${l.slice(0, 3).map((x) => x.no).join(", ")}${l.length > 3 ? "…" : ""}` });
+  });
   return out;
 }
 
@@ -220,6 +247,16 @@ attentionRouter.put("/for/:uid", express.json(), (req, res) => send(res, () => {
   const name = (id: string) => ATT_CATS.find((c) => c.id === id)?.label ?? id;
   if (was.join() !== now.join()) logAccess({ id: by.id, name: by.name }, t.id, "Needs your attention: lines given", `${was.map(name).join(", ") || "none"} → ${now.map(name).join(", ") || "none"}`);
   return { ok: true, given: now };
+}));
+/** the new job numbers behind the line, and "Got it" (they're seen: the line goes until more come in) */
+attentionRouter.get("/newjobs", (req, res) => send(res, () => {
+  const w = whoIs(req.user!.id); if (!w) throw Object.assign(new Error("Account is inactive"), { status: 401 });
+  if (!(w.full || AUTO.newjobs.on(w) || givenFor(w.id).has("newjobs"))) throw Object.assign(new Error("Not for your login"), { status: 403 });
+  return { jobs: newJobsFor(w).slice(0, 300).map((j) => ({ no: j.no, desc: j.d, area: j.area, at: j.at, company: j.co || "" })) };
+}));
+attentionRouter.post("/newjobs/seen", (req, res) => send(res, () => {
+  const w = whoIs(req.user!.id); if (!w) throw Object.assign(new Error("Account is inactive"), { status: 401 });
+  db.prepare("UPDATE users SET jobs_seen_at = datetime('now') WHERE id = ?").run(w.id); return { ok: true };
 }));
 /** Hide a line ({key, n, sig} as the box showed it), or show it again ({key, show: true}) */
 attentionRouter.post("/hide", express.json(), (req, res) => {

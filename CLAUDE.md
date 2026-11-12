@@ -68,7 +68,9 @@ the technical background for working on the code.
   `GET/PUT /dash/attention/cats`); each line opens its page with its filter (`ATT_PAGE`/`ATT_OPEN`, `S.keepFilters`). Full access can
   give a person more kinds of lines on top of their access (`users.att_give`, `AUTO` gates in attention.ts, `/people`, `/for/:uid`,
   logged with logAccess); given lines use the person's own reach, and money lines still need the Money tag. With a side panel open,
-  the two round buttons move beside it (`tbAside`).
+  the two round buttons move beside it (`tbAside`). New job numbers: superintendents (role name has "superintendent") get a line for
+  jobs added in their areas (`newJobsFor`: `lineupAreas`, `jobs.created_at` after `users.jobs_seen_at` / meta `job_news_start`, last
+  14 days); it opens `newJobsDrawer()`, whose Got it sets `jobs_seen_at`.
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).

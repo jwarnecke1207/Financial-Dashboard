@@ -152,6 +152,8 @@ These are choices the company made. Keep them unless someone decides otherwise.
   their own box (Edit menu on Home, or "Choose what shows" in the box). The same panel has "Give lines to someone": pick a person and
   tick extra kinds of lines on top of what their access gives them (they see counts for their own company and areas; Bids needs the
   Money tag). Each change is in the access history. If they can't open that page, the line says so when clicked.
+- New job numbers: every superintendent gets a line when job numbers are added in their areas (the jobs upload, or any job entered).
+  It opens the list (each job opens its page); Got it clears it until more come in. Others can be given it like any line.
 
 **Permits**
 - The Permits page replaced the Poly Permits workbook. **Each company has its own permits** (all existing ones are Poly

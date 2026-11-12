@@ -5492,6 +5492,18 @@ async function attGiveDrawer(uid) {
     try { await api(`/dash/attention/for/${uid}`, { method: 'PUT', body: { given } }); toast(`Saved for ${r.name}`); attCatsDrawer(); } catch (er) { toast(er.message); }
   };
 }
+/** New job numbers in my areas (routes/attention.ts newJobsFor): the list, each opening its job; Got it clears the line until more come in */
+async function newJobsDrawer() {
+  const d = openDrawer('<div class="empty small">Loading…</div>'); let jobs;
+  try { jobs = (await api('/dash/attention/newjobs')).jobs; } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  const day = at => { const t = new Date(at.replace(' ', 'T') + 'Z'); return isNaN(t) ? '' : t.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' }); };
+  d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>New job numbers</h3><div class="small mute">Added in your areas since you last pressed Got it.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    ${jobs.length ? `<div class="tablewrap"><table><thead><tr><th>Job</th><th>Description</th><th>Area</th><th>Added</th></tr></thead><tbody>${jobs.map(j => `<tr><td>${S.JOBS?.has(j.no) ? `<a href="#" data-nj="${esc(j.no)}">${esc(j.no)}</a>` : esc(j.no)}</td><td>${esc(j.desc || '')}</td><td>${esc(j.area)}</td><td>${day(j.at)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty small">Nothing new.</div>'}
+    <div style="margin-top:12px"><button class="btn pri" data-njok>Got it</button> <span class="small mute">The line goes away until more come in.</span></div>`;
+  d.querySelector('[data-close]').onclick = closeDrawer;
+  d.addEventListener('click', e => { const a = e.target.closest('[data-nj]'); if (a) { e.preventDefault(); closeDrawer(); openJob(a.dataset.nj); } });
+  d.querySelector('[data-njok]').onclick = async () => { try { await api('/dash/attention/newjobs/seen', { method: 'POST' }); closeDrawer(); attHomeBox(); } catch (er) { toast(er.message); } };
+}
 function attHomeBox() {
   const body = $('#body'); if (!body) return;
   let el = $('#home-att'); if (!el) { body.insertAdjacentHTML('beforebegin', '<div id="home-att"></div>'); el = $('#home-att'); }
@@ -5528,6 +5540,7 @@ function attHomeBox() {
       const a = e.target.closest('[data-att]'); if (!a) return; e.preventDefault();
       // (the link's number is its place in every line, hidden ones too: reading it from the shown ones opened the wrong line once one was hidden)
       const it = all[+a.dataset.att]; if (!it) return; const w = where(it), page = pg(it);
+      if (it.key === 'newjobs') return newJobsDrawer(); // (the list itself, each opening its job)
       ATT_OPEN[it.key]?.(); S.keepFilters = !!ATT_OPEN[it.key]; // (the page opens with these filters instead of its usual ones)
       if (it.set?.inboxTab) iq.status = it.set.inboxTab; // the Document Inbox's Reports tab
       if (w.here) return go(page);
