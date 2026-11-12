@@ -1186,6 +1186,7 @@ function navGoBack() {
 document.addEventListener('click', e => { if (e.target.closest('#navback')) navBack(); });
 new MutationObserver(() => navDraw()).observe(document.getElementById('layer') || document.body, { childList: true });
 function go(id, back) {
+  if (S.chosen && S.uid && S.annNudged !== S.uid) { S.annNudged = S.uid; setTimeout(annNudge, 1200); } // (once a sign-in: announcements for someone with no Home)
   if (!drawerMayClose()) return; // a panel with unsaved changes (Roles and access): warned once, the next try goes ahead
   S.navBack = !!back || !!S.keepFilters; S.keepFilters = false; // going back to a page keeps the filters it had (the owner, 2026-11-11); opening it fresh sets them as usual; a Needs-your-attention line sets them (keepFilters)
   if (id === 'access') id = 'logins'; // the Access page was folded into Logins (2026-11-10): old links and bookmarks
@@ -5473,6 +5474,23 @@ async function annBox(el) {
     try { await api(`/dash/notify/ann/${b.dataset.annok}/read`, { method: 'POST' }); } catch (er) { b.disabled = false; return toast(er.message); }
     annBox(el);
   };
+}
+/** someone whose login has no Home never sees the Needs your attention box: their announcements not read yet open in a panel, each with
+    Got it, once each time they sign in (until they press it) */
+async function annNudge() {
+  if (allowedModules().includes('overview') || S.previewing || $('#drawer')) return;
+  let r; try { r = await api('/dash/notify/ann'); } catch { return; }
+  const un = r.items.filter(a => !a.read); if (!un.length || $('#drawer')) return;
+  const d = openDrawer(''), draw = () => {
+    const left = un.filter(a => !a.done);
+    if (!left.length) return closeDrawer();
+    d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><h3>Announcements</h3><button class="btn sm" data-close style="align-self:flex-start">Later</button></div>
+      ${left.map(a => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap">${a.important ? '<span class="pill" style="background:var(--bad);color:#fff;border-color:var(--bad)">Important</span>' : ''}<b style="flex:1">${esc(a.title)}</b><span class="small mute">${esc(a.by || '')} · ${annWhen(a.at)}</span></div>${a.body ? `<div style="margin:6px 0">${annBodyHtml(a.body)}</div>` : ''}<button class="btn sm pri" data-annok="${a.id}">Got it</button></div>`).join('')}`;
+    d.querySelector('[data-close]').onclick = closeDrawer;
+  };
+  d.addEventListener('click', async e => { const b = e.target.closest('[data-annok]'); if (!b) return; b.disabled = true;
+    try { await api(`/dash/notify/ann/${b.dataset.annok}/read`, { method: 'POST' }); un.find(a => a.id === +b.dataset.annok).done = true; draw(); } catch (er) { b.disabled = false; toast(er.message); } });
+  draw();
 }
 const annRefresh = () => { annBox($('#land-ann')); if ($('#home-att')?.isConnected) attHomeBox(); }; // (on Home they're in the Needs your attention box)
 async function annPastDrawer() {
