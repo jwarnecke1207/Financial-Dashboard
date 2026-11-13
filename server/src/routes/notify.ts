@@ -37,6 +37,20 @@ const handle = (fn: (req: Request) => unknown) => async (req: Request, res: expr
 };
 const me = (req: Request): Who => { const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive"); return w; };
 const maySend = (w: Who) => w.full || can(w, "announce", "edit");
+/* The Safety team sends announcements too (the owner, 2026-11-13: "id also like the safety team to have the ability to send announcements"):
+   once, every role with "safety" in its name gets the Send announcements tag (logged on the role; take it off in Logins > Roles). */
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'safety_announce_2026'").get()) {
+  const got: string[] = [];
+  for (const r of db.prepare("SELECT id, name, access FROM access_positions WHERE name LIKE '%safety%'").all() as { id: number; name: string; access: string }[]) {
+    try {
+      const a = JSON.parse(r.access || "{}"); a.pages = a.pages || {}; if (a.pages.announce === "edit") continue;
+      a.pages.announce = "edit"; db.prepare("UPDATE access_positions SET access = ?, updated_by = 'Dashboard update', updated_at = datetime('now') WHERE id = ?").run(JSON.stringify(a), r.id);
+      logAccess({ id: null, name: "Dashboard update" } as never, null, `Position ${r.name}`, "Send announcements: added (the owner asked for the Safety team to send announcements)"); got.push(r.name);
+    } catch (e) { console.error("safety announce", e); }
+  }
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('safety_announce_2026', ?)").run(JSON.stringify({ at: new Date().toISOString(), roles: got }));
+  console.log(`Send announcements given to: ${got.join(", ") || "no role with safety in its name"}`);
+}
 const sender = (req: Request) => { const w = me(req); if (!maySend(w)) throw new HttpError(403, "Sending announcements is for full access and roles with the Send announcements tag"); return w; };
 const str = (v: unknown, n: number) => (v == null ? "" : String(v)).replace(/\r\n/g, "\n").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, n);
 

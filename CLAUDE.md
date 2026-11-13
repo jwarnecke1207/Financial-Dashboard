@@ -91,7 +91,7 @@ the technical background for working on the code.
   page buttons, no time data). Don't make Home load data a page's own access doesn't give.
 - Announcements and phone notifications (`routes/notify.ts`, `src/push.ts`, `web/sw.js`, `web/manifest.webmanifest`): announcements go
   to everyone or companies/areas/roles (recipients fixed at send: `announcement_to`; read receipts `announcement_reads`); senders = full
-  access or the `announce` tag. Web push is done by hand (RFC 8291 encryption checked against the RFC's example; VAPID key pair made
+  access or the `announce` tag (the Safety team role has it: owner 2026-11-13, meta `safety_announce_2026`). Web push is done by hand (RFC 8291 encryption checked against the RFC's example; VAPID key pair made
   once in meta `vapid_keys`, never shown); only real push-service hosts are sent to (`PUSH_HOSTS`). `pushAttention()` every 30 min,
   6 AM-7 PM Central, sends new or grown attention lines (`users.push_att_state`). The service worker caches nothing.
 - 3D job models (`routes/models.ts`, page `models`, named RoboBid in the menu, under Jobs): self-contained model pages Claude builds per job (drawings + USGS 1-m lidar

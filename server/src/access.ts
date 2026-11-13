@@ -271,7 +271,7 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'access_positions_seeded'")
   const seed: { name: string; access: { pages: Record<string, Level>; limit: Limit; companies?: number[]; mva?: boolean }; home: string }[] = [
     { name: "Superintendent", access: { pages: { ...SUPER_DEFAULT }, limit: "company" }, home: "field" },
     { name: "Permits team", access: { pages: { overview: "view", lineup: "view", crews: "view", jobs: "view", permits: "edit", requests: "edit", employees: "view" }, limit: "none" }, home: "permits" },
-    { name: "Safety team", access: { pages: { incidents: "edit", audits: "edit", jsas: "edit", fleet: "view", lineup: "view", crews: "view", jobs: "view", employees: "view" }, limit: "none" }, home: "" },
+    { name: "Safety team", access: { pages: { incidents: "edit", audits: "edit", jsas: "edit", fleet: "view", lineup: "view", crews: "view", jobs: "view", employees: "view", announce: "edit" }, limit: "none" }, home: "" },
     ...(fleet ? [{ name: "Fleet Manager", access: { pages: { fleet: "edit", incidents: "view", jsas: "view", audits: "view" } as Record<string, Level>, limit: "companies" as Limit, companies: [fleet], mva: true }, home: "" }] : []),
   ];
   const same = (a: Record<string, string>, b: Record<string, string>) => Object.keys(a).length === Object.keys(b).length && Object.entries(a).every(([k, v]) => b[k] === v);
