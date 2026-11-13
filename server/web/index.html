@@ -1005,6 +1005,7 @@ function popOut() {
   const q = new URLSearchParams({ pop: '1', page: S.view.id, co: S.company || '' });
   if (S.view.id === 'job' && S.jobPage != null) q.set('job', S.jobPage);
   if (S.view.id === 'employee' && S.empPage != null) q.set('emp', S.empPage);
+  if (S.view.id === 'customer' && S.custPage != null) q.set('cust', S.custPage);
   const sw = screen.availWidth || 1600, sh = screen.availHeight || 1000, w = Math.round(Math.max(800, Math.min(sw * 0.7, 1400))), h = Math.round(Math.max(600, sh * 0.85));
   const win = window.open(location.pathname + '?' + q + '#' + S.view.id, 'bobcat-' + Date.now(), `popup,width=${w},height=${h}`);
   if (!win) toast('The browser blocked the new window: allow pop-ups for this site, then try again.');
@@ -1029,7 +1030,7 @@ const SUPER_PAGES = { overview: 'view', entry: 'edit', jobs: 'view', history: 'e
    rolling that out either"). Everyone's boxes stay as they are; take a page out of this list to bring it back. */
 const NOT_ROLLED_OUT = new Set(); // pages built but hidden from everyone (empty: Billing was removed 2026-11-10, Invoices does its job)
 const may = (page, level = 'view') => { if (NOT_ROLLED_OUT.has(page)) return false; const P = S.previewing; if (P) { const v = P.pages[page]; return level === 'view' ? !!v : v === 'edit'; } const v = S.access?.pages?.[page]; return S.full || v === 'edit' || (level === 'view' && v === 'view'); };
-const PAGE_OF = { job: 'jobs', employee: 'employees', dupes: 'employees' };
+const PAGE_OF = { job: 'jobs', employee: 'employees', dupes: 'employees', customer: 'customers' };
 /* Fleet and Safety have their own pages (a page's cos lists the companies it belongs to): Fleet the assets and its vehicle accidents, Safety
    every incident report. The other companies don't show those pages; All companies shows everything. */
 const FLEET_CO = 'Fleet', SAFETY_CO = 'Safety', OQ_CO = 'OQs', OWN_PAGES_CO = [FLEET_CO, SAFETY_CO, OQ_CO]; // OQs: the OQ Department (logins with the OQs page)
@@ -1214,7 +1215,7 @@ async function accessCleanupDrawer() {
 /* ============ Back: the places you've been (page, the job or person open there, and how far down you were) ============ */
 const NAV = { stack: [], cur: null };
 function navReset() { NAV.stack = []; NAV.cur = null; navDraw(); }
-function navLabel(e) { return e.id === 'job' ? 'job ' + (e.job || '') : e.id === 'employee' ? (S.EMPS.get(String(e.emp))?.name || 'employee') : (MODULES.find(m => m.id === e.id)?.label || e.id); }
+function navLabel(e) { return e.id === 'job' ? 'job ' + (e.job || '') : e.id === 'employee' ? (S.EMPS.get(String(e.emp))?.name || 'employee') : e.id === 'customer' ? (S.CUST?.get(e.cust)?.name || e.cust || 'customer') : (MODULES.find(m => m.id === e.id)?.label || e.id); }
 function navDraw() {
   const b = $('#navback'); if (!b) return; const top = NAV.stack[NAV.stack.length - 1];
   b.hidden = !S.chosen && !NAV.cur; b.disabled = !top && !$('#drawer');
@@ -1232,7 +1233,7 @@ window.addEventListener('popstate', () => {
 });
 function navGoBack() {
   const e = NAV.stack.pop(); if (!e) return navDraw();
-  S.jobPage = e.job; S.empPage = e.emp; go(e.id, true);
+  S.jobPage = e.job; S.empPage = e.emp; S.custPage = e.cust; go(e.id, true);
   // put the page back where it was scrolled to (pages that load their data take a moment to get tall enough)
   let tries = 0; const want = e.y || 0, boxes = e.boxes || [];
   const put = () => {
@@ -1253,7 +1254,7 @@ function go(id, back) {
   const ok = allowedModules(); if (!ok.includes(id)) id = ok[0];
   // remember where you were before going somewhere else (the same page, job or person again isn't a new place)
   let moved = false;
-  if (!back && NAV.cur && id && !(NAV.cur.id === id && (id !== 'job' || NAV.cur.job === S.jobPage) && (id !== 'employee' || NAV.cur.emp === S.empPage))) {
+  if (!back && NAV.cur && id && !(NAV.cur.id === id && (id !== 'job' || NAV.cur.job === S.jobPage) && (id !== 'employee' || NAV.cur.emp === S.empPage) && (id !== 'customer' || NAV.cur.cust === S.custPage))) {
     NAV.stack.push({ ...NAV.cur, y: window.scrollY, boxes: [...document.querySelectorAll('#body .tablewrap')].map(b => b.scrollTop) }); // lists scroll inside their own box too if (NAV.stack.length > 60) NAV.stack.shift(); moved = true;
   }
   if (!id) { $('#main').innerHTML = pvBar() + `<div class="empty" style="margin-top:40px">${S.previewing ? `There are no pages here for ${esc(S.previewing.who)}${S.company ? ' in ' + esc(S.company) : ''}. Tick some pages for them on Logins.` : 'Your login can\'t open any pages yet. Ask an admin to give you access.'}</div>`; return; }
@@ -1267,8 +1268,8 @@ function go(id, back) {
   root.insertAdjacentHTML('beforeend', `<div class="head"><div><h1>${esc(S.view.title)}</h1><p>${esc(S.view.sub || '')}</p></div><div id="head-actions"></div></div><div id="body"></div>`);
   S.view.mount($('#body'));
   try { if (moved) history.pushState({ bobcat: 1 }, '', '#' + S.view.id); else history.replaceState({ bobcat: 1 }, '', '#' + S.view.id); } catch {}
-  NAV.cur = { id: S.view.id, job: S.jobPage, emp: S.empPage }; navDraw(); askFabSync(); tbSync();
-  if (S.popped) try { sessionStorage.setItem('bobcat-pop', JSON.stringify({ co: S.company || '', page: S.view.id, job: S.jobPage ?? '', emp: S.empPage ?? '' })); } catch { /* fine */ } // this window comes back here on refresh
+  NAV.cur = { id: S.view.id, job: S.jobPage, emp: S.empPage, cust: S.custPage }; navDraw(); askFabSync(); tbSync();
+  if (S.popped) try { sessionStorage.setItem('bobcat-pop', JSON.stringify({ co: S.company || '', page: S.view.id, job: S.jobPage ?? '', emp: S.empPage ?? '', cust: S.custPage ?? '' })); } catch { /* fine */ } // this window comes back here on refresh
   if (!S.previewing && !S.popped && S.uid) try { sessionStorage.setItem('bobcat-tab', JSON.stringify({ u: S.uid, co: S.company, page: PAGE_OF[S.view.id] || S.view.id })); } catch { /* fine */ } // a refresh of this tab comes back here
 }
 
@@ -2684,7 +2685,8 @@ MODULES.push({
     $('#jp-k').innerHTML = kp('Total hours', fmtH(sum(ents)), `${ents.length.toLocaleString()} entries`) + kp('This week', fmtH(hrs(x => x.d >= wk0)), 'since Monday') + kp('Last 30 days', fmtH(hrs(x => x.d >= d30)), 'hours') +
       kp('Crew', crewSet.size.toLocaleString(), 'different people') + kp('First / last', first ? `<span style="font-size:18px">${fmtD(first)}<br>${fmtD(last)}</span>` : '—', 'days with time') + (S.notesSince && noteDays.size ? kp('Days missing notes', missDays ? `<span style="color:var(--bad)">${missDays}</span>` : '0', `of ${noteDays.size} days`) : '');
     const fld = (k, v) => `<div><div class="mute small">${k}</div><div>${v || '<span class="mute">—</span>'}</div></div>`;
-    $('#jp-det').innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px">${fld('Company', esc(j.comp))}${fld('Customer', esc(cs ? custLabel(j.cust) : j.cust))}${fld('Status', j.status ? (j.status === 'open' ? 'Open' : 'Closed') : '')}${j.closed && j.closedAt ? fld('Closed', esc(fmtD(j.closedAt.slice(0, 10)) + (j.closedBy ? ' by ' + j.closedBy : ''))) : ''}${fld('Contact', esc(j.contact))}${fld('Contract', esc(j.contract))}${fld('AFE / PO / ref', esc(j.afe))}</div>${j.notes ? `<div style="margin-top:14px"><div class="mute small">Notes</div><div style="white-space:pre-wrap">${esc(j.notes)}</div></div>` : ''}${S.useArchive ? '' : `<div class="mute small" style="margin-top:12px">Time before ${esc(S.archiveBefore.slice(0, 4))} is in the archive. Tick Include archive on the left to see it.</div>`}`;
+    $('#jp-det').innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px">${fld('Company', esc(j.comp))}${fld('Customer', j.cust && S.CUST?.has(j.cust) && may('customers') ? `<a href="#" data-custgo="${esc(j.cust)}">${esc(cs ? custLabel(j.cust) : j.cust)}</a>` : esc(cs ? custLabel(j.cust) : j.cust))}${fld('Status', j.status ? (j.status === 'open' ? 'Open' : 'Closed') : '')}${j.closed && j.closedAt ? fld('Closed', esc(fmtD(j.closedAt.slice(0, 10)) + (j.closedBy ? ' by ' + j.closedBy : ''))) : ''}${fld('Contact', esc(j.contact))}${fld('Contract', esc(j.contract))}${fld('AFE / PO / ref', esc(j.afe))}</div>${j.notes ? `<div style="margin-top:14px"><div class="mute small">Notes</div><div style="white-space:pre-wrap">${esc(j.notes)}</div></div>` : ''}${S.useArchive ? '' : `<div class="mute small" style="margin-top:12px">Time before ${esc(S.archiveBefore.slice(0, 4))} is in the archive. Tick Include archive on the left to see it.</div>`}`;
+    $('#jp-det').onclick = e => { const a = e.target.closest('[data-custgo]'); if (a) { e.preventDefault(); openCust(a.dataset.custgo); } }; // the customer's own page
     // only the weeks that were worked: the latest 12 with time on the job, however far back
     const byWk = new Map(); ents.forEach(x => { const s0 = weekStart(x.d); byWk.set(s0, (byWk.get(s0) || 0) + x.h); });
     const wk = [...byWk].filter(([, v]) => v > 0).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 12).map(([s0, v]) => ({ label: `Wk of ${+s0.slice(5, 7)}/${+s0.slice(8)}${s0.slice(0, 4) !== TODAY.slice(0, 4) ? '/' + s0.slice(2, 4) : ''}`, v, title: `${fmtD(s0)} – ${fmtD(addDays(s0, 6))}` }));
@@ -3236,7 +3238,7 @@ function wdrDrawer(fixed) {
 MODULES.push({
   id: 'customers', label: 'Customers', title: 'Customers', sub: 'Your customers, matched on the code inside each job number. Codes that are areas of a customer (D02 for Atmos) are listed under it.',
   mount(root) {
-    root.innerHTML = `<div class="notice small">Names and addresses come from your Customers list, matched on the short code inside each job number. Some codes are <b>areas</b> inside a customer, like Atmos Energy › Atmos Distribution › D01–D06: they're counted with it and listed in its Areas column (people are still assigned to the area on Employees). Open a code to name it, or to put it under a customer or area. Codes with no match show “Add name”.</div>
+    root.innerHTML = `<div class="notice small">Names and addresses come from your Customers list, matched on the short code inside each job number. Some codes are <b>areas</b> inside a customer, like Atmos Energy › Atmos Distribution › D01–D06: they're counted with it and listed in its Areas column (people are still assigned to the area on Employees). Click one to open its page (Edit details there names it or puts it under a customer or area). Codes with no match show “Add name”.</div>
       <div class="bar"><label class="f" style="flex:3 1 240px">Search<input id="cq" type="search" placeholder="Code, name, contact" value="${esc(S.custQ)}"></label></div><div class="tablewrap" id="ct"></div>`;
     $('#cq').oninput = debounce(e => { S.custQ = e.target.value; this.update(); });
     $('#ct').onclick = e => { const tr = e.target.closest('tr[data-c]'); if (tr) openCust(tr.dataset.c); };
@@ -3250,36 +3252,109 @@ MODULES.push({
     $('#ct').innerHTML = `<table><thead><tr><th>Code</th><th>Name</th><th>Areas</th><th>Address</th><th>Main contacts</th><th class="num">Jobs</th><th class="num">Hours</th><th>Last activity</th></tr></thead><tbody>${list.map(c => `<tr class="click" data-c="${esc(c.code)}"><td class="mono">${esc(c.code)}</td><td>${c.name ? esc(c.name) : '<span class="mute">Add name</span>'}</td><td class="small">${esc(areaText(c))}</td><td class="small">${esc(c.address)}</td><td class="small">${esc([...c.contacts].sort((a, b) => b[1] - a[1]).slice(0, 2).map(x => x[0]).join(', '))}</td><td class="num">${c.jobs}</td><td class="num">${fmtH(c.hours)}</td><td class="mono">${fmtD(c.last)}</td></tr>`).join('')}</tbody></table>${total > 300 ? `<div class="empty small">Showing the top 300 of ${total.toLocaleString()}. Search to find the rest.</div>` : ''}`;
   }
 });
+/* A customer's own page (the owner, 2026-11-13: "i want to be able to click into the customer and go to its own customer page"), like the
+   Job and Employee pages: opened from the Customers list, a job's Customer, an area, or Search everything. Edit details is the old panel. */
 function openCust(code) {
+  if (!S.CUST?.has(code)) return toast('That customer is not in the list you are looking at. Try another company.');
+  if (!allowedModules().includes('customer')) return toast("Your login doesn't open Customers.");
+  S.custBack = S.route === 'customer' ? S.custBack : S.route; S.custPage = code; go('customer');
+}
+function editCust(code) {
   const draw = () => {
     const c = S.CUST.get(code); if (!c) return '<p>Not found.</p>';
-    const par = c.parent && S.CUST.get(c.parent), inside = custUnder(code), codes = new Set([code, ...inside]);
-    const jobs = [...S.JOBS.values()].filter(j => codes.has(j.cust)).sort((a, b) => b.hours - a.hours);
+    const par = c.parent && S.CUST.get(c.parent), inside = custUnder(code);
     const owners = [...S.CUST.values()].filter(x => x.code !== code && !inside.includes(x.code) && (x.name || x.areas.length)).sort((a, b) => b.areas.length - a.areas.length || b.hours - a.hours);
-    const chain = []; for (let p = par, i = 0; p && i < 6; p = p.parent && S.CUST.get(p.parent), i++) chain.push(p.name || p.code);
-    return `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(c.name || c.code)}${chain.length ? ` <span class="mute small" style="font-weight:400">under ${esc(chain.join(' › '))}</span>` : ''}</h3><div class="mute mono">${esc(c.code)} · ${c.jobs} jobs · ${fmtH(c.hours)} hrs${inside.length ? ` (with its ${inside.length} area${inside.length === 1 ? '' : 's'})` : ''}</div>${c.hint ? `<div class="small" style="margin-top:6px;color:var(--warn)">This code is used by several customers in your list: ${esc(c.hint.join('; '))}. Enter the right name below.</div>` : ''}</div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
-    ${c.areas.length ? `<h2 class="mute" style="font:600 14px var(--f-display);letter-spacing:.08em;text-transform:uppercase;margin-top:16px">Areas</h2>
-      <div class="tablewrap" id="dc-areas"><table><tbody>${c.areas.map(a => S.CUST.get(a)).sort((x, y) => x.code.localeCompare(y.code)).map(x => `<tr class="click" data-carea="${esc(x.code)}"><td class="mono">${esc(x.code)}</td><td>${esc(x.name || '')}${x.areas.length ? ` <span class="mute small">${x.areas.length} areas</span>` : ''}</td><td class="num">${x.jobs} jobs</td><td class="num">${fmtH(x.hours)} hrs</td></tr>`).join('')}</tbody></table></div>` : ''}
+    return `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Edit ${esc(c.name || c.code)}</h3><div class="mute mono">${esc(c.code)}</div>${c.hint ? `<div class="small" style="margin-top:6px;color:var(--warn)">This code is used by several customers in your list: ${esc(c.hint.join('; '))}. Enter the right name below.</div>` : ''}</div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
     <form id="cf" style="margin-top:14px"><div class="row"><label class="f" style="grid-column:1/-1">${par ? 'Area name' : 'Customer name'}<input id="c-name" value="${esc(c.name)}"></label>
       <label class="f" style="grid-column:1/-1">Does it go under a customer or area?<select id="c-parent"><option value="">No: it's its own customer</option>${owners.map(x => `<option value="${esc(x.code)}"${x.code === c.parent ? ' selected' : ''}>Under ${esc(x.name || x.code)} (${esc(x.code)})</option>`).join('')}</select></label>
       <label class="f">Main contact<input id="c-contact" value="${esc(c.contact || [...c.contacts].sort((a, b) => b[1] - a[1])[0]?.[0] || '')}"></label>
       <label class="f">Phone<input id="c-phone" value="${esc(c.phone)}"></label><label class="f">Email<input id="c-email" value="${esc(c.email)}"></label>
       <label class="f" style="grid-column:1/-1">Address<input id="c-address" value="${esc(c.address)}"></label>
-      <label class="f" style="grid-column:1/-1">Notes<textarea id="c-notes">${esc(c.notes)}</textarea></label></div>${may('customers', 'edit') ? `<button class="btn pri" type="submit">${par ? 'Save area' : 'Save customer'}</button>` : ''}</form>
-    <h2 class="mute" style="font:600 14px var(--f-display);letter-spacing:.08em;text-transform:uppercase;margin-top:20px">Jobs (top 40 by hours)</h2>
-    <div class="tablewrap" id="dc-jobs"><table><tbody>${jobs.slice(0, 40).map(j => `<tr class="click" data-job="${esc(j.id)}"><td class="mono">${esc(j.id)}</td><td>${jobTags(j) ? `<span class="jk">${jobTags(j)}</span>` : ''}${esc(jobDesc(j))}</td><td class="num">${fmtH(j.hours)}</td></tr>`).join('')}</tbody></table></div>`;
+      <label class="f" style="grid-column:1/-1">Notes<textarea id="c-notes">${esc(c.notes)}</textarea></label></div>
+      <div style="display:flex;gap:8px"><button class="btn pri" type="submit">${par ? 'Save area' : 'Save customer'}</button><button class="btn" type="button" data-close>Cancel</button></div></form>`;
   };
-  const d = openDrawer(draw(), draw);
-  d._bind = d => {
-    $('#dc-jobs', d).onclick = e => { const tr = e.target.closest('tr[data-job]'); if (tr) openJob(tr.dataset.job); };
-    if ($('#dc-areas', d)) $('#dc-areas', d).onclick = e => { const tr = e.target.closest('tr[data-carea]'); if (tr) openCust(tr.dataset.carea); };
-    $('#cf', d).onsubmit = async e => {
-      e.preventDefault(); if (!writeGuard()) return;
-      try { await api('/dash/customers/' + encodeURIComponent(code), { method: 'PUT', body: { parent: $('#c-parent', d).value, name: $('#c-name', d).value, contact: $('#c-contact', d).value, phone: $('#c-phone', d).value, email: $('#c-email', d).value, address: $('#c-address', d).value, notes: $('#c-notes', d).value } }); toast(S.CUST.get(code)?.parent || $('#c-parent', d)?.value ? 'Area saved' : 'Customer saved'); await reloadLists(); } catch (er) { toast(er.message); }
-    };
+  const d = openDrawer(draw());
+  d.querySelectorAll('[data-close]').forEach(b => b.onclick = closeDrawer);
+  $('#cf', d).onsubmit = async e => {
+    e.preventDefault(); if (!writeGuard()) return;
+    try { await api('/dash/customers/' + encodeURIComponent(code), { method: 'PUT', body: { parent: $('#c-parent', d).value, name: $('#c-name', d).value, contact: $('#c-contact', d).value, phone: $('#c-phone', d).value, email: $('#c-email', d).value, address: $('#c-address', d).value, notes: $('#c-notes', d).value } });
+      toast($('#c-parent', d)?.value ? 'Area saved' : 'Customer saved'); closeDrawer(); await reloadLists(); if (S.view?.id === 'customer') go('customer', true); } catch (er) { toast(er.message); }
   };
-  bindDrawer(d);
 }
+MODULES.push({
+  id: 'customer', hidden: 1, parent: 'customers', label: 'Customer', title: 'Customer', sub: '',
+  mount(root) {
+    const c = S.CUST.get(S.custPage);
+    if (!c) { root.innerHTML = '<div class="empty">That customer is not in the list you are looking at. Try another company.</div>'; return; }
+    if (!(S.navBack && this.code === c.code)) { this.jq = ''; this.jst = 'all'; this.jsort = { key: 'hours', dir: 'desc' }; this.psort = { key: 'hours', dir: 'desc' }; } // back to the same customer: as it was
+    this.code = c.code;
+    const chain = []; for (let p = c.parent && S.CUST.get(c.parent), i = 0; p && i < 6; p = p.parent && S.CUST.get(p.parent), i++) chain.push(p);
+    const h1 = $('#main h1'); if (h1) h1.textContent = c.name || c.code;
+    const sub = $('#main .head p'); if (sub) sub.innerHTML = [`<span class="mono">${esc(c.code)}</span>`, chain.length ? 'under ' + chain.map(p => `<a href="#" data-custgo="${esc(p.code)}">${esc(p.name || p.code)}</a>`).join(' › ') : c.areas.length ? `${c.areas.length} area${c.areas.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
+    $('#head-actions').innerHTML = `<button class="btn" id="cp-back">← Back</button> <button class="btn" id="cp-csv">Export CSV</button>${may('customers', 'edit') ? ' <button class="btn pri" id="cp-edit">Edit details</button>' : ''}`;
+    root.innerHTML = `${c.hint ? `<div class="notice small" style="border-color:var(--warn);margin-bottom:12px">This code is used by several customers in your list: ${esc(c.hint.join('; '))}. Use Edit details to give it the right name.</div>` : ''}<div class="kpis" id="cp-k"></div>
+      <div class="charts"><div class="card cbox"><h2>Details</h2><div id="cp-prof"></div></div><div class="card cbox"><h2>Hours by month</h2><div class="csub">The last 12 months, all its jobs${c.areas.length ? ' and areas' : ''}.</div><div id="cp-mo"></div></div></div>
+      <div id="cp-areas"></div>
+      <div class="card" style="margin:14px 0"><h2>Jobs</h2><div class="bar"><label class="f" style="flex:3 1 220px">Search<input id="cp-jq" type="search" placeholder="Job # or description" value="${esc(this.jq)}"></label>
+        <label class="f"><span>Show</span><select id="cp-jst"><option value="all">All</option><option value="open">Open</option><option value="closed">Closed</option></select></label></div><div class="csub" id="cp-jsub"></div><div class="tablewrap" id="cp-jobs"></div></div>
+      <div class="card"><h2>Who worked for them</h2><div class="csub" id="cp-psub"></div><div class="tablewrap" id="cp-people"></div></div>`;
+    $('#cp-back').onclick = () => go(S.custBack && S.custBack !== 'customer' ? S.custBack : 'customers');
+    if ($('#cp-edit')) $('#cp-edit').onclick = () => editCust(c.code);
+    $('#cp-jst').value = this.jst; $('#cp-jst').onchange = e => { this.jst = e.target.value; this.update(); };
+    $('#cp-jq').oninput = debounce(e => { this.jq = e.target.value.trim().toLowerCase(); this.update(); }, 200);
+    wireSort($('#cp-jobs'), () => this.jsort, st => { this.jsort = st; this.update(); }, ['hours', 'last', 'people'], rowClicks);
+    wireSort($('#cp-people'), () => this.psort, st => { this.psort = st; this.update(); }, ['hours', 'days', 'last'], rowClicks);
+    $('#cp-csv').onclick = () => {
+      const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, L = this.jobRows();
+      saveBlob(new Blob(['\ufeff' + [['Job', 'Description', 'Area / code', 'Status', 'Hours', 'People', 'First worked', 'Last worked'], ...L.map(r => [r.j.id, jobDesc(r.j), r.j.cust, r.j.closed ? 'Closed' : 'Open', Math.round(r.h * 100) / 100, r.p, r.first, r.last])].map(x => x.map(q).join(',')).join('\r\n')], { type: 'text/csv' }), `${(c.name || c.code).replace(/[^A-Za-z0-9]+/g, '-')}-jobs.csv`);
+      toast(`Exported ${L.length.toLocaleString()} jobs`);
+    };
+    root.onclick = e => { const a = e.target.closest('[data-custgo]'); if (a) { e.preventDefault(); openCust(a.dataset.custgo); } };
+    $('#main .head').onclick = root.onclick;
+    this.update();
+  },
+  /* the codes this customer covers (itself and every area under it), its jobs, and their time */
+  scope() {
+    const codes = new Set([this.code, ...custUnder(this.code)]), jobs = [...S.JOBS.values()].filter(j => codes.has(j.cust)), ids = new Set(jobs.map(j => j.id));
+    return { codes, jobs, ents: S.ENT.filter(x => ids.has(x.j)) };
+  },
+  jobRows() {
+    const { jobs, ents } = this.scope(), by = new Map(jobs.map(j => [j.id, { j, h: 0, n: 0, p: new Set(), first: '', last: '' }]));
+    for (const x of ents) { const r = by.get(x.j); if (!r) continue; r.h += x.h; r.n++; r.p.add(x.e); if (!r.first || x.d < r.first) r.first = x.d; if (x.d > r.last) r.last = x.d; }
+    const q = this.jq, st = this.jst;
+    return [...by.values()].map(r => ({ ...r, p: r.p.size })).filter(r => (st === 'all' || (st === 'open') === !r.j.closed) && (!q || r.j.id.toLowerCase().includes(q) || jobDesc(r.j).toLowerCase().includes(q)));
+  },
+  update() {
+    const c = S.CUST.get(this.code); if (!c || !$('#cp-k')) return;
+    const { jobs, ents } = this.scope(), wk0 = weekStart(TODAY), d30 = addDays(TODAY, -30), yr = TODAY.slice(0, 4) + '-01-01';
+    const lastD = ents.reduce((m, x) => x.d > m ? x.d : m, ''), open = jobs.filter(j => !j.closed);
+    const CT = { 'This week': 'wk', 'Last 30 days': 'd30', 'This year': 'yr', 'All time on record': 'all', 'Open jobs': 'jobs', 'Last activity': 'last' }, kp = (a, b, s2) => tapTile('ctile', CT[a], a, b, s2);
+    $('#cp-k').onclick = ev => {
+      const t = ev.target.closest('[data-ctile]'); if (!t) return; const k = t.dataset.ctile, openIds = new Set(open.map(j => j.id));
+      const list = k === 'wk' ? ents.filter(x => x.d >= wk0) : k === 'd30' ? ents.filter(x => x.d >= d30) : k === 'yr' ? ents.filter(x => x.d >= yr) : k === 'last' ? ents.filter(x => x.d === lastD) : k === 'jobs' ? ents.filter(x => openIds.has(x.j)) : ents;
+      entriesDrill(`${c.name || c.code}: ${{ wk: 'this week', d30: 'last 30 days', yr: 'this year', all: 'all time', jobs: 'open jobs', last: 'last day with time' }[k]}`, list, { by: k === 'jobs' || k === 'all' ? 'job' : 'emp', big: k === 'jobs' ? 'jobs' : 'hours' });
+    };
+    const hrs = f => sum(ents.filter(f));
+    $('#cp-k').innerHTML = kp('This week', fmtH(hrs(x => x.d >= wk0)), 'hours since Monday') + kp('Last 30 days', fmtH(hrs(x => x.d >= d30)), 'hours') + kp('This year', fmtH(hrs(x => x.d >= yr)), 'hours in ' + TODAY.slice(0, 4))
+      + kp('All time on record', fmtH(sum(ents)), `${ents.length.toLocaleString()} entries`) + kp('Open jobs', open.length.toLocaleString(), `of ${jobs.length.toLocaleString()} jobs`) + kp('Last activity', lastD ? fmtD(lastD) : '—', lastD ? '' : 'no time on record');
+    const fld = (k, v) => `<div><div class="mute small">${k}</div><div>${v || '<span class="mute">—</span>'}</div></div>`;
+    const contacts = [...c.contacts].sort((a, b) => b[1] - a[1]).slice(0, 4).map(x => x[0]);
+    $('#cp-prof').innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px">${fld('Code', `<span class="mono">${esc(c.code)}</span>`)}${fld('Main contact', esc(c.contact || contacts[0] || ''))}${fld('Phone', c.phone ? `<a href="tel:${esc(c.phone.replace(/[^\d+]/g, ''))}">${esc(c.phone)}</a>` : '')}${fld('Email', c.email ? `<a href="mailto:${esc(c.email)}">${esc(c.email)}</a>` : '')}${fld('Address', esc(c.address))}${fld('Contacts on its jobs', esc(contacts.join(', ')))}</div>${c.notes ? `<div style="margin-top:14px"><div class="mute small">Notes</div><div style="white-space:pre-wrap">${esc(c.notes)}</div></div>` : ''}`;
+    const months = Array.from({ length: 12 }, (_, i) => { const d = new Date(+TODAY.slice(0, 4), +TODAY.slice(5, 7) - 1 - (11 - i), 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; }), byM = new Map(months.map(m => [m, 0]));
+    for (const x of ents) { const m = x.d.slice(0, 7); if (byM.has(m)) byM.set(m, byM.get(m) + x.h); }
+    $('#cp-mo').innerHTML = [...byM.values()].some(v => v) ? hbars([...byM].reverse().map(([m, v]) => ({ label: new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleString(undefined, { month: 'short', year: m.slice(0, 4) === TODAY.slice(0, 4) ? undefined : '2-digit' }), v, title: m }))) : '<div class="empty small">No time in the last 12 months.</div>';
+    // its areas (D01-D06 under Atmos Distribution...): each opens its own page
+    const areas = c.areas.map(a => S.CUST.get(a)).filter(Boolean).sort((x, y) => x.code.localeCompare(y.code));
+    $('#cp-areas').innerHTML = areas.length ? `<div class="card" style="margin-top:14px"><h2>Areas</h2><div class="csub">Click one to open its page.</div><div class="tablewrap"><table><thead><tr><th>Code</th><th>Name</th><th class="num">Jobs</th><th class="num">Hours</th><th>Last activity</th></tr></thead><tbody>${areas.map(x => `<tr class="click" data-custgo="${esc(x.code)}"><td class="mono">${esc(x.code)}</td><td>${esc(x.name || '')}${x.areas.length ? ` <span class="mute small">${x.areas.length} areas</span>` : ''}</td><td class="num">${x.jobs}</td><td class="num">${fmtH(x.hours)}</td><td class="mono">${fmtD(x.last)}</td></tr>`).join('')}</tbody></table></div></div>` : '';
+    const jl = sortList(this.jobRows(), this.jsort, { job: r => r.j.id, desc: r => jobDesc(r.j).toLowerCase(), code: r => r.j.cust, status: r => r.j.closed ? 1 : 0, hours: r => r.h, people: r => r.p, last: r => r.last });
+    $('#cp-jsub').textContent = `${jl.length.toLocaleString()} job${jl.length === 1 ? '' : 's'}${jl.length > 300 ? ' (the first 300 shown; search to narrow it)' : ''}. Click a job to open it.`;
+    $('#cp-jobs').innerHTML = jl.length ? `<table><thead><tr>${thSort(this.jsort, 'job', 'Job')}${thSort(this.jsort, 'desc', 'Description')}${areas.length ? thSort(this.jsort, 'code', 'Area') : ''}${thSort(this.jsort, 'status', 'Status')}${thSort(this.jsort, 'hours', 'Hours', 'num')}${thSort(this.jsort, 'people', 'People', 'num')}${thSort(this.jsort, 'last', 'Last worked')}</tr></thead><tbody>${jl.slice(0, 300).map(r => `<tr class="click" data-job="${esc(r.j.id)}"><td class="mono">${esc(r.j.id)}</td><td>${jobTags(r.j) ? `<span class="jk">${jobTags(r.j)}</span> ` : ''}${esc(jobDesc(r.j))}</td>${areas.length ? `<td class="mono small">${esc(r.j.cust)}</td>` : ''}<td>${r.j.closed ? '<span class="pill">Closed</span>' : '<span class="pill on">Open</span>'}</td><td class="num">${fmtH(r.h)}</td><td class="num">${r.p || ''}</td><td class="mono">${r.last ? fmtD(r.last) : '—'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No jobs match.</div>';
+    const byP = new Map(); for (const x of ents) { const p = byP.get(x.e) || { e: x.e, name: x.en, h: 0, days: new Set(), last: '' }; p.h += x.h; p.days.add(x.d); if (x.d > p.last) p.last = x.d; byP.set(x.e, p); }
+    const pl = sortList([...byP.values()].map(p => ({ ...p, days: p.days.size })), this.psort, { name: p => p.name.toLowerCase(), hours: p => p.h, days: p => p.days, last: p => p.last });
+    $('#cp-psub').textContent = pl.length ? `${pl.length.toLocaleString()} ${pl.length === 1 ? 'person' : 'people'} with time on its jobs${pl.length > 50 ? ' (the top 50 shown)' : ''}. Click a name to open their page.` : '';
+    $('#cp-people').innerHTML = pl.length ? `<table><thead><tr>${thSort(this.psort, 'name', 'Name')}${thSort(this.psort, 'hours', 'Hours', 'num')}${thSort(this.psort, 'days', 'Days', 'num')}${thSort(this.psort, 'last', 'Last worked')}</tr></thead><tbody>${pl.slice(0, 50).map(p => `<tr class="click" data-emp="${esc(p.e)}"><td>${esc(p.name)}</td><td class="num">${fmtH(p.h)}</td><td class="num">${p.days}</td><td class="mono">${fmtD(p.last)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty small">No time on record on its jobs.</div>';
+  }
+});
 
 /* ============ MODULE: Employees ============ */
 MODULES.push({
@@ -6997,7 +7072,7 @@ function gsLocal(q) {
   out.push(...top(MODULES.filter(m => !m.hidden && allowedModules().includes(m.id)).map(m => ({ kind: 'Pages', s: Math.max(fuzzy(Q, m.label), fuzzy(Q, m.title) - 5) + 5, label: m.label, sub: m.sub ? m.sub.slice(0, 80) : '', go: () => go(m.id) })), 3));
   if (may('employees')) out.push(...top([...S.EMPS.values()].map(e => ({ kind: 'Employees', s: Math.max(fuzzy(Q, e.name), e.ext && fzNorm(e.ext) === Q.n ? 99 : e.ext && e.ext.startsWith(q.trim()) && /^\d+$/.test(q.trim()) ? 85 : 0) - (e.term ? 6 : 0), label: e.name, sub: [e.ext ? '#' + e.ext : 'no employee #', e.comp, e.rank, e.areas?.join(', '), e.term ? 'dismissed' : ''].filter(Boolean).join(' · '), go: () => openEmp(e.id) })), 6));
   if (may('jobs')) out.push(...top([...S.JOBS.values()].map(j => ({ kind: 'Jobs', s: Math.max(fuzzy(Q, j.id), fuzzy(Q, j.desc) - 4, j.contact ? fuzzy(Q, j.contact) - 10 : 0) - (j.closed ? 5 : 0), label: j.id, sub: [jobKindsOf(j).map(k => k[0]).join(' & '), jobDesc(j), j.comp, j.closed ? 'closed' : ''].filter(Boolean).join(' · '), go: () => openJob(j.id) })), 6));
-  if (may('customers')) out.push(...top([...S.CUST.values()].map(c => ({ kind: 'Customers', s: Math.max(fuzzy(Q, c.code), fuzzy(Q, c.name), c.contact ? fuzzy(Q, c.contact) - 10 : 0), label: c.name || c.code, sub: [c.code, c.contact].filter(Boolean).join(' · '), go: () => { go('customers'); openCust(c.code); } })), 3));
+  if (may('customers')) out.push(...top([...S.CUST.values()].map(c => ({ kind: 'Customers', s: Math.max(fuzzy(Q, c.code), fuzzy(Q, c.name), c.contact ? fuzzy(Q, c.contact) - 10 : 0), label: c.name || c.code, sub: [c.code, c.contact].filter(Boolean).join(' · '), go: () => openCust(c.code) })), 3));
   return out;
 }
 /* permits and inbox documents are searched on the server */
@@ -13684,13 +13759,14 @@ async function start() {
   if (mine) S.startPage = mine.page || null;
   // a popped-out window (popOut): its own page and company, from its address the first time, then from this window's own memory (refresh)
   const PQ = new URLSearchParams(location.search);
-  let pop = PQ.get('pop') === '1' && PQ.get('page') ? { co: PQ.get('co') || '', page: PQ.get('page'), job: PQ.get('job') || '', emp: PQ.get('emp') || '' } : null;
+  let pop = PQ.get('pop') === '1' && PQ.get('page') ? { co: PQ.get('co') || '', page: PQ.get('page'), job: PQ.get('job') || '', emp: PQ.get('emp') || '', cust: PQ.get('cust') || '' } : null;
   if (pop) try { history.replaceState(null, '', location.pathname + location.hash); } catch {}
   else try { pop = JSON.parse(sessionStorage.getItem('bobcat-pop') || 'null'); } catch { pop = null; }
   if (pop?.page) {
     S.popped = true; mine = { u: S.uid, co: pop.co || null, page: pop.page }; S.startPage = pop.page;
     if (pop.job) S.jobPage = pop.job; // the job number (S.JOBS key)
     if (pop.emp) S.empPage = pop.emp;
+    if (pop.cust) S.custPage = pop.cust;
   }
   if (!COMPANIES.length) return chooseCompany(me.company); // no company to choose (a login with nothing but its own time): straight in
   if (mine && (mine.co ? COMPANIES.includes(mine.co) : S.full)) return chooseCompany(mine.co || null); // this tab's company (null: All companies)

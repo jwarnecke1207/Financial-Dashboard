@@ -42,7 +42,7 @@ the technical background for working on the code.
 - `server/src/fleetHours.ts` — Tenna hours/miles/PM/work orders/fuel/idling imports.
 - `server/web/index.html` — the entire front end (~9k lines, vanilla JS). Key pieces: `S` (state), `api()` (fetch
   wrapper adding auth + X-Bobcat-Company), `MODULES` (pages), `may(page, level)`, `allowedModules()`, `NOT_ROLLED_OUT`,
-  `go(id)`, `chooseCompany()`, `S.architect` (only the Architect opens Logins: server `isArchitect` / `needArchitect`), `openDrawer()`, `tapTile()` + `drillDrawer()` (every tile must drill down),
+  `go(id)`, `chooseCompany()`, the hidden detail pages `job` / `employee` / `customer` (`openJob`, `openEmp`, `openCust` -> S.jobPage / S.empPage / S.custPage, kept in NAV, pop-out and Back; a customer's Edit details is `editCust`), `S.architect` (only the Architect opens Logins: server `isArchitect` / `needArchitect`), `openDrawer()`, `tapTile()` + `drillDrawer()` (every tile must drill down),
   `RANK_WORD`, OQ helpers (`oqPrep`, `oqTaskPerson`, `oqReqFor`, `oqStatus`, `oqPills`).
 - `azure/` — `deploy.ps1`, `set-secret.ps1`, `restore.ps1`, `allow-my-ip.ps1`, `vm.json` (host, user `bobcat`, key path).
 - `backup/` — nightly copy scripts (run on a PC by the user).
