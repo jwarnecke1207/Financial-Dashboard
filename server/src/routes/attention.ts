@@ -62,7 +62,7 @@ const AUTO: Record<string, { page: string; on: (w: Who) => boolean; money?: bool
   payroll: { page: "approval", on: (w) => can(w, "approval", "edit") },
   permits: { page: "permits", on: (w) => can(w, "permits") },
   preq: { page: "requests", on: (w) => can(w, "requests") },
-  jobreq: { page: "jobrequests", on: (w) => can(w, "jobrequests") },
+  jobreq: { page: "jobrequests", on: (w) => can(w, "jobrequests") && unlimited(w) && can(w, "jobs", "edit") }, // (the office lines need that; requesters' own Missing Info line comes with the page either way)
   inbox: { page: "inbox", on: (w) => mayReports(w, true) || (can(w, "inbox") && seesMoney(w)) },
   bore: { page: "borelogs", on: (w) => can(w, "borelogs") },
   bids: { page: "bids", on: (w) => can(w, "bids") && seesMoney(w), money: true },
@@ -72,6 +72,23 @@ const AUTO: Record<string, { page: string; on: (w: Who) => boolean; money?: bool
   newjobs: { page: "jobs", on: (w) => isSuper(w) },
   oqdue: { page: "", on: (w) => isSuperRole(w) || isForemanRole(w) }, // (the line opens in the box itself: no page needed; oqDue.ts)
 };
+/* Notifications by role (the owner, 2026-11-12: "another column in the role > page selection thing called notifications. for instance,
+   hannah perkins needs to be getting job request notifications on her home page because shes a payroll admin"): access_positions.notify,
+   a JSON list of category ids ticked in the role's Notifications column (Logins > Roles). Everyone in the role gets those lines as if each
+   had been given them (with their own reach; money lines still need the Money tag). Only categories that belong to a page are in the column. */
+try { db.exec("ALTER TABLE access_positions ADD COLUMN notify TEXT"); } catch { /* there already */ }
+/** the categories a role can tick, each beside its page */
+export const roleCats = () => ATT_CATS.filter((c) => AUTO[c.id]?.page).map((c) => ({ id: c.id, label: c.label, page: AUTO[c.id].page, money: !!AUTO[c.id].money }));
+const cleanCats = (v: unknown) => { const ok = new Set(roleCats().map((c) => c.id)); return Array.isArray(v) ? [...new Set(v.map(String).filter((x) => ok.has(x)))].sort() : []; };
+export const roleNotify = (posId: number): string[] => { try { return cleanCats(JSON.parse((db.prepare("SELECT notify AS v FROM access_positions WHERE id = ?").get(posId) as { v: string | null } | undefined)?.v || "[]")); } catch { return []; } };
+/** save a role's Notifications column; returns what it was and is now (labels), for the log */
+export function setRoleNotify(posId: number, list: unknown) {
+  const was = roleNotify(posId), now = cleanCats(list);
+  db.prepare("UPDATE access_positions SET notify = ? WHERE id = ?").run(now.length ? JSON.stringify(now) : null, posId);
+  const name = (id: string) => ATT_CATS.find((c) => c.id === id)?.label ?? id;
+  return { changed: was.join() !== now.join(), was: was.map(name), now: now.map(name) };
+}
+const roleGivenFor = (uid: number) => { const out = new Set<string>(); for (const r of db.prepare("SELECT a.id FROM user_positions up JOIN access_positions a ON a.id = up.pos_id WHERE up.user_id = ?").all(uid) as { id: number }[]) for (const c of roleNotify(r.id)) out.add(c); return out; };
 /* New job numbers (the owner, 2026-11-12: "when i upload jobs for any area, the superintendents of that area should all see updates on new job
    numbers"): every superintendent (a role whose name says superintendent) sees the job numbers added in their areas (lineupAreas: their
    assigned areas and job codes, and the areas they run on the Lineup) since they last pressed "Got it" (users.jobs_seen_at), at most the
@@ -96,7 +113,7 @@ const fmt = (d: string) => { const [y, m, dd] = d.split("-"); return `${+m}/${+d
 
 function itemsFor(w: Who): Item[] {
   const out: Item[] = [], today = iso(), add = (fn: () => void) => { try { fn(); } catch (e) { console.error("attention:", e); } };
-  const given = w.full ? new Set<string>() : givenFor(w.id), g = (cat: string) => given.has(cat); // (categories given to this person: their gates open)
+  const given = w.full ? new Set<string>() : new Set([...givenFor(w.id), ...roleGivenFor(w.id)]), g = (cat: string) => given.has(cat); // (categories given to this person or ticked for their role: their gates open)
 
   // Payroll Approval: last week's areas not approved yet (change access: the ones who approve)
   if (can(w, "approval", "edit") || g("payroll")) add(() => {
@@ -248,8 +265,8 @@ attentionRouter.get("/people", (req, res) => send(res, () => {
 attentionRouter.get("/for/:uid", (req, res) => send(res, () => {
   needFullW(req);
   const t = whoIs(Number(req.params.uid)); if (!t) throw Object.assign(new Error("That login isn't active"), { status: 404 });
-  const given = givenFor(t.id), money = seesMoney(t);
-  return { name: t.name, full: !!t.full, money, cats: ATT_CATS.map((c) => { const a = AUTO[c.id]; return { id: c.id, label: c.label, auto: !!a?.on(t), given: given.has(c.id), opens: a?.page ? can(t, a.page) : true, page: a?.page ?? "", needMoney: !!a?.money && !money }; }) };
+  const given = givenFor(t.id), byRole = roleGivenFor(t.id), money = seesMoney(t);
+  return { name: t.name, full: !!t.full, money, cats: ATT_CATS.map((c) => { const a = AUTO[c.id]; return { id: c.id, label: c.label, auto: !!a?.on(t), role: byRole.has(c.id), given: given.has(c.id), opens: a?.page ? can(t, a.page) : true, page: a?.page ?? "", needMoney: !!a?.money && !money }; }) };
 }));
 attentionRouter.put("/for/:uid", express.json(), (req, res) => send(res, () => {
   const by = needFullW(req);
@@ -263,6 +280,8 @@ attentionRouter.put("/for/:uid", express.json(), (req, res) => send(res, () => {
   if (was.join() !== now.join()) logAccess({ id: by.id, name: by.name }, t.id, "Needs your attention: lines given", `${was.map(name).join(", ") || "none"} → ${now.map(name).join(", ") || "none"}`);
   return { ok: true, given: now };
 }));
+/** the categories a role's Notifications column offers (Logins > Roles) */
+attentionRouter.get("/role-cats", (req, res) => send(res, () => { needFullW(req); return { cats: roleCats() }; }));
 /** the people behind the OQ line, each with their OQs running out (names, customers, tasks and dates only) */
 attentionRouter.get("/oqdue", (req, res) => send(res, () => {
   const w = whoIs(req.user!.id); if (!w) throw Object.assign(new Error("Account is inactive"), { status: 401 });

@@ -5678,8 +5678,8 @@ async function attGiveDrawer(uid) {
   d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(r.name)}: Needs your attention</h3><div class="small mute">${r.full ? '' : 'Tick a kind of line to give it to them. The ones that come with their access are ticked already.'}</div></div>
       <div style="display:flex;gap:6px;align-self:flex-start"><button class="btn sm" data-back>Back</button><button class="btn sm" data-close>Close</button></div></div>
     ${r.full ? '<div class="empty small">Full access already gets every line; they choose what shows in their own box.</div>' : `<ul class="ta-list">${r.cats.map(c => {
-      const why = c.auto ? 'comes with their access' : c.needMoney ? 'needs the Money tag' : !c.opens ? `they can't open ${esc(pageName(c.page))}: they'll see the count, not the page` : '';
-      return `<li class="${c.auto || c.given ? '' : 'off'}"><label style="display:flex;gap:10px;align-items:center;flex:1;cursor:${c.auto || c.needMoney ? 'default' : 'pointer'}"><input type="checkbox" data-attgive="${c.id}"${c.auto || c.given ? ' checked' : ''}${c.auto || c.needMoney ? ' disabled' : ''}><span style="flex:1">${esc(c.label)}${why ? `<div class="small mute">${why}</div>` : ''}</span></label></li>`; }).join('')}</ul>
+      const why = c.auto ? 'comes with their access' : c.role ? 'comes with their role (Logins > Roles, Notifications)' : c.needMoney ? 'needs the Money tag' : !c.opens ? `they can't open ${esc(pageName(c.page))}: they'll see the count, not the page` : '';
+      return `<li class="${c.auto || c.role || c.given ? '' : 'off'}"><label style="display:flex;gap:10px;align-items:center;flex:1;cursor:${c.auto || c.role || c.needMoney ? 'default' : 'pointer'}"><input type="checkbox" data-attgive="${c.id}"${c.auto || c.role || c.given ? ' checked' : ''}${c.auto || c.role || c.needMoney ? ' disabled' : ''}><span style="flex:1">${esc(c.label)}${why ? `<div class="small mute">${why}</div>` : ''}</span></label></li>`; }).join('')}</ul>
     <button class="btn pri" data-givesave>Save</button>`}`;
   d.querySelector('[data-close]').onclick = closeDrawer;
   d.querySelector('[data-back]').onclick = () => attCatsDrawer();
@@ -6915,17 +6915,21 @@ const codesIn = v => String(v || '').split(/[,\s]+/).map(x => x.trim().toUpperCa
 /* Several positions together (the rulebook's rule, rules.js combinePositions, the same one the server uses): every page any gives (Change over View), the widest
    whose-data, some companies plus their own company when one of them is held to it, MVA only if every position with Incident Reports has it. */
 function posCombine(ps, ownCo) { const c = RULES.combinePositions(ps, ownCo || null); return { pages: c.pages, limit: c.limit, companies: c.companies || [], mva: !!c.mva }; } // the rulebook (rules.js)
-/* the page table: a View and a Change box per page (data-pv / data-pe), and the MVA-only box under Incident Reports */
-function pageRows(pages, mva, mvaId) {
+/* the page table: a View and a Change box per page (data-pv / data-pe), and the MVA-only box under Incident Reports. For a role (notify given):
+   a Notifications box beside each page that has Home notifications (data-pn: the line kinds, S.ROLE_CATS from the server; the owner 2026-11-12) */
+function pageRows(pages, mva, mvaId, notify) {
+  const nc = notify ? new Set(notify) : null, cols = nc ? 5 : 4, catsOf = id => (S.ROLE_CATS || []).filter(c => c.page === id);
+  const ncell = p => !nc ? '' : `<td style="text-align:center">${catsOf(p.id).map(c => `<input type="checkbox" data-pn="${esc(c.id)}" data-pnpage="${esc(p.id)}" ${nc.has(c.id) ? 'checked' : ''} title="${esc(c.label)}" aria-label="Notifications: ${esc(c.label)}">`).join(' ') || '<span class="mute small">—</span>'}</td>`;
   const row = p => `<tr><td>${esc(p.label)}${p.note ? ` <span class="mute small">(${esc(p.note)})</span>` : ''}</td><td style="text-align:center"><input type="checkbox" data-pv="${p.id}" ${pages[p.id] ? 'checked' : ''} aria-label="View ${esc(p.label)}"></td>
-    <td style="text-align:center">${p.edit ? `<input type="checkbox" data-pe="${p.id}" ${pages[p.id] === 'edit' ? 'checked' : ''} aria-label="Change ${esc(p.label)}">` : '<span class="mute small">—</span>'}</td><td class="mute small">${esc(p.edit)}</td></tr>`;
-  const mvaRow = `<tr><td colspan="4" style="padding:2px 0 8px 22px"><label style="display:flex;gap:8px;align-items:center" class="small"><input type="checkbox" id="${mvaId}" ${mva ? 'checked' : ''}> <span><b>Only motor vehicle accidents (MVA)</b> <span class="mute">on Incident Reports, in every company: no injuries, drug tests or discipline</span></span></label></td></tr>`;
+    <td style="text-align:center">${p.edit ? `<input type="checkbox" data-pe="${p.id}" ${pages[p.id] === 'edit' ? 'checked' : ''} aria-label="Change ${esc(p.label)}">` : '<span class="mute small">—</span>'}</td>${ncell(p)}<td class="mute small">${esc(p.edit)}</td></tr>`;
+  const mvaRow = `<tr><td colspan="${cols}" style="padding:2px 0 8px 22px"><label style="display:flex;gap:8px;align-items:center" class="small"><input type="checkbox" id="${mvaId}" ${mva ? 'checked' : ''}> <span><b>Only motor vehicle accidents (MVA)</b> <span class="mute">on Incident Reports, in every company: no injuries, drug tests or discipline</span></span></label></td></tr>`;
   let g = '';
-  return `<div class="tablewrap"><table><thead><tr><th>Page</th><th style="text-align:center">View</th><th style="text-align:center">Change</th><th>Change lets them</th></tr></thead><tbody>${ACCESS_PAGES.map(p => (p.g !== g ? `<tr><td colspan="4" style="padding-top:10px"><b class="small" style="letter-spacing:.08em;text-transform:uppercase">${esc(g = p.g)}</b></td></tr>` : '') + row(p) + (p.id === 'incidents' ? mvaRow : '')).join('')}</tbody></table></div>`;
+  return `<div class="tablewrap"><table><thead><tr><th>Page</th><th style="text-align:center">View</th><th style="text-align:center">Change</th>${nc ? '<th style="text-align:center" title="Their Home\'s Needs your attention lines for this page (and phone notifications)">Notifications</th>' : ''}<th>Change lets them</th></tr></thead><tbody>${ACCESS_PAGES.map(p => (p.g !== g ? `<tr><td colspan="${cols}" style="padding-top:10px"><b class="small" style="letter-spacing:.08em;text-transform:uppercase">${esc(g = p.g)}</b></td></tr>` : '') + row(p) + (p.id === 'incidents' ? mvaRow : '')).join('')}</tbody></table></div>`;
 }
 const readPages = root => { const pages = {}; ACCESS_PAGES.forEach(p => { const v = root.querySelector(`[data-pv="${p.id}"]`), e = root.querySelector(`[data-pe="${p.id}"]`); if (e && e.checked) pages[p.id] = 'edit'; else if (v && v.checked) pages[p.id] = 'view'; }); return pages; };
-/* Change includes View; no View, no Change */
-const linkBoxes = (t, root) => { if (t.dataset.pe && t.checked) { const v = root.querySelector(`[data-pv="${t.dataset.pe}"]`); if (v) v.checked = true; } if (t.dataset.pv && !t.checked) { const c = root.querySelector(`[data-pe="${t.dataset.pv}"]`); if (c) c.checked = false; } };
+/* Change includes View; no View, no Change. Notifications open the page, so they need View too */
+const linkBoxes = (t, root) => { if (t.dataset.pe && t.checked) { const v = root.querySelector(`[data-pv="${t.dataset.pe}"]`); if (v) v.checked = true; } if (t.dataset.pv && !t.checked) { const c = root.querySelector(`[data-pe="${t.dataset.pv}"]`); if (c) c.checked = false; root.querySelectorAll(`[data-pnpage="${t.dataset.pv}"]`).forEach(x => { x.checked = false; }); }
+  if (t.dataset.pn && t.checked) { const v = root.querySelector(`[data-pv="${t.dataset.pnpage}"]`); if (v) v.checked = true; } };
 MODULES.push({
   id: 'logins', admin: 1, label: 'Logins', title: 'Logins', sub: 'Tick what each person can open and change, and reset usernames and passwords.',
   mount(root) {
@@ -7004,7 +7008,7 @@ MODULES.push({
     this.update();
   },
   async update() {
-    try { [this.rows, S.POS, this.entry, S.empPages] = await Promise.all([api('/dash/logins'), api('/dash/positions'), api('/dash/time-entry-rollout'), api('/dash/employee-pages').then(x => x.pages).catch(() => null)]); } catch (e) { return; }
+    try { [this.rows, S.POS, this.entry, S.empPages, S.ROLE_CATS] = await Promise.all([api('/dash/logins'), api('/dash/positions'), api('/dash/time-entry-rollout'), api('/dash/employee-pages').then(x => x.pages).catch(() => null), api('/dash/attention/role-cats').then(x => x.cats).catch(() => [])]); } catch (e) { return; }
     this.drawEntry();
     const k = $('#l-k'); if (k) { [...k.options].filter(o => o.value.startsWith('p:')).forEach(o => o.remove()); const d = k.querySelector('option[value="default"]'); S.POS.forEach(p => k.insertBefore(new Option(p.name, 'p:' + p.id), d)); k.value = this.f.kind; } // the positions in the Access filter
     if (this.posOpen && this.posOpen !== 'new' && !posById(this.posOpen)) this.posOpen = null;
@@ -7120,7 +7124,8 @@ MODULES.push({
       <div class="row" style="align-items:end"><label class="f" style="flex:2 1 220px">Role name<input id="lp-name" value="${esc(p.name)}" placeholder="Superintendent, Foreman, Office…" autocomplete="off"></label>
         <label class="f">Home screen<select id="lp-home">${HOME_OPTS.map(([v, l]) => `<option value="${v}"${v === p.home ? ' selected' : ''}>${l}</option>`).join('')}</select></label></div>
       <h3 style="margin:10px 0 4px">What ${esc(p.name || 'this role')} can open and change</h3>
-      ${pageRows(p.pages, p.mva, 'lp-mva')}
+      ${pageRows(p.pages, p.mva, 'lp-mva', p.notify || [])}
+      <div class="small mute" style="margin:4px 0 0">Notifications: everyone in ${esc(p.name || 'this role')} gets that page's lines in Needs your attention on their Home (and on their phone if they turned phone notifications on), for the data they see. Ticking it ticks View. Money lines (Bids, invoices) still need the Money tag.</div>
       <h3 style="margin:14px 0 4px">Whose data they see</h3>
       ${lim('company', "Each person sees only their own company, and only their areas if you list any. Set them for each person below.")}
       ${lim('none', 'All companies and jobs on the pages they have.')}
@@ -7148,7 +7153,7 @@ MODULES.push({
   },
   readPos() {
     const root = $('#l-posedit'), limit = (root.querySelector('input[name="lplim"]:checked') || {}).value || 'company', pages = readPages(root);
-    return { name: $('#lp-name').value.trim(), home: $('#lp-home').value, pages, limit, companies: [...root.querySelectorAll('[data-lpco]:checked')].map(c => c.dataset.lpco), mva: !!pages.incidents && !!$('#lp-mva')?.checked, ownCo: (limit === 'none' || limit === 'companies') && !!$('#lp-own')?.checked };
+    return { name: $('#lp-name').value.trim(), home: $('#lp-home').value, pages, limit, companies: [...root.querySelectorAll('[data-lpco]:checked')].map(c => c.dataset.lpco), mva: !!pages.incidents && !!$('#lp-mva')?.checked, ownCo: (limit === 'none' || limit === 'companies') && !!$('#lp-own')?.checked, notify: [...root.querySelectorAll('[data-pn]:checked')].map(c => c.dataset.pn) };
   },
   async posClick(e) {
     const t = e.target, guard = async fn => { try { await fn(); } catch (er) { toast(er.message); } };

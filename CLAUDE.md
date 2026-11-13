@@ -75,7 +75,10 @@ the technical background for working on the code.
 - Needs your attention: full-access logins pick which kinds of lines show (`ATT_CATS` in routes/attention.ts, `users.att_off`,
   `GET/PUT /dash/attention/cats`); each line opens its page with its filter (`ATT_PAGE`/`ATT_OPEN`, `S.keepFilters`). Full access can
   give a person more kinds of lines on top of their access (`users.att_give`, `AUTO` gates in attention.ts, `/people`, `/for/:uid`,
-  logged with logAccess); given lines use the person's own reach, and money lines still need the Money tag. With a side panel open,
+  logged with logAccess); given lines use the person's own reach, and money lines still need the Money tag.
+  A role can give lines too: the Notifications column in Logins > Roles (`access_positions.notify`, `roleNotify`/`setRoleNotify`/
+  `roleCats` in attention.ts, `GET /dash/attention/role-cats`; owner 2026-11-12); ticking it ticks View; only the Logins role editor sends
+  `notify` (Roles and access leaves it alone); changes are logged on the role. `jobreq` comes with access only for full reach + Change on Jobs. With a side panel open,
   the two round buttons move beside it (`tbAside`). New job numbers: superintendents (role name has "superintendent") get a line for
   jobs added in their areas (`newJobsFor`: `lineupAreas`, `jobs.created_at` after `users.jobs_seen_at` / meta `job_news_start`, last
   14 days); it opens `newJobsDrawer()`, whose Got it sets `jobs_seen_at`. OQs running out for my people (`oqdue`): `src/oqDue.ts`

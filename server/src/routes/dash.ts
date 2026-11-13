@@ -13,6 +13,7 @@ import { toV2, checkSame, v2Words, roleStart } from "../access2";
 import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
 import { canInvoice, invoiceUsers } from "./invoices";
 import { canModels } from "./models";
+import { roleNotify, setRoleNotify } from "./attention";
 import { HttpError } from "../shared";
 
 /*
@@ -1270,7 +1271,7 @@ dashRouter.get("/positions", wrap((req) => {
       (SELECT group_concat(p2.name, ', ') FROM user_positions u2 JOIN access_positions p2 ON p2.id = u2.pos_id WHERE u2.user_id = u.id AND u2.pos_id <> up.pos_id) AS also
     FROM user_positions up JOIN users u ON u.id = up.user_id LEFT JOIN scopes sc ON sc.user_id = u.id LEFT JOIN subsidiaries ss ON ss.id = sc.subsidiary_id LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id
     WHERE u.role <> 'admin' AND u.merged_into IS NULL ORDER BY u.name`).all() as unknown as { id: number; name: string; username: string; ext: string | null; rank: string | null; active: number; off: number; pos: number; company: string | null; codes: string | null; also: string | null }[];
-  return positions().map((p) => ({ ...p, companies: posSnap(p).companies,
+  return positions().map((p) => ({ ...p, companies: posSnap(p).companies, notify: roleNotify(p.id),
     people: people.filter((x) => x.pos === p.id).map((x) => ({ id: x.id, name: x.name, username: x.username, ext: x.ext || "", rank: x.rank || "", on: !!x.active && !x.off, company: x.company || "", codes: x.codes ? JSON.parse(x.codes) as string[] : [], also: x.also || "" })) }));
 }));
 /** Add ('new') or change a position: its name, pages, whose data and home screen. Everyone in it gets the change. */
@@ -1289,13 +1290,15 @@ dashRouter.put("/positions/:id", wrap((req) => {
   if (id == null) {
     const sort = ((db.prepare("SELECT MAX(sort) AS m FROM access_positions").get() as { m: number | null }).m ?? 0) + 1;
     const nid = Number(db.prepare("INSERT INTO access_positions (name, access, home, sort, updated_by) VALUES (?, ?, ?, ?, ?)").run(name, JSON.stringify(a), home, sort, c.name).lastInsertRowid);
-    logAccess(c, null, `Position added: ${name}`, accessDiff(posSnap({ id: 0, name, pages: {}, limit: "own", companies: [], mva: false, home: "", sort: 0, ownCo: false }), posSnap(positionOf(nid)!)).join("; "));
+    const nt = Array.isArray(b.notify) ? setRoleNotify(nid, b.notify) : null;
+    logAccess(c, null, `Position added: ${name}`, [...accessDiff(posSnap({ id: 0, name, pages: {}, limit: "own", companies: [], mva: false, home: "", sort: 0, ownCo: false }), posSnap(positionOf(nid)!)), ...(nt?.now.length ? [`Notifications: ${nt.now.join(", ")}`] : [])].join("; "));
     return { ok: true, id: nid };
   }
   const before = positionOf(id); if (!before) throw new HttpError(404, "That position is no longer there. Refresh the page.");
   db.prepare("UPDATE access_positions SET name = ?, access = ?, home = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?").run(name, JSON.stringify(a), home, c.name, id);
   const after = positionOf(id)!, n = (db.prepare("SELECT COUNT(*) AS n FROM user_positions up JOIN users u ON u.id = up.user_id WHERE up.pos_id = ? AND u.role <> 'admin'").get(id) as { n: number }).n;
-  const said = [...(before.name !== name ? [`Renamed: ${before.name} → ${name}`] : []), ...accessDiff(posSnap(before), posSnap(after))];
+  const nt = Array.isArray(b.notify) ? setRoleNotify(id, b.notify) : null; // (only the Logins role editor sends it; Roles and access leaves it as it is)
+  const said = [...(before.name !== name ? [`Renamed: ${before.name} → ${name}`] : []), ...accessDiff(posSnap(before), posSnap(after)), ...(nt?.changed ? [`Notifications: ${nt.was.join(", ") || "none"} → ${nt.now.join(", ") || "none"}`] : [])];
   if (said.length) logAccess(c, null, `Position changed: ${name} (${n} ${n === 1 ? "person" : "people"})`, said.join("; "));
   return { ok: true, id };
 }));
