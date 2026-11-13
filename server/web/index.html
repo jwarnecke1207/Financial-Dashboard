@@ -5683,7 +5683,6 @@ const JR_ST = { new: ['With the office', 'var(--info)'], missing: ['Waiting on i
 /** where a request stands: Missing Info wins (the owner, 2026-11-10: an entered job waiting on info stays on the chart until the info comes in) */
 const jrStage = r => r.status === 'cancelled' ? 'cancelled' : r.needs_info ? 'missing' : r.status === 'new' ? 'new' : 'entered';
 const JR_DAYS = 14; // entered jobs stay on the requester's chart this many days
-const jrRecent = r => r.status === 'entered' && r.entered_at && (Date.now() - new Date(String(r.entered_at).replace(' ', 'T') + 'Z')) < JR_DAYS * 864e5;
 const JR_CODE = { 'Per Foot': 'PER FOOT', Bid: 'BID', Hourly: 'HOURLY', 'Man Hour': 'MAN HOUR', Vac: 'VAC', 'Call Out': 'CO', 'Copper Service': 'CPSV', 'Welder Only': 'WRO', Restoration: 'RST' };
 const jrKind = k => { const c = JOB_KIND[JR_CODE[k]]; return c ? kindTag(c) : k ? `<span class="pill">${esc(k)}</span>` : ''; };
 const jrWhen = s => s ? fmtD(String(s).slice(0, 10)) : '';
@@ -6057,27 +6056,30 @@ function jrHomeBox() {
 MODULES.push({
   id: 'jobrequests', label: 'Job Requests', title: 'Job Requests', sub: 'Send in new jobs for the office to enter. If the office needs more, the request comes back here as Missing Info.',
   mount(root) {
-    root.innerHTML = `<div id="jr-miss"></div><div id="jr-form"></div><div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-end"><div><h2 style="margin:0">Requests</h2><div class="small mute" id="jr-lsub"></div></div>
+    /* Two tables (the owner, 2026-11-13: "one with requests and one thats the jobs that are waiting on info"): Requests, with its filter,
+       and Waiting on info below it (above the form too for a requester who has some to fix). The search box covers both. */
+    root.innerHTML = `<div style="display:flex;flex-direction:column;gap:14px"><div id="jr-form"></div>
+      <div class="card" id="jr-rc"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-end"><div><h2 style="margin:0">Requests</h2><div class="small mute" id="jr-lsub"></div></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><select id="jr-show" class="in" style="width:auto"></select><input id="jr-q" class="in" type="search" placeholder="Address, city, job #, who" style="width:210px" value="${esc(jr.q)}"></div></div>
-      <div class="tablewrap" id="jr-t" style="margin-top:10px"><div class="empty small">Loading…</div></div></div>`;
+      <div class="tablewrap" id="jr-t" style="margin-top:10px"><div class="empty small">Loading…</div></div></div>
+      <div class="card" id="jr-mc"><h2 style="margin:0">Waiting on info <span id="jr-mn"></span></h2><div class="small mute" id="jr-msub"></div>
+      <div class="tablewrap" id="jr-mt" style="margin-top:10px"></div></div></div>`;
     this.v = null; this.pending = [];
     $('#jr-q').oninput = debounce(e => { jr.q = e.target.value; this.drawList(); }, 200);
     $('#jr-show').onchange = e => { jr.show = e.target.value; this.drawList(); };
     root.onclick = e => {
       const f = e.target.closest('[data-jrfix]'); if (f) return this.openReq(+f.dataset.jrfix, !f.dataset.jrlook);
-      const j = e.target.closest('#jr-miss [data-job]'); if (j) { e.preventDefault(); return openJob(j.dataset.job); }
-      const r = e.target.closest('[data-jr]'); if (r && !e.target.closest('a,button')) this.openReq(+r.dataset.jr);
+      const r = e.target.closest('[data-jr]'); if (r && !e.target.closest('a,button')) this.openReq(+r.dataset.jr, !!r.dataset.jrmine); // (your own waiting on info: straight to Fix it)
     };
     this.load();
   },
   async load() {
     try { this.d = await api('/dash/job-requests'); } catch (e) { $('#jr-t').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     if (!$('#jr-t')) return;
-    const d = this.d; if (!jr.show) jr.show = d.office ? 'new' : 'open';
-    this.drawMiss(); this.drawForm(); this.drawList();
+    const d = this.d; if (!jr.show || jr.show === 'missing') jr.show = d.office ? 'new' : 'open'; // (waiting on info has its own table)
+    this.drawForm(); this.drawList();
     if (jr.open) { const id = jr.open, fix = jr.fix; jr.open = 0; jr.fix = false; this.openReq(id, fix); }
   },
-  drawMiss() { const d = this.d; $('#jr-miss').innerHTML = d.office ? '' : jrChartHtml(d.rows.filter(r => r.req_by_id === d.me && r.status !== 'cancelled' && (r.needs_info || r.status === 'new' || jrRecent(r))).sort((a, b) => b.needs_info - a.needs_info || (a.status === 'entered') - (b.status === 'entered') || b.id - a.id)); },
   /* ---- the fields of a request (the new-request form and Edit in a request) ---- */
   fieldsHtml(v) {
     const d = this.d, opt = (val, l, cur) => `<option value="${esc(val)}"${val === cur ? ' selected' : ''}>${esc(l)}</option>`;
@@ -6102,7 +6104,7 @@ MODULES.push({
     const d = this.d, el = $('#jr-form'); if (!d.edit) { el.innerHTML = ''; return; }
     if (!this.v) this.v = this.blank();
     // the office mostly enters jobs: its form starts closed
-    el.innerHTML = `<details class="card" style="margin-bottom:16px" ${d.office && !this.formOpen ? '' : 'open'} id="jr-det"><summary style="cursor:pointer;list-style:none"><h2 style="margin:0;display:inline">${d.office ? '+ New job request' : 'Request a job'}</h2>
+    el.innerHTML = `<details class="card" style="margin:0" ${d.office && !this.formOpen ? '' : 'open'} id="jr-det"><summary style="cursor:pointer;list-style:none"><h2 style="margin:0;display:inline">${d.office ? '+ New job request' : 'Request a job'}</h2>
       <div class="small mute" style="margin-top:4px">Fill in what you know and attach the paperwork (construction order, maps, prints, pictures). The office enters the job, or sends it back to you as Missing Info.</div></summary>
       <form id="jr-f" autocomplete="off" style="margin-top:12px">${this.fieldsHtml(this.v)}
       <div style="margin:0 0 6px">${jrDropHtml('jr-up', 'Construction orders, maps, prints, pictures: any kind of file')}</div><div id="jr-pend" style="margin-bottom:12px"></div>
@@ -6133,15 +6135,15 @@ MODULES.push({
   },
   /* ---- the list ---- */
   drawList() {
-    const d = this.d, rows = d.rows;
-    const inShow = (r, s) => s === 'all' || (s === 'open' ? r.status === 'new' || !!r.needs_info : s === 'new' ? r.status === 'new' && !r.needs_info : s === 'missing' ? !!r.needs_info : s === 'back' ? !!r.info_back : r.status === s);
+    const d = this.d, rows = d.rows.filter(r => !r.needs_info || r.status === 'cancelled'), waiting = d.rows.filter(r => r.needs_info && r.status !== 'cancelled');
+    const inShow = (r, s) => s === 'all' || (s === 'open' ? r.status === 'new' : s === 'new' ? r.status === 'new' : s === 'back' ? !!r.info_back : r.status === s);
     const cnt = s => rows.filter(r => inShow(r, s)).length;
-    const shows = d.office ? [['new', 'Waiting to be entered'], ['missing', 'Waiting on info'], ['back', 'Info sent in'], ['entered', 'Entered'], ['cancelled', 'Cancelled'], ['all', 'All']] : [['open', 'Open'], ['entered', 'Entered'], ['cancelled', 'Cancelled'], ['all', 'All']];
+    const shows = d.office ? [['new', 'Waiting to be entered'], ['back', 'Info sent in'], ['entered', 'Entered'], ['cancelled', 'Cancelled'], ['all', 'All']] : [['open', 'With the office'], ['entered', 'Entered'], ['cancelled', 'Cancelled'], ['all', 'All']];
     $('#jr-show').innerHTML = shows.map(([v, l]) => `<option value="${v}"${v === jr.show ? ' selected' : ''}>${l} (${cnt(v)})</option>`).join('');
     $('#jr-lsub').textContent = d.office ? 'Every request in this company. Open one to enter the job, send it back as Missing Info, or send it to Permits.' : 'The jobs you sent in. Open one to see it, add files or change it.';
-    const q = jr.q.trim().toLowerCase();
-    const L = rows.filter(r => inShow(r, jr.show)
-      && (!q || [r.address, r.city, r.area, r.fcc, r.wo, r.work, r.job_number, r.req_by, r.kind].some(x => String(x || '').toLowerCase().includes(q))));
+    const q = jr.q.trim().toLowerCase(), hit = r => !q || [r.address, r.city, r.area, r.fcc, r.wo, r.work, r.job_number, r.req_by, r.kind, r.missing].some(x => String(x || '').toLowerCase().includes(q));
+    this.drawWaiting(waiting.filter(hit));
+    const L = rows.filter(r => inShow(r, jr.show) && hit(r));
     $('#jr-t').innerHTML = L.length ? `<table><thead><tr><th>Sent</th><th>Job</th><th>Atmos</th><th>Where it stands</th><th class="num">Files</th></tr></thead><tbody>${L.map(r => {
       const [l, c] = JR_ST[jrStage(r)];
       const more = (r.job_number ? `<div class="small"><a href="#" data-job="${esc(r.job_number)}" class="mono">${esc(r.job_number)}</a> <span class="mute">${jrWhen(r.entered_at)}</span></div>` : '')
@@ -6153,8 +6155,24 @@ MODULES.push({
         <td>${jrKind(r.kind)} <b>${esc(jrWhere(r))}</b>${r.area ? ` <span class="mono small mute">${esc(r.area)}</span>` : ''}<div class="small mute" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.work || '')}</div></td>
         <td class="small">${r.wo ? `<span class="mono">${esc(r.wo)}</span>` : ''}<div class="mute">${esc(r.fcc || '')}</div></td>
         <td><b style="color:${c}">${l}</b>${more}${toPermits}</td><td class="num">${r.nfiles || ''}</td></tr>`; }).join('')}</tbody></table>`
-      : `<div class="empty">${!rows.length && !d.office ? "You haven't sent any job requests yet." : 'Nothing here.'}</div>`;
+      : `<div class="empty">${!d.rows.length && !d.office ? "You haven't sent any job requests yet." : 'Nothing here.'}</div>`;
     $('#jr-t').querySelectorAll('[data-job]').forEach(a => a.onclick = e => { e.preventDefault(); openJob(a.dataset.job); });
+  },
+  /* ---- the second table: requests and entered jobs marked Missing Info, the longest waiting first ---- */
+  drawWaiting(W) {
+    const d = this.d, mc = $('#jr-mc'), mine = W.filter(r => r.req_by_id === d.me).length;
+    W = [...W].sort((a, b) => String(a.missing_at || '').localeCompare(String(b.missing_at || '')) || a.id - b.id);
+    mc.style.border = W.length ? '2px solid var(--bad)' : ''; mc.style.order = !d.office && mine ? -1 : 0; // a requester with some to fix sees it first
+    $('#jr-mn').innerHTML = W.length ? `<span class="pill" style="background:var(--bad);color:#fff;font-size:12px">${W.length}</span>` : '';
+    $('#jr-msub').textContent = d.office ? 'Sent back to the person who asked for them. They stay here until the info comes in (entered jobs too).' : mine ? 'The office needs more on these: tap Fix it, add what\'s missing and send it.' : 'Nothing of yours is waiting on info.';
+    $('#jr-mt').innerHTML = W.length ? `<table><thead><tr><th>Sent</th><th>Job</th><th>Job #</th><th>What's missing</th><th></th></tr></thead><tbody>${W.map(r => `<tr data-jr="${r.id}"${r.req_by_id === d.me ? ' data-jrmine="1"' : ''} style="cursor:pointer">
+        <td class="small">${jrWhen(r.req_at)}<div class="mute">${r.req_by_id === d.me ? 'You' : esc(r.req_by || '')}</div></td>
+        <td>${jrKind(r.kind)} <b>${esc(jrWhere(r))}</b>${r.area ? ` <span class="mono small mute">${esc(r.area)}</span>` : ''}${r.company && !d.limited ? `<div class="small mute">${esc(r.company)}</div>` : ''}</td>
+        <td>${r.job_number ? `<a href="#" data-job="${esc(r.job_number)}" class="mono" style="font-weight:700">${esc(r.job_number)}</a><div class="small mute">${jrWhen(r.entered_at)}</div>` : '<span class="small mute">Not yet</span>'}</td>
+        <td style="min-width:180px"><div class="small" style="white-space:pre-wrap;color:var(--bad);font-weight:600">${esc(r.missing || '')}</div><div class="small mute">${esc(r.missing_by || '')} · ${jrWhen(r.missing_at)}</div></td>
+        <td style="text-align:right">${r.req_by_id === d.me ? `<button class="btn sm pri" data-jrfix="${r.id}">Fix it</button>` : `<button class="btn sm" data-jrfix="${r.id}" data-jrlook="1">Open</button>`}</td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty small">${jr.q.trim() ? 'Nothing waiting on info matches the search.' : 'Nothing is waiting on info.'}</div>`;
+    $('#jr-mt').querySelectorAll('[data-job]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); openJob(a.dataset.job); });
   },
   /* ---- one request (a drawer): details, files, history and what can be done with it ---- */
   async openReq(id, fix) {
