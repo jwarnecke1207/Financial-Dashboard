@@ -83,7 +83,7 @@ the technical background for working on the code.
   access or the `announce` tag. Web push is done by hand (RFC 8291 encryption checked against the RFC's example; VAPID key pair made
   once in meta `vapid_keys`, never shown); only real push-service hosts are sent to (`PUSH_HOSTS`). `pushAttention()` every 30 min,
   6 AM-7 PM Central, sends new or grown attention lines (`users.push_att_state`). The service worker caches nothing.
-- 3D job models (`routes/models.ts`, page `models` under Jobs): self-contained model pages Claude builds per job (drawings + USGS 1-m lidar
+- 3D job models (`routes/models.ts`, page `models`, named RoboBid in the menu, under Jobs): self-contained model pages Claude builds per job (drawings + USGS 1-m lidar
   + NAIP photo + OpenStreetMap; the sources and the build steps live in the session scratchpad, not the repo: the drawings are customer-
   confidential, so models and their data never go in git). Stored in table `models_3d` (soft delete), uploaded by the Architect, shown in a
   `sandbox="allow-scripts"` iframe (srcdoc; no sign-in or dashboard data inside). The server swaps the model's CDN three.js tags for the
@@ -118,7 +118,7 @@ the technical background for working on the code.
   CANARY words in jobs, permits, notes, file names and people) must never show for a login whose `forbid` lists them; full access must see
   all of them (else the test itself is broken). Also: no sign-in -> 401 on every /dash address, no 500s, view-only can't change, previews
   and Logins are the Architect's.
-- `azure/deploy.ps1` runs it first and deploys nothing if it fails. A new kind of data that one login mustn't see: plant a marker for it.
+- `azure/deploy.ps1` runs it first and deploys nothing if it fails; `-SkipTests` leaves it out for wording/name/layout-only changes (owner, 2026-11-12). A new kind of data that one login mustn't see: plant a marker for it.
   A rule changed on purpose: change `forbid` or add to `EXPECT` (with the reason) in the same commit.
 - Checked by breaking access.ts on purpose (everyone sees money; every company; every job's files): each was caught (2026-11-12).
 

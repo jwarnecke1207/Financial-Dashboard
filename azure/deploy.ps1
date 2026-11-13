@@ -3,7 +3,10 @@
       powershell -ExecutionPolicy Bypass -File .\azure\deploy.ps1
   Copies the code (never the local data, logins files or node_modules), builds the same Docker image Railway builds,
   restarts the dashboard, and checks it answers. The data on the VM (/srv/bobcat/data) is never touched.
+  -SkipTests: leave out the access and Money tests (the owner, 2026-11-12: not for a change like renaming a menu item). Run them
+  for anything that touches who sees what: pages, data, logins, the server's routes.
 #>
+param([switch]$SkipTests)
 $ErrorActionPreference = 'Continue'  # not Stop: Windows PowerShell turns ssh's harmless warnings into errors; each step checks its own result
 $root = Split-Path $PSScriptRoot -Parent
 $c = Get-Content (Join-Path $PSScriptRoot 'vm.json') -Raw -ErrorAction Stop | ConvertFrom-Json
@@ -34,10 +37,12 @@ $sites {
 
 # The access and Money tests first (server/test/access.test.ts, on a made-up company, never real data): if any login can see what it
 # shouldn't (another company, another area's or person's time, dollar amounts without the Money tag), nothing is deployed.
-Write-Host 'Running the access and Money tests (about a minute)...'
-Push-Location (Join-Path $root 'server')
-try { & npm run -s test:access | Out-Host; $testRc = $LASTEXITCODE } finally { Pop-Location }
-if ($testRc) { throw 'The access and Money tests failed (see above), so nothing was deployed.' }
+if ($SkipTests) { Write-Host 'Access and Money tests skipped (-SkipTests).' } else {
+  Write-Host 'Running the access and Money tests (about a minute and a half)...'
+  Push-Location (Join-Path $root 'server')
+  try { & npm run -s test:access | Out-Host; $testRc = $LASTEXITCODE } finally { Pop-Location }
+  if ($testRc) { throw 'The access and Money tests failed (see above), so nothing was deployed.' }
+}
 
 $tar = Join-Path $env:TEMP 'bobcat-deploy.tgz'
 Push-Location $root

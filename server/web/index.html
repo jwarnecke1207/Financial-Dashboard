@@ -12905,7 +12905,7 @@ window.addEventListener('message', async e => {
   catch { /* no Azure picture: the model keeps its own photo */ }
 });
 MODULES.push({
-  id: 'models', label: '3D models', title: '3D job models', sub: 'Jobs drawn in 3D from the bid drawings, the real ground (USGS laser data) and aerial pictures. Only the logins the owner gave it to see this page.',
+  id: 'models', label: 'RoboBid', title: 'RoboBid', sub: 'Jobs drawn in 3D from the bid drawings, the real ground (USGS laser data) and aerial pictures. Only the logins the owner gave it to see this page.',
   async mount(root) {
     if (M3D.open) return this.viewer(root, M3D.open);
     M3D.frame = null; root.innerHTML = '<div class="empty small">Loading…</div>';

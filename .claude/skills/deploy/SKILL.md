@@ -9,7 +9,8 @@ Only after the owner said **"go"** in their own message for these changes. The g
 `deploy.ps1` unless they did within the last 2 hours; never try to get around it.
 
 1. **Checks pass.** deploy.ps1 also runs the access and Money tests (`server/test/access.test.ts`) first and stops if any fail: read the
-   failure, fix the code (or, if a rule changed on purpose, the test), never skip it.
+   failure, fix the code (or, if a rule changed on purpose, the test). Add `-SkipTests` only for a change that can't affect who sees
+   what (wording, a menu name, colours, layout); anything touching the server, pages' data, access or logins runs them (owner, 2026-11-12).
    The Stop hook runs the code checks, but run them now if code changed since: `cd server && npx tsc --noEmit`, and
    `node --check` on the largest `<script>` of `server/web/index.html`.
 2. **Deploy** with the PowerShell tool (not Bash: Git Bash's tar reads `C:` as a remote host):
