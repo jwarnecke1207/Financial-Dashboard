@@ -47,7 +47,7 @@ const TEXT: Record<string, number> = {
   job_no: 60, customer: 100, job_name: 120, location: 300, county_state: 100, highway: 200, completed_by: 100, medical_where: 200, damage_desc: 4000,
   emp_no: 20, emp_name: 100, isn_no: 30, emp_position: 100, exp_bobcat: 60, exp_industry: 60, gps: 120, other_personnel: 1000, other_name: 200, yard_location: 300,
   ticket_811: 60, dig_up_no: 60, vehicle_id: 60, trailer_id: 60, equipment_id: 60, ua_why_not: 300,
-  super_notified: 100, foreman_reporting: 100, supervisor_on_duty: 100, customer_rep: 150, description: 10000, asset_ref: 40, follow_up: 10000,
+  super_notified: 100, foreman_reporting: 100, supervisor_on_duty: 100, customer_rep: 150, description: 10000, asset_ref: 120, follow_up: 10000,
   pipe_diameter: 40, pipe_depth: 40, release_duration: 100,
   tp_vehicle_plate: 80, tp_trailer_plate: 80, tp_witnesses: 1000, tc_vehicle_plate: 80, tc_trailer_plate: 80, tc_witnesses: 1000,
 };
