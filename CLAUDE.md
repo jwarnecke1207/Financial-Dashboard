@@ -54,6 +54,9 @@ the technical background for working on the code.
   `test/rules.test.ts` (first part of `npm run test:access`, so every deploy) fails on a copy (telltale pieces of each rule), on the page
   not loading it, and on a rule giving a different answer than the owner decided (its examples: change them with a rule on purpose).
   A change to rules.js is a new page version (index.ts hashes it with index.html), so open pages offer Refresh.
+- Speed (owner, 2026-11-13): picking a company downloads the time history once per device: `/dash/data ?tv=` (db.ts `histRev`, triggers on
+  imported time, entry_notes, day_marks, jobs, users) answers `keep` when the page's copy (IndexedDB `bobcat-hist`, `HC` in index.html, per login/company/
+  archive) is still right; sign-out wipes it. A new table that feeds `time`/`notes`/`marks` needs a hist_rev trigger too.
 - Shared helpers (don't copy them into new files): server `src/shared.ts` (`HttpError`, `addDays`, `LOGO` for PDFs),
   `src/fuzzy.ts` (`lev`, `fuzzy`, `norm`); front end `saveBlob(blob, name)` to save a file. Small saves call `reloadLists()`,
   imports/merges/deletes `reloadAll()`. Payroll builds are reused 20 s (`forgetPayroll` on every write, index.ts).

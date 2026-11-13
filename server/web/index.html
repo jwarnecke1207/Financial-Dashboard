@@ -527,9 +527,26 @@ async function api(path, { method = 'GET', body } = {}) {
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
 }
+/* The time history kept on this device (the owner, 2026-11-13: faster on phones; measured: the time was ~60% of what picking a company
+   downloaded). One copy per login, company and archive in IndexedDB; /dash/data ?tv= says whether it's still right (keep), else sends it
+   again and the copy is replaced. Signing out wipes them. Any trouble with the store: it just downloads as before. */
+const HC = {
+  db: null,
+  open() { return this.db ||= new Promise((ok, no) => { try { const r = indexedDB.open('bobcat-hist', 1); r.onupgradeneeded = () => r.result.createObjectStore('h'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); } catch (e) { no(e); } }); },
+  async get(k) { try { const d = await this.open(); return await new Promise(ok => { const r = d.transaction('h').objectStore('h').get(k); r.onsuccess = () => ok(r.result || null); r.onerror = () => ok(null); }); } catch { return null; } },
+  async put(k, v) { try { const d = await this.open(); d.transaction('h', 'readwrite').objectStore('h').put(v, k); } catch { /* no copy this time */ } },
+  async wipe() { try { const d = await this.open(); d.transaction('h', 'readwrite').objectStore('h').clear(); } catch { /* nothing kept */ } },
+};
 async function loadData() {
   const q = new URLSearchParams(); if (S.company) q.set('company', S.company); if (S.useArchive) q.set('archive', '1');
-  const d = await api('/dash/data?' + q);
+  const key = `${S.uid}|${S.company || ''}|${S.useArchive ? 1 : 0}`, mine = S.uid ? await HC.get(key) : null;
+  if (mine?.tv) q.set('tv', mine.tv);
+  let d = await api('/dash/data?' + q);
+  if (d.keep && mine) { // the copy here is still right: the lists came fresh, the time from the device
+    const emps = new Map(mine.emps.map(e => [e[0], e])); d.emps.forEach(e => emps.set(e[0], e)); // (people listed only because their time is here keep their row)
+    d = { ...d, time: mine.time, notes: mine.notes, marks: mine.marks, emps: [...emps.values()] };
+  } else if (d.keep) { q.delete('tv'); d = await api('/dash/data?' + q); } // (the copy went missing in between)
+  else if (d.tv && S.uid) HC.put(key, { tv: d.tv, time: d.time, notes: d.notes, marks: d.marks, emps: d.emps });
   S.hist = d; S.dbTime = d.live || []; S.archiveBefore = d.archiveBefore || S.archiveBefore; S.liveRev = d.liveRev || null; S.liveDrawn = Date.now();
 }
 async function reloadLive() {
@@ -13537,6 +13554,7 @@ function buildRail() {
 function signOut() {
   askFabSync(true); tbSync(true); // (the Ask and top-right buttons go with the sign-in)
   S.token = ''; try { localStorage.removeItem('bobcat-token'); sessionStorage.removeItem('bobcat-tab'); } catch {}
+  HC.wipe(); // the time kept on this device goes with the sign-in
   S.chosen = false; S.hist = null; S.view = null; $('#rail').hidden = true; $('.app').classList.add('landing'); showLogin();
 }
 const MS_LOGO = '<svg width="18" height="18" viewBox="0 0 21 21" aria-hidden="true" style="vertical-align:-3px;margin-right:8px"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>';

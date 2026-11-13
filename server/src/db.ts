@@ -939,6 +939,31 @@ db.exec(`
 const BOOT = Date.now().toString(36); // a restart (deploy, restore) makes every open page download once
 const liveRevQ = db.prepare("SELECT value FROM meta WHERE key = 'live_rev'");
 export const liveRev = () => `${BOOT}.${(liveRevQ.get() as { value: string } | undefined)?.value ?? "0"}`;
+/* The time-history version (the owner, 2026-11-13: faster on phones): goes up whenever imported time, the day's job notes, the 0-hr marks,
+   a job, or a person's company changes. /dash/data ?tv= sends the time history again only when it moved; the page keeps its copy on the
+   device (IndexedDB), so picking a company again downloads only the lists. Measured 2026-11-13: the time was ~60% of 577 KB. */
+{
+  const bump = "UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'hist_rev';";
+  db.exec(`
+    INSERT OR IGNORE INTO meta (key, value) VALUES ('hist_rev', '0');
+    CREATE TRIGGER IF NOT EXISTS hist_rev_te_i AFTER INSERT ON time_entries WHEN NEW.source IS NOT NULL BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_te_u AFTER UPDATE ON time_entries WHEN NEW.source IS NOT NULL OR OLD.source IS NOT NULL BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_te_d AFTER DELETE ON time_entries WHEN OLD.source IS NOT NULL BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_en_i AFTER INSERT ON entry_notes BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_en_u AFTER UPDATE ON entry_notes BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_en_d AFTER DELETE ON entry_notes BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_dm_i AFTER INSERT ON day_marks BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_dm_u AFTER UPDATE ON day_marks BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_dm_d AFTER DELETE ON day_marks BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_jobs_i AFTER INSERT ON jobs BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_jobs_u AFTER UPDATE OF subsidiary_id, job_number, cust ON jobs BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_jobs_d AFTER DELETE ON jobs BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_users_i AFTER INSERT ON users BEGIN ${bump} END;
+    CREATE TRIGGER IF NOT EXISTS hist_rev_users_u AFTER UPDATE OF subsidiary_id, merged_into, active ON users BEGIN ${bump} END;
+  `);
+}
+const histRevQ = db.prepare("SELECT value FROM meta WHERE key = 'hist_rev'");
+export const histRev = () => `${BOOT}.${(histRevQ.get() as { value: string } | undefined)?.value ?? "0"}`;
 
 /** A job's customer by its code: the top of its areas (D02 -> Atmos Energy), or the code's own name. */
 export function customerName(code: string): string {

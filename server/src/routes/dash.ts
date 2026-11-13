@@ -2,7 +2,7 @@ import { Router, Request } from "express";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { db, dataDir, customerChain, liveRev } from "../db";
+import { db, dataDir, customerChain, liveRev, histRev } from "../db";
 import { hashPassword, verifyPassword } from "../auth";
 import { lockedFor, logAttempt } from "../mfa";
 import { uniqueUsername } from "../usernames";
@@ -197,13 +197,17 @@ dashRouter.get("/data", wrap((req) => {
   const jobIds = new Set(jobs.map((j) => j.id));
   const ts = c.time, codeOf = new Map(jobs.map((j) => [j.id, custCode(j.job_number, j.cust)]));
   const timeOk = (jid: number, uid: number) => !ts || ts.codes.has(codeOf.get(jid) || "") || ts.people.has(uid); // DRL: its areas' jobs and its people
+  /* the page's own copy of the time history is still right (same version, same login, same company and reach): don't send it again
+     (the owner, 2026-11-13: faster on phones). Not for a login held to some people's time (ts): its notes follow the live time. */
+  const tv = !light && !ts ? crypto.createHash("sha1").update([histRev(), c.id, companyId ?? "all", archive ? 1 : 0, c.kind, can(c.w, "history", "edit") ? 1 : 0, jobs.map((j) => j.id).join(",")].join("|")).digest("hex").slice(0, 20) : "";
+  const keep = !!tv && req.query.tv === tv;
   const users = db.prepare(
     `SELECT u.id, u.name, u.username, u.active, u.rank, u.role, u.start_date AS start, u.external_id AS ext, u.areas, u.dismissed_at AS dis, u.salaried AS sal, u.isn, s.name AS comp FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id
      WHERE (@cid IS NULL OR u.subsidiary_id = @cid) AND u.merged_into IS NULL ORDER BY u.name`
   ).all({ cid: companyId }) as unknown as { id: number; name: string; username: string; active: number; rank: string | null; role: string; start: string | null; ext: string | null; areas: string | null; dis: string | null; sal: number; isn: string | null; comp: string | null }[];
 
   let time: unknown[] = [];
-  if (c.kind !== "employee" && !light) {
+  if (c.kind !== "employee" && !light && !keep) {
     const rows = db.prepare(
       `SELECT te.date, te.user_id AS u, te.job_id AS j, te.rank, te.start_time AS s, te.end_time AS f, te.hours AS h, te.id AS id, te.entered_by AS eb
        FROM time_entries te JOIN users us ON us.id = te.user_id JOIN jobs jb ON jb.id = te.job_id
@@ -216,7 +220,7 @@ dashRouter.get("/data", wrap((req) => {
 
   // job notes that came with imported time files, and the first day imported notes were on record (imported entries from then on are expected to have notes)
   let notes: unknown[] = [];
-  if (c.kind !== "employee" && !light) {
+  if (c.kind !== "employee" && !light && !keep) {
     const nr = db.prepare("SELECT n.id, n.job_id AS j, n.date, n.week_of AS wk, n.start_time AS s, n.end_time AS f, n.notes AS t, n.created_by AS cb FROM entry_notes n WHERE (@arch = 1 OR n.date >= @before)")
       .all({ arch: archive ? 1 : 0, before: ARCHIVE_BEFORE }) as unknown as { id: number; j: number; date: string; wk: string | null; s: string | null; f: string | null; t: string; cb: string | null }[];
     notes = nr.filter((n) => jobIds.has(n.j)).map((n) => [n.id, n.j, n.date, n.wk || "", n.s != null ? mins(n.s) : null, n.f != null ? mins(n.f) : null, n.t, n.cb || ""]);
@@ -252,7 +256,7 @@ dashRouter.get("/data", wrap((req) => {
   }
   // 0s entered for days people didn't work (Payroll Approval, Time Entry), for the people listed: the Home calendar shows them instead of Missing
   let marks: unknown[] = [];
-  if (c.kind !== "employee" && !light) {
+  if (c.kind !== "employee" && !light && !keep) {
     const ids = ts ? new Set([...ts.people, ...referenced]) : new Set(users.map((u) => u.id)); // DRL: the 0s of its own people and of anyone whose time it sees
     marks = (db.prepare("SELECT user_id AS u, date, reason, created_by AS by FROM day_marks WHERE (@arch = 1 OR date >= @before)").all({ arch: archive ? 1 : 0, before: ARCHIVE_BEFORE }) as unknown as { u: number; date: string; reason: string; by: string | null }[])
       .filter((m) => ids.has(m.u)).map((m) => [m.u, m.date, m.reason, m.by || ""]);
@@ -265,7 +269,7 @@ dashRouter.get("/data", wrap((req) => {
     // (a day 200+ jobs were added is a list load, not when those jobs were made)
     jobs: ((bulk, money) => jobs.map((j) => [j.id, j.job_number, j.description, money || !moneyText(j.contract) ? j.contract || "" : "", j.contact || "", j.afe || "", j.comp || "", custCode(j.job_number, j.cust), j.status || "", j.notes || "", j.cust || "", j.closed_at || "", j.closed_by || "",
       j.opened || "", j.created_at && !bulk.has(j.created_at.slice(0, 10)) ? j.created_at.slice(0, 10) : ""]))(new Set((db.prepare("SELECT substr(created_at, 1, 10) AS d FROM jobs GROUP BY d HAVING COUNT(*) >= 200").all() as { d: string }[]).map((r) => r.d)), seesMoney(c.w)),
-    time, customers, live, notes, marks, notesSince: ns.d || "",
+    time, customers, live, notes, marks, notesSince: ns.d || "", tv, keep, // keep: use the time, notes and 0s the page already has (tv)
   };
 }));
 
