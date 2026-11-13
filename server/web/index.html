@@ -986,7 +986,7 @@ const mvaLogin = () => S.previewing ? !!S.previewing.mva : !S.full && !!S.access
 const cosOf = id => MODULES.find(m => m.id === id)?.cos, ownsPage = id => !!cosOf(id)?.includes(S.company);
 const OQ_SHARED = ['jobs', 'job', 'employees', 'employee', 'dupes']; // Jobs and Employees in OQs, every company's (the user asked 2026-11-05)
 const MONEY_MODS = new Set(['costing', 'inbox', 'invoices', 'payroll', 'bids']); // money pages: full access or the Money tag (the owner, 2026-11-11)
-const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'overview' ? true : m.id === 'invoices' ? !!S.canInvoice && !S.previewing : m.id === 'models' ? !!S.canModels && !S.previewing : m.id === 'logins' ? !!S.architect && !S.previewing : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id)).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
+const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'overview' ? true : m.id === 'invoices' ? !!S.canInvoice : m.id === 'models' ? !!S.canModels : m.id === 'logins' ? !!S.architect && !S.previewing : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id)).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
   .filter(id => !NOT_ROLLED_OUT.has(id))
   .filter(id => OWN_PAGES_CO.includes(S.company) ? ownsPage(id) || id === 'logins' || id === 'backup' || (S.company === OQ_CO && OQ_SHARED.includes(id)) : !(S.company && cosOf(id) && !cosOf(id).includes(S.company)))
   .sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b) - ownsPage(a) : 0); // Fleet and Safety open on their own first page
@@ -4246,10 +4246,10 @@ document.addEventListener('change', e => { if (e.target.classList?.contains('arc
 async function startPreview(company, codes, o = {}) {
   if (o.uid) {
     // as that person: the server answers every request as them (look only), so the pages, companies and data are exactly theirs
-    const orig = { access: S.access, full: S.full, unlimited: S.unlimited, isAdmin: S.isAdmin, kind: S.kind, multi: S.multi, home: S.home, homeTiles: S.homeTiles, attOff: S.attOff, uid: S.uid, userName: S.userName, companies: COMPANIES, myScope: S.myScope };
+    const orig = { access: S.access, full: S.full, unlimited: S.unlimited, isAdmin: S.isAdmin, kind: S.kind, multi: S.multi, home: S.home, homeTiles: S.homeTiles, attOff: S.attOff, uid: S.uid, userName: S.userName, companies: COMPANIES, myScope: S.myScope, canInvoice: S.canInvoice, canModels: S.canModels };
     S.previewing = { uid: o.uid, acc: o.access ? encodeURIComponent(JSON.stringify(o.access)) : '', pages: {}, mva: false, who: o.who || 'this person', note: o.note || '', back: o.back || 'logins', orig };
     let me; try { me = await api('/dash/me'); } catch (e) { S.previewing = false; return toast(e.message); }
-    S.access = me.access; S.full = !!me.access.full; S.isAdmin = S.full; S.unlimited = S.full || me.access.limit === 'none'; S.kind = me.user.kind; S.multi = !!me.multi; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff;
+    S.access = me.access; S.full = !!me.access.full; S.isAdmin = S.full; S.unlimited = S.full || me.access.limit === 'none'; S.kind = me.user.kind; S.multi = !!me.multi; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.canInvoice = !!me.user.invoices; S.canModels = !!me.user.models; // (their own one-person pages, as they see them)
     S.previewing.pages = S.full ? Object.fromEntries(ACCESS_PAGES.map(p => [p.id, 'edit'])) : me.access.pages || {}; S.previewing.mva = !!me.access.mva;
     S.myScope = me.scope; if (me.companies?.length) COMPANIES = me.companies;
     await chooseCompany(me.company || (S.full ? null : COMPANIES[0] || null)); loadPmAlerts(); return;
@@ -4259,7 +4259,7 @@ async function startPreview(company, codes, o = {}) {
 }
 function exitPreview() {
   const P = S.previewing, back = P?.back || 'logins';
-  if (P?.orig) { const o = P.orig; Object.assign(S, { access: o.access, full: o.full, unlimited: o.unlimited, isAdmin: o.isAdmin, kind: o.kind, multi: o.multi, home: o.home, homeTiles: o.homeTiles, attOff: o.attOff }); COMPANIES = o.companies; }
+  if (P?.orig) { const o = P.orig; Object.assign(S, { access: o.access, full: o.full, unlimited: o.unlimited, isAdmin: o.isAdmin, kind: o.kind, multi: o.multi, home: o.home, homeTiles: o.homeTiles, attOff: o.attOff, canInvoice: o.canInvoice, canModels: o.canModels }); COMPANIES = o.companies; }
   S.previewing = false; S.myScope = P?.orig ? P.orig.myScope : null; chooseCompany(null).then(() => { go(back); loadPmAlerts(); });
 }
 const pvBar = () => S.previewing ? `<div class="pvbar"><span><b>Preview${S.previewing.uid ? ', look only' : ''}.</b> What ${esc(S.previewing.who)} sees${S.company ? ': ' + esc(S.company) : ': every company'}${S.myScope?.codes?.length ? ' · ' + esc(S.myScope.codes.join(', ')) : ''}.${S.previewing.note ? ' ' + esc(S.previewing.note) : ''} Nothing here changes their access.</span><button class="btn sm" data-exit-preview>Exit preview</button></div>` : '';
