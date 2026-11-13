@@ -16,6 +16,7 @@ import { canModels } from "./models";
 import { roleNotify, setRoleNotify } from "./attention";
 import { HttpError } from "../shared";
 import { addDocRoutes } from "../docFiles";
+import { syncIsnQuiet } from "../isnSync";
 
 /*
   API behind the web dashboard. Every request is scoped on the server by the caller's data limit (see access.ts):
@@ -197,9 +198,9 @@ dashRouter.get("/data", wrap((req) => {
   const ts = c.time, codeOf = new Map(jobs.map((j) => [j.id, custCode(j.job_number, j.cust)]));
   const timeOk = (jid: number, uid: number) => !ts || ts.codes.has(codeOf.get(jid) || "") || ts.people.has(uid); // DRL: its areas' jobs and its people
   const users = db.prepare(
-    `SELECT u.id, u.name, u.username, u.active, u.rank, u.role, u.start_date AS start, u.external_id AS ext, u.areas, u.dismissed_at AS dis, u.salaried AS sal, s.name AS comp FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id
+    `SELECT u.id, u.name, u.username, u.active, u.rank, u.role, u.start_date AS start, u.external_id AS ext, u.areas, u.dismissed_at AS dis, u.salaried AS sal, u.isn, s.name AS comp FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id
      WHERE (@cid IS NULL OR u.subsidiary_id = @cid) AND u.merged_into IS NULL ORDER BY u.name`
-  ).all({ cid: companyId }) as unknown as { id: number; name: string; username: string; active: number; rank: string | null; role: string; start: string | null; ext: string | null; areas: string | null; dis: string | null; sal: number; comp: string | null }[];
+  ).all({ cid: companyId }) as unknown as { id: number; name: string; username: string; active: number; rank: string | null; role: string; start: string | null; ext: string | null; areas: string | null; dis: string | null; sal: number; isn: string | null; comp: string | null }[];
 
   let time: unknown[] = [];
   if (c.kind !== "employee" && !light) {
@@ -245,7 +246,7 @@ dashRouter.get("/data", wrap((req) => {
   for (let i = 0; i < missing.length; i += 400) {
     const chunk = missing.slice(i, i + 400);
     users.push(...(db.prepare(
-      `SELECT u.id, u.name, u.username, u.active, u.rank, u.role, u.start_date AS start, u.external_id AS ext, u.areas, u.dismissed_at AS dis, u.salaried AS sal, s.name AS comp FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id
+      `SELECT u.id, u.name, u.username, u.active, u.rank, u.role, u.start_date AS start, u.external_id AS ext, u.areas, u.dismissed_at AS dis, u.salaried AS sal, u.isn, s.name AS comp FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id
        WHERE u.id IN (${chunk.map(() => "?").join(",")})`
     ).all(...chunk) as unknown as typeof users));
   }
@@ -259,7 +260,7 @@ dashRouter.get("/data", wrap((req) => {
 
   return {
     archiveBefore: ARCHIVE_BEFORE, liveRev: rev,
-    emps: users.map((u) => [u.id, u.name, u.comp || "", u.active ? 0 : 1, u.rank || "", c.w.full ? u.username : "", u.start || "", u.ext || "", c.w.full && u.role === "admin" ? 1 : 0, u.areas || "", u.dis || "", u.sal ? 1 : 0]),
+    emps: users.map((u) => [u.id, u.name, u.comp || "", u.active ? 0 : 1, u.rank || "", c.w.full ? u.username : "", u.start || "", u.ext || "", c.w.full && u.role === "admin" ? 1 : 0, u.areas || "", u.dis || "", u.sal ? 1 : 0, u.isn || ""]),
     // created: the real date from the jobs file (opened), and the day the dashboard got the job unless it came in with a whole list at once
     // (a day 200+ jobs were added is a list load, not when those jobs were made)
     jobs: ((bulk, money) => jobs.map((j) => [j.id, j.job_number, j.description, money || !moneyText(j.contract) ? j.contract || "" : "", j.contact || "", j.afe || "", j.comp || "", custCode(j.job_number, j.cust), j.status || "", j.notes || "", j.cust || "", j.closed_at || "", j.closed_by || "",
@@ -629,6 +630,8 @@ dashRouter.put("/employees/:id", wrap((req) => {
   const rank = typeof b.rank === "string" ? b.rank.trim().toUpperCase().slice(0, 30) || null : null;
   const was = db.prepare("SELECT active, areas FROM users WHERE id = ?").get(uid) as { active: number; areas: string | null };
   db.prepare("UPDATE users SET name = ?, external_id = ?, subsidiary_id = ?, rank = ?, start_date = ?, active = ? WHERE id = ?").run(name, ext || null, sub.id, rank, start, active, uid);
+  if (typeof b.isn === "string") db.prepare("UPDATE users SET isn = ? WHERE id = ?").run(b.isn.replace(/\s+/g, " ").trim().slice(0, 40) || null, uid); // the OQs page's wins when it has one
+  syncIsnQuiet("employee changed");
   if (!!was.active !== !!active) logAccess(c, uid, active ? "Back on as an employee (Employees page)" : "Dismissed (Employees page)", active ? "" : "their login is off too");
   db.prepare("UPDATE users SET dismissed_at = CASE WHEN active = 0 THEN COALESCE(dismissed_at, date('now')) ELSE NULL END WHERE id = ?").run(uid);
   // areas decide what a superintendent sees on the Lineup and Permits, so only an office login (every company) changes them

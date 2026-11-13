@@ -90,8 +90,8 @@ incidentsRouter.get("/people", handle((req) => {
   who(req, true);
   const q = str(req.query.q, 60); if (!q) return [];
   const rows = /^\d+$/.test(q)
-    ? db.prepare("SELECT u.id, u.name, u.external_id AS ext, u.rank, u.start_date AS start, s.name AS comp, u.active FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL AND u.external_id LIKE ? ORDER BY u.external_id = ? DESC, u.active DESC LIMIT 12").all(q + "%", q)
-    : db.prepare("SELECT u.id, u.name, u.external_id AS ext, u.rank, u.start_date AS start, s.name AS comp, u.active FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL AND u.name LIKE ? ORDER BY u.active DESC, u.name LIMIT 12").all(`%${q}%`);
+    ? db.prepare("SELECT u.id, u.name, u.external_id AS ext, u.isn, u.rank, u.start_date AS start, s.name AS comp, u.active FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL AND u.external_id LIKE ? ORDER BY u.external_id = ? DESC, u.active DESC LIMIT 12").all(q + "%", q)
+    : db.prepare("SELECT u.id, u.name, u.external_id AS ext, u.isn, u.rank, u.start_date AS start, s.name AS comp, u.active FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL AND u.name LIKE ? ORDER BY u.active DESC, u.name LIMIT 12").all(`%${q}%`);
   return rows;
 }));
 

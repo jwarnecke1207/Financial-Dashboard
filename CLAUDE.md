@@ -63,6 +63,9 @@ the technical background for working on the code.
 - New page: add a `MODULES` entry, an access page id in `PAGE_IDS` (access.ts) + `ACCESS_PAGES` (index.html) or reuse
   one via `page:`, and enforce it server-side with `can()`. Pages that belong to Fleet/Safety/OQs set `cos: [...]`.
 - Match/link people by employee number (`users.external_id`); show names prominently.
+- Each employee's ISN # is `users.isn` (owner, 2026-11-13): `src/isnSync.ts` fills it from the OQ tracker (oq_people.isn, New Hires) by employee #
+  at start, after a tracker upload and after an employee change; the tracker wins, the Employees box is for people not on it. A form that
+  asks for an ISN # fills it from there (the incident report's Find the employee does).
 - Store rank codes, show words (`rankWord`).
 - Pages must fit a 375 px phone (wide tables inside `.tablewrap`).
 - Tiles: `tapTile` + `drillDrawer`, list total = tile number.
@@ -116,6 +119,8 @@ the technical background for working on the code.
   Owner 2026-11-13: a view-only Foreman role sees only their own crew (`ownCrews`); people dismissed on Employees drop off the board by
   themselves (`dropDismissed`, logged as a 'dismissed' move, put-back-able); "Add people not on the sheet" (`/extras`, office only) puts active
   field employees with time in a board area in the last 30 days into that area's "Extras (not on the crew sheet)" crew, after a ticked list.
+  Workbook preview (owner, 2026-11-13): a name matching someone dismissed on Employees gets Extras for now / Terminated; Extras for now puts them on
+  the area's Extras crew and brings them back on Employees (`bringBack` in /import/apply, logged with logAccess); Terminated leaves them off.
 - Field ticket on Time Entry (owner, 2026-11-13: "the full bore log style but no signature panel for the fcc"): `TK_GROUPS` is the form;
   `TK` keeps the answers (`TK.v`) and photos (`TK.files`) while the form shows a status card and opens the ticket in a side panel laid out
   like the bore log (plain headings, sized boxes, numbered Yes/No lines). They save with Save time; photos then go to `POST /dash/ticket-docs/

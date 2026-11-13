@@ -1,4 +1,5 @@
 import { rosterCrewOf } from "./crewRoster";
+import { syncIsnQuiet } from "../isnSync";
 import express, { Router, Request } from "express";
 import * as XLSX from "xlsx";
 import { db } from "../db";
@@ -254,6 +255,7 @@ oqRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), handl
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   console.log(`OQ workbook loaded by ${w.name}: ${summary.people} people (${added} new, ${changed} changed)`);
+  syncIsnQuiet("workbook upload"); // each employee's ISN # comes from here
   return summary;
 }));
 
@@ -331,3 +333,4 @@ oqRouter.get("/employee/:id(\\d+)", handle((req) => {
   const pid = (person as { id?: number } | null)?.id, td = taskData();
   return { person, lists, tasks: td.people.filter((t) => (pid != null && t.pid === pid) || t.uid === Number(req.params.id)), metas: td.metas };
 }));
+syncIsnQuiet("start"); // (the OQ tables exist from here)

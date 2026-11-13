@@ -512,6 +512,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_invoices_job ON invoices(job_number);
 `);
 addColumn("job_files", "doc_id", "INTEGER"); // the inbox document a filed PDF came from
+addColumn("users", "isn", "TEXT"); // their ISN # (isnSync.ts: from the OQs page by employee number; owner 2026-11-13)
 addColumn("job_files", "ticket_file_id", "INTEGER"); // a field ticket's photo, copied into its job's Files (owner, 2026-11-13)
 // Deleting an inbox document moves it to Deleted (status 'deleted'); the PDF is kept and it can be restored.
 addColumn("inbox_docs", "deleted_by", "TEXT");

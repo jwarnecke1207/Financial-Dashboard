@@ -561,7 +561,7 @@ async function reloadLists() {
 function rebuild() {
   const H = S.hist, ENT = [];
   const emps = new Map(), jobs = new Map(), jobNo = new Map();
-  H.emps.forEach(([id, name, comp, term, rank, username, start, ext, full, areas, dis, sal]) => emps.set(String(id), { id: String(id), name, comp, term, dis: dis || '', salaried: !!sal, username, full: !!full, start: start || '', ext: ext || '', areas: areas ? String(areas).split(',').filter(Boolean) : [], hours: 0, count: 0, last: '', rank: rank || '', rankSaved: !!rank, new: 0 }));
+  H.emps.forEach(([id, name, comp, term, rank, username, start, ext, full, areas, dis, sal, isn]) => emps.set(String(id), { id: String(id), name, comp, term, dis: dis || '', salaried: !!sal, isn: isn || '', username, full: !!full, start: start || '', ext: ext || '', areas: areas ? String(areas).split(',').filter(Boolean) : [], hours: 0, count: 0, last: '', rank: rank || '', rankSaved: !!rank, new: 0 }));
   H.jobs.forEach(([dbId, num, desc, contract, contact, afe, comp, cust, status, notes, custOv, closedAt, closedBy, opened, added]) => {
     jobs.set(num, { id: num, dbId, desc, contract, contact, afe, master: 1, comp, cust, custOv, status, closed: status === 'closed', closedAt: closedAt || '', closedBy: closedBy || '', notes, compSet: comp, hours: 0, count: 0, last: '', first: '', new: 0, opened: opened || '', added: added || '' });
     jobNo.set(dbId, num);
@@ -4055,6 +4055,7 @@ async function editEmployee(id) {
     <form id="ee-f" style="margin-top:12px"><div class="row">
       <label class="f" style="grid-column:1/-1">Name<input id="ee-name" value="${esc(e.name)}" required></label>
       <label class="f">Employee #<input id="ee-ext" value="${esc(e.ext || '')}" placeholder="e.g. 4865"></label>
+      <label class="f">ISN # <span class="mute" style="font-weight:400">(from the OQs page by employee #)</span><input id="ee-isn" value="${esc(e.isn || '')}" placeholder="Filled in from the OQ tracker"></label>
       <label class="f">Company<select id="ee-co"${lockCo ? ' disabled title="Only an office login can move someone to another company"' : ''}>${COMPANIES.map(c => `<option${c === e.comp ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
       <label class="f">Rank<input id="ee-rank" value="${esc(e.rank || '')}" list="ee-ranks" placeholder="FOR, LAB, OP, WR..."><datalist id="ee-ranks">${ranks.map(r => `<option value="${esc(r)}" label="${esc(rankWord(r))}">`).join('')}</datalist></label>
       <label class="f">Start date<input id="ee-start" type="date" value="${esc(e.start || '')}"></label>
@@ -4069,7 +4070,7 @@ async function editEmployee(id) {
     $('#ee-f', x).onsubmit = async ev => {
       ev.preventDefault();
       const areas = $('#ee-areas', x) ? [...x.querySelectorAll('#ee-areas input[type=checkbox]:checked')].map(c => c.value).concat(($('#ee-area-new', x).value || '').split(/[\s,]+/).filter(Boolean)) : undefined;
-      const body = { areas, name: $('#ee-name', x).value, ext: $('#ee-ext', x).value, company: $('#ee-co', x).value, rank: $('#ee-rank', x).value, start: $('#ee-start', x).value, active: $('#ee-act', x).value === '1', salaried: $('#ee-sal', x) ? $('#ee-sal', x).checked : undefined };
+      const body = { areas, name: $('#ee-name', x).value, ext: $('#ee-ext', x).value, isn: $('#ee-isn', x).value, company: $('#ee-co', x).value, rank: $('#ee-rank', x).value, start: $('#ee-start', x).value, active: $('#ee-act', x).value === '1', salaried: $('#ee-sal', x) ? $('#ee-sal', x).checked : undefined };
       try {
         await api('/dash/employees/' + encodeURIComponent(id), { method: 'PUT', body });
         const moved = body.company !== e.comp; closeDrawer(); await (moved ? reloadAll() : reloadLists());
@@ -4167,7 +4168,7 @@ MODULES.push({
       kp('All time on record', fmtH(sum(ents)), `${ents.length.toLocaleString()} entries`) + kp('Jobs worked', jobsSet.size.toLocaleString(), 'different jobs') + kp('Last worked', lastD ? fmtD(lastD) : '—', lastD ? '' : 'no time on record');
     const fld = (k, v) => `<div><div class="mute small">${k}</div><div>${v || '<span class="mute">—</span>'}</div></div>`;
     epPermits(e.id); epFleet(e.id); epOq(e.id);
-    $('#ep-prof').innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px">${fld('Employee number', esc(e.ext || ''))}${fld('Areas', esc(e.areas.join(', ')))}${fld('Company', esc(e.comp))}${fld('Rank', esc(rankWord(e.rank)) + (e.rank && rankWord(e.rank) !== e.rank ? ` <span class="mono small mute">${esc(e.rank)}</span>` : ''))}${fld('Start date', e.start ? fmtD(e.start) : '')}${fld('Status', (e.term ? 'Dismissed' : 'Active') + (e.salaried ? ' · Salaried' : ''))}${S.isAdmin ? fld('Username', e.username ? `<span class="mono">${esc(e.username)}</span>` : '') : ''}${fld('First time on record', ents.length ? fmtD(firstD) : '')}${fld('Last worked', lastD ? fmtD(lastD) : '')}</div>${S.company ? `<div class="mute small" style="margin-top:12px">Showing time on ${esc(S.company)} jobs. Choose "All companies" on the first screen to see everything.</div>` : ''}${S.useArchive ? '' : `<div class="mute small" style="margin-top:${S.company ? 4 : 12}px">Time before ${esc(S.archiveBefore.slice(0, 4))} is in the archive. Tick Include archive on the left to see it.</div>`}`;
+    $('#ep-prof').innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px">${fld('Employee number', esc(e.ext || ''))}${fld('ISN #', e.isn ? `<span class="mono">${esc(e.isn)}</span>` : '')}${fld('Areas', esc(e.areas.join(', ')))}${fld('Company', esc(e.comp))}${fld('Rank', esc(rankWord(e.rank)) + (e.rank && rankWord(e.rank) !== e.rank ? ` <span class="mono small mute">${esc(e.rank)}</span>` : ''))}${fld('Start date', e.start ? fmtD(e.start) : '')}${fld('Status', (e.term ? 'Dismissed' : 'Active') + (e.salaried ? ' · Salaried' : ''))}${S.isAdmin ? fld('Username', e.username ? `<span class="mono">${esc(e.username)}</span>` : '') : ''}${fld('First time on record', ents.length ? fmtD(firstD) : '')}${fld('Last worked', lastD ? fmtD(lastD) : '')}</div>${S.company ? `<div class="mute small" style="margin-top:12px">Showing time on ${esc(S.company)} jobs. Choose "All companies" on the first screen to see everything.</div>` : ''}${S.useArchive ? '' : `<div class="mute small" style="margin-top:${S.company ? 4 : 12}px">Time before ${esc(S.archiveBefore.slice(0, 4))} is in the archive. Tick Include archive on the left to see it.</div>`}`;
     // only the weeks they worked: the latest 12 with time, however far back
     const byWk = new Map(); ents.forEach(x => { const s0 = weekStart(x.d); byWk.set(s0, (byWk.get(s0) || 0) + x.h); });
     const wk = [...byWk].filter(([, v]) => v > 0).sort((a, b) => b[0].localeCompare(a[0])).slice(0, 12).map(([s0, v]) => ({ label: `Wk of ${+s0.slice(5, 7)}/${+s0.slice(8)}${s0.slice(0, 4) !== TODAY.slice(0, 4) ? '/' + s0.slice(2, 4) : ''}`, v, title: `${fmtD(s0)} – ${fmtD(addDays(s0, 6))}` }));
@@ -4611,9 +4612,10 @@ async function rbUpload(file) {
   try { const r = await fetch('/dash/crew-roster/import', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: buf }); d = await r.json(); if (!r.ok) throw new Error(d.error || 'Upload failed'); }
   catch (e) { return toast(e.message); }
   rbEmpList();
-  const rows = []; d.crews.forEach((c, ci) => c.people.forEach((p, pi) => rows.push({ ci, pi, p, check: !!p.skip || p.uid == null || !p.sure })));
-  const emp = id => S.EMPS.get(String(id)), val = p => { const e = p.uid != null && !p.skip ? emp(p.uid) : null; return e ? rbEmpOpt(e) : ''; };
-  const why = p => p.skip ? `Left out: ${p.skip}` : p.uid == null ? 'No employee found with this name' : !p.sure ? 'Closest name: check it' : '';
+  const emp = id => S.EMPS.get(String(id));
+  const rows = []; d.crews.forEach((c, ci) => c.people.forEach((p, pi) => rows.push({ ci, pi, p, check: !!p.skip || p.uid == null || !p.sure || !!emp(p.uid)?.term })));
+  const val = p => { const e = p.uid != null && !p.skip ? emp(p.uid) : null; return e ? rbEmpOpt(e) : ''; };
+  const why = p => p.skip ? `Left out: ${p.skip}` : p.uid == null ? 'No employee found with this name' : emp(p.uid)?.term ? 'Dismissed on Employees: Extras for now or Terminated (press Save)' : !p.sure ? 'Closest name: check it' : '';
   let only = true;
   const html = () => `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Crew workbook</h3><div class="small mute">${esc(file.name)} · ${d.crews.length} crews · ${rows.length} names</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
     <p class="small">Each name is matched to an employee. Check the ones flagged: type or pick who they are, or clear the box to leave them off. Nothing is saved until you press Save. The board as it is now is kept and can be put back.</p>
@@ -4628,12 +4630,39 @@ async function rbUpload(file) {
   dr._bind = x => {
     $('#rb-only', x).onchange = e => { only = e.target.checked; dr.innerHTML = html(); bindDrawer(dr); };
     x.querySelectorAll('[data-rbrow]').forEach(i => i.onchange = () => { const [ci, pi] = i.dataset.rbrow.split(':').map(Number); d.crews[ci].people[pi].pick = i.value; });
+    /* a name that isn't an active employee: pick who it is, or (the owner, 2026-11-13) say whether they're Extras for now or were
+       Terminated. Extras for now puts them on their area's Extras crew and, when they match someone dismissed, brings them back on Employees. */
+    const gone = v => { const k = String(v || '').trim().toLowerCase(); return k ? [...S.EMPS.values()].find(e => e.term && rbEmpOpt(e).toLowerCase() === k) || null : null; };
+    const plan = () => {
+      const bad = [], extras = new Map(), back = [];
+      const crews = d.crews.map((c, ci) => ({ area: c.area, label: c.label, people: c.people.map((p, pi) => {
+        const v = p.pick ?? val(p); if (!String(v).trim()) return null; const e = rbPick(v); if (e) return { uid: +e.id, position: p.position, equip: p.equip, notes: p.notes, foreman: p.foreman };
+        const g = gone(v); if (!p.fate || (p.fate === 'extra' && !g)) { bad.push({ ci, pi, p, c, g }); return null; }
+        if (p.fate === 'extra') { if (!extras.has(c.area)) extras.set(c.area, []); extras.get(c.area).push({ uid: +g.id, position: p.position, equip: p.equip, notes: p.notes, foreman: false }); back.push(+g.id); }
+        return null; }).filter(Boolean) }));
+      for (const [area, ps] of extras) { const x = crews.find(c => c.area === area && /extra/i.test(c.label)); if (x) x.people.push(...ps); else crews.push({ area, label: 'Extras', people: ps }); }
+      return { bad, crews, back };
+    };
+    const drawBad = bad => {
+      const box = $('#rb-bad', x); if (!bad.length) { box.innerHTML = ''; return; }
+      const left = bad.filter(b => !b.p.fate || (b.p.fate === 'extra' && !b.g)).length;
+      box.innerHTML = `<div class="notice small" style="border-color:var(--warn)"><b>${left ? `${left} name${left === 1 ? '' : 's'} still to sort out before saving.` : 'All sorted out: press Save.'}</b> Pick who they are in the list above, or say what happened to them:
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">${bad.some(b => b.g) ? '<button type="button" class="btn sm" data-rbfateall="extra" title="Every one that matches someone on Employees">All Extras for now</button>' : ''}<button type="button" class="btn sm" data-rbfateall="gone">All Terminated</button><button type="button" class="btn sm" data-rbfateall="">Clear the choices</button></div>
+        <div class="tablewrap" style="margin-top:8px"><table><tbody>${bad.map(b => `<tr><td><b>${esc(b.p.name)}</b><div class="small mute">${esc(b.c.area)} · ${esc(b.c.label)}${b.g ? ` · matches ${esc(b.g.name)}, dismissed on Employees` : ' · not on Employees'}</div></td>
+          <td style="white-space:nowrap;text-align:right">${b.g ? `<button type="button" class="btn sm${b.p.fate === 'extra' ? ' pri' : ''}" data-rbfate="${b.ci}:${b.pi}:extra" title="Goes on the ${esc(b.c.area)} Extras crew and is back on as an employee">Extras for now</button> ` : ''}<button type="button" class="btn sm${b.p.fate === 'gone' ? ' pri' : ''}" data-rbfate="${b.ci}:${b.pi}:gone" title="Left off the board">Terminated</button></td></tr>`).join('')}</tbody></table></div>
+        <div class="small mute" style="margin-top:6px">Extras for now: on their area's Extras crew, and back on as an employee (it shows on their History; undo it on Employees). Terminated: left off the board.</div></div>`;
+    };
+    let shown = []; // the names listed at the last Save, kept listed with the choice lit
+    x.onclick = e => {
+      const all = e.target.closest('[data-rbfateall]'); // the owner, 2026-11-13: "give me options for check all too"
+      if (all) { const f = all.dataset.rbfateall; shown.forEach(o => { o.p.fate = f === 'extra' && !o.g ? o.p.fate : f; }); return drawBad(shown); }
+      const b = e.target.closest('[data-rbfate]'); if (!b) return; const [ci, pi, f] = b.dataset.rbfate.split(':'), p = d.crews[+ci].people[+pi];
+      p.fate = p.fate === f ? '' : f; drawBad(shown);
+    };
     $('#rb-save', x).onclick = async () => {
-      const bad = []; const crews = d.crews.map(c => ({ area: c.area, label: c.label, people: c.people.map(p => {
-        const v = p.pick ?? val(p); if (!String(v).trim()) return null; const e = rbPick(v); if (!e) { bad.push(p.name); return null; }
-        return { uid: +e.id, position: p.position, equip: p.equip, notes: p.notes, foreman: p.foreman }; }).filter(Boolean) }));
-      if (bad.length) { const box = $('#rb-bad', x); box.innerHTML = `<div class="notice small" style="border-color:var(--warn)"><b>${bad.length} name${bad.length === 1 ? '' : 's'} still to fix before saving</b> (pick from the list, or clear the box to leave them off):<ul style="margin:6px 0 0 18px">${bad.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>`; box.scrollIntoView({ block: 'center' }); return; }
-      try { const r = await api('/dash/crew-roster/import/apply', { method: 'POST', body: { crews, file: file.name } }); toast(`Board saved: ${r.crews} crews, ${r.people} people`); closeDrawer(); } catch (e) { toast(e.message); } rbLoad();
+      const { bad, crews, back } = plan();
+      if (bad.length) { shown = bad; drawBad(bad); $('#rb-bad', x).scrollIntoView({ block: 'center' }); return; }
+      try { const r = await api('/dash/crew-roster/import/apply', { method: 'POST', body: { crews, file: file.name, bringBack: back } }); toast(`Board saved: ${r.crews} crews, ${r.people} people${r.back ? `; ${r.back} back on as employees (Extras)` : ''}`); closeDrawer(); } catch (e) { toast(e.message); } rbLoad();
     };
   };
   bindDrawer(dr);
@@ -10951,7 +10980,7 @@ MODULES.push({
     if (!edit) return;
     const set = (k, v) => { const i = d.querySelector(`[data-k="${k}"]`); if (i && v != null) i.value = v; };
     combo($('#in-emp', d), async q => q.trim().length < 2 ? [] : (await api('/dash/incidents/people?q=' + encodeURIComponent(q.trim()))).map(p => ({ value: p, label: p.name, sub: `${p.ext ? '#' + p.ext : 'no employee #'} · ${p.comp || ''} ${p.rank || ''}${p.active ? '' : ' · inactive'}` })),
-      it => { const p = it.value; set('emp_name', p.name); set('emp_no', p.ext || ''); if (!d.querySelector('[data-k="exp_bobcat"]').value) set('exp_bobcat', inTenure(p.start)); $('#in-emp', d).value = ''; });
+      it => { const p = it.value; set('emp_name', p.name); set('emp_no', p.ext || ''); if (p.isn) set('isn_no', p.isn); if (!d.querySelector('[data-k="exp_bobcat"]').value) set('exp_bobcat', inTenure(p.start)); $('#in-emp', d).value = ''; });
     safetyJobBox(d.querySelector('[data-k="job_no"]'), '/dash/incidents', j => { set('job_no', j.job); set('job_name', j.name); if (j.customer) set('customer', j.customer); });
     d.querySelector('[data-k="job_no"]').addEventListener('change', async e => {
       const v = e.target.value.trim(); if (!v) return;

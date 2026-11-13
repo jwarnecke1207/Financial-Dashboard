@@ -6,6 +6,7 @@ import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { HttpError, addDays } from "../shared";
 import { matchName, matchPool, weekLineupCrews } from "./crewLineup";
 import { lineupAreas } from "./lineup";
+import { logAccess } from "../accessLog";
 
 /*
   The crew board (the owner, 2026-11-13: "a crew workbook that should have all of the accurate crews as of right now ... on the names of the
@@ -278,8 +279,13 @@ crewRosterRouter.post("/import/apply", express.json({ limit: "2mb" }), handle((r
       .filter((p) => Number.isInteger(p.uid) && !placed.has(p.uid) && ok.get(p.uid) && placed.add(p.uid)) })).filter((c) => c.area && c.people.length);
   if (!crews.length) throw new HttpError(400, "Nothing to load: no crew has anyone matched to an employee");
   const why = `Before loading ${text(req.body?.file).slice(0, 120) || "a crew workbook"}`;
+  /* names on the sheet that match someone dismissed on Employees, marked "Extras for now" in the preview (the owner, 2026-11-13: bring
+     them back): back on as employees (logged on their History, undone on Employees), so the board keeps them */
+  const back = (Array.isArray(req.body?.bringBack) ? req.body.bringBack : []).map(Number).filter((u: number) => placed.has(u));
   db.exec("BEGIN");
   try {
+    for (const u of back) if (db.prepare("UPDATE users SET active = 1, dismissed_at = NULL WHERE id = ? AND active = 0 AND merged_into IS NULL").run(u).changes)
+      logAccess(w as never, u, "Back on as an employee (crew workbook: Extras for now)", "");
     db.prepare("INSERT INTO crew_roster_copies (by_name, why, data) VALUES (?, ?, ?)").run(w.name, why, JSON.stringify(snapshot()));
     db.exec("UPDATE crew_roster_crews SET removed_at = datetime('now') WHERE removed_at IS NULL; DELETE FROM crew_roster_people;");
     const addC = db.prepare("INSERT INTO crew_roster_crews (area, label, sort, created_by) VALUES (?, ?, ?, ?)"), addP = db.prepare("INSERT INTO crew_roster_people (user_id, crew_id, area, position, equip, notes, sort, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
@@ -291,7 +297,7 @@ crewRosterRouter.post("/import/apply", express.json({ limit: "2mb" }), handle((r
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   console.log(`Crew board: ${w.name} loaded ${crews.length} crews, ${placed.size} people`);
-  return { ok: true, crews: crews.length, people: placed.size };
+  return { ok: true, crews: crews.length, people: placed.size, back: back.length };
 }));
 function snapshot() {
   return { crews: db.prepare("SELECT id, area, label, foreman_id, sort FROM crew_roster_crews WHERE removed_at IS NULL").all(), people: db.prepare("SELECT user_id, crew_id, area, position, equip, notes, sort FROM crew_roster_people").all() };
