@@ -448,6 +448,7 @@ a.btn{text-decoration:none;color:var(--ink);display:inline-flex;align-items:cent
 .rb-ghost{position:fixed;z-index:9999;pointer-events:none;opacity:.94;box-shadow:0 8px 24px rgba(0,0,0,.28);margin:0}
 .rb-dragging{opacity:.35}
 .rb-tray{border-style:dashed}
+.rb-savebar{position:sticky;bottom:0;z-index:6;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:14px;padding:10px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom, 0px));background:var(--panel);border:1px solid var(--accent);border-radius:10px;box-shadow:0 -6px 20px rgba(0,0,0,.12)}
 .rb-chk td{vertical-align:top}.rb-chk input{width:100%;min-width:180px}
 </style>
 
@@ -1211,6 +1212,7 @@ new MutationObserver(() => navDraw()).observe(document.getElementById('layer') |
 function go(id, back) {
   if (S.chosen && S.uid && S.annNudged !== S.uid) { S.annNudged = S.uid; setTimeout(annNudge, 1200); } // (once a sign-in: announcements for someone with no Home)
   if (!drawerMayClose()) return; // a panel with unsaved changes (Roles and access): warned once, the next try goes ahead
+  if (S.view?.unsaved?.() && id !== S.view.id) { if (!S.leaveArmed) { S.leaveArmed = true; toast('Some changes aren\'t saved yet. Press Save (or Cancel), or go again to leave without saving.'); return; } S.view.discard?.(); } S.leaveArmed = false;
   S.navBack = !!back || !!S.keepFilters; S.keepFilters = false; // going back to a page keeps the filters it had (the owner, 2026-11-11); opening it fresh sets them as usual; a Needs-your-attention line sets them (keepFilters)
   if (id === 'access') id = 'logins'; // the Access page was folded into Logins (2026-11-10): old links and bookmarks
   const ok = allowedModules(); if (!ok.includes(id)) id = ok[0];
@@ -4390,8 +4392,31 @@ function findCrews(from) {
    "my moves should be the final say"): who is on which crew now, kept by hand (routes/crewRoster.ts). Each person is a bar: drag it by
    its grip to another crew or to "Not on a crew" (mouse or finger), or use its Move button. Every move is saved at once and can be put
    back. Superintendents move people in their own areas; the office loads the crew workbook (a preview first). */
-const RB = { d: null, err: '', q: '', last: null };
-async function rbLoad() { try { RB.d = await api('/dash/crew-roster'); RB.err = ''; } catch (e) { RB.err = e.message; } rbDraw(); }
+const RB = { d: null, err: '', q: '', last: null, pending: [], fore: new Map() };
+/* Moves and foreman picks wait on the page until Save (the owner, 2026-11-13: "I also want a save button"): RB.pending (who goes where, in
+   order) and RB.fore (crew -> foreman). Loading the board again keeps them (they're played onto it), Cancel drops them. */
+async function rbLoad() { try { RB.d = await api('/dash/crew-roster'); RB.err = ''; rbReplay(); } catch (e) { RB.err = e.message; } rbDraw(); }
+function rbLocalMove(uid, crewId, person) {
+  const d = RB.d; let p = null, from = null;
+  for (const c of d.crews) { const i = c.people.findIndex(x => x.uid === uid); if (i >= 0) { p = c.people.splice(i, 1)[0]; from = c; break; } }
+  if (!p) { const i = d.tray.findIndex(x => x.uid === uid); if (i >= 0) p = d.tray.splice(i, 1)[0]; }
+  p = p || person; if (!p) return null;
+  if (from && from.foremanId === uid) { from.foremanId = null; RB.fore.delete(from.id); }
+  const to = crewId == null ? null : d.crews.find(c => c.id === crewId);
+  if (to) to.people.push(p); else d.tray.push(p);
+  return { p, from, to };
+}
+function rbReplay() { for (const m of RB.pending) rbLocalMove(m.uid, m.crewId, m.person); for (const [cid, uid] of RB.fore) { const c = RB.d.crews.find(x => x.id === cid); if (c) c.foremanId = uid; } }
+const rbDirty = () => RB.pending.length + RB.fore.size;
+async function rbSave() {
+  if (!rbDirty()) return;
+  const body = { moves: RB.pending.map(m => ({ userId: m.uid, crewId: m.crewId })), foremen: [...RB.fore].map(([crewId, userId]) => ({ crewId, userId })) };
+  try { const r = await api('/dash/crew-roster/save', { method: 'PUT', body }); const n = rbDirty(); RB.last = r.moves.length ? { ids: r.moves, n: r.moves.length } : null; RB.pending = []; RB.fore = new Map(); toast(`Saved ${n} change${n === 1 ? '' : 's'}`); }
+  catch (e) { return toast(e.message); }
+  await rbLoad();
+}
+function rbCancel() { RB.pending = []; RB.fore = new Map(); toast('Changes dropped'); rbLoad(); }
+window.addEventListener('beforeunload', e => { if (RB.pending.length || RB.fore.size) { e.preventDefault(); e.returnValue = ''; } }); // unsaved crew board changes
 const rbEmpOpt = e => `${e.name}${e.ext ? ' · #' + e.ext : ' · id ' + e.id}`;
 function rbEmpList() { // every active employee, for the "who is this" boxes
   if (!RB.emps) { RB.emps = [...S.EMPS.values()].filter(e => !e.term).sort((a, b) => bySortName(a.name, b.name)); RB.byOpt = new Map(RB.emps.map(e => [rbEmpOpt(e).toLowerCase(), e])); }
@@ -4410,22 +4435,42 @@ function rbDraw() {
     ${c.foremanId == null && c.people.length ? '<div class="small" style="color:var(--warn)">No foreman picked: open Crew to pick one</div>' : ''}${c.people.map(p => bar(p, c, c.edit)).join('') || `<div class="small mute">Nobody on this crew${c.edit ? ': drag someone here' : ''}.</div>`}</div>`;
   const areas = [...new Set(d.crews.map(c => c.area))];
   const people = d.crews.reduce((n, c) => n + c.people.length, 0), found = q ? d.crews.reduce((n, c) => n + c.people.filter(hit).length, 0) + d.tray.filter(hit).length : 0;
-  el.innerHTML = d.own ? `<div class="notice small" style="margin-bottom:10px">Your crew as the office and your superintendent have it now. Something wrong? Tell your superintendent.</div>${d.crews.map(card).join('') || '<div class="empty">You are not on a crew on the board yet.</div>'}` : `<div class="notice small" style="margin-bottom:10px">Who is on each crew <b>now</b>. ${d.edit ? 'Drag a person by <b>⠿</b> to another crew (or use <b>Move</b>); it saves straight away and can be put back.' : 'Superintendents and the office keep it up to date.'} ${d.loaded ? `<span class="mute">Last loaded from a workbook ${fmtD(String(d.loaded.at).slice(0, 10))} by ${esc(d.loaded.by || '')}.</span>` : ''}</div>
+  el.innerHTML = d.own ? `<div class="notice small" style="margin-bottom:10px">Your crew as the office and your superintendent have it now. Something wrong? Tell your superintendent.</div>${d.crews.map(card).join('') || '<div class="empty">You are not on a crew on the board yet.</div>'}` : `<div class="notice small" style="margin-bottom:10px">Who is on each crew <b>now</b>. ${d.edit ? 'Drag a person by <b>⠿</b> to another crew (or use <b>Move</b>), then press <b>Save</b>. Cancel drops the changes; a save can be put back.' : 'Superintendents and the office keep it up to date.'} ${d.loaded ? `<span class="mute">Last loaded from a workbook ${fmtD(String(d.loaded.at).slice(0, 10))} by ${esc(d.loaded.by || '')}.</span>` : ''}</div>
     <div class="bar"><label class="f" style="flex:2 1 220px">Find a person<input id="rb-q" type="search" placeholder="Name or employee #" value="${esc(RB.q)}"></label>
-      ${RB.last ? `<button class="btn" id="rb-undo" title="${esc(RB.last.text)}">Undo last move</button>` : ''}<button class="btn" id="rb-moves">Recent moves</button>${d.canLoad && d.crews.length ? '<button class="btn" id="rb-extras">Add people not on the sheet</button>' : ''}${d.canLoad ? `<input type="file" id="rb-file" accept=".xlsx,.xls" hidden><button class="btn${d.crews.length ? '' : ' pri'}" id="rb-up">Upload crew workbook</button>` : ''}</div>
+      ${d.edit ? `<button class="btn pri" data-rbsave ${rbDirty() ? '' : 'disabled'}>Save${rbDirty() ? ` (${rbDirty()})` : ''}</button><button class="btn" data-rbcancel ${rbDirty() ? '' : 'disabled'}>Cancel</button>` : ''}${RB.last && !rbDirty() ? `<button class="btn" id="rb-undo">Undo last save</button>` : ''}<button class="btn" id="rb-moves">Recent moves</button>${d.canLoad && d.crews.length ? '<button class="btn" id="rb-extras">Add people not on the sheet</button>' : ''}${d.canLoad ? `<input type="file" id="rb-file" accept=".xlsx,.xls" hidden><button class="btn${d.crews.length ? '' : ' pri'}" id="rb-up">Upload crew workbook</button>` : ''}</div>
     <div class="small" style="margin:6px 0"><b>${d.crews.length}</b> crews · <b>${people}</b> people on crews · <b>${d.tray.length}</b> not on a crew${q ? ` · <b>${found}</b> found` : ''}</div>
     ${!d.crews.length ? `<div class="empty">${d.canLoad ? 'No crews on the board yet. Upload the crew workbook to start it.' : 'No crews on the board for your areas yet.'}</div>` : ''}
     ${areas.map(a => { const cs = d.crews.filter(c => c.area === a), n = cs.reduce((k, c) => k + c.people.length, 0), ed = cs.some(c => c.edit);
       return `<div class="rb-area"><h3>${esc(a)}</h3><span class="small mute">${cs.length} crew${cs.length === 1 ? '' : 's'} · ${n} ${n === 1 ? 'person' : 'people'}</span>${ed ? `<button class="btn sm" data-rbnew="${esc(a)}">+ New crew</button>` : ''}</div><div class="rb-grid">${cs.map(card).join('')}</div>`; }).join('')}
     ${d.crews.length || d.tray.length ? `<div class="rb-area"><h3>Not on a crew</h3><span class="small mute">${d.tray.length ? 'taken off a crew; drag them back when they join one' : 'nobody'}</span></div>
-      <div class="rb-crew rb-tray" data-rbc="none" data-rbedit="${d.edit ? 1 : 0}">${d.tray.map(p => bar(p, null, d.edit)).join('') || '<div class="small mute">Drag someone here to take them off their crew.</div>'}</div>` : ''}`;
+      <div class="rb-crew rb-tray" data-rbc="none" data-rbedit="${d.edit ? 1 : 0}">${d.tray.map(p => bar(p, null, d.edit)).join('') || '<div class="small mute">Drag someone here to take them off their crew.</div>'}</div>` : ''}
+    ${d.edit ? rbTodo(d) : ''}
+    ${rbDirty() ? `<div class="rb-savebar"><b>${rbDirty()} change${rbDirty() === 1 ? '' : 's'} not saved yet</b><span style="flex:1"></span><button class="btn" data-rbcancel>Cancel</button><button class="btn pri" data-rbsave>Save</button></div>` : ''}`;
   if (q && found) el.querySelector('.rb-hit')?.scrollIntoView({ block: 'center' });
 }
-async function rbMove(uid, crewId) {
-  try { const r = await api('/dash/crew-roster/move', { method: 'PUT', body: { userId: uid, crewId } }); if (r.move) { RB.last = { id: r.move, text: r.text }; toast(r.text); } } catch (e) { toast(e.message); }
-  await rbLoad();
+/* Still to sort out (the owner, 2026-11-13: "a list at the bottom ... that says who still needs to be adjusted"): people in an Extras crew
+   from outside the sheet, people not on a crew, crews with nobody or no foreman. Each line opens what fixes it. */
+function rbTodo(d) {
+  const rows = [];
+  for (const c of d.crews) if (c.edit) {
+    if (/not on the crew sheet/i.test(c.label)) for (const p of c.people) rows.push([p.name + (p.ext ? ' #' + p.ext : ''), `${c.area}: in Extras from outside the crew sheet; put them on their crew`, `<button class="btn sm" data-rbfix="${p.uid}">Move</button>`]);
+    if (!c.people.length) rows.push([`${c.area} · ${c.label}`, 'Nobody on this crew: fill it or take it off', `<button class="btn sm" data-rbfixcrew="${c.id}">Crew</button>`]);
+    else if (c.foremanId == null && !/extras|drivers|helpers|spares/i.test(c.label)) rows.push([`${c.area} · ${c.label}`, 'No foreman picked', `<button class="btn sm" data-rbfixcrew="${c.id}">Crew</button>`]);
+  }
+  for (const p of d.tray) rows.push([p.name + (p.ext ? ' #' + p.ext : ''), 'Not on a crew', `<button class="btn sm" data-rbfix="${p.uid}">Move</button>`]);
+  return `<div class="card" style="margin-top:18px"><h3 style="margin:0 0 4px">Still to sort out</h3><div class="small mute" style="margin-bottom:8px">${rows.length ? `${rows.length} thing${rows.length === 1 ? '' : 's'} on the board that still need${rows.length === 1 ? 's' : ''} a look.` : 'Nothing: every crew has a foreman and everyone is on a crew.'}</div>
+    ${rows.length ? `<div class="tablewrap"><table><thead><tr><th>Who or which crew</th><th>What needs doing</th><th></th></tr></thead><tbody>${rows.map(x => `<tr><td><b>${esc(x[0])}</b></td><td class="small">${esc(x[1])}</td><td>${x[2]}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
 }
-async function rbUndo(id) { try { await api('/dash/crew-roster/undo/' + id, { method: 'POST' }); toast('Put back'); if (RB.last?.id === id) RB.last = null; } catch (e) { toast(e.message); } await rbLoad(); }
+function rbMove(uid, crewId, person) {
+  const m = rbLocalMove(uid, crewId, person); if (!m) return;
+  RB.pending.push({ uid, crewId, person: m.p }); rbDraw();
+}
+async function rbUndoSave() { // put back every move of the last save, newest first
+  const ids = RB.last?.ids || []; RB.last = null;
+  for (const id of ids.slice().reverse()) { try { await api('/dash/crew-roster/undo/' + id, { method: 'POST' }); } catch (e) { toast(e.message); } }
+  toast('Last save put back'); rbLoad();
+}
+async function rbUndo(id) { try { await api('/dash/crew-roster/undo/' + id, { method: 'POST' }); toast('Put back'); RB.last = null; } catch (e) { toast(e.message); } await rbLoad(); }
 const rbCrew = id => RB.d?.crews.find(c => String(c.id) === String(id));
 const rbPerson = uid => { for (const c of RB.d?.crews || []) { const p = c.people.find(x => x.uid === uid); if (p) return { p, c }; } const p = RB.d?.tray.find(x => x.uid === uid); return p ? { p, c: null } : null; };
 /* Move: every crew this login can put people in, by area, plus "Not on a crew" and "Make foreman" */
@@ -4440,7 +4485,7 @@ function rbMoveDrawer(uid) {
   dr.addEventListener('click', async e => {
     const t = e.target.closest('[data-rbto]'), f = e.target.closest('[data-rbfore]');
     if (t) { closeDrawer(); return rbMove(uid, t.dataset.rbto === 'none' ? null : +t.dataset.rbto); }
-    if (f) { closeDrawer(); try { await api('/dash/crew-roster/crew/' + f.dataset.rbfore, { method: 'PUT', body: { foremanId: uid } }); toast(`${p.name} is foreman`); } catch (er) { toast(er.message); } rbLoad(); }
+    if (f) { closeDrawer(); const cc = rbCrew(f.dataset.rbfore); if (cc) { cc.foremanId = uid; RB.fore.set(cc.id, uid); rbDraw(); } }
   });
 }
 /* Crew: rename, pick the foreman, add someone, or take an empty crew off */
@@ -4448,15 +4493,15 @@ function rbCrewDrawer(id) {
   const c = rbCrew(id); if (!c) return;
   const dr = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(c.area)} · ${esc(c.label)}</h3><div class="small mute">${c.people.length} ${c.people.length === 1 ? 'person' : 'people'}${c.bc ? ' · ' + esc(c.bc) + ' on the Lineup' : ''}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
     <label class="f" style="margin-top:12px">Crew name<input id="rb-cname" value="${esc(c.label)}" maxlength="60"></label><button class="btn sm" id="rb-cname-save" style="margin-top:6px">Save the name</button>
-    <label class="f" style="margin-top:14px">Foreman<select id="rb-cfore"><option value="">No foreman</option>${c.people.map(p => `<option value="${p.uid}"${p.uid === c.foremanId ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+    <label class="f" style="margin-top:14px">Foreman <span class="small mute">(press Save on the board after)</span><select id="rb-cfore"><option value="">No foreman</option>${c.people.map(p => `<option value="${p.uid}"${p.uid === c.foremanId ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
     <label class="f" style="margin-top:14px">Add someone to this crew<input id="rb-cadd" list="rb-emps" placeholder="Type a name or employee #"></label>${rbEmpList()}<button class="btn sm" id="rb-cadd-go" style="margin-top:6px">Add</button>
     <div class="small mute" style="margin-top:4px">Someone already on another crew moves here.</div>
     ${c.people.length ? '' : '<div style="margin-top:16px"><button class="btn danger" id="rb-cdel">Take this crew off the board</button></div>'}`);
   bindDrawer(dr);
   const put = async (body, msg) => { try { await api('/dash/crew-roster/crew/' + c.id, { method: 'PUT', body }); toast(msg); } catch (e) { toast(e.message); } rbLoad(); };
   $('#rb-cname-save', dr).onclick = () => put({ label: $('#rb-cname', dr).value }, 'Crew renamed');
-  $('#rb-cfore', dr).onchange = e => put({ foremanId: e.target.value ? +e.target.value : null }, 'Foreman saved');
-  $('#rb-cadd-go', dr).onclick = () => { const e = rbPick($('#rb-cadd', dr).value); if (!e) return toast('Pick a name from the list'); closeDrawer(); rbMove(+e.id, c.id); };
+  $('#rb-cfore', dr).onchange = e => { c.foremanId = e.target.value ? +e.target.value : null; RB.fore.set(c.id, c.foremanId); rbDraw(); }; // (saved with the board's Save)
+  $('#rb-cadd-go', dr).onclick = () => { const e = rbPick($('#rb-cadd', dr).value); if (!e) return toast('Pick a name from the list'); closeDrawer(); rbMove(+e.id, c.id, { uid: +e.id, name: e.name, ext: e.ext || '', rank: e.rank || '', position: '', equip: '', notes: '' }); };
   const del = $('#rb-cdel', dr); if (del) del.onclick = async () => { try { await api('/dash/crew-roster/crew/' + c.id, { method: 'DELETE' }); toast('Crew taken off the board'); closeDrawer(); } catch (e) { toast(e.message); } rbLoad(); };
 }
 async function rbMovesDrawer() {
@@ -4507,7 +4552,7 @@ async function rbUpload(file) {
     <label class="small" style="display:flex;gap:8px;align-items:center;margin:10px 0"><input type="checkbox" id="rb-only" ${only ? 'checked' : ''}> Only show the ${rows.filter(x => x.check).length} names to check</label>
     <div class="tablewrap"><table class="rb-chk"><thead><tr><th>Crew</th><th>In the workbook</th><th>Employee</th></tr></thead><tbody>${rows.filter(x => !only || x.check).map(x => { const c = d.crews[x.ci];
       return `<tr><td class="small">${esc(c.area)} · ${esc(c.label)}</td><td><b>${esc(x.p.name)}</b><div class="small mute">${esc(x.p.position || '')}</div>${why(x.p) ? `<div class="small" style="color:var(--warn)">${esc(why(x.p))}</div>` : ''}</td><td><input list="rb-emps" data-rbrow="${x.ci}:${x.pi}" value="${esc(x.p.pick ?? val(x.p))}" placeholder="Leave off"></td></tr>`; }).join('')}</tbody></table></div>
-    ${rbEmpList()}<div style="margin-top:12px"><button class="btn pri" id="rb-save">Save the board (replaces the board as it is now)</button></div>`;
+    ${rbEmpList()}<div id="rb-bad" style="margin-top:12px"></div><div style="margin-top:12px"><button class="btn pri" id="rb-save">Save the board (replaces the board as it is now)</button></div>`;
   const dr = openDrawer(html(), html);
   dr._bind = x => {
     $('#rb-only', x).onchange = e => { only = e.target.checked; dr.innerHTML = html(); bindDrawer(dr); };
@@ -4516,7 +4561,7 @@ async function rbUpload(file) {
       const bad = []; const crews = d.crews.map(c => ({ area: c.area, label: c.label, people: c.people.map(p => {
         const v = p.pick ?? val(p); if (!String(v).trim()) return null; const e = rbPick(v); if (!e) { bad.push(p.name); return null; }
         return { uid: +e.id, position: p.position, equip: p.equip, notes: p.notes, foreman: p.foreman }; }).filter(Boolean) }));
-      if (bad.length) return toast(`Pick from the list for: ${bad.slice(0, 4).join(', ')}${bad.length > 4 ? '…' : ''}`);
+      if (bad.length) { const box = $('#rb-bad', x); box.innerHTML = `<div class="notice small" style="border-color:var(--warn)"><b>${bad.length} name${bad.length === 1 ? '' : 's'} still to fix before saving</b> (pick from the list, or clear the box to leave them off):<ul style="margin:6px 0 0 18px">${bad.map(n => `<li>${esc(n)}</li>`).join('')}</ul></div>`; box.scrollIntoView({ block: 'center' }); return; }
       try { const r = await api('/dash/crew-roster/import/apply', { method: 'POST', body: { crews, file: file.name } }); toast(`Board saved: ${r.crews} crews, ${r.people} people`); closeDrawer(); } catch (e) { toast(e.message); } rbLoad();
     };
   };
@@ -4530,7 +4575,11 @@ function rbBind(root) {
     if (m) return rbMoveDrawer(+m.dataset.rbmenu);
     if (c) return rbCrewDrawer(c.dataset.rbcrew);
     if (n) return api('/dash/crew-roster/crew', { method: 'POST', body: { area: n.dataset.rbnew } }).then(() => { toast('New crew added: drag people into it'); rbLoad(); }).catch(er => toast(er.message));
-    if (e.target.closest('#rb-undo') && RB.last) return rbUndo(RB.last.id);
+    if (e.target.closest('#rb-undo') && RB.last) return rbUndoSave();
+    if (e.target.closest('[data-rbsave]')) return rbSave();
+    if (e.target.closest('[data-rbcancel]')) return rbCancel();
+    const fx = e.target.closest('[data-rbfix]'); if (fx) return rbMoveDrawer(+fx.dataset.rbfix);
+    const fc = e.target.closest('[data-rbfixcrew]'); if (fc) return rbCrewDrawer(fc.dataset.rbfixcrew);
     if (e.target.closest('#rb-moves')) return rbMovesDrawer();
     if (e.target.closest('#rb-extras')) return rbExtrasDrawer();
     if (e.target.closest('#rb-up')) return $('#rb-file').click();
@@ -4554,7 +4603,7 @@ function rbBind(root) {
   });
 }
 MODULES.push({
-  id: 'crews', label: 'Crews', title: 'Crews', sub: 'Who is on each crew now (the crew board: drag people between crews), and who worked together each week from the time sheets.',
+  id: 'crews', label: 'Crews', unsaved: () => !!(RB.pending.length || RB.fore.size), discard: () => { RB.pending = []; RB.fore = new Map(); }, title: 'Crews', sub: 'Who is on each crew now (the crew board: drag people between crews), and who worked together each week from the time sheets.',
   mount(root) {
     const lastD = S.ENT.reduce((m, x) => x.d > m ? x.d : m, ''); if (!cq.week) cq.week = weekStart(lastD || TODAY);
     $('#head-actions').innerHTML = '<button class="btn" id="cr-csv">Download CSV</button>';

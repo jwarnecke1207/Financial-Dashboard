@@ -120,6 +120,10 @@ the technical background for working on the code.
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).
   A page with its own drop zone must call `preventDefault()` on drop so the shared one leaves it alone.
+- Save buttons (owner, 2026-11-13: "make the save button standard on just about everything"): an edit waits on the page until the person
+  presses Save (with Cancel to drop it); don't write to the server straight from a change/drag/blur. A page holding unsaved edits gives its
+  MODULES entry `unsaved()` (and `discard()`): `go()` then warns once before leaving, and add a `beforeunload` check. Crew board: RB.pending /
+  RB.fore, `PUT /dash/crew-roster/save` (all or nothing), a sticky Save bar, Undo last save; "Still to sort out" list at the bottom.
 - Buttons (owner, 2026-11-12): anything that does something is a button (`btn sm`, or `<a href="#" class="btn sm">`), never an
   underlined text link; plain links are only for names and numbers you open (a job number, a person). Side by side, no dots between.
 - Colors are CSS variables in three theme blocks (light, dark media query, `[data-theme=dark]`); add new ones to all three.

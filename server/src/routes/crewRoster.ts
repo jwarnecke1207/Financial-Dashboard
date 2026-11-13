@@ -124,6 +124,32 @@ crewRosterRouter.put("/move", express.json(), handle((req) => {
   const move = movePerson(w, u.id, to);
   return { ok: true, move, text: `${u.name} → ${crewName(to)}` };
 }));
+/* Save (the owner, 2026-11-13: "I also want a save button"): the board collects moves and foreman picks on the page and sends them together
+   here; all of them are saved, or none (one is refused: nothing changes). */
+crewRosterRouter.put("/save", express.json(), handle((req) => {
+  const w = who(req, true);
+  const moves = (Array.isArray(req.body?.moves) ? req.body.moves : []) as { userId?: unknown; crewId?: unknown }[], foremen = (Array.isArray(req.body?.foremen) ? req.body.foremen : []) as { crewId?: unknown; userId?: unknown }[];
+  if (!moves.length && !foremen.length) throw new HttpError(400, "Nothing to save");
+  const ids: number[] = [];
+  db.exec("BEGIN");
+  try {
+    for (const m of moves) {
+      const uid = Number(m.userId), crewId = m.crewId == null ? null : Number(m.crewId);
+      if (!Number.isInteger(uid) || !db.prepare("SELECT 1 AS x FROM users WHERE id = ? AND merged_into IS NULL").get(uid)) throw new HttpError(400, "Someone in the changes isn't an employee any more. Press Cancel and try again.");
+      const to = crewId == null ? undefined : crewById(crewId); if (crewId != null && !to) throw new HttpError(404, "A crew in the changes isn't there any more. Press Cancel and try again.");
+      const id = movePerson(w, uid, to); if (id) ids.push(id);
+    }
+    for (const f of foremen) {
+      const c = crewById(Number(f.crewId)), uid = f.userId == null ? null : Number(f.userId); if (!c) throw new HttpError(404, "A crew in the changes isn't there any more. Press Cancel and try again.");
+      if (!inAreas(areasOf(w), c.area)) throw new HttpError(403, `${crewName(c)} isn't one of your areas`);
+      if (uid != null && !db.prepare("SELECT 1 AS x FROM crew_roster_people WHERE user_id = ? AND crew_id = ?").get(uid, c.id)) throw new HttpError(400, `The foreman of ${crewName(c)} has to be on the crew`);
+      db.prepare("UPDATE crew_roster_crews SET foreman_id = ? WHERE id = ?").run(uid, c.id);
+      if (uid != null) db.prepare("INSERT INTO crew_roster_moves (by_id, by_name, user_id, from_crew, to_crew, what, undone_at) VALUES (?, ?, ?, ?, ?, 'foreman', datetime('now'))").run(w.id, w.name, uid, c.id, c.id);
+    }
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { ok: true, moves: ids };
+}));
 /** put a move back (the person goes back where they were, if they haven't been moved again since) */
 crewRosterRouter.post("/undo/:id(\\d+)", handle((req) => {
   const w = who(req, true), m = db.prepare("SELECT id, user_id, from_crew, to_crew, what, undone_at FROM crew_roster_moves WHERE id = ?").get(Number(req.params.id)) as { id: number; user_id: number; from_crew: number | null; to_crew: number | null; what: string; undone_at: string | null } | undefined;
