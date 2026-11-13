@@ -142,7 +142,7 @@ const fail = (s: string) => { fails.push(s); };
   await seed();
   for (let i = 0; i < 50 && (await ask("GET", "/health", null)).status !== 200; i++) await new Promise((r) => setTimeout(r, 200));
   const all = routesOf(app).filter((r) => r.path.startsWith("/"));
-  const open = new Set(["/health", "/version", "/", "/index.html", "*"]);
+  const open = new Set(["/health", "/health/self", "/version", "/", "/index.html", "*"]); // /health/self: only a random id per server start, no data ("am I the real server?", primary.ts)
   const fixed = all.filter((r) => !r.path.includes(":") && !r.path.includes("*") && !open.has(r.path));
   const gets = fixed.filter((r) => r.method === "GET" && !/^\/(auth|backup|maps)\b/.test(r.path));
   say(`Test company built. The server answers ${all.length} addresses; checking ${gets.length} that take no id, as ${LOGINS.length} kinds of login.`);

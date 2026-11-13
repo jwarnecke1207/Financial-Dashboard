@@ -66,7 +66,7 @@ All from this folder in PowerShell, on a PC with the SSH key.
 | Test on a PC | `cd server`, `npm install`, set `DATA_DIR` to a test folder (never the live data), `npx tsx src/index.ts` → http://localhost:4000 (or `PORT`). Restart it after editing `index.html` (the page is cached at start). |
 | Lock someone out / reset two-step | Logins page → the person → Turn off login / Reset two-step sign-in / Unlock |
 
-**Backups that exist:** Azure Backup of the whole server every night at 2:00 AM Central (vault
+**Backups that exist:** Azure Backup of the whole server every night at about 8:30 PM Central (vault
 `bobcat-dashboard-backups`; daily kept 30 days, weekly 12 weeks, monthly 12 months; restore from the portal), the
 Backups page (full access: download a zip any time), and the nightly PC copy if set up (section 1, #6).
 

@@ -29,6 +29,7 @@ import { startMailAgent } from "./agent/mail";
 import { startPayrollChecker } from "./payrollCheck";
 import { notifyRouter } from "./routes/notify";
 import { startAttentionPush } from "./routes/attention";
+import { addSelfCheck, whenPrimary } from "./primary";
 import { approvalRouter, marksRouter } from "./routes/approval";
 import { backupRouter } from "./routes/backup";
 import { timeDupesRouter } from "./routes/timeDupes";
@@ -77,6 +78,7 @@ app.use((req, res, next) => (req.path === "/dash/bids/read" ? next() : jsonBody(
 app.use((req, _res, next) => { if (req.method !== "GET" && req.method !== "HEAD") forgetPayroll(); next(); });
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
+addSelfCheck(app); // "am I the real server?" (primary.ts)
 // the company the page is showing, for logins held to some companies (access.ts)
 app.use((req, _res, next) => { let n = ""; try { n = decodeURIComponent(String(req.headers["x-bobcat-company"] || "")); } catch { /* none */ } withRequestCompany(n.slice(0, 80), next); });
 
@@ -114,7 +116,7 @@ app.use("/dash/inbox", requireAuth, requireMoney, inboxRouter);
 app.use("/dash/ask", requireAuth, askRouter); // Ask the dashboard (agent/ask.ts): each look-up checks the asker's own access
 app.use("/dash/approval", requireAuth, approvalRouter);
 app.use("/dash/day-marks", requireAuth, marksRouter);
-if (!readOnly) { resumePending(); startMailAgent(); startPayrollChecker(); startAttentionPush(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); } // the Major St. as-built on its job's map, once (2026-11-10)
+if (!readOnly) whenPrimary(() => { resumePending(); startMailAgent(); startPayrollChecker(); startAttentionPush(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); }); // only on the real server, not a restored copy (primary.ts) // the Major St. as-built on its job's map, once (2026-11-10)
 app.use("/dash/payroll", requireAuth, payrollRouter);
 app.use("/dash/time-dupes", requireAuth, timeDupesRouter);
 app.use("/dash/fleet", requireAuth, fleetRouter);

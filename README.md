@@ -31,7 +31,7 @@ with `azure\set-secret.ps1 NAME`, which asks for the value with the typing hidde
 
 ## Backups
 
-- Azure Backup: the whole server, every night at 2:00 AM Central (vault `bobcat-dashboard-backups`), kept 30 days, plus
+- Azure Backup: the whole server, every night at about 8:30 PM Central (vault `bobcat-dashboard-backups`; checked in the portal 2026-11-12, every night succeeded), kept 30 days, plus
   12 weeks and 12 months.
 - The nightly copy to the office PC (`backup\Set-Up-Nightly-Backup.ps1`): a database zip every night, plus a Files folder that
   picks up new uploads.

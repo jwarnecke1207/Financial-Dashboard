@@ -91,7 +91,7 @@ The main backup is Azure Backup of the whole server every night, but no tested r
 
 | What | How often | Kept | Where | Notes |
 | --- | --- | --- | --- | --- |
-| Whole server (Azure Backup) | Nightly, 2:00 AM Central | Daily 30 days, weekly 12 weeks, monthly 12 months | Recovery vault in the same Azure subscription | Restored from the Azure portal |
+| Whole server (Azure Backup) | Nightly, about 8:30 PM Central (every night succeeded, checked 11/12/2026) | Daily 30 days, weekly 12 weeks, monthly 12 months | Recovery vault in the same Azure subscription | Restored from the Azure portal |
 | Data zip (database + files) | Nightly, when my PC is on and signed in | As many as the folder keeps | My PC | Skipped when no one is signed in (last ran 11/6/2026) |
 | Data zip on demand | Any time | Downloaded by the person | The Backups page (full access) |  |
 | The code | Every change, when uploaded |  | Private GitHub repository, plus the OneDrive working copy | Full version history since 11/10/2026 |
