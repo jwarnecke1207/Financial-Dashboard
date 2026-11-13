@@ -26,19 +26,20 @@ const MARK: Record<string, RegExp> = {
   "OTHER PERSON'S TIME (A01)": /CANARY-OTHERTIME|(?<![\d.])7\.1[34](?!\d)/, "A02 TIME": /CANARY-A02-TIME|(?<![\d.])6\.(29|31)(?!\d)/,
   "BETA TIME": /CANARY-BETA-TIME|(?<![\d.])5\.4[79](?!\d)/, "ALPHA PERSON": /Canary Alphaworker|Canary Areatwo/, "BETA PERSON": /Canary Betaworker/,
   "3D MODEL": /CANARY-MODEL/, // a 3D job model: only the Architect and the logins in meta model_users
+  "A02 CREW": /CANARY-A02-CREW/, "BETA CREW": /CANARY-BETA-CREW/, // crews on the crew board (routes/crewRoster.ts): a login held to areas sees only its own
 };
 const MONEY = ["JOB COSTS $", "PER DIEM $", "INVOICE $", "CONTRACT PRICE $"];
-const ALPHA = ["3D MODEL", "A01 JOB", "A02 JOB", "A01 PERMIT", "A02 PERMIT", "OTHER PERSON'S TIME (A01)", "A02 TIME", "ALPHA PERSON"];
-const BETA = ["BETA JOB", "BETA PERMIT", "BETA TIME", "BETA PERSON"];
+const ALPHA = ["3D MODEL", "A01 JOB", "A02 JOB", "A01 PERMIT", "A02 PERMIT", "OTHER PERSON'S TIME (A01)", "A02 TIME", "ALPHA PERSON", "A02 CREW"];
+const BETA = ["BETA JOB", "BETA PERMIT", "BETA TIME", "BETA PERSON", "BETA CREW"];
 type L = { key: string; label: string; forbid: string[]; mustSee?: string[]; cos: string[]; out?: boolean };
 const LOGINS: L[] = [
   { key: "admin2", label: "Full access (not given 3D models)", forbid: ["3D MODEL"], mustSee: [...MONEY, ...ALPHA.filter((m) => m !== "3D MODEL"), ...BETA], cos: ["", "Alpha Co", "Beta Co"] },
   { key: "estimator", label: "Estimator (Money tag)", forbid: ["3D MODEL"], mustSee: ["JOB COSTS $"], cos: ["", "Alpha Co"] },
-  { key: "permits", label: "Permits team (no Money)", forbid: [...MONEY, "3D MODEL"], cos: ["", "Alpha Co", "Beta Co"] },
-  { key: "superA", label: "Superintendent, Alpha area A01", forbid: [...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL"], mustSee: ["OTHER PERSON'S TIME (A01)", "A01 JOB"], cos: ["", "Alpha Co", "Beta Co"] },
-  { key: "foremanA", label: "Foreman, Alpha area A01", forbid: [...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "permits", label: "Permits team (no Money)", forbid: [...MONEY, "3D MODEL"], cos: ["", "Alpha Co", "Beta Co"] }, // (their role sees every company, Crews included: every crew)
+  { key: "superA", label: "Superintendent, Alpha area A01", forbid: [...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW"], mustSee: ["OTHER PERSON'S TIME (A01)", "A01 JOB"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "foremanA", label: "Foreman, Alpha area A01", forbid: [...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW"], cos: ["", "Alpha Co", "Beta Co"] },
   { key: "betaOnly", label: "Beta company only (many pages, no Money)", forbid: [...MONEY, ...ALPHA], mustSee: ["BETA JOB", "BETA TIME"], cos: ["", "Alpha Co", "Beta Co", "OQs"] },
-  { key: "emp", label: "Employee (own time only)", forbid: [...MONEY, "3D MODEL", "OTHER PERSON'S TIME (A01)", "A02 TIME", "BETA TIME", "A01 PERMIT", "A02 PERMIT", "BETA PERMIT"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "emp", label: "Employee (own time only)", forbid: [...MONEY, "3D MODEL", "OTHER PERSON'S TIME (A01)", "A02 TIME", "BETA TIME", "A01 PERMIT", "A02 PERMIT", "BETA PERMIT", "A02 CREW", "BETA CREW"], cos: ["", "Alpha Co", "Beta Co"] },
   { key: "off", label: "Turned-off login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA], cos: [""], out: true },
   { key: "gone", label: "Inactive login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA], cos: [""] },
 ];
@@ -95,6 +96,10 @@ async function seed() {
   ids.pA1 = permit("A01", "CANARY-A01-PERMIT 1 First St", alpha); ids.pA2 = permit("A02", "CANARY-A02-PERMIT 2 Second St", alpha); ids.pB = permit("B01", "CANARY-BETA-PERMIT 3 Third St", beta);
   ins("job_costs", { project_number: "91-A01-00001", description: "Alpha job", revenue: 987654.32, costs: 876543.21, profit: 111111.11, company: "Alpha Co" });
   ins("per_diem_standing", { user_id: w200, amount: 61.37, always: 1 });
+  // the crew board: a crew in A01, A02 and B01, each with its area's made-up worker
+  await import("../src/routes/crewRoster"); // (makes the board's tables)
+  const crew = (area: string, label: string, uid: number) => { const c = ins("crew_roster_crews", { area, label }); ins("crew_roster_people", { user_id: uid, crew_id: c, area, position: "Labor", equip: label + " truck" }); };
+  crew("A01", "Alpha crew one", w200); crew("A02", "CANARY-A02-CREW", w300); crew("B01", "CANARY-BETA-CREW", w400);
   ids.model = ins("models_3d", { title: "Test model", html: '<!doctype html><html lang="en"><head><title>Test model</title></head><body><script>/* CANARY-MODEL */</script></body></html>', size: 120 });
   try { ins("invoices", { amount: 55555.55, customer: "Atmos", job_id: jA1 }); } catch { ins("invoices", { amount: 55555.55, customer: "Atmos" }); }
 }

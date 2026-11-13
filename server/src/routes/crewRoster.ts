@@ -1,0 +1,278 @@
+import express, { Router, Request } from "express";
+import * as XLSX from "xlsx";
+import { db } from "../db";
+import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
+import { HttpError, addDays } from "../shared";
+import { matchName, matchPool, weekLineupCrews } from "./crewLineup";
+import { lineupAreas } from "./lineup";
+
+/*
+  The crew board (the owner, 2026-11-13: "a crew workbook that should have all of the accurate crews as of right now ... on the names of the
+  employees, id almost like them to be like bars that you can move around"; "my moves should be the final say"; "the only people that
+  should be able to adjust crews is the superintendents and office people").
+
+  Who is on which crew NOW, kept by hand: crew_roster_crews (one row per crew: area, label, foreman) and crew_roster_people (one row per
+  person: their crew, or none, with their position, equipment and notes from the workbook). It is the final word on crews: it is not
+  worked out again from time entries (the Crews page's "Who worked together" tab still shows that, for checking).
+  Seeing it needs the Crews page; a login held to areas sees only the crews in its areas. Moving people needs Change on Crews; a login held
+  to areas moves only within its areas. Loading a workbook (replacing the whole board) needs Change on Crews and every company. Every
+  move is kept (crew_roster_moves) and can be put back; every workbook load first keeps the whole board as it was (crew_roster_copies).
+*/
+export const crewRosterRouter = Router();
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS crew_roster_crews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, area TEXT NOT NULL DEFAULT '', label TEXT NOT NULL DEFAULT '', foreman_id INTEGER,
+    sort INTEGER NOT NULL DEFAULT 0, removed_at TEXT, created_by TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS crew_roster_people (
+    user_id INTEGER PRIMARY KEY, crew_id INTEGER,             -- crew_id NULL: taken off the board's crews (shown in "Not on a crew")
+    area TEXT NOT NULL DEFAULT '',                            -- their crew's area (kept when they're taken off, so their area still sees them)
+    position TEXT NOT NULL DEFAULT '', equip TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', sort INTEGER NOT NULL DEFAULT 0,
+    updated_by TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS crew_roster_moves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT (datetime('now')), by_id INTEGER, by_name TEXT,
+    user_id INTEGER NOT NULL, from_crew INTEGER, to_crew INTEGER, what TEXT NOT NULL DEFAULT 'move', undone_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS crew_roster_copies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT (datetime('now')), by_name TEXT, why TEXT, data TEXT NOT NULL
+  );
+`);
+
+const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
+  try { res.json(fn(req)); } catch (e) {
+    if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
+    console.error(e); res.status(500).json({ error: "Server error" });
+  }
+};
+const who = (req: Request, edit = false) => {
+  const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
+  if (!can(w, "crews", edit ? "edit" : "view")) throw new HttpError(403, deniedMessage("crews", edit ? "edit" : "view"));
+  return w;
+};
+/** the areas a login works in (null: every area) */
+const areasOf = (w: Who): Set<string> | null => (unlimited(w) ? null : new Set([...lineupAreas(w)].map((a) => a.toUpperCase())));
+const inAreas = (A: Set<string> | null, area: string) => !A || A.has(String(area || "").toUpperCase());
+
+type CrewRow = { id: number; area: string; label: string; foreman_id: number | null; sort: number };
+type PersonRow = { user_id: number; crew_id: number | null; area: string; position: string; equip: string; notes: string; sort: number };
+const crewById = (id: number) => db.prepare("SELECT id, area, label, foreman_id, sort FROM crew_roster_crews WHERE id = ? AND removed_at IS NULL").get(id) as CrewRow | undefined;
+const crewName = (c: CrewRow | undefined) => (c ? `${c.area} ${c.label}`.trim() : "Not on a crew");
+const AREA_ORDER = (a: string) => { const m = /^D(\d+)$/i.exec(a); return m ? `0${m[1].padStart(3, "0")}` : `1${a}`; };
+
+/** the current Monday (Central time is close enough for picking the week) */
+const monday = () => { const d = new Date(Date.now() - 6 * 3600e3), k = (d.getUTCDay() + 6) % 7; return addDays(d.toISOString().slice(0, 10), -k); };
+
+/** the board: crews by area with their people (only the areas this login sees), the people not on a crew, and what this login may do */
+crewRosterRouter.get("/", handle((req) => {
+  const w = who(req), A = areasOf(w), edit = can(w, "crews", "edit");
+  const crews = (db.prepare("SELECT id, area, label, foreman_id, sort FROM crew_roster_crews WHERE removed_at IS NULL").all() as unknown as CrewRow[]).filter((c) => inAreas(A, c.area));
+  const people = db.prepare(`SELECT p.user_id, p.crew_id, p.area, p.position, p.equip, p.notes, p.sort, u.name, u.external_id AS ext, u.rank, u.active
+    FROM crew_roster_people p JOIN users u ON u.id = p.user_id WHERE u.merged_into IS NULL`).all() as unknown as (PersonRow & { name: string; ext: string | null; rank: string | null; active: number })[];
+  // the BC number each foreman runs on this week's Lineup (else last week's)
+  const bc = new Map<number, string>(); for (const wk of [addDays(monday(), -7), monday()]) for (const c of weekLineupCrews(wk) ?? []) if (c.userId != null) bc.set(c.userId, c.code);
+  const out = (p: (typeof people)[number]) => ({ uid: p.user_id, name: p.name, ext: p.ext || "", rank: p.rank || "", position: p.position, equip: p.equip, notes: p.notes, off: !p.active });
+  const byCrew = new Map<number, (typeof people)[number][]>(); for (const p of people) if (p.crew_id != null) (byCrew.get(p.crew_id) ?? byCrew.set(p.crew_id, []).get(p.crew_id)!).push(p);
+  const list = crews.sort((a, b) => AREA_ORDER(a.area).localeCompare(AREA_ORDER(b.area)) || a.sort - b.sort || a.id - b.id).map((c) => {
+    const ps = (byCrew.get(c.id) ?? []).sort((a, b) => (a.user_id === c.foreman_id ? 0 : 1) - (b.user_id === c.foreman_id ? 0 : 1) || a.sort - b.sort || a.name.localeCompare(b.name));
+    return { id: c.id, area: c.area, label: c.label, foremanId: c.foreman_id, bc: c.foreman_id != null ? bc.get(c.foreman_id) ?? "" : "", edit: edit && inAreas(A, c.area), people: ps.map(out) };
+  });
+  const live = new Set((db.prepare("SELECT id FROM crew_roster_crews WHERE removed_at IS NULL").all() as { id: number }[]).map((r) => r.id));
+  const tray = people.filter((p) => (p.crew_id == null || !live.has(p.crew_id)) && inAreas(A, p.area)).sort((a, b) => a.name.localeCompare(b.name)).map(out);
+  const last = db.prepare("SELECT at, by_name AS by, why FROM crew_roster_copies ORDER BY id DESC LIMIT 1").get() ?? null;
+  const areas = A ? [...A].sort() : [...new Set(list.map((c) => c.area))];
+  return { crews: list, tray, areas, edit, canLoad: edit && unlimited(w), loaded: last };
+}));
+
+/** move one person to a crew (crewId), or off every crew (crewId null). Someone not on the board yet is added. */
+function movePerson(w: Who, uid: number, to: CrewRow | undefined, what = "move") {
+  const A = areasOf(w), was = db.prepare("SELECT user_id, crew_id, area, position, equip, notes, sort FROM crew_roster_people WHERE user_id = ?").get(uid) as PersonRow | undefined;
+  const from = was?.crew_id != null ? crewById(was.crew_id) : undefined;
+  if (!inAreas(A, to?.area ?? was?.area ?? "")) throw new HttpError(403, "You can only move people into crews in your own areas");
+  if (from && !inAreas(A, from.area)) throw new HttpError(403, `${crewName(from)} isn't one of your areas`);
+  if ((was?.crew_id ?? null) === (to?.id ?? null) && was) return null;
+  const sort = to ? ((db.prepare("SELECT MAX(sort) AS m FROM crew_roster_people WHERE crew_id = ?").get(to.id) as { m: number | null }).m ?? 0) + 1 : 0;
+  db.prepare(`INSERT INTO crew_roster_people (user_id, crew_id, area, sort, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(user_id) DO UPDATE SET crew_id = excluded.crew_id, area = CASE WHEN excluded.crew_id IS NULL THEN crew_roster_people.area ELSE excluded.area END,
+    sort = excluded.sort, updated_by = excluded.updated_by, updated_at = excluded.updated_at`).run(uid, to?.id ?? null, to?.area ?? was?.area ?? "", sort, w.name);
+  if (from && from.foreman_id === uid) db.prepare("UPDATE crew_roster_crews SET foreman_id = NULL WHERE id = ?").run(from.id); // the foreman left: no foreman until one is picked
+  return Number(db.prepare("INSERT INTO crew_roster_moves (by_id, by_name, user_id, from_crew, to_crew, what) VALUES (?, ?, ?, ?, ?, ?)").run(w.id, w.name, uid, was ? was.crew_id : -1, to?.id ?? null, was ? what : "add").lastInsertRowid);
+}
+crewRosterRouter.put("/move", express.json(), handle((req) => {
+  const w = who(req, true), uid = Number(req.body?.userId), crewId = req.body?.crewId == null ? null : Number(req.body.crewId);
+  const u = Number.isInteger(uid) ? db.prepare("SELECT id, name FROM users WHERE id = ? AND merged_into IS NULL").get(uid) as { id: number; name: string } | undefined : undefined;
+  if (!u) throw new HttpError(400, "Pick a person");
+  const to = crewId == null ? undefined : crewById(crewId); if (crewId != null && !to) throw new HttpError(404, "That crew isn't there any more. Refresh the page.");
+  const move = movePerson(w, u.id, to);
+  return { ok: true, move, text: `${u.name} → ${crewName(to)}` };
+}));
+/** put a move back (the person goes back where they were, if they haven't been moved again since) */
+crewRosterRouter.post("/undo/:id(\\d+)", handle((req) => {
+  const w = who(req, true), m = db.prepare("SELECT id, user_id, from_crew, to_crew, what, undone_at FROM crew_roster_moves WHERE id = ?").get(Number(req.params.id)) as { id: number; user_id: number; from_crew: number | null; to_crew: number | null; what: string; undone_at: string | null } | undefined;
+  if (!m || m.undone_at) throw new HttpError(404, "That move was already put back");
+  const now = db.prepare("SELECT crew_id FROM crew_roster_people WHERE user_id = ?").get(m.user_id) as { crew_id: number | null } | undefined;
+  if (!now || (now.crew_id ?? null) !== (m.to_crew ?? null)) throw new HttpError(409, "They've been moved again since; move them by hand");
+  const back = m.from_crew == null || m.from_crew === -1 ? undefined : crewById(m.from_crew);
+  if (m.from_crew != null && m.from_crew !== -1 && !back) throw new HttpError(409, "The crew they came from isn't there any more");
+  if (m.what === "add" || m.from_crew === -1) { // they weren't on the board before: take them off it again
+    const c = now.crew_id != null ? crewById(now.crew_id) : undefined; if (c && !inAreas(areasOf(w), c.area)) throw new HttpError(403, `${crewName(c)} isn't one of your areas`);
+    db.prepare("DELETE FROM crew_roster_people WHERE user_id = ?").run(m.user_id);
+  } else movePerson(w, m.user_id, back, "undo");
+  db.prepare("UPDATE crew_roster_moves SET undone_at = datetime('now') WHERE id = ?").run(m.id);
+  return { ok: true };
+}));
+/** the last moves (the ones this login can see) */
+crewRosterRouter.get("/moves", handle((req) => {
+  const w = who(req), A = areasOf(w);
+  const rows = db.prepare(`SELECT m.id, m.at, m.by_name AS by, m.what, m.undone_at AS undone, u.name, m.user_id AS uid, m.from_crew AS f, m.to_crew AS t,
+      fc.area AS fa, fc.label AS fl, tc.area AS ta, tc.label AS tl
+    FROM crew_roster_moves m JOIN users u ON u.id = m.user_id LEFT JOIN crew_roster_crews fc ON fc.id = m.from_crew LEFT JOIN crew_roster_crews tc ON tc.id = m.to_crew
+    ORDER BY m.id DESC LIMIT 300`).all() as unknown as { id: number; at: string; by: string; what: string; undone: string | null; name: string; uid: number; f: number | null; t: number | null; fa: string | null; fl: string | null; ta: string | null; tl: string | null }[];
+  const nm = (a: string | null, l: string | null, id: number | null) => (id === -1 ? "not on the board" : a != null ? `${a} ${l}`.trim() : "Not on a crew");
+  return { moves: rows.filter((r) => inAreas(A, r.fa ?? "") || inAreas(A, r.ta ?? "")).slice(0, 100).map((r) => ({ id: r.id, at: r.at, by: r.by, what: r.what, undone: !!r.undone, name: r.name, from: nm(r.fa, r.fl, r.f), to: nm(r.ta, r.tl, r.t) })),
+    copies: unlimited(w) ? db.prepare("SELECT id, at, by_name AS by, why FROM crew_roster_copies ORDER BY id DESC LIMIT 20").all() : [] };
+}));
+
+/** a crew: rename it or pick its foreman (someone on it) */
+crewRosterRouter.put("/crew/:id(\\d+)", express.json(), handle((req) => {
+  const w = who(req, true), c = crewById(Number(req.params.id)); if (!c) throw new HttpError(404, "That crew isn't there any more. Refresh the page.");
+  if (!inAreas(areasOf(w), c.area)) throw new HttpError(403, `${crewName(c)} isn't one of your areas`);
+  if (typeof req.body?.label === "string") db.prepare("UPDATE crew_roster_crews SET label = ? WHERE id = ?").run(req.body.label.replace(/\s+/g, " ").trim().slice(0, 60), c.id);
+  if (req.body && "foremanId" in req.body) {
+    const f = req.body.foremanId == null ? null : Number(req.body.foremanId);
+    if (f != null && !db.prepare("SELECT 1 AS x FROM crew_roster_people WHERE user_id = ? AND crew_id = ?").get(f, c.id)) throw new HttpError(400, "The foreman has to be on the crew");
+    db.prepare("UPDATE crew_roster_crews SET foreman_id = ? WHERE id = ?").run(f, c.id);
+    if (f != null) db.prepare("INSERT INTO crew_roster_moves (by_id, by_name, user_id, from_crew, to_crew, what, undone_at) VALUES (?, ?, ?, ?, ?, 'foreman', datetime('now'))").run(w.id, w.name, f, c.id, c.id);
+  }
+  return { ok: true };
+}));
+/** a new, empty crew in an area */
+crewRosterRouter.post("/crew", express.json(), handle((req) => {
+  const w = who(req, true), area = String(req.body?.area ?? "").trim().toUpperCase().slice(0, 12), label = String(req.body?.label ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+  if (!area) throw new HttpError(400, "Pick the area");
+  if (!inAreas(areasOf(w), area)) throw new HttpError(403, "You can only add crews in your own areas");
+  const sort = ((db.prepare("SELECT MAX(sort) AS m FROM crew_roster_crews WHERE area = ? AND removed_at IS NULL").get(area) as { m: number | null }).m ?? 0) + 1;
+  const n = (db.prepare("SELECT COUNT(*) AS n FROM crew_roster_crews WHERE area = ? AND removed_at IS NULL").get(area) as { n: number }).n;
+  const id = Number(db.prepare("INSERT INTO crew_roster_crews (area, label, sort, created_by) VALUES (?, ?, ?, ?)").run(area, label || `Crew ${n + 1}`, sort, w.name).lastInsertRowid);
+  return { ok: true, id };
+}));
+/** take an empty crew off the board (kept, restorable) */
+crewRosterRouter.delete("/crew/:id(\\d+)", handle((req) => {
+  const w = who(req, true), c = crewById(Number(req.params.id)); if (!c) throw new HttpError(404, "That crew isn't there any more.");
+  if (!inAreas(areasOf(w), c.area)) throw new HttpError(403, `${crewName(c)} isn't one of your areas`);
+  if (db.prepare("SELECT 1 AS x FROM crew_roster_people WHERE crew_id = ?").get(c.id)) throw new HttpError(400, "Move everyone off the crew first");
+  db.prepare("UPDATE crew_roster_crews SET removed_at = datetime('now') WHERE id = ?").run(c.id);
+  return { ok: true };
+}));
+
+/* ---- loading the crew workbook (the "Crew Master Tracking Sheet": a sheet per area, crews numbered 1, 2, 3... with a Position and a Name
+   per person, then trucks and equipment; headings like "Dump Truck Drivers" or "Extras" start a group of their own) ---- */
+const text = (v: unknown) => (v == null ? "" : String(v).replace(/\s+/g, " ").trim());
+const POS = /fore?m[ae]n|labor|driver|operator|\bsl\b|skill|cdl|op\b|helper|welder|locator|safety|saftey/i;
+const SKIP_COLS = /shirt|size/i;
+const EQUIP_NAME: [RegExp, string][] = [[/truck/i, "Truck"], [/trailer/i, "Trailer"], [/mini/i, "Mini ex"], [/backhoe/i, "Backhoe"], [/315/i, "315"], [/vac/i, "Vactron"], [/rig/i, "Rig"], [/locat|loacter/i, "Locator"], [/compress/i, "Air compressor"], [/dump/i, "Dump trailer"]];
+/* Names the workbook gives short or as a nickname, with who they are (the owner, 2026-11-13). Area "*" = any sheet. */
+const ALIASES: [string, string, string][] = [["D02", "daniel", "Daniel De Leon"], ["D03", "alexander", "Alexander Pavia"], ["*", "zancudo", "Carlos Ruiz Islas"], ["D06", "juan carlos", "Juan Moreno"], ["D06", "carlos", "Juan Jaime Munoz"]];
+const aliasOf = (area: string, name: string) => { const n = name.toLowerCase().replace(/\s+/g, " ").trim(); return ALIASES.find(([a, k]) => (a === "*" || a === area) && k === n)?.[2] ?? null; };
+type PlanPerson = { name: string; position: string; equip: string; notes: string; foreman: boolean; uid: number | null; match: string; sure: boolean; skip?: string };
+type PlanCrew = { area: string; label: string; people: PlanPerson[] };
+function readWorkbook(buf: Buffer) {
+  let wb: XLSX.WorkBook; try { wb = XLSX.read(buf, { type: "buffer" }); } catch { throw new HttpError(400, "That file could not be read as Excel"); }
+  const pool = matchPool(true), crews: PlanCrew[] = [], leftOut: string[] = [];
+  for (const sn of wb.SheetNames) {
+    const area = sn.trim().toUpperCase();
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sn], { header: 1, blankrows: true, defval: null });
+    if (/^(MASTER|SAFETY)$/.test(area)) { const n = rows.slice(1).filter((r) => r.some((v) => text(v))).length; if (n) leftOut.push(`${sn.trim()} sheet (${n} row${n === 1 ? "" : "s"}: not a crew)`); continue; }
+    const hi = rows.findIndex((r) => r.some((v) => /^name$/i.test(text(v)))); if (hi < 0) continue;
+    const head = rows[hi].map(text), nameCol = head.findIndex((h) => /^name$/i.test(h)), posCol = head.findIndex((h) => /^position$/i.test(h)), notesCol = head.findIndex((h) => /^notes?$/i.test(h));
+    const equipCols = head.map((h, i) => ({ h, i })).filter(({ h, i }) => h && i !== nameCol && i !== posCol && i !== notesCol && !SKIP_COLS.test(h));
+    let cur: PlanCrew | null = null, section = "", open = false;
+    const start = (label: string): PlanCrew => { const same = crews.filter((c) => c.area === area && (c.label === label || c.label.startsWith(label + " "))).length;
+      const c: PlanCrew = { area, label: same ? `${label} ${same + 1}` : label, people: [] }; crews.push(c); open = true; return c; };
+    for (const r of rows.slice(hi + 1)) {
+      const a = text(r[0]), filled = r.map(text).filter(Boolean);
+      if (!filled.length) { open = false; continue; } // a blank row ends a crew
+      if (/^\d{1,3}$/.test(a) && filled.length <= 2) { section = ""; cur = start(`Crew ${a}`); const lab = text(r[1]); if (lab) cur.label = lab; continue; } // "3" starts crew 3 (a name beside it is the crew's own label)
+      if (filled.length === 1 && (/^(extras?|spares?)$/i.test(filled[0]) || /\b(drivers|extras|spares|helpers|crews|trucks)\b/i.test(filled[0])) && !/\d/.test(filled[0])) { section = filled[0]; open = false; continue; } // "Dump Truck Drivers", "Extras"
+      let name = nameCol >= 0 ? text(r[nameCol]) : "", position = posCol >= 0 ? text(r[posCol]) : "";
+      if (POS.test(name) && !POS.test(position)) [name, position] = [position, name]; // the two columns are swapped on some sheets
+      else if (!name && position && !POS.test(position)) [name, position] = [position, ""]; // a name in the position column ("Dump Truck Drivers" lists)
+      const foreman = /fore?m[ae]n/i.test(position);
+      if (!open || !cur || (foreman && cur.people.length)) cur = start(section || `Crew ${crews.filter((c) => c.area === area).length + 1}`);
+      if (!name) continue; // a role with nobody in it yet
+      const equip = equipCols.map(({ h, i }) => { const v = text(r[i]); if (!v || (/^no\b/i.test(v) && !/\d/.test(v))) return ""; const lab = EQUIP_NAME.find(([re]) => re.test(h))?.[1] ?? h; return /[a-z]{3,}/i.test(v.replace(/#/g, "")) ? v : `${lab} ${v.replace(/^#\s*/, "#")}`; }).filter(Boolean).join(" · ");
+      const placeholder = /\b(crew|truck|old)\b/i.test(name) ? "looks like a placeholder, not a person" : undefined;
+      const alias = aliasOf(area, name), oneWord = !alias && name.split(/\s+/).filter((t) => t.length > 1).length < 2; // a first name alone ("Carlos") is never matched by itself
+      const m = placeholder || oneWord ? null : matchName(alias ?? name, pool);
+      cur.people.push({ name, position: position || (section ? section.replace(/s$/i, "") : ""), equip, notes: notesCol >= 0 ? text(r[notesCol]) : "", foreman, uid: m?.id ?? null, match: m?.name ?? "", sure: !!m?.exact, ...(placeholder ? { skip: placeholder } : {}) });
+    }
+  }
+  // the same person twice: kept where they're foreman, else where they first are
+  const seen = new Map<number, { c: PlanCrew; p: PlanPerson }>(), dupes: string[] = [];
+  for (const c of crews) for (const p of c.people) {
+    if (p.uid == null) continue; const o = seen.get(p.uid);
+    if (!o) { seen.set(p.uid, { c, p }); continue; }
+    const keepNew = p.foreman && !o.p.foreman, [k, d] = keepNew ? [{ c, p }, o] : [o, { c, p }];
+    d.p.skip = `also in ${k.c.area} ${k.c.label}`; dupes.push(`${p.match}: kept in ${k.c.area} ${k.c.label}, left out of ${d.c.area} ${d.c.label}`); seen.set(p.uid, k);
+  }
+  return { crews: crews.filter((c) => c.people.some((p) => !p.skip)), empty: crews.filter((c) => !c.people.some((p) => !p.skip)).map((c) => `${c.area} ${c.label}`), leftOut, dupes };
+}
+const rawBody = express.raw({ type: "application/octet-stream", limit: "15mb" });
+/** read a workbook and say what the board would be (nothing saved) */
+crewRosterRouter.post("/import", rawBody, handle((req) => {
+  const w = who(req, true); if (!unlimited(w)) throw new HttpError(403, "Loading the crew workbook needs a login that sees every company");
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, "Pick the crew workbook");
+  return readWorkbook(req.body);
+}));
+/** save the board from a checked plan (the preview, with the matches the person picked): the old board is kept first */
+crewRosterRouter.post("/import/apply", express.json({ limit: "2mb" }), handle((req) => {
+  const w = who(req, true); if (!unlimited(w)) throw new HttpError(403, "Loading the crew workbook needs a login that sees every company");
+  const plan = (Array.isArray(req.body?.crews) ? req.body.crews : []) as { area?: unknown; label?: unknown; people?: { uid?: unknown; position?: unknown; equip?: unknown; notes?: unknown; foreman?: unknown }[] }[];
+  const ok = db.prepare("SELECT 1 AS x FROM users WHERE id = ? AND merged_into IS NULL"), placed = new Set<number>();
+  const crews = plan.map((c) => ({ area: text(c.area).toUpperCase().slice(0, 12), label: text(c.label).slice(0, 60),
+    people: (Array.isArray(c.people) ? c.people : []).map((p) => ({ uid: Number(p.uid), position: text(p.position).slice(0, 80), equip: text(p.equip).slice(0, 300), notes: text(p.notes).slice(0, 300), foreman: p.foreman === true }))
+      .filter((p) => Number.isInteger(p.uid) && !placed.has(p.uid) && ok.get(p.uid) && placed.add(p.uid)) })).filter((c) => c.area && c.people.length);
+  if (!crews.length) throw new HttpError(400, "Nothing to load: no crew has anyone matched to an employee");
+  const why = `Before loading ${text(req.body?.file).slice(0, 120) || "a crew workbook"}`;
+  db.exec("BEGIN");
+  try {
+    db.prepare("INSERT INTO crew_roster_copies (by_name, why, data) VALUES (?, ?, ?)").run(w.name, why, JSON.stringify(snapshot()));
+    db.exec("UPDATE crew_roster_crews SET removed_at = datetime('now') WHERE removed_at IS NULL; DELETE FROM crew_roster_people;");
+    const addC = db.prepare("INSERT INTO crew_roster_crews (area, label, sort, created_by) VALUES (?, ?, ?, ?)"), addP = db.prepare("INSERT INTO crew_roster_people (user_id, crew_id, area, position, equip, notes, sort, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    crews.forEach((c, i) => {
+      const id = Number(addC.run(c.area, c.label, i, w.name).lastInsertRowid);
+      c.people.forEach((p, k) => addP.run(p.uid, id, c.area, p.position, p.equip, p.notes, k, w.name));
+      const f = c.people.find((p) => p.foreman); if (f) db.prepare("UPDATE crew_roster_crews SET foreman_id = ? WHERE id = ?").run(f.uid, id);
+    });
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  console.log(`Crew board: ${w.name} loaded ${crews.length} crews, ${placed.size} people`);
+  return { ok: true, crews: crews.length, people: placed.size };
+}));
+function snapshot() {
+  return { crews: db.prepare("SELECT id, area, label, foreman_id, sort FROM crew_roster_crews WHERE removed_at IS NULL").all(), people: db.prepare("SELECT user_id, crew_id, area, position, equip, notes, sort FROM crew_roster_people").all() };
+}
+/** put an earlier board back (the one kept before a workbook load); the board as it is now is kept first */
+crewRosterRouter.post("/restore/:id(\\d+)", handle((req) => {
+  const w = who(req, true); if (!unlimited(w)) throw new HttpError(403, "Putting a whole board back needs a login that sees every company");
+  const r = db.prepare("SELECT at, data FROM crew_roster_copies WHERE id = ?").get(Number(req.params.id)) as { at: string; data: string } | undefined; if (!r) throw new HttpError(404, "That copy isn't there");
+  const d = JSON.parse(r.data) as { crews: CrewRow[]; people: PersonRow[] };
+  db.exec("BEGIN");
+  try {
+    db.prepare("INSERT INTO crew_roster_copies (by_name, why, data) VALUES (?, ?, ?)").run(w.name, `Before putting back the board from ${r.at}`, JSON.stringify(snapshot()));
+    db.exec("UPDATE crew_roster_crews SET removed_at = datetime('now') WHERE removed_at IS NULL; DELETE FROM crew_roster_people;");
+    const map = new Map<number, number>(), addC = db.prepare("INSERT INTO crew_roster_crews (area, label, foreman_id, sort, created_by) VALUES (?, ?, ?, ?, ?)");
+    for (const c of d.crews) map.set(c.id, Number(addC.run(c.area, c.label, c.foreman_id, c.sort, w.name).lastInsertRowid));
+    const addP = db.prepare("INSERT INTO crew_roster_people (user_id, crew_id, area, position, equip, notes, sort, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    for (const p of d.people) addP.run(p.user_id, p.crew_id != null ? map.get(p.crew_id) ?? null : null, p.area, p.position, p.equip, p.notes, p.sort, w.name);
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { ok: true };
+}));
+
+/** a foreman's crew on the board (for "OQs running out for my people"): null when they don't lead a crew there */
+export function rosterCrewOf(uid: number): number[] | null {
+  const c = db.prepare("SELECT id FROM crew_roster_crews WHERE foreman_id = ? AND removed_at IS NULL LIMIT 1").get(uid) as { id: number } | undefined; if (!c) return null;
+  return (db.prepare("SELECT user_id AS u FROM crew_roster_people WHERE crew_id = ? AND user_id <> ?").all(c.id, uid) as { u: number }[]).map((r) => r.u);
+}

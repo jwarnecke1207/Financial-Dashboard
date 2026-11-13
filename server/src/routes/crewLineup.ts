@@ -33,8 +33,10 @@ const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCa
 const title = (s: string) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
 type Emp = { id: number; name: string; rank: string | null; active: number; n: number };
+/** everyone a name from a sheet can be matched to (the crew roster uses it too: routes/crewRoster.ts) */
+export const matchPool = (withOffice = false) => (db.prepare("SELECT u.id, u.name, u.rank, u.active, (SELECT COUNT(*) FROM time_entries te WHERE te.user_id = u.id) AS n FROM users u WHERE (u.role <> 'admin' OR u.position = 'PM' OR (? = 1 AND COALESCE(u.external_id, '') <> '')) AND u.merged_into IS NULL").all(withOffice ? 1 : 0) as unknown as Emp[]).map((e) => ({ e, toks: norm(e.name).split(" ").filter((t) => t.length > 1) }));
 /** Best employee for a name from the sheet: every word of the sheet's name must be close to a word of the employee's name. */
-function matchName(name: string, emps: { e: Emp; toks: string[] }[]): { id: number; name: string; exact: boolean } | null {
+export function matchName(name: string, emps: { e: Emp; toks: string[] }[]): { id: number; name: string; exact: boolean } | null {
   const toks = norm(name).split(" ").filter((t) => t.length > 1); if (!toks.length) return null;
   let best: { e: Emp; score: number } | null = null;
   for (const { e, toks: et } of emps) {

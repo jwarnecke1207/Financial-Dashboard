@@ -14,6 +14,7 @@ import { importTimeRouter } from "./routes/importTime";
 import { payrollRouter, forgetPayroll } from "./routes/payroll";
 import { jobFilesRouter } from "./routes/jobFiles";
 import { crewLineupRouter } from "./routes/crewLineup";
+import { crewRosterRouter } from "./routes/crewRoster";
 import { lineupRouter } from "./routes/lineup";
 import { permitsRouter } from "./routes/permits";
 import { permitCoScope } from "./permitCo";
@@ -102,6 +103,7 @@ app.use("/dash/job-costs", requireAuth, requireMoney, jobCostsRouter);
 app.use("/dash/import", requireAuth, importTimeRouter);
 app.use("/dash/job-files", requireAuth, jobFilesRouter);
 app.use("/dash/crew-lineup", requireAuth, crewLineupRouter);
+app.use("/dash/crew-roster", requireAuth, crewRosterRouter); // the crew board: who is on which crew now, moved by hand (routes/crewRoster.ts)
 app.use("/dash/lineup", requireAuth, lineupRouter);
 app.use("/dash/permits", requireAuth, permitCoScope, permitsRouter); // each company's own permits (permitCo.ts)
 app.use("/maps", mapsRouter); // map pictures for the Permits map: checks its own pass (see maps.ts)

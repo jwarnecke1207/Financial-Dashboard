@@ -104,6 +104,15 @@ the technical background for working on the code.
   (`robobid/build.ts`) into `<data>/models/<id>.json`; a rebuild with the same route skips the fetch. `web/robobid/viewer.html` is the
   general viewer (MODEL injected at `/*__MODEL__*/`); stations run along the drawn route from the start station. Stage 2 (Claude reads
   the drawings and fills the builder) is not built.
+- Crew board (owner, 2026-11-13: crews as draggable name bars; "my moves should be the final say"; only superintendents and office adjust):
+  `routes/crewRoster.ts`, tables `crew_roster_crews` (area, label, foreman_id; soft delete) and `crew_roster_people` (one row per person: crew or
+  none, position, equip, notes), every move in `crew_roster_moves` (put back), the whole board copied to `crew_roster_copies` before a
+  workbook load or restore. View = Crews page (held to areas: only its areas' crews, `lineupAreas`); move = Change on Crews, within own
+  areas unless unlimited; workbook load (`POST /dash/crew-roster/import` preview, `/import/apply`) = Change + every company. The
+  "Crew Master Tracking Sheet" reader: a sheet per area, numbered crews, swapped Name/Position columns, headings (Dump Truck Drivers,
+  Extras) start groups, one-word names never auto-match, `ALIASES` holds the owner's nickname answers. Foremen's crews for the OQ heads-up
+  (`crewOf`, oq.ts) come from the board when they lead a crew there. Front end: Crews page tab "Crew board" (`RB`, `rbDraw`, `rbBind`
+  pointer-drag by the ⠿ grip, Move button for keyboard); "Who worked together" is the old weekly time-sheet grouping (`findCrews`).
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).
