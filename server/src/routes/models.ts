@@ -18,6 +18,10 @@ import { dataDir } from "../db";
   inside the page instead, because the dashboard only runs code from itself (CSP).
 */
 export const modelsRouter = Router();
+/* RoboBid is SWITCHED OFF (the owner, 2026-11-12: "take it off the dashboard for now ... hide it from everybody, including me"). Nothing
+   is deleted: the models, their built data and who was given it all stay. To bring it back exactly as it was: ROBOBID_ON = true, deploy. */
+export const ROBOBID_ON = false;
+modelsRouter.use((_req, res, next) => { if (ROBOBID_ON) return next(); res.status(404).json({ error: "RoboBid is switched off for now." }); });
 db.exec(`
   CREATE TABLE IF NOT EXISTS models_3d (
     id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, html TEXT NOT NULL, size INTEGER NOT NULL DEFAULT 0,
@@ -33,7 +37,7 @@ const modelDir = path.join(dataDir, "models"); fs.mkdirSync(modelDir, { recursiv
 const meta = (k: string) => (db.prepare("SELECT value FROM meta WHERE key = ?").get(k) as { value: string } | undefined)?.value;
 const setMeta = (k: string, v: unknown) => db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(k, JSON.stringify(v));
 export const modelUsers = (): number[] => { try { const v = JSON.parse(meta("model_users") || "[]"); return Array.isArray(v) ? v.map(Number) : []; } catch { return []; } };
-export const canModels = (uid: number) => isArchitect(uid) || modelUsers().includes(uid);
+export const canModels = (uid: number) => ROBOBID_ON && (isArchitect(uid) || modelUsers().includes(uid)); // off: nobody, not even the Architect
 
 /* the logins given the page, each added once (meta model_user_added:<name>, logged); tried again at each start until the login is found.
    Only a login someone signs in with (two-step on or a Microsoft sign-in), never a plain employee record with the same name. */

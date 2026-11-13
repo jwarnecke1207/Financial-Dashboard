@@ -215,7 +215,10 @@ const fail = (s: string) => { fails.push(s); };
   await mustRefuse("Permits team (no Money) opening Bids", "GET", "/dash/bids", "permits", "", undefined);
   // 3D models: the Architect opens one; full access that wasn't given the page can't, nor add one
   const om = await ask("GET", `/dash/models/${ids.model}`, "owner", "");
-  if (om.status !== 200 || !/CANARY-MODEL/.test(om.text)) fail(`The Architect couldn't open a 3D model (${om.status}): the 3D model checks prove nothing`);
+  if (/switched off/.test(om.text)) { // RoboBid switched off (models.ts ROBOBID_ON, the owner 2026-11-12): nobody opens it, not even the Architect
+    if (om.status !== 404) fail(`RoboBid is switched off but the Architect's model answered ${om.status}`);
+    for (const p of ["/dash/models", "/dash/models/people", "/dash/models/pass"]) await mustRefuse("RoboBid switched off: the Architect", "GET", p, "owner", "", undefined);
+  } else if (om.status !== 200 || !/CANARY-MODEL/.test(om.text)) fail(`The Architect couldn't open a 3D model (${om.status}): the 3D model checks prove nothing`);
   await mustRefuse("Full access (not given 3D models) opening one", "GET", `/dash/models/${ids.model}`, "admin2", "", undefined);
   await mustRefuse("Full access (not the Architect) adding a 3D model", "POST", "/dash/models", "admin2", "", { html: "<html><script></script></html>" });
   await mustRefuse("Full access (not the Architect) giving RoboBid to someone", "PUT", "/dash/models/people", "admin2", "", { id: ids.emp, give: true });
