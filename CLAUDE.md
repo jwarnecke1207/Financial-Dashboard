@@ -37,7 +37,7 @@ the technical background for working on the code.
 - `server/src/permitCo.ts` — permits per company: SQL functions `in_co(subsidiary_id)` / `cur_co()`; every permits query
   must use `in_co(subsidiary_id)` and inserts set `subsidiary_id`.
   `permits.no_permit` = locates only (no city permit; the leak sheet load's Locates box): the step skips the permit stages. The step rule
-  is written three times and must match: `pmStage` (index.html), `stage` in `permitSummary` (permits.ts), `permitStage` (permitAlerts.ts).
+  is the rulebook's `permitStage` (web/rules.js); the page (`pmStage`), permits.ts, permitAlerts.ts and Ask all use it.
 - `server/src/oqIsn.ts` — ISN exports, rank tasks (`meta oq_rank_tasks`), re-prints (`oq_reprints`).
 - `server/src/fleetHours.ts` — Tenna hours/miles/PM/work orders/fuel/idling imports.
 - `server/web/index.html` — the entire front end (~9k lines, vanilla JS). Key pieces: `S` (state), `api()` (fetch
@@ -48,6 +48,12 @@ the technical background for working on the code.
 - `backup/` — nightly copy scripts (run on a PC by the user).
 
 ## Conventions
+- **The rulebook** (owner, 2026-11-12): business rules the page AND the server both need live once, in `server/web/rules.js` (plain JS,
+  no imports; the page loads it as `window.RULES` before its own script, the server through `src/rules.ts`, which only adds types).
+  Today: permit steps, positions together, who needs which OQ tasks. Never copy a rule out of it; put a new shared rule in it.
+  `test/rules.test.ts` (first part of `npm run test:access`, so every deploy) fails on a copy (telltale pieces of each rule), on the page
+  not loading it, and on a rule giving a different answer than the owner decided (its examples: change them with a rule on purpose).
+  A change to rules.js is a new page version (index.ts hashes it with index.html), so open pages offer Refresh.
 - Shared helpers (don't copy them into new files): server `src/shared.ts` (`HttpError`, `addDays`, `LOGO` for PDFs),
   `src/fuzzy.ts` (`lev`, `fuzzy`, `norm`); front end `saveBlob(blob, name)` to save a file. Small saves call `reloadLists()`,
   imports/merges/deletes `reloadAll()`. Payroll builds are reused 20 s (`forgetPayroll` on every write, index.ts).
@@ -73,8 +79,7 @@ the technical background for working on the code.
   the two round buttons move beside it (`tbAside`). New job numbers: superintendents (role name has "superintendent") get a line for
   jobs added in their areas (`newJobsFor`: `lineupAreas`, `jobs.created_at` after `users.jobs_seen_at` / meta `job_news_start`, last
   14 days); it opens `newJobsDrawer()`, whose Got it sets `jobs_seen_at`. OQs running out for my people (`oqdue`): `src/oqDue.ts`
-  repeats the OQ page's required-task rule (oqPrep / oqTaskPerson / oqReqFor in index.html) on the server: change one, change the other
-  (checked equal on the test copy 2026-11-12); supers = their company + `lineupAreas`, foremen = `crewOf` (oq.ts); opens in the box
+  uses the same required-task rules as the OQ pages, from the rulebook (web/rules.js: oqReqFor, oqNoneFor, oqCounted...); supers = their company + `lineupAreas`, foremen = `crewOf` (oq.ts); opens in the box
   (`attOqDue`).
 - Everyone has Home (`allowedModules`: overview always); without the `overview` page in their access it's `homeBasic()` (attention box +
   page buttons, no time data). Don't make Home load data a page's own access doesn't give.

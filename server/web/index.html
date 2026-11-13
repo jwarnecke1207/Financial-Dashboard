@@ -444,6 +444,7 @@ a.btn{text-decoration:none;color:var(--ink);display:inline-flex;align-items:cent
 <button class="railtab" id="railtab" aria-label="Open the menu" aria-expanded="false" aria-controls="rail">›</button><div class="rail-scrim" id="rail-scrim"></div>
 <button class="navback" id="navback" hidden disabled title="Back to where you were (the browser's Back button and Alt + ← do the same)"><b aria-hidden="true">←</b><span>Back</span></button>
 
+<script src="/rules.js"></script><!-- the rulebook: business rules shared with the server (window.RULES); don't copy them here -->
 <script>
 /* ============ helpers ============ */
 const $ = (s, r = document) => r.querySelector(s);
@@ -4879,7 +4880,7 @@ MODULES.push({
    its expiry needs renewing. Superintendents see and change their own areas (as on the Lineup); the office sees everything. */
 const PM_STAGES = [['need', 'Permit needed'], ['city', 'Waiting on city'], ['locates', 'Needs locates'], ['ready', 'Ready to work'], ['done', 'Done'], ['cancelled', 'Cancelled']];
 const PM_STAGE_LABEL = Object.fromEntries(PM_STAGES);
-const pmStage = p => p.status === 'done' ? 'done' : p.status === 'cancelled' ? 'cancelled' : !p.locate_no && p.no_permit ? 'locates' : p.no_permit ? 'ready' : !p.submitted && !p.issued ? 'need' : !p.issued ? 'city' : !p.locate_no ? 'locates' : 'ready'; // no_permit: locates only (permits.ts stage)
+const pmStage = p => RULES.permitStage(p); // the rulebook (rules.js): the same steps as the server's
 const pmLocOld = p => p.status === 'open' && !!p.locate_date && p.locate_date < addDays(TODAY, -14);
 const pmExp = p => p.status === 'open' && !!p.expires && p.expires <= addDays(TODAY, 14);
 const pmFlags = p => [p.rush && 'Expedite', pmExp(p) && (p.expires < TODAY ? 'Permit expired' : 'Permit expires soon'), pmLocOld(p) && pmStage(p) === 'ready' && 'Locate over 14 days old'].filter(Boolean);
@@ -6911,16 +6912,9 @@ const posPagesText = p => ACCESS_PAGES.filter(x => p.pages[x.id]).map(x => x.lab
 const POS_LIMIT = { company: "Each person's own company and areas", none: 'Every company', companies: 'Some companies', own: 'Only their own time' };
 const HOME_OPTS = [['', 'Automatic (from their access)'], ['general', 'General (hours and time entry)'], ['permits', 'Permits'], ['field', 'Field (superintendents)']];
 const codesIn = v => String(v || '').split(/[,\s]+/).map(x => x.trim().toUpperCase()).filter(Boolean);
-/* Several positions together (the same rule as the server, access.ts combine): every page any gives (Change over View), the widest
+/* Several positions together (the rulebook's rule, rules.js combinePositions, the same one the server uses): every page any gives (Change over View), the widest
    whose-data, some companies plus their own company when one of them is held to it, MVA only if every position with Incident Reports has it. */
-const POS_WIDE = { own: 0, company: 1, companies: 2, none: 3 };
-function posCombine(ps, ownCo) {
-  const pages = {}; ps.forEach(p => Object.entries(p.pages).forEach(([k, v]) => { if (v === 'edit' || !pages[k]) pages[k] = v; }));
-  const eff = p => p.ownCo ? 'company' : p.limit, limit = ps.reduce((a, p) => POS_WIDE[eff(p)] > POS_WIDE[a] ? eff(p) : a, 'own');
-  const companies = limit === 'companies' ? [...new Set([...ps.flatMap(p => eff(p) === 'companies' ? p.companies : []), ...(ps.some(p => eff(p) === 'company') && ownCo ? [ownCo] : [])])] : [];
-  const inc = ps.filter(p => p.pages.incidents);
-  return { pages, limit, companies, mva: !!pages.incidents && inc.length > 0 && inc.every(p => p.mva) };
-}
+function posCombine(ps, ownCo) { const c = RULES.combinePositions(ps, ownCo || null); return { pages: c.pages, limit: c.limit, companies: c.companies || [], mva: !!c.mva }; } // the rulebook (rules.js)
 /* the page table: a View and a Change box per page (data-pv / data-pe), and the MVA-only box under Incident Reports */
 function pageRows(pages, mva, mvaId) {
   const row = p => `<tr><td>${esc(p.label)}${p.note ? ` <span class="mute small">(${esc(p.note)})</span>` : ''}</td><td style="text-align:center"><input type="checkbox" data-pv="${p.id}" ${pages[p.id] ? 'checked' : ''} aria-label="View ${esc(p.label)}"></td>
@@ -11865,7 +11859,7 @@ document.addEventListener('click', e => { if (e.target.closest('[data-jsanew]'))
    user, 2026-11-04): these pages have admin: true and the company isn't offered to anyone else. The workbook stays the master: each upload
    updates these pages, and nothing is typed in here yet. Supers & foremen shows what each superintendent and foreman would be told
    (their people's dates within 90 days, without ID numbers, phones or notes) once that's turned on. ============ */
-const OQ_CUST = [['atmos', 'Atmos'], ['enterprise', 'Enterprise'], ['etc', 'ETC'], ['oneok', 'OneOK'], ['fusion', 'Fusion']];
+const OQ_CUST = RULES.OQ_CUST; // the rulebook (rules.js)
 const oqWin = d => !d ? '' : d < TODAY ? 'expired' : d <= FL_DAYS(TODAY, 30) ? '30' : d <= FL_DAYS(TODAY, 60) ? '60' : d <= FL_DAYS(TODAY, 90) ? '90' : 'ok';
 const OQ_SOON = ['expired', '30', '60', '90'];
 const oqLeft = d => { const n = Math.round((Date.parse(d) - Date.parse(TODAY)) / 864e5); return n < 0 ? `expired ${(-n).toLocaleString()} day${n === -1 ? '' : 's'} ago` : n === 0 ? 'today' : `in ${n.toLocaleString()} day${n === 1 ? '' : 's'}`; };
@@ -11880,7 +11874,7 @@ async function oqData(force) {
   const d = await api('/dash/oq'); OQ.d = oqPrep(d); OQ.at = Date.now(); return OQ.d;
 }
 /** a name with words typed in lower case shown with capitals: "Armando carrillo jr" to Armando Carrillo Jr (de, del, la, y stay) */
-const oqCap = n => String(n || '').replace(/(^|[\s(-])([a-z])([a-z']*)/g, (m, sp, f, r) => sp + (/^(de|del|la|las|los|y|van|von)$/.test(f + r) && sp.trim() === '' && sp ? f : f.toUpperCase()) + r);
+const oqCap = RULES.oqCap; // the rulebook (rules.js)
 function oqPrep(d) {
   for (const p of d.people) { p.name = oqCap(p.name); if (p.ename) p.ename = oqCap(p.ename); }
   for (const l of d.lists) l.name = oqCap(l.name);
@@ -12442,17 +12436,16 @@ MODULES.push({
    Enterprise...), with the exact expiration. Matched to the tracker by ISN ID. For anyone in a customer's export, that customer's date
    is ISN's next task to expire, not the workbook's. Required tasks: the Matrix role for the person's position at that customer (the
    tasks above "If Working on Leaks" and the other extras), changeable per position on the OQ Matrix page. ---- */
-const OQ_CLIENT_COL = { Atmos: 'atmos', Enterprise: 'enterprise', ETC: 'etc', OneOK: 'oneok' };
-const OQ_CLIENT_MX = { Atmos: /atmos/i, Enterprise: /enterprise/i, ETC: /energy transfer|\betc\b/i, OneOK: /oneok/i };
+const OQ_CLIENT_COL = RULES.OQ_CLIENT_COL, OQ_CLIENT_MX = RULES.OQ_CLIENT_MX; // the rulebook (rules.js)
 /** an Atmos F-series task (F01, F02, F03, F04, F09...), from ISN; the user asked 2026-11-05 for a tile of who has one running out and when */
-const oqFser = r => r.m.client === 'Atmos' && /^F\d/i.test(r.c);
+const oqFser = r => r.m.client === 'Atmos' && RULES.oqFusionTask(r.c);
 function oqTaskPrep(d) {
   const T = d.tasks || { metas: [], people: [], roles: {} }; d.T = T; T.posTasks = T.posTasks || {}; T.posMerge = T.posMerge || {}; T.rankTasks = T.rankTasks || {};
-  const order = c => { const i = OQ_CUST.findIndex(([k]) => k === OQ_CLIENT_COL[c]); return i < 0 ? 99 : i; };
+  const order = RULES.oqClientOrder;
   T.clients = T.metas.filter(m => m.source === 'ISN').sort((a, b) => order(a.client) - order(b.client) || a.client.localeCompare(b.client));
   for (const m of T.clients) {
     m.col = m.col || OQ_CLIENT_COL[m.client] || null;
-    const re = OQ_CLIENT_MX[m.client] || new RegExp(m.client.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), mx = d.matrix.find(c => re.test(c.name));
+    const mx = RULES.oqMatrixFor(d.matrix, m.client);
     m.roles = mx ? mx.roles : []; m.desc = {}; for (const r of m.roles) for (const i of r.items) if (i.id && i.desc && !m.desc[i.id]) m.desc[i.id] = i.desc;
     m.custom = (T.customTasks || {})[m.client] || {}; m.soc = { ...(m.soc || {}) }; // tasks the OQ team added (or described) by hand win
     for (const [id, x] of Object.entries(m.custom)) { m.desc[id] = x.desc; if (x.soc) m.soc[id] = x.soc; }
@@ -12462,70 +12455,34 @@ function oqTaskPrep(d) {
   T.client = c => T.clients.find(m => m.client === c);
   for (const t of T.people) { t.soon = t.tasks[0]?.[1] || ''; t.person = null; t.m = T.client(t.client); if (t.m && t.pid) t.m.by.set(t.pid, t); }
 }
-/** the usual role for a position, as a kind: General (labor, operator), Skilled (skilled, foreman; Poly's own Atmos list), Welder, Welder's
-    helper, US HydroX (their company in Employees) unless they weld; superintendents, coordinators and managers none */
-function oqRoleDefault(list, title, company) {
-  const t = String(title || '').toLowerCase();
-  return /supt|superintend|coordinator|manager/.test(t) ? '' : /weld/.test(t) && /help/.test(t) ? 'wh' : /weld/.test(t) ? 'wr' : /hydro/i.test(company || '') ? 'hx' : /skilled|foreman|\bsl\b/.test(t) ? (list === 'Poly' ? 'slp' : 'sl') : /general|labor|laborer|\bgl\b|operator|helper/.test(t) ? 'gl' : '';
-}
-/** that kind's role on a customer's Matrix (falling back when the customer has no such list: Poly skilled to Skilled, helpers and HydroX to General) */
-function oqRoleName(m, k) {
-  const find = re => m.roles.find(r => re.test(r.name))?.name || '';
-  if (!k) return '';
-  if (k === 'slp') return find(/skilled labor poly/i) || oqRoleName(m, 'sl');
-  if (k === 'sl') return find(/skilled(?! labor poly)/i);
-  if (k === 'wr') return find(/^welder$/i);
-  if (k === 'wh') return find(/welder'?s? helper/i) || oqRoleName(m, 'gl');
-  if (k === 'hx') return find(/hydrox/i) || oqRoleName(m, 'gl');
-  return find(/general/i);
-}
-/** Atmos keeps "Bobcat|Foreman" (set before other customers came in); another customer "Enterprise|Bobcat|Foreman" */
-const oqRoleKey = (m, list, title) => `${m.client === 'Atmos' ? '' : m.client + '|'}${list}|${String(title || '').trim()}`;
-function oqRoleOf(d, m, p) { const s = d.T.roles[oqRoleKey(m, p.list, p.title)]; return s != null ? s : oqRoleName(m, oqRoleDefault(p.list, p.title, p.company)); }
-/** a role's required tasks: its list on the Matrix up to the first extra group */
-function oqReq(m, role) {
-  const r = role && m.roles.find(x => x.name === role); if (!r) return [];
-  const out = []; for (const i of r.items) { if (i.label) break; if (i.id) out.push(i.id); } return out;
-}
+/* Who needs which OQ tasks: the rulebook (rules.js), the same rules as the server's "OQs running out" heads-up (oqDue.ts) */
+const oqRoleDefault = RULES.oqRoleDefault, oqRoleName = RULES.oqRoleName, oqRoleKey = RULES.oqRoleKey, oqReq = RULES.oqReq;
+const oqRoleOf = (d, m, p) => RULES.oqRoleOf(d.T, m, p);
 /* Poly works only for Atmos (the user said 2026-11-05): anyone on the Poly list, in the Poly Distribution company, or with "Poly" in their
    position counts for Atmos alone (and the Poly tab's Fusion column): their next expiration, the 30/60/90 counts, missing required tasks
    and the customer pages leave every other customer out. Their other dates still show on their record, marked not counted. */
-const oqPolyOnly = p => p.list === 'Poly' || /^poly distribution$/i.test(p.company || '') || /\bpoly\b/i.test(p.rawTitle || p.title || '');
-const oqCustOk = (p, k) => !oqPolyOnly(p) || k === 'atmos' || k === 'fusion';
+const oqPolyOnly = RULES.oqPolyOnly, oqCustOk = RULES.oqCustOk; // the rulebook (rules.js)
 /** a position's required tasks at a customer: the ones ticked for it on the OQ Matrix, else its Matrix role's (custom: ticked) */
-const oqPosKey = (m, list, title) => `${m.client}|${list}|${String(title || '').trim()}`;
+const oqPosKey = RULES.oqPosKey;
 /* Company and rank (the user asked 2026-11-05: General Labor, Skilled Labor, Operator and Foreman in each company; pick company, then rank,
    then tick the required tasks). Company: theirs in Employees (not there: the Poly list is Poly Distribution, else Pipeline). Rank: Employees'
    rank code where it's set (Poly's LAB, SL, OP, FOR, WR...), else read from their position. */
-const OQ_RANK_CODE = { LAB: 'General Labor', GL: 'General Labor', SL: 'Skilled Labor', OP: 'Operator', FOR: 'Foreman', WR: 'Welder', WH: 'Welder Helper', SUPERINTENDENT: 'Superintendent', SUPT: 'Superintendent', DRIVER: 'Driver', DUMP: 'Driver', TD: 'Driver', STRBOSS: 'Foreman' };
-const OQ_RANKS = ['General Labor', 'Skilled Labor', 'Operator', 'Foreman', 'Welder', 'Welder Helper', 'Superintendent', 'Driver'];
-const oqCo = p => p.company || (p.list === 'Poly' ? 'Poly Distribution' : 'Pipeline');
-function oqRank(p) {
-  const code = String(p.rank || '').trim().toUpperCase(), c = OQ_RANK_CODE[code]; if (c) return c; if (code) return code; // their Employees profile's rank (the user asked 2026-11-05)
-  const t = String(p.title || p.rawTitle || '').toLowerCase();
-  return /weld/.test(t) && /help/.test(t) ? 'Welder Helper' : /weld/.test(t) ? 'Welder' : /superint|supt/.test(t) ? 'Superintendent' : /foreman|straw boss/.test(t) ? 'Foreman'
-    : /skilled|lv tech|journeyman/.test(t) ? 'Skilled Labor' : /general|labor|laborer|helper|firewatch|spotter|apprentice/.test(t) ? 'General Labor' : /operator|hydrovac/.test(t) ? 'Operator'
-    : /driver/.test(t) ? 'Driver' : (p.title || p.rawTitle || '(no position)');
-}
-const oqRankKey = (m, p) => `${m.client}|${oqCo(p)}|${oqRank(p)}`;
+const OQ_RANK_CODE = RULES.OQ_RANK_CODE;
+const OQ_RANKS = RULES.OQ_RANKS;
+const oqCo = RULES.oqCo;
+const oqRank = RULES.oqRank;
+const oqRankKey = RULES.oqRankKey;
 /** what a person must hold for a customer: their rank's (or position's) list, with their own added and taken-off tasks (their OQ panel) */
-function oqReqFor(d, m, p) {
-  const b = oqReqBase(d, m, p), o = d.T.personTasks?.[`${m.client}|${p.pkey}`]; if (!o) return b;
-  const drop = new Set(o.drop || []), add = (o.add || []).filter(c => !b.req.includes(c));
-  return { ...b, req: [...b.req.filter(c => !drop.has(c)), ...add], own: { add, drop: [...drop].filter(c => b.req.includes(c)), by: o.by, at: o.at } };
-}
+const oqReqFor = (d, m, p) => RULES.oqReqFor(d.T, m, p);
 /** what a person's rank (or position) requires, without their own changes (the OQ Matrix uses this) */
-function oqReqBase(d, m, p) {
-  const r = d.T.rankTasks?.[oqRankKey(m, p)]; if (r) return { req: r, custom: true, customFor: `${oqRank(p)} at ${oqCo(p)}` };
-  const t = d.T.posTasks[oqPosKey(m, p.list, p.title)]; return t ? { req: t, custom: true, customFor: p.title || 'their position' } : { req: oqReq(m, oqRoleOf(d, m, p)), custom: false };
-}
+const oqReqBase = (d, m, p) => RULES.oqReqBase(d.T, m, p);
 function oqTaskPerson(d, p) {
   p.tk = []; p.missing = []; p.diffs = []; p.noIsn = false; p.noneCols = new Set();
   for (const m of d.T.clients) {
     const t = m.by.get(p.id) || null, rf = oqReqFor(d, m, p), role = oqRoleOf(d, m, p) || (rf.custom ? 'ticked' : ''), req = rf.req, x = { m, t, role, req, custom: rf.custom, customFor: rf.customFor, missing: [] };
     // doesn't need this customer's OQs (the user, 2026-11-05: "since he's a super ... he no longer needs it"): a Superintendent unless tasks are
     // ticked for their rank, or a rank saved with nothing ticked. Their dates show greyed, and nothing about them counts or is flagged.
-    x.none = (rf.custom ? !rf.req.length : oqRank(p) === 'Superintendent') && !rf.own?.add.length; // (a task added for this person counts)
+    x.none = RULES.oqNoneFor(rf, p); // the rulebook (a task added for this person counts)
     x.own = rf.own || null;
     if (x.none) { const col = m.col || 'x:' + m.client; p.noneCols.add(col); if (col === 'atmos' && oqPolyOnly(p)) p.noneCols.add('fusion'); if (t) { t.person = p; if (m.col) { const sn = t.tasks[0]?.[1] || ''; p[m.col] = sn || p[m.col] || null; } } p.tk.push(x); continue; }
     if (t) {
@@ -12534,9 +12491,9 @@ function oqTaskPerson(d, p) {
       const book = m.col ? p[m.col] || '' : ''; x.checked = (!m.col || !!book) && oqCustOk(p, m.col || 'x:' + m.client); x.notMine = !oqCustOk(p, m.col || 'x:' + m.client);
       t.person = p; x.missing = x.checked ? req.filter(c => !t.tasks.some(y => y[0] === c)) : []; p.missing.push(...x.missing.map(c => `${m.client} ${c}`));
       // only the tasks their rank needs count toward their dates (the user, 2026-11-05); with no list set yet, every task, as before
-      const cnt = req.length ? t.tasks.filter(([c]) => req.includes(c)) : t.tasks; x.cnt = cnt;
+      const cnt = RULES.oqCounted(req, t.tasks); x.cnt = cnt;
       if (m.col === 'atmos' && oqPolyOnly(p)) { // Poly (the user, 2026-11-05): the F series is the Fusion column; the rest of their Atmos tasks the Atmos column
-        const fx = c => /^F\d/i.test(c), F = cnt.filter(([c]) => fx(c)), A = cnt.filter(([c]) => !fx(c)), as = A[0]?.[1] || '', fs = F[0]?.[1] || '', fb = p.fusion || '';
+        const fx = RULES.oqFusionTask, F = cnt.filter(([c]) => fx(c)), A = cnt.filter(([c]) => !fx(c)), as = A[0]?.[1] || '', fs = F[0]?.[1] || '', fb = p.fusion || '';
         p.atmos = as || null; if (!p.isnOnly && book !== as) p.diffs.push({ m, col: 'atmos', book, isn: as });
         p.fusion = fs || null; x.fusion = true; if (!p.isnOnly && fb !== fs) p.diffs.push({ m, col: 'fusion', book: fb, isn: fs });
       } else if (m.col) { const sn = cnt[0]?.[1] || ''; p[m.col] = sn || null; if (!p.isnOnly && book !== sn) p.diffs.push({ m, col: m.col, book, isn: sn }); } else p['x:' + m.client] = cnt[0]?.[1] || null;
@@ -12544,7 +12501,7 @@ function oqTaskPerson(d, p) {
     p.tk.push(x);
   }
   p.isnT = p.tk.some(x => x.t);
-  p.noOq = p.tk.length ? p.tk.every(x => x.none) : oqRank(p) === 'Superintendent'; // needs no OQs at all: none of the workbook's dates count either
+  p.noOq = RULES.oqNoneAtAll(p.tk.map(x => x.none), p); // needs no OQs at all: none of the workbook's dates count either
   if (p.noOq) for (const [k] of OQ_CUST) p.noneCols.add(k);
 }
 const oqTk = (p, col) => p.tk?.find(x => ((x.m.col || 'x:' + x.m.client) === col || (col === 'fusion' && x.fusion)) && x.t) || null; // Poly's Fusion comes from their Atmos F tasks

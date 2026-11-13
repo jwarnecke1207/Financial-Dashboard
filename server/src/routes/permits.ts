@@ -3,7 +3,8 @@ import * as XLSX from "xlsx";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { db, dataDir } from "../db";
+import { db, dataDir } from "../db";
+import { RULES } from "../rules";
 import { addDocRoutes, DocError } from "../docFiles";
 import { permitBefore, permitAlert } from "../permitAlerts";
 import { whoIs, can, unlimited, deniedMessage, Who, savedAccess } from "../access";
@@ -523,7 +524,7 @@ export function permitSummary(w: Who) {
   const add = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const open = (db.prepare("SELECT id, area, list, kind, address, city, fcc, permit_no, submitted, issued, no_permit, locate_no, locate_date, expires, rush, reviewed, assignee, contact, action, req_date, req_by, req_at, need_by FROM permits WHERE in_co(subsidiary_id) AND status = 'open'").all() as unknown as Record<string, any>[])
     .filter((p) => !A || A.has(String(p.area).toUpperCase()));
-  const stage = (p: Record<string, any>) => (!p.locate_no && p.no_permit ? "locates" : p.no_permit ? "ready" : !p.submitted && !p.issued ? "need" : !p.issued ? "city" : !p.locate_no ? "locates" : "ready"); // (as permitStage, permitAlerts.ts)
+  const stage = (p: Record<string, any>) => RULES.permitStage({ ...p, status: "open" }); // the rulebook (web/rules.js); every permit here is open
   const stages: Record<string, number> = { need: 0, city: 0, locates: 0, ready: 0 }; for (const p of open) stages[stage(p)]++;
   const me = w.name.toLowerCase(), first = me.split(" ")[0];
   const pick = (f: (p: Record<string, any>) => boolean, sort: (a: Record<string, any>, b: Record<string, any>) => number, n = 12) => { const l = open.filter(f).sort(sort); return { count: l.length, list: l.slice(0, n) }; };

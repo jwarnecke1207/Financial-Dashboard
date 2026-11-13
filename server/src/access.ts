@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "async_hooks";
 import { db } from "./db";
+import { RULES } from "./rules";
 
 /*
   Who can open which page of the web dashboard, checked on the server for every request.
@@ -248,18 +249,11 @@ export function positionOf(id: number | null | undefined): Position | null {
 }
 /** The positions a login is in. */
 export const positionsOf = (uid: number) => (db.prepare("SELECT p.id, p.name, p.access, p.home, p.sort FROM user_positions up JOIN access_positions p ON p.id = up.pos_id WHERE up.user_id = ? ORDER BY p.sort, p.name").all(uid) as unknown as PosRow[]).map(toPos);
-const WIDE: Record<Limit, number> = { own: 0, company: 1, companies: 2, none: 3 };
 /** Positions together: every page any gives (Change over View); the widest whose-data; "some companies" with a company position also
     gets their own company (ownCo); MVA only when every position with Incident Reports has it. */
 export function combine(ps: Position[], ownCo: number | null = null) {
-  const pages: Record<string, Level> = {}, eff = (p: Position): Limit => (p.ownCo ? "company" : p.limit);
-  for (const p of ps) for (const [k, v] of Object.entries(p.pages)) if (v === "edit" || !pages[k]) pages[k] = v;
-  const limit = ps.reduce<Limit>((a, p) => (WIDE[eff(p)] > WIDE[a] ? eff(p) : a), "own");
-  const companies = limit === "companies" ? [...new Set([...ps.flatMap((p) => (eff(p) === "companies" ? p.companies : [])), ...(ps.some((p) => eff(p) === "company") && ownCo != null ? [ownCo] : [])])] : undefined;
-  const withInc = ps.filter((p) => p.pages.incidents), mva = !!pages.incidents && withInc.length > 0 && withInc.every((p) => p.mva);
-  // held to their company only by "Only their own company" boxes: their whole employee company (not their areas)
-  const wholeCo = limit === "company" && ps.filter((p) => eff(p) === "company").every((p) => p.ownCo);
-  return { pages, limit, ...(companies ? { companies } : {}), ...(mva ? { mva: true as const } : {}), ...(wholeCo ? { wholeCo: true as const } : {}) };
+  // the rulebook's rule (web/rules.js), the same one the Logins page uses; held to their company only by "Only their own company" boxes = wholeCo
+  return RULES.combinePositions(ps, ownCo) as { pages: Record<string, Level>; limit: Limit; companies?: number[]; mva?: true; wholeCo?: true };
 }
 /** A login's saved access: its positions' boxes, or what was ticked for it by hand. null: never set (the old defaults apply). */
 export function savedAccess(u: { id: number; access: string | null; subsidiary_id?: number | null }): (ReturnType<typeof cleanAccess> & { positions?: Position[] }) | null {

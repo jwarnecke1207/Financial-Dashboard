@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { RULES } from "./rules";
 
 /*
   Updates for the person who sent a permit request in. When the office (or the Document Inbox filing a city permit) moves the permit on,
@@ -9,8 +10,8 @@ import { db } from "./db";
 */
 type Snap = { id: number; req_by_id: number | null; status: string; submitted: number; issued: number; no_permit?: number; permit_no: string; locate_no: string; reviewed: number };
 const SEL = "SELECT id, req_by_id, status, submitted, issued, no_permit, permit_no, locate_no, reviewed FROM permits WHERE id = ?";
-/** where a permit stands (the same stages as the pages) */
-export const permitStage = (p: Snap) => p.status === "done" ? "done" : p.status === "cancelled" ? "cancelled" : !p.locate_no && p.no_permit ? "locates" : p.no_permit ? "ready" : !p.submitted && !p.issued ? "need" : !p.issued ? "city" : !p.locate_no ? "locates" : "ready";
+/** where a permit stands: the rulebook's rule (web/rules.js), the same one the pages use */
+export const permitStage = (p: Snap) => RULES.permitStage(p);
 /** the permit as it is now, before a change */
 export const permitBefore = (id: number) => db.prepare(SEL).get(id) as Snap | undefined;
 

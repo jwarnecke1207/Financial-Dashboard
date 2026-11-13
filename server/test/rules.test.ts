@@ -1,0 +1,78 @@
+/* The rulebook test (the owner, 2026-11-12: fix "the same rule written in two or three places").
+
+   Business rules the page and the server share live in ONE file, web/rules.js (the page loads it as window.RULES; the server through
+   src/rules.ts). This test fails the deploy when:
+     1. a rule from the rulebook shows up written again anywhere else (index.html or the server code), so the copies can't drift apart;
+     2. the page stops loading the rulebook before its own script;
+     3. a rule stops giving the answers the owner decided (the examples below). A rule changed on purpose: change its example here.
+   Run: cd server && npm run test:access   (runs this first, then the access tests; deploy.ps1 runs both) */
+import fs from "fs";
+import path from "path";
+import { RULES } from "../src/rules";
+
+const root = path.join(__dirname, "..");
+const fails: string[] = [];
+const fail = (m: string) => fails.push(m);
+const same = (got: unknown, want: unknown, what: string) => { if (JSON.stringify(got) !== JSON.stringify(want)) fail(`${what}: got ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); };
+
+/* ---- 1. no copies: a telltale piece of each rule, found anywhere but the rulebook ---- */
+const TELLTALE: [string, RegExp][] = [
+  ["permit steps (permitStage)", /!\s*p\.submitted\s*&&\s*!\s*p\.issued/],
+  ["positions together (combinePositions)", /eff\(p\)\s*===\s*["']company["']\)\s*&&\s*ownCo/],
+  ["OQ rank from position (oqRank)", /\/weld\/\.test\(t\)\s*&&\s*\/help\/\.test\(t\)/],
+  ["OQ usual Matrix role (oqRoleDefault)", /supt\|superintend\|coordinator\|manager/],
+  ["OQ Matrix role names (oqRoleName)", /skilled labor poly/i],
+  ["OQ Poly counts Atmos only (oqPolyOnly)", /\^poly distribution\$/],
+  ["OQ who needs none (oqNoneFor)", /custom\s*\?\s*!\s*(\w+\.)?req(\.length)?\s*:\s*[\w.]+\(p\)\s*===\s*["']Superintendent["']/],
+  ["OQ Fusion tasks (oqFusionTask)", /\/\^F\\d\/i/],
+  ["OQ name capitals (oqCap)", /\(de\|del\|la\|las\|los\|y\|van\|von\)/],
+];
+const files: string[] = [path.join(root, "web", "index.html")];
+const walk = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (/\.(ts|js)$/.test(f.name)) files.push(p); } };
+walk(path.join(root, "src"));
+for (const f of fs.readdirSync(path.join(root, "web"))) if (/\.js$/.test(f) && f !== "rules.js") files.push(path.join(root, "web", f));
+const book = fs.readFileSync(path.join(root, "web", "rules.js"), "utf8");
+for (const [name, re] of TELLTALE) {
+  if (!re.test(book)) fail(`the rulebook no longer has "${name}" (or this test's telltale for it is out of date)`);
+  for (const f of files) {
+    const lines = fs.readFileSync(f, "utf8").split("\n");
+    lines.forEach((l, i) => { if (re.test(l)) fail(`"${name}" is written again in ${path.relative(root, f)}:${i + 1}; use RULES from web/rules.js instead of a copy`); });
+  }
+}
+
+/* ---- 2. the page loads the rulebook before its own script ---- */
+const page = fs.readFileSync(path.join(root, "web", "index.html"), "utf8"), at = page.indexOf('<script src="/rules.js"></script>'), own = page.indexOf("<script>");
+if (at < 0 || own < 0 || at > own) fail('index.html must load <script src="/rules.js"></script> before its own <script>');
+
+/* ---- 3. the rules give the answers the owner decided ---- */
+const P = (x: Record<string, unknown>) => RULES.permitStage({ status: "open", ...x });
+same(P({}), "need", "a new permit request");
+same(P({ submitted: 1 }), "city", "submitted to the city");
+same(P({ submitted: 1, issued: 1 }), "locates", "permit issued, no locate ticket yet");
+same(P({ submitted: 1, issued: 1, locate_no: "L1" }), "ready", "permit issued and locates called in");
+same(P({ no_permit: 1 }), "locates", "locates only (no city permit), no ticket yet");
+same(P({ no_permit: 1, locate_no: "L1" }), "ready", "locates only, ticket in");
+same(RULES.permitStage({ status: "done", submitted: 1 }), "done", "a finished permit");
+same(RULES.permitStage({ status: "cancelled" }), "cancelled", "a cancelled permit");
+
+const pos = (pages: Record<string, "view" | "edit">, limit: string, extra: Record<string, unknown> = {}) => ({ pages, limit, companies: [] as number[], mva: false, ownCo: false, ...extra });
+same(RULES.combinePositions([pos({ jobs: "view" }, "company"), pos({ jobs: "edit", oq: "view" }, "own")], 5),
+  { pages: { jobs: "edit", oq: "view" }, limit: "company" }, "two positions: Change beats View, the widest whose-data");
+same(RULES.combinePositions([pos({ jobs: "view" }, "companies", { companies: [2] }), pos({}, "company")], 5).companies, [2, 5],
+  "some companies plus their own company");
+same(RULES.combinePositions([pos({ incidents: "view" }, "none", { mva: true }), pos({ incidents: "view" }, "none")], null).mva, undefined,
+  "MVA only when every position with Incident Reports is MVA only");
+
+const m = { client: "Atmos", roles: [{ name: "General Labor", items: [{ id: "A1" }, { id: "A2" }, { label: "If leaks" }, { id: "L9" }] }, { name: "Skilled Labor", items: [{ id: "S1" }] }] };
+const person = (x: Record<string, unknown>) => ({ list: "Bobcat", title: "", company: "Pipeline", rank: null, pkey: "p1", ...x });
+same(RULES.oqReqFor({}, m, person({ title: "General Laborer" })).req, ["A1", "A2"], "a laborer needs the General Labor list up to the extras");
+same(RULES.oqReqFor({}, m, person({ title: "Foreman" })).req, ["S1"], "a foreman needs the Skilled list");
+same(RULES.oqNoneFor(RULES.oqReqFor({}, m, person({ title: "Superintendent" })), person({ title: "Superintendent" })), true, "a superintendent needs no OQs");
+const T = { personTasks: { "Atmos|p1": { add: ["X1"] } } };
+same(RULES.oqNoneFor(RULES.oqReqFor(T, m, person({ title: "Superintendent" })), person({ title: "Superintendent" })), false, "a superintendent with a task added for them needs it");
+same(RULES.oqReqFor({ rankTasks: { "Atmos|Pipeline|General Labor": ["R1"] } }, m, person({ rank: "LAB" })).req, ["R1"], "a rank's ticked list beats the Matrix role");
+same(RULES.oqCustOk(person({ list: "Poly" }), "enterprise"), false, "Poly people count Atmos only");
+same(RULES.oqCustOk(person({ list: "Poly" }), "fusion"), true, "Poly people count Fusion");
+
+if (fails.length) { console.log(`The rulebook test found ${fails.length} problem${fails.length > 1 ? "s" : ""}:`); for (const f of fails) console.log("- " + f); process.exit(1); }
+console.log("Rulebook: every shared rule is written once (web/rules.js), the page loads it, and the rules give the decided answers.");

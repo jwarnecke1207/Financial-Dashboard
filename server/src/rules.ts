@@ -1,0 +1,35 @@
+import path from "node:path";
+
+/*
+  The rulebook (web/rules.js): the business rules the page and the server share, written once. The page loads the same file as
+  window.RULES. This only gives the server its types; the rules themselves live in web/rules.js (test/rules.test.ts checks they're
+  not copied anywhere else).
+*/
+type Level = "view" | "edit";
+type Pos = { pages: Record<string, Level>; limit: string; companies: number[]; mva: boolean; ownCo: boolean };
+type OqRole = { name: string; items: { id?: string; desc?: string; label?: string }[] };
+type OqClient = { client: string; roles: OqRole[] };
+type OqPerson = { list: string; title: string; rawTitle?: string; company: string | null; rank: string | null; pkey: string };
+type OqTasks = { roles?: Record<string, string>; posTasks?: Record<string, string[]>; rankTasks?: Record<string, string[]>; personTasks?: Record<string, { add?: string[]; drop?: string[]; by?: string; at?: string }> };
+type ReqFor = { req: string[]; custom: boolean; customFor?: string; own?: { add: string[]; drop: string[]; by?: string; at?: string } };
+
+export type Rules = {
+  permitStage: (p: { status?: string; locate_no?: unknown; no_permit?: unknown; submitted?: unknown; issued?: unknown }) => "done" | "cancelled" | "locates" | "ready" | "need" | "city";
+  combinePositions: (ps: Pos[], ownCo: number | null) => { pages: Record<string, Level>; limit: string; companies?: number[]; mva?: true; wholeCo?: true };
+  OQ_CUST: [string, string][];
+  OQ_CLIENT_COL: Record<string, string>;
+  oqClientOrder: (client: string) => number;
+  oqMatrixFor: <M extends { name: string }>(matrix: M[], client: string) => M | null;
+  oqCap: (name: string) => string;
+  oqPolyOnly: (p: OqPerson) => boolean;
+  oqCustOk: (p: OqPerson, col: string) => boolean;
+  oqFusionTask: (code: string) => boolean;
+  oqCo: (p: OqPerson) => string;
+  oqRank: (p: OqPerson) => string;
+  oqReqFor: (T: OqTasks, m: OqClient, p: OqPerson) => ReqFor;
+  oqNoneFor: (rf: ReqFor, p: OqPerson) => boolean;
+  oqNoneAtAll: (perCustomerNone: boolean[], p: OqPerson) => boolean;
+  oqCounted: <X extends [string, string]>(req: string[], tasks: X[]) => X[];
+};
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+export const RULES = require(path.join(__dirname, "..", "web", "rules.js")) as Rules;

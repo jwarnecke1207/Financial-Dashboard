@@ -1,3 +1,4 @@
+import { RULES } from "../rules";
 import express, { Router, Request } from "express";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
@@ -139,21 +140,21 @@ export function askLookups(w: Who, used: string[]) { // (exported for the tests)
     inputSchema: { type: "object", properties: {
       area: { type: "string", description: "Area code (optional)" }, text: { type: "string", description: "Address, city, job # or permit # contains (optional)" },
       status: { type: "string", enum: ["open", "done", "all"], description: "Default open" },
-      stage: { type: "string", enum: ["any", "not_submitted", "waiting_on_city", "issued", "expiring_30_days", "expedite"], description: "Default any" },
+      stage: { type: "string", enum: ["any", "not_submitted", "waiting_on_city", "needs_locates", "ready_to_work", "issued", "expiring_30_days", "expedite"], description: "The permit's step (as on the Permits page; locates-only permits skip the city steps), or a filter. Default any" },
       limit: { type: "integer", description: "Up to 100, default 40" } }, additionalProperties: false },
     run: (i: any) => {
       note("permits", i);
       // a login held to areas: the permits in its areas (like its Permit Requests page)
       const A = unlimited(w) || allAreas(w) ? null : lineupAreas(w), co = unlimited(w) ? null : w.company;
       const today = tzDay(), in30 = tzDay(new Date(Date.now() + 30 * 864e5));
-      const rows = (db.prepare(`SELECT id, area, address, city, job_no, permit_no, submitted, issued, expires, locate_no, need_by, rush, status, req_by, req_date, subsidiary_id AS sid FROM permits ORDER BY id DESC`).all() as Record<string, any>[])
+      const rows = (db.prepare(`SELECT id, area, address, city, job_no, permit_no, submitted, issued, no_permit, expires, locate_no, need_by, rush, status, req_by, req_date, subsidiary_id AS sid FROM permits ORDER BY id DESC`).all() as Record<string, any>[])
         .filter((p) => (co == null || p.sid === co) && (!A || !A.size || A.has(String(p.area).toUpperCase()))
           && ((i.status || "open") === "all" || p.status === (i.status || "open")) && (!i.area || String(p.area).toUpperCase() === String(i.area).toUpperCase())
           && (!i.text || `${p.address} ${p.city} ${p.job_no} ${p.permit_no}`.toLowerCase().includes(String(i.text).toLowerCase())));
-      const st = i.stage || "any", S: Record<string, (p: Record<string, any>) => boolean> = { any: () => true, not_submitted: (p) => !p.submitted, waiting_on_city: (p) => !!p.submitted && !p.issued, issued: (p) => !!p.issued,
+      const st = i.stage || "any", S: Record<string, (p: Record<string, any>) => boolean> = { any: () => true, not_submitted: (p) => RULES.permitStage(p) === "need", waiting_on_city: (p) => RULES.permitStage(p) === "city", needs_locates: (p) => RULES.permitStage(p) === "locates", ready_to_work: (p) => RULES.permitStage(p) === "ready", issued: (p) => !!p.issued, // steps: the rulebook (web/rules.js)
         expiring_30_days: (p) => !!p.expires && p.expires >= today && p.expires <= in30, expedite: (p) => !!p.rush };
       const sel = rows.filter(S[st] ?? S.any), lim = Math.min(100, Math.max(1, Number(i.limit) || 40));
-      return out({ found: sel.length, permits: sel.slice(0, lim).map((p) => ({ address: p.address, city: p.city, area: p.area, job: p.job_no, company: coName(p.sid), status: p.status, submitted: !!p.submitted, issued: !!p.issued, permit_no: p.permit_no, expires: p.expires, locate_ticket: p.locate_no, needed_by: p.need_by, expedite: !!p.rush, requested_by: p.req_by, requested: p.req_date })) });
+      return out({ found: sel.length, permits: sel.slice(0, lim).map((p) => ({ address: p.address, city: p.city, area: p.area, job: p.job_no, company: coName(p.sid), status: p.status, step: RULES.permitStage(p), locates_only: !!p.no_permit, submitted: !!p.submitted, issued: !!p.issued, permit_no: p.permit_no, expires: p.expires, locate_ticket: p.locate_no, needed_by: p.need_by, expedite: !!p.rush, requested_by: p.req_by, requested: p.req_date })) });
     },
   }));
   return list;

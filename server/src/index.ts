@@ -137,11 +137,12 @@ if (fs.existsSync(publicDir)) {
   /* The page's version (the user asked 2026-11-05 for an end to Ctrl+F5 after each update): a hash of index.html, written into the page
      (__BOBCAT_VERSION__) and sent by /version. An open page asks every few minutes and, when it differs, offers a Refresh. */
   const indexFile = path.join(publicDir, "index.html"), raw = fs.readFileSync(indexFile, "utf8");
-  const version = crypto.createHash("sha1").update(raw).digest("hex").slice(0, 12), page = raw.replace("__BOBCAT_VERSION__", version);
+  const rulebook = fs.readFileSync(path.join(publicDir, "rules.js"), "utf8"); // the shared rules the page loads (web/rules.js): a change to them is a new version too
+  const version = crypto.createHash("sha1").update(raw).update(rulebook).digest("hex").slice(0, 12), page = raw.replace("__BOBCAT_VERSION__", version);
   app.get("/version", (_req, res) => { res.set("Cache-Control", "no-store"); res.json({ v: version }); });
   const sendPage = (_req: express.Request, res: express.Response) => { res.set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", ETag: `"${version}"` }); res.send(page); };
   app.get(["/", "/index.html"], sendPage);
-  app.use(express.static(publicDir));
+  app.use(express.static(publicDir, { setHeaders: (res, f) => { if (path.basename(f) === "rules.js") res.setHeader("Cache-Control", "no-cache"); } })); // the rulebook: always checked for a newer copy
   app.use("/vendor/gridstack", express.static(path.dirname(require.resolve("gridstack")), { maxAge: "30d" })); // Home's drag-and-resize grid (npm gridstack)
   app.use("/vendor/leaflet", express.static(path.dirname(require.resolve("leaflet/dist/leaflet.js")), { maxAge: "30d" })); // the map library (npm leaflet)
   app.get("*", sendPage);
