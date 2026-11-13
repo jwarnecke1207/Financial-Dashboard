@@ -113,6 +113,9 @@ the technical background for working on the code.
   Extras) start groups, one-word names never auto-match, `ALIASES` holds the owner's nickname answers. Foremen's crews for the OQ heads-up
   (`crewOf`, oq.ts) come from the board when they lead a crew there. Front end: Crews page tab "Crew board" (`RB`, `rbDraw`, `rbBind`
   pointer-drag by the ⠿ grip, Move button for keyboard); "Who worked together" is the old weekly time-sheet grouping (`findCrews`).
+  Owner 2026-11-13: a view-only Foreman role sees only their own crew (`ownCrews`); people dismissed on Employees drop off the board by
+  themselves (`dropDismissed`, logged as a 'dismissed' move, put-back-able); "Add people not on the sheet" (`/extras`, office only) puts active
+  field employees with time in a board area in the last 30 days into that area's "Extras (not on the crew sheet)" crew, after a ticked list.
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).

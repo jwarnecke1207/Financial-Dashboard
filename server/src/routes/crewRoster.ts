@@ -1,6 +1,7 @@
 import express, { Router, Request } from "express";
 import * as XLSX from "xlsx";
-import { db } from "../db";
+import { db, jobArea } from "../db";
+import { isForemanRole } from "../oqDue";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { HttpError, addDays } from "../shared";
 import { matchName, matchPool, weekLineupCrews } from "./crewLineup";
@@ -64,12 +65,28 @@ const AREA_ORDER = (a: string) => { const m = /^D(\d+)$/i.exec(a); return m ? `0
 /** the current Monday (Central time is close enough for picking the week) */
 const monday = () => { const d = new Date(Date.now() - 6 * 3600e3), k = (d.getUTCDay() + 6) % 7; return addDays(d.toISOString().slice(0, 10), -k); };
 
+/* People let go come off the board by themselves (the owner, 2026-11-13: "drop fired people automatically"): someone dismissed on Employees
+   (users.active = 0) is taken off their crew, kept as a move that can be put back if they come back. */
+function dropDismissed() {
+  const gone = db.prepare("SELECT p.user_id AS u, p.crew_id AS c FROM crew_roster_people p JOIN users u ON u.id = p.user_id WHERE p.crew_id IS NOT NULL AND (u.active = 0 OR u.merged_into IS NOT NULL)").all() as { u: number; c: number }[];
+  for (const g of gone) {
+    db.prepare("UPDATE crew_roster_people SET crew_id = NULL, updated_by = 'Dashboard (let go)', updated_at = datetime('now') WHERE user_id = ?").run(g.u);
+    db.prepare("UPDATE crew_roster_crews SET foreman_id = NULL WHERE id = ? AND foreman_id = ?").run(g.c, g.u);
+    db.prepare("INSERT INTO crew_roster_moves (by_name, user_id, from_crew, to_crew, what) VALUES ('Dashboard (let go)', ?, ?, NULL, 'dismissed')").run(g.u, g.c);
+  }
+}
+/** the crews a person is on (a foreman's own crew) */
+const ownCrews = (uid: number) => new Set((db.prepare("SELECT id FROM crew_roster_crews WHERE removed_at IS NULL AND (foreman_id = ? OR id IN (SELECT crew_id FROM crew_roster_people WHERE user_id = ?))").all(uid, uid) as { id: number }[]).map((r) => r.id));
+
 /** the board: crews by area with their people (only the areas this login sees), the people not on a crew, and what this login may do */
 crewRosterRouter.get("/", handle((req) => {
+  dropDismissed();
   const w = who(req), A = areasOf(w), edit = can(w, "crews", "edit");
-  const crews = (db.prepare("SELECT id, area, label, foreman_id, sort FROM crew_roster_crews WHERE removed_at IS NULL").all() as unknown as CrewRow[]).filter((c) => inAreas(A, c.area));
+  // a foreman sees just their own crew (the owner, 2026-11-13: "just their own crew"); the office and superintendents their areas
+  const own = !edit && isForemanRole(w) ? ownCrews(w.id) : null;
+  const crews = (db.prepare("SELECT id, area, label, foreman_id, sort FROM crew_roster_crews WHERE removed_at IS NULL").all() as unknown as CrewRow[]).filter((c) => (own ? own.has(c.id) : inAreas(A, c.area)));
   const people = db.prepare(`SELECT p.user_id, p.crew_id, p.area, p.position, p.equip, p.notes, p.sort, u.name, u.external_id AS ext, u.rank, u.active
-    FROM crew_roster_people p JOIN users u ON u.id = p.user_id WHERE u.merged_into IS NULL`).all() as unknown as (PersonRow & { name: string; ext: string | null; rank: string | null; active: number })[];
+    FROM crew_roster_people p JOIN users u ON u.id = p.user_id WHERE u.merged_into IS NULL AND u.active = 1`).all() as unknown as (PersonRow & { name: string; ext: string | null; rank: string | null; active: number })[];
   // the BC number each foreman runs on this week's Lineup (else last week's)
   const bc = new Map<number, string>(); for (const wk of [addDays(monday(), -7), monday()]) for (const c of weekLineupCrews(wk) ?? []) if (c.userId != null) bc.set(c.userId, c.code);
   const out = (p: (typeof people)[number]) => ({ uid: p.user_id, name: p.name, ext: p.ext || "", rank: p.rank || "", position: p.position, equip: p.equip, notes: p.notes, off: !p.active });
@@ -79,10 +96,10 @@ crewRosterRouter.get("/", handle((req) => {
     return { id: c.id, area: c.area, label: c.label, foremanId: c.foreman_id, bc: c.foreman_id != null ? bc.get(c.foreman_id) ?? "" : "", edit: edit && inAreas(A, c.area), people: ps.map(out) };
   });
   const live = new Set((db.prepare("SELECT id FROM crew_roster_crews WHERE removed_at IS NULL").all() as { id: number }[]).map((r) => r.id));
-  const tray = people.filter((p) => (p.crew_id == null || !live.has(p.crew_id)) && inAreas(A, p.area)).sort((a, b) => a.name.localeCompare(b.name)).map(out);
+  const tray = own ? [] : people.filter((p) => (p.crew_id == null || !live.has(p.crew_id)) && inAreas(A, p.area)).sort((a, b) => a.name.localeCompare(b.name)).map(out);
   const last = db.prepare("SELECT at, by_name AS by, why FROM crew_roster_copies ORDER BY id DESC LIMIT 1").get() ?? null;
   const areas = A ? [...A].sort() : [...new Set(list.map((c) => c.area))];
-  return { crews: list, tray, areas, edit, canLoad: edit && unlimited(w), loaded: last };
+  return { crews: list, tray, areas, edit, canLoad: edit && unlimited(w), loaded: last, own: !!own };
 }));
 
 /** move one person to a crew (crewId), or off every crew (crewId null). Someone not on the board yet is added. */
@@ -271,8 +288,44 @@ crewRosterRouter.post("/restore/:id(\\d+)", handle((req) => {
   return { ok: true };
 }));
 
+/* People on the dashboard who aren't on the board (the owner, 2026-11-13: "if theyre on the dashboard and not in the sheet, make them extras"):
+   active field employees (not office: no admin, salaried or superintendent) with time in the last 30 days on jobs in an area the board has,
+   who aren't on it (taken off a crew on purpose counts as on it). Each goes to their area's Extras crew (the area with most of their hours).
+   GET /extras lists them (nothing saved); POST /extras/apply adds the ones ticked. Office only (every company), like loading the workbook. */
+const EXTRAS = "Extras (not on the crew sheet)";
+function notOnBoard() {
+  const areas = new Set((db.prepare("SELECT DISTINCT area FROM crew_roster_crews WHERE removed_at IS NULL").all() as { area: string }[]).map((r) => r.area.toUpperCase()));
+  const rows = db.prepare(`SELECT te.user_id AS u, u.name, u.external_id AS ext, u.rank, j.job_number AS jn, SUM(te.hours) AS h FROM time_entries te JOIN jobs j ON j.id = te.job_id JOIN users u ON u.id = te.user_id
+    WHERE te.date >= date('now', '-30 day') AND u.active = 1 AND u.merged_into IS NULL AND u.role <> 'admin' AND COALESCE(u.salaried, 0) = 0
+      AND COALESCE(u.rank, '') NOT IN ('SUPERINTENDENT', 'SUPT', 'PM') AND te.user_id NOT IN (SELECT user_id FROM crew_roster_people)
+    GROUP BY te.user_id, j.job_number`).all() as { u: number; name: string; ext: string | null; rank: string | null; jn: string; h: number }[];
+  const by = new Map<number, { uid: number; name: string; ext: string; rank: string; hours: number; at: Map<string, number> }>();
+  for (const r of rows) {
+    const a = jobArea(r.jn); const p = by.get(r.u) ?? by.set(r.u, { uid: r.u, name: r.name, ext: r.ext || "", rank: r.rank || "", hours: 0, at: new Map() }).get(r.u)!;
+    p.hours += r.h || 0; if (areas.has(a)) p.at.set(a, (p.at.get(a) ?? 0) + (r.h || 0));
+  }
+  return [...by.values()].filter((p) => p.at.size).map((p) => ({ uid: p.uid, name: p.name, ext: p.ext, rank: p.rank, hours: Math.round(p.hours * 10) / 10, area: [...p.at].sort((a, b) => b[1] - a[1])[0][0] }))
+    .sort((a, b) => AREA_ORDER(a.area).localeCompare(AREA_ORDER(b.area)) || a.name.localeCompare(b.name));
+}
+crewRosterRouter.get("/extras", handle((req) => {
+  const w = who(req, true); if (!unlimited(w)) throw new HttpError(403, "This is for a login that sees every company");
+  return { people: notOnBoard(), label: EXTRAS };
+}));
+crewRosterRouter.post("/extras/apply", express.json(), handle((req) => {
+  const w = who(req, true); if (!unlimited(w)) throw new HttpError(403, "This is for a login that sees every company");
+  const want = new Set((Array.isArray(req.body?.uids) ? req.body.uids : []).map(Number)), list = notOnBoard().filter((p) => want.has(p.uid));
+  for (const p of list) {
+    let c = db.prepare("SELECT id, area, label, foreman_id, sort FROM crew_roster_crews WHERE area = ? AND label = ? AND removed_at IS NULL").get(p.area, EXTRAS) as CrewRow | undefined;
+    if (!c) { const sort = ((db.prepare("SELECT MAX(sort) AS m FROM crew_roster_crews WHERE area = ? AND removed_at IS NULL").get(p.area) as { m: number | null }).m ?? 0) + 1;
+      c = crewById(Number(db.prepare("INSERT INTO crew_roster_crews (area, label, sort, created_by) VALUES (?, ?, ?, ?)").run(p.area, EXTRAS, sort, w.name).lastInsertRowid)); }
+    movePerson(w, p.uid, c);
+  }
+  return { ok: true, added: list.length };
+}));
+
 /** a foreman's crew on the board (for "OQs running out for my people"): null when they don't lead a crew there */
 export function rosterCrewOf(uid: number): number[] | null {
+  dropDismissed();
   const c = db.prepare("SELECT id FROM crew_roster_crews WHERE foreman_id = ? AND removed_at IS NULL LIMIT 1").get(uid) as { id: number } | undefined; if (!c) return null;
   return (db.prepare("SELECT user_id AS u FROM crew_roster_people WHERE crew_id = ? AND user_id <> ?").all(c.id, uid) as { u: number }[]).map((r) => r.u);
 }
