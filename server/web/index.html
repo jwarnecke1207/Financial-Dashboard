@@ -48,6 +48,7 @@ nav.rail button.grp .car{display:inline-block;font-size:10px;transition:transfor
 nav.rail button.grp[aria-expanded="true"] .car{transform:rotate(90deg)}
 nav.rail button.grp.cur{opacity:1;color:var(--rail-active-ink);background:var(--rail-active)}
 .rail .gi{display:flex;flex-direction:column;gap:3px}
+.rail .rail-h{font:700 10.5px var(--f-body);letter-spacing:.12em;text-transform:uppercase;color:var(--rail-ink);opacity:.7;padding:12px 12px 4px}
 .rail .gi[hidden]{display:none}
 nav.rail .gi button{padding-left:24px}
 .rail .archive{color:var(--rail-ink)}
@@ -1240,9 +1241,10 @@ function go(id, back) {
   }
   if (!id) { $('#main').innerHTML = pvBar() + `<div class="empty" style="margin-top:40px">${S.previewing ? `There are no pages here for ${esc(S.previewing.who)}${S.company ? ' in ' + esc(S.company) : ''}. Tick some pages for them on Logins.` : 'Your login can\'t open any pages yet. Ask an admin to give you access.'}</div>`; return; }
   if (document.querySelector('.map-full')) document.body.style.overflow = ''; // left a full-screen map
-  S.route = id; S.view = MODULES.find(m => m.id === id) || MODULES[0];
+  S.route = id; S.view = MODULES.find(m => m.id === id) || MODULES[0]; navCount(S.view.parent || S.view.id);
   document.querySelectorAll('#rail button[data-id]').forEach(b => b.setAttribute('aria-current', b.dataset.id === (S.view.parent || S.view.id) ? 'page' : 'false'));
-  const curGrp = railGroups().find(g => g.ids.includes(S.view.parent || S.view.id)); if (curGrp && document.querySelector(`#rail [data-gi="${curGrp.label}"]`)?.hidden) railGroup(curGrp.label, true); else railCurrent();
+  const curGrp = railGroups().find(g => g.ids.includes(S.view.parent || S.view.id)), inGi = document.querySelector(`#rail .gi button[data-id="${S.view.parent || S.view.id}"]`); // (a page under Your pages leaves its group shut)
+  if (curGrp && inGi && document.querySelector(`#rail [data-gi="${curGrp.label}"]`)?.hidden) railGroup(curGrp.label, true); else railCurrent();
   const root = $('#main'); root.innerHTML = ''; closeDrawer();
   root.insertAdjacentHTML('beforeend', pvBar());
   root.insertAdjacentHTML('beforeend', `<div class="head"><div><h1>${esc(S.view.title)}</h1><p>${esc(S.view.sub || '')}</p></div><div id="head-actions"></div></div><div id="body"></div>`);
@@ -7932,7 +7934,7 @@ function tbOpen() {
   const att = home && S.full && !S.previewing ? '<button class="tb-i" data-tbm="attcats">Needs your attention: choose what shows</button>' : '';
   const tbls = S.chosen && !S.previewing ? pageTables().filter(t => t.dataset.colkey && t.offsetParent) : []; // (the tables showing now)
   const cols = tbls.map((t, i) => `<button class="tb-i" data-tbm="cols" data-tbc="${esc(t.dataset.colkey)}">Columns${tbls.length > 1 || home ? `<div class="small mute" style="font-weight:500">${esc(tableName(t))}</div>` : ''}</button>`).join('');
-  const msgs = `<button class="tb-i" data-tbm="annpast">Announcements</button>${annMaySend() && !S.previewing ? '<button class="tb-i" data-tbm="annnew">+ New announcement</button><button class="tb-i" data-tbm="annsent">Sent announcements <span class="small mute">(who has read them)</span></button>' : ''}<button class="tb-i" data-tbm="push">Phone notifications</button>`;
+  const msgs = `<button class="tb-i" data-tbm="annpast">Announcements</button>${annMaySend() && !S.previewing ? '<button class="tb-i" data-tbm="annnew">+ New announcement</button><button class="tb-i" data-tbm="annsent">Sent announcements <span class="small mute">(who has read them)</span></button>' : ''}<button class="tb-i" data-tbm="push">Phone notifications</button>${S.chosen && !S.previewing ? '<button class="tb-i" data-tbm="navpins">Your menu <span class="small mute">(pages at the top)</span></button>' : ''}`;
   m.innerHTML = `${S.chosen ? `<h5>This page</h5>${(arrange + att + cols) || '<div class="small mute" style="padding:4px 10px 8px">Nothing to arrange on this page.</div>'}` : ''}<h5>Messages</h5>${msgs}<h5>Look</h5><div class="tb-seg">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match my device']].map(([v, l]) => `<button class="btn sm${cur === v ? ' pri' : ''}" data-tbt="${v}">${l}</button>`).join('')}</div>`;
   m.hidden = false; $('#tb-edit').setAttribute('aria-expanded', 'true');
 }
@@ -7948,6 +7950,7 @@ $('#tb-menu').addEventListener('click', e => {
   if (b.dataset.tbm === 'annnew') return annNewDrawer();
   if (b.dataset.tbm === 'annsent') return annSentDrawer();
   if (b.dataset.tbm === 'push') return pushDrawer();
+  if (b.dataset.tbm === 'navpins') return navPinsDrawer();
   if (b.dataset.tbm === 'cols') { const t = document.querySelector(`#main table[data-colkey="${CSS.escape(b.dataset.tbc)}"]`); if (t) colsDrawer(t); }
   if (b.dataset.tbm === 'row') { const x = [...document.querySelectorAll('#main .kpis')].filter(y => y.dataset.takey)[+b.dataset.tbr]; if (x) tilesDrawer(x); }
 });
@@ -13457,12 +13460,49 @@ const rushBadge = () => S.full ? '' : (S.rush && S.rush.length ? `<span class="r
   + (S.newReq ? `<span class="rbadge" style="background:var(--warn)" title="${S.newReq} new permit request${S.newReq === 1 ? '' : 's'}">${S.newReq}</span>` : '');
 const pmAlertBadge = () => (S.pmAlerts && !S.full ? `<span class="rbadge" style="background:var(--accent);color:var(--accent-ink)" title="${S.pmAlerts} update${S.pmAlerts === 1 ? '' : 's'} on your permit requests">${S.pmAlerts}</span>` : '');
 const railBtn = (m, name) => `<button data-id="${m.id}">${esc(name || m.label)}${m.id === 'permits' ? rushBadge() : m.id === 'requests' ? pmAlertBadge() : ''}</button>`;
+/* "Your pages" (the owner, 2026-11-13: "a shorter menu for each person"): with more than 8 pages, the ones you pin and the ones you open
+   most sit at the top (up to 6, or every pin), and the rest stay in their groups below. Counted on the login (PUT /dash/me/nav, users.tile_prefs.nav),
+   so it follows the person to every device; the list is worked out when the menu is built (sign-in, switching company), so it doesn't
+   shuffle while you work. Pins: the pencil menu, Your menu. */
+const NAV_TOP = 6;
+function navTop(ok) {
+  if (ok.length <= 8 || S.previewing) return [];
+  const p = S.tilePrefs?.nav || {}, ids = new Set(ok.map(m => m.id)), use = p.use || {};
+  const pins = (p.pins || []).filter(id => ids.has(id) && id !== 'overview');
+  const most = Object.entries(use).filter(([id, n]) => ids.has(id) && id !== 'overview' && !pins.includes(id) && n >= 1.5).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  return [...pins, ...most].slice(0, Math.max(NAV_TOP, pins.length));
+}
+let navSaveT = 0;
+function navCount(id) {
+  if (!S.tilePrefs || S.previewing || !id || id === 'overview') return;
+  const p = S.tilePrefs.nav = S.tilePrefs.nav || {}, u = p.use = p.use || {};
+  for (const k of Object.keys(u)) { u[k] *= 0.97; if (u[k] < 0.1) delete u[k]; } // older opens count for less, so a page you stop using drops off
+  u[id] = (u[id] || 0) + 1;
+  clearTimeout(navSaveT); navSaveT = setTimeout(() => api('/dash/me/nav', { method: 'PUT', body: { use: u } }).catch(() => {}), 20000);
+}
+/* Your menu: pick the pages that always sit at the top (Save / Cancel) */
+function navPinsDrawer() {
+  const ok = MODULES.filter(m => !m.hidden && m.id !== 'overview' && allowedModules().includes(m.id)), pins = new Set(S.tilePrefs?.nav?.pins || []);
+  const grp = id => railGroups().find(g => g.ids.includes(id))?.label || '';
+  const dr = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Your menu</h3><div class="small mute">Tick the pages you want at the top of the menu, under Your pages. The pages you open most fill the rest (up to ${NAV_TOP}). The change shows the next time the menu is built (switch company or sign in again), or right away when you save.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <div style="margin-top:12px">${ok.map(m => `<label style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="checkbox" data-navpin="${m.id}" ${pins.has(m.id) ? 'checked' : ''}> <span>${esc(m.label)}${grp(m.id) ? ` <span class="small mute">${esc(grp(m.id))}</span>` : ''}</span></label>`).join('')}</div>
+    <div style="display:flex;gap:8px;margin-top:14px"><button class="btn pri" id="nav-save">Save</button><button class="btn" data-close>Cancel</button></div>`);
+  bindDrawer(dr); dr.querySelectorAll('[data-close]').forEach(b => b.onclick = closeDrawer);
+  $('#nav-save', dr).onclick = async () => {
+    const list = [...dr.querySelectorAll('[data-navpin]:checked')].map(c => c.dataset.navpin);
+    try { const r = await api('/dash/me/nav', { method: 'PUT', body: { pins: list } }); S.tilePrefs = { ...(S.tilePrefs || {}), nav: r.nav }; closeDrawer(); buildRail(); toast('Your menu is saved'); } catch (e) { toast(e.message); }
+  };
+}
 function railMenu() {
   const groups = railGroups();
   const ok = MODULES.filter(m => !m.hidden && allowedModules().includes(m.id)), inGrp = new Set(groups.flatMap(g => g.ids)), open = new Set(lsGet('bobcat-rail-open', []));
-  let html = ok.filter(m => !inGrp.has(m.id)).sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b.id) - ownsPage(a.id) : 0).map(m => railBtn(m)).join(''); // a company's own pages first (OQs: then Jobs and Employees)
+  const top = navTop(ok), onTop = new Set(top);
+  const loose = ok.filter(m => !inGrp.has(m.id) && !onTop.has(m.id)).sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b.id) - ownsPage(a.id) : 0); // a company's own pages first (OQs: then Jobs and Employees)
+  let html = loose.filter(m => m.id === 'overview').map(m => railBtn(m)).join('')
+    + (top.length ? `<div class="rail-h">Your pages</div>${top.map(id => railBtn(ok.find(m => m.id === id))).join('')}<div class="rail-h">All pages</div>` : '')
+    + loose.filter(m => m.id !== 'overview').map(m => railBtn(m)).join('');
   for (const g of groups) {
-    const ms = g.ids.map(id => ok.find(m => m.id === id)).filter(Boolean); if (!ms.length) continue;
+    const ms = g.ids.map(id => ok.find(m => m.id === id)).filter(m => m && !onTop.has(m.id)); if (!ms.length) continue;
     if (ms.length === 1) { html += railBtn(ms[0]); continue; } // (the group's own name only when it opens to several pages)
     const on = open.has(g.label);
     html += `<button class="grp" data-grp="${esc(g.label)}" aria-expanded="${on}"><span>${esc(g.label)}${ms.some(m => m.id === 'permits') ? rushBadge() : ''}${ms.some(m => m.id === 'requests') ? pmAlertBadge() : ''}</span><span class="car" aria-hidden="true">▶</span></button><div class="gi" data-gi="${esc(g.label)}" ${on ? '' : 'hidden'}>${ms.map(m => railBtn(m, g.names?.[m.id])).join('')}</div>`;

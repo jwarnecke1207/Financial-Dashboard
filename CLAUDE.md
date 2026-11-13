@@ -141,6 +141,8 @@ the technical background for working on the code.
   A single field (a pick list, a box, a tick, a name picked from a search) uses `fieldSave(el, save)`: Save and Cancel appear beside it;
   `fieldsWaiting()` makes leaving warn. Payroll Approval is an Approve / Undo approval button (`approveGo`). Job pin: Save location.
   Left instant on purpose (only the person's own screen): Home for, hiding a Needs-your-attention line, the phone notification tick.
+- Menu "Your pages" (owner, 2026-11-13): with more than 8 pages, pins + most-opened (up to 6) sit at the top (`navTop`, `navCount` in go(),
+  `PUT /dash/me/nav`, users.tile_prefs.nav); worked out when the menu is built, so it doesn't shuffle mid-session; pins from the pencil menu's Your menu.
 - Buttons (owner, 2026-11-12): anything that does something is a button (`btn sm`, or `<a href="#" class="btn sm">`), never an
   underlined text link; plain links are only for names and numbers you open (a job number, a person). Side by side, no dots between.
 - Colors are CSS variables in three theme blocks (light, dark media query, `[data-theme=dark]`); add new ones to all three.

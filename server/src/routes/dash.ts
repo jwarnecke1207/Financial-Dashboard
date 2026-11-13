@@ -1488,6 +1488,23 @@ dashRouter.put("/me/tile-prefs", wrap((req) => {
   return { ok: true, prefs: cur };
 }));
 
+/* "Your pages" at the top of the menu (the owner, 2026-11-13: a shorter menu for each person): users.tile_prefs.nav = { pins: [page ids
+   they pinned], use: { page id: how often they open it, older opens counting less } }. The page sends use now and then; pins from Your menu. */
+dashRouter.put("/me/nav", wrap((req) => {
+  const c = ctxOf(req);
+  const cur = ((r) => { try { const v = JSON.parse(r?.t || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })(db.prepare("SELECT tile_prefs AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined) as Record<string, unknown>;
+  const nav = (cur.nav && typeof cur.nav === "object" && !Array.isArray(cur.nav) ? cur.nav : {}) as { pins?: string[]; use?: Record<string, number> };
+  const idOk = (x: unknown) => typeof x === "string" && /^[a-z0-9-]{1,30}$/.test(x);
+  if (Array.isArray(req.body?.pins)) nav.pins = [...new Set((req.body.pins as unknown[]).filter(idOk) as string[])].slice(0, 10);
+  if (req.body?.use && typeof req.body.use === "object" && !Array.isArray(req.body.use)) {
+    const u: Record<string, number> = {}; for (const [k, v] of Object.entries(req.body.use as Record<string, unknown>).slice(0, 80)) if (idOk(k) && Number.isFinite(Number(v)) && Number(v) > 0) u[k] = Math.round(Math.min(Number(v), 1e5) * 100) / 100;
+    nav.use = u;
+  }
+  cur.nav = nav;
+  db.prepare("UPDATE users SET tile_prefs = ? WHERE id = ?").run(JSON.stringify(cur), c.id);
+  return { ok: true, nav };
+}));
+
 /** The tiles a person picked for their Home, in order (the user asked 2026-11-06: each person customizes their own); null = the standard ones. */
 dashRouter.put("/me/tiles", wrap((req) => {
   const c = ctxOf(req), t = req.body?.tiles;
