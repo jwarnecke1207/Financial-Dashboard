@@ -12855,7 +12855,7 @@ async function epOq(id) {
    data inside it). The dashboard then lays its own Azure Maps satellite picture with road names on the model's ground (the owner: "azure maps
    is already on the dashboard"): the model says where it is (model-ready: its UTM box), this page fetches the tiles through /maps/tile,
    bends them onto that box and hands the picture back (ground). Only the Architect and the logins in meta model_users see the page. ============ */
-const M3D = { open: null, frame: null, pass: null };
+const M3D = { open: null, frame: null, pass: null, edit: null };
 const m3dUtm = (lat, lon, zone) => { // GRS80 to UTM (Krueger series), metres
   const a = 6378137, f = 1 / 298.257222101, k0 = 0.9996, lon0 = (-183 + 6 * zone) * Math.PI / 180, n = f / (2 - f), A = a / (1 + n) * (1 + n * n / 4 + n ** 4 / 64);
   const al = [n / 2 - 2 * n * n / 3 + 5 * n ** 3 / 16, 13 * n * n / 48 - 3 * n ** 3 / 5, 61 * n ** 3 / 240], e = Math.sqrt(f * (2 - f));
@@ -12873,7 +12873,7 @@ const m3dLatLon = (E, N, zone) => { // the other way, by Newton steps on the for
   }
   return [lat, lon];
 };
-async function m3dSatellite(box, pass) {
+async function m3dSatellite(box, pass, styles = ['satellite', 'hybrid']) { // the first style is the picture; any after it are laid on top when Azure has them
   const Z = 18, T = 256, S = T * 2 ** Z;
   const merc = (lat, lon) => [(lon + 180) / 360 * S, (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * S];
   const cs = [[0, 0], [box.w, 0], [0, box.h], [box.w, box.h]].map(([dx, dy]) => merc(...m3dLatLon(box.e0 + dx, box.n0 - dy, box.zone)));
@@ -12883,8 +12883,8 @@ async function m3dSatellite(box, pass) {
   const load = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error('no picture')); im.src = src; });
   const url = (style, x, y) => `/maps/tile/${style}/${Z}/${x}/${y}?t=${encodeURIComponent(pass)}`;
   const jobs = []; for (let x = tx0; x <= tx1; x++) for (let y = ty0; y <= ty1; y++) jobs.push((async () => {
-    const [a, b] = await Promise.all([load(url('satellite', x, y)), load(url('hybrid', x, y)).catch(() => null)]); // road names on top, when Azure has them
-    mc.drawImage(a, (x - tx0) * T, (y - ty0) * T); if (b) mc.drawImage(b, (x - tx0) * T, (y - ty0) * T);
+    const [a, ...over] = await Promise.all([load(url(styles[0], x, y)), ...styles.slice(1).map(st => load(url(st, x, y)).catch(() => null))]);
+    mc.drawImage(a, (x - tx0) * T, (y - ty0) * T); over.forEach(b => { if (b) mc.drawImage(b, (x - tx0) * T, (y - ty0) * T); });
   })());
   await Promise.all(jobs);
   const W = Math.min(2048, Math.round(box.w / 0.5)), H = Math.min(2048, Math.round(box.h / 0.5)), step = 16, gw = Math.ceil(W / step) + 1, gh = Math.ceil(H / step) + 1, g = new Float64Array(gw * gh * 2);
@@ -12903,21 +12903,155 @@ window.addEventListener('message', async e => {
   const b = e.data.box; if (!b || ![b.zone, b.e0, b.n0, b.w, b.h].every(Number.isFinite) || b.w > 5000 || b.h > 5000) return;
   try { const url = await m3dSatellite(b, M3D.pass); if (url && f.isConnected) f.contentWindow.postMessage({ type: 'ground', key: 'azure', label: 'Satellite', url, credit: 'Satellite picture and road names © Microsoft (Azure Maps).' }, '*'); }
   catch { /* no Azure picture: the model keeps its own photo */ }
+  try { const url = await m3dSatellite(b, M3D.pass, ['road']); if (url && f.isConnected) f.contentWindow.postMessage({ type: 'ground', key: 'road', label: 'Street map', url, credit: 'Street map © Microsoft (Azure Maps).' }, '*'); }
+  catch { /* no street map */ }
 });
+/* ---- RoboBid builder (the owner, 2026-11-12: "lets do it", Stage 1 of the loader): draw the route on the Azure satellite map, enter the
+   cover, bores and features, and Build: the server fetches the real ground (USGS lidar), an aerial photo and the road names for the route
+   and the general viewer (web/robobid/viewer.html) draws it. Stations run along the route as drawn, from the start station typed. ---- */
+const rbSta = s => { const v = Math.round(+s || 0), a = Math.abs(v); return (v < 0 ? '-' : '') + Math.floor(a / 100) + '+' + String(a % 100).padStart(2, '0'); };
+const rbParse = t => { const m = /^\s*(-?)(\d+)\+(\d{1,2}(?:\.\d+)?)\s*$/.exec(String(t)); if (m) return (m[1] ? -1 : 1) * (+m[2] * 100 + +m[3]); const n = parseFloat(String(t).replace(/,/g, '')); return Number.isFinite(n) ? n : null; };
+const RB_TYPES = [['tiein', 'Tie-in'], ['valve', 'Valve'], ['tee', 'Tee'], ['cap', 'Cap'], ['crossing', 'Crossing (line)'], ['creek', 'Creek'], ['road', 'Road crossing'], ['note', 'Note']];
+const rbBlank = () => ({ title: '', eyebrow: '', pipe: { size: '8″', desc: 'IP HDPE', od: 8.625 }, startSta: 0, route: [], cover: { def: 4, pts: [] }, bores: [], features: [], notes: [] });
+/* stations along the route (feet), in the UTM zone of its first point */
+function rbGeom(route, s0) {
+  if (route.length < 1) return null;
+  const zone = Math.floor((route[0][1] + 180) / 6) + 1, en = route.map(([la, lo]) => m3dUtm(la, lo, zone)), cum = [0];
+  for (let i = 1; i < en.length; i++) cum.push(cum[i - 1] + Math.hypot(en[i][0] - en[i - 1][0], en[i][1] - en[i - 1][1]) * 3.28084);
+  const snap = (la, lo) => { const [E, N] = m3dUtm(la, lo, zone); let best = 1e18, st = s0;
+    for (let i = 1; i < en.length; i++) { const a = en[i - 1], b = en[i], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((E - a[0]) * dx + (N - a[1]) * dy) / l2)), d = (E - a[0] - dx * t) ** 2 + (N - a[1] - dy * t) ** 2; if (d < best) { best = d; st = s0 + cum[i - 1] + t * (cum[i] - cum[i - 1]); } }
+    return { sta: st, off: Math.sqrt(best) * 3.28084 }; };
+  const at = s => { const d = Math.max(0, Math.min(cum[cum.length - 1], s - s0)); let i = 1; while (i < en.length - 1 && cum[i] < d) i++; const t = (d - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1); return m3dLatLon(en[i - 1][0] + (en[i][0] - en[i - 1][0]) * t, en[i - 1][1] + (en[i][1] - en[i - 1][1]) * t, zone); };
+  return { len: cum[cum.length - 1], snap, at };
+}
+async function rbBuilder(root, mod) {
+  const E = M3D.edit; if (!E.spec) E.spec = rbBlank();
+  const sp = E.spec; E.mode = E.mode || 'route';
+  $('#head-actions').innerHTML = '<button class="btn" id="rb-back">All models</button> <button class="btn pri" id="rb-build">Build</button>';
+  $('#rb-back').onclick = () => { if (E.dirty && !confirm('Leave without building? The changes since the last Build are lost.')) return; M3D.edit = null; mod.mount(root); };
+  const inp = (id, label, val, extra = '') => `<label class="f">${label}<input id="${id}" value="${esc(val ?? '')}"${extra}></label>`;
+  root.innerHTML = `<div class="card" style="margin-bottom:12px"><h2>${E.id ? 'Change the model' : 'New RoboBid model'}</h2>
+      <div class="csub">Draw the route on the map, mark the bores and anything along the way, then Build. The real ground, an aerial photo and the road names come in by themselves (a minute or two).</div>
+      <div class="bar" style="flex-wrap:wrap">${inp('rb-title', 'Name', sp.title, ' placeholder="Gregg Manor Station to Lennar Extension" style="min-width:260px"')}${inp('rb-eyebrow', 'Job # / place', sp.eyebrow, ' placeholder="Atmos 080.81796 · Manor, Travis County"')}
+        ${inp('rb-size', 'Pipe size', sp.pipe.size, ' style="width:80px"')}${inp('rb-desc', 'Pipe', sp.pipe.desc, ' style="width:120px"')}${inp('rb-od', 'Outside diameter (in)', sp.pipe.od, ' inputmode="decimal" style="width:120px"')}
+        ${inp('rb-s0', 'Start station', rbSta(sp.startSta), ' style="width:100px"')}${inp('rb-cov', 'Cover, open cut (ft)', sp.cover.def, ' inputmode="decimal" style="width:120px"')}</div></div>
+    <div class="card" style="margin-bottom:12px">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px">
+        <div class="seg-btns" id="rb-modes">${[['route', 'Draw the route'], ['bore', 'Add a bore'], ['feature', 'Add a feature']].map(([k, t]) => `<button class="btn sm${E.mode === k ? ' pri' : ''}" data-rbmode="${k}">${t}</button>`).join(' ')}</div>
+        <select id="rb-ftype" class="in" style="width:auto"${E.mode === 'feature' ? '' : ' hidden'}>${RB_TYPES.map(([k, t]) => `<option value="${k}"${E.ftype === k ? ' selected' : ''}>${t}</option>`).join('')}</select>
+        <button class="btn sm" id="rb-undo">Undo last point</button> <button class="btn sm" id="rb-clear">Clear route</button>
+        <label class="f" style="margin:0;flex:1 1 220px">Go to <input id="rb-goto" placeholder="lat, long (e.g. 30.37453, -97.57526)"></label>
+      </div>
+      <div class="small mute" id="rb-hint"></div>
+      <div id="rb-map" style="height:min(62vh,600px);border-radius:6px;margin-top:8px"></div>
+      <div class="small" id="rb-len" style="margin-top:6px"></div>
+    </div>
+    <div class="card" style="margin-bottom:12px"><h2>Bores</h2><div id="rb-bores"></div></div>
+    <div class="card" style="margin-bottom:12px"><h2>Along the route</h2><div id="rb-feats"></div></div>
+    <div class="card" style="margin-bottom:12px"><h2>Cover changes</h2><div class="csub">Where the open cut isn't at the usual cover (deeper at a road crossing, for example): the cover at a station. In between it goes straight from one to the next.</div><div id="rb-covs"></div></div>
+    <div class="card"><h2>Notes</h2><div class="csub">One per line: things to check before the bid. They show on the model.</div><textarea id="rb-notes" rows="4" style="width:100%">${esc(sp.notes.join('\n'))}</textarea></div>`;
+  // the inputs at the top
+  const read = () => { sp.title = $('#rb-title').value.trim(); sp.eyebrow = $('#rb-eyebrow').value.trim(); sp.pipe = { size: $('#rb-size').value.trim(), desc: $('#rb-desc').value.trim(), od: parseFloat($('#rb-od').value) || 8.625 };
+    const s0 = rbParse($('#rb-s0').value); if (s0 != null) sp.startSta = s0; sp.cover.def = parseFloat($('#rb-cov').value) || 4; sp.notes = $('#rb-notes').value.split('\n').map(x => x.trim()).filter(Boolean); };
+  root.oninput = () => { E.dirty = true; };
+  // the map: Azure satellite with road names, through the dashboard's own pass
+  let pass = null; try { pass = (await api('/dash/models/pass')).pass; } catch { /* no map pictures */ }
+  const L = await loadLeaflet(), el = $('#rb-map'); if (!el) return;
+  const map = L.map(el, { zoomControl: true }).setView([32.85, -96.95], 9);
+  el.style.touchAction = 'none'; ['gesturestart', 'gesturechange'].forEach(t => el.addEventListener(t, e => e.preventDefault(), { passive: false }));
+  if (pass) { const u = s => `/maps/tile/${s}/{z}/{x}/{y}?t=${encodeURIComponent(pass)}`, att = `© ${new Date().getFullYear()} Microsoft Corporation`;
+    const sat = L.tileLayer(u('satellite'), { maxZoom: 21, maxNativeZoom: 19, attribution: att }).addTo(map), hyb = L.tileLayer(u('hybrid'), { maxZoom: 21, maxNativeZoom: 19 }).addTo(map), road = L.tileLayer(u('road'), { maxZoom: 21, maxNativeZoom: 19, attribution: att });
+    L.control.layers({ Satellite: sat, Map: road }, { 'Road names': hyb }, { position: 'topright' }).addTo(map); }
+  else $('#rb-hint').textContent = 'Map pictures are off on this server (no Azure Maps key); the route can still be drawn on a blank map with Go to.';
+  const line = L.polyline([], { color: '#ff4d62', weight: 4 }).addTo(map), marks = L.layerGroup().addTo(map), extras = L.layerGroup().addTo(map);
+  let G = null;
+  const hint = () => { $('#rb-hint').textContent = { route: 'Click along the pipe route, start to end. Drag a point to move it.', bore: E.boreFrom == null ? 'Click where the bore goes in (on the route).' : 'Now click where the bore comes out.', feature: 'Pick what it is, then click its spot on the route.' }[E.mode] || ''; };
+  const draw = () => {
+    G = rbGeom(sp.route, sp.startSta); line.setLatLngs(sp.route); marks.clearLayers(); extras.clearLayers();
+    sp.route.forEach((p, i) => { const m = L.marker(p, { draggable: true, icon: L.divIcon({ className: '', html: `<div style="width:12px;height:12px;border-radius:50%;background:#fff;border:3px solid #c8102e;transform:translate(-3px,-3px)"></div>` }) }).addTo(marks);
+      m.on('drag', e => { const q = e.target.getLatLng(); sp.route[i] = [q.lat, q.lng]; line.setLatLngs(sp.route); }); m.on('dragend', () => { E.dirty = true; draw(); }); });
+    if (G) { sp.bores.forEach((b, i) => { L.polyline([G.at(b.s0), G.at(b.s1)], { color: '#ff9d38', weight: 7, opacity: 0.85 }).addTo(extras).bindTooltip(`Bore ${i + 1}${b.label ? ': ' + esc(b.label) : ''}`); });
+      sp.features.forEach(f => L.circleMarker(G.at(f.sta), { radius: 6, color: '#fff', weight: 2, fillColor: f.type === 'creek' ? '#3c8bb0' : f.type === 'crossing' ? '#2d68ad' : '#17140e', fillOpacity: 1 }).addTo(extras).bindTooltip(`${RB_TYPES.find(t => t[0] === f.type)?.[1] || f.type}${f.label ? ': ' + esc(f.label) : ''} · ${rbSta(f.sta)}`));
+      if (E.boreFrom != null) L.circleMarker(G.at(E.boreFrom), { radius: 7, color: '#ff9d38', weight: 3, fillOpacity: 0 }).addTo(extras); }
+    $('#rb-len').innerHTML = G && sp.route.length > 1 ? `Route: <b>${Math.round(G.len).toLocaleString()} ft</b>, station ${rbSta(sp.startSta)} to ${rbSta(sp.startSta + G.len)} · ${sp.route.length} points` : 'No route yet.';
+    tables(); hint();
+  };
+  const near = (q) => { if (!G || sp.route.length < 2) { toast('Draw the route first'); return null; } const r = G.snap(q.lat, q.lng); if (r.off > 120) { toast('Click closer to the route'); return null; } return Math.round(r.sta); };
+  map.on('click', e => {
+    if (E.mode === 'route') { sp.route.push([e.latlng.lat, e.latlng.lng]); E.dirty = true; return draw(); }
+    const s = near(e.latlng); if (s == null) return;
+    if (E.mode === 'bore') { if (E.boreFrom == null) { E.boreFrom = s; return draw(); } sp.bores.push({ s0: Math.min(E.boreFrom, s), s1: Math.max(E.boreFrom, s), angle: 10, depth: 10, label: '' }); E.boreFrom = null; E.dirty = true; return draw(); }
+    if (E.mode === 'feature') { sp.features.push({ type: $('#rb-ftype').value, sta: s, label: '' }); sp.features.sort((a, b) => a.sta - b.sta); E.dirty = true; return draw(); }
+  });
+  $('#rb-modes').onclick = e => { const b = e.target.closest('[data-rbmode]'); if (!b) return; E.mode = b.dataset.rbmode; E.boreFrom = null; root.querySelectorAll('[data-rbmode]').forEach(x => x.classList.toggle('pri', x === b)); $('#rb-ftype').hidden = E.mode !== 'feature'; draw(); };
+  $('#rb-ftype').onchange = e => { E.ftype = e.target.value; };
+  $('#rb-undo').onclick = () => { if (E.mode === 'bore' && E.boreFrom != null) { E.boreFrom = null; return draw(); } sp.route.pop(); E.dirty = true; draw(); };
+  $('#rb-clear').onclick = e => { const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to clear the route'; return; } b.dataset.armed = ''; b.textContent = 'Clear route'; sp.route = []; E.dirty = true; draw(); };
+  $('#rb-goto').onkeydown = e => { if (e.key !== 'Enter') return; const m = /(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)/.exec(e.target.value); if (!m) return toast('Type it as latitude, longitude (30.37453, -97.57526)'); map.setView([+m[1], +m[2]], 18); };
+  // the tables under the map: each row edits the model in place
+  function tables() {
+    const t = (rows, head, body) => rows.length ? `<div class="tablewrap"><table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>` : '';
+    const n = (k, i, f, v, w = 90) => `<input class="in" data-rb="${k}" data-i="${i}" data-f="${f}" value="${esc(v ?? '')}" style="width:${w}px">`;
+    $('#rb-bores').innerHTML = t(sp.bores, '<th>Goes in</th><th>Comes out</th><th>Angle °</th><th>Cover under the low point (ft)</th><th>What it goes under</th><th></th>',
+      sp.bores.map((b, i) => `<tr><td>${n('bores', i, 's0', rbSta(b.s0))}</td><td>${n('bores', i, 's1', rbSta(b.s1))}</td><td>${n('bores', i, 'angle', b.angle, 60)}</td><td>${n('bores', i, 'depth', b.depth, 70)}</td><td>${n('bores', i, 'label', b.label, 160)}</td><td><button class="btn sm" data-rbdel="bores" data-i="${i}">Remove</button></td></tr>`).join(''))
+      || '<div class="small mute">None. Choose Add a bore, then click where it goes in and where it comes out.</div>';
+    $('#rb-feats').innerHTML = t(sp.features, '<th>What</th><th>Station</th><th>Label</th><th>Depth (ft)</th><th>Size (in)</th><th></th>',
+      sp.features.map((f, i) => `<tr><td><select class="in" data-rb="features" data-i="${i}" data-f="type">${RB_TYPES.map(([k, l]) => `<option value="${k}"${f.type === k ? ' selected' : ''}>${l}</option>`).join('')}</select></td><td>${n('features', i, 'sta', rbSta(f.sta))}</td><td>${n('features', i, 'label', f.label, 200)}</td><td>${f.type === 'crossing' ? n('features', i, 'depth', f.depth, 60) : ''}</td><td>${f.type === 'crossing' ? n('features', i, 'size', f.size, 60) : ''}</td><td><button class="btn sm" data-rbdel="features" data-i="${i}">Remove</button></td></tr>`).join(''))
+      || '<div class="small mute">None. Choose Add a feature (tie-ins, valves, creeks, lines crossed...), pick what it is, and click its spot on the route.</div>';
+    $('#rb-covs').innerHTML = t(sp.cover.pts, '<th>Station</th><th>Cover (ft)</th><th></th>', sp.cover.pts.map((p, i) => `<tr><td>${n('covs', i, 0, rbSta(p[0]))}</td><td>${n('covs', i, 1, p[1], 70)}</td><td><button class="btn sm" data-rbdel="covs" data-i="${i}">Remove</button></td></tr>`).join(''))
+      + '<button class="btn sm" id="rb-addcov" style="margin-top:6px">Add a cover change</button>';
+  }
+  root.onchange = e => {
+    const x = e.target.closest('[data-rb]'); if (!x) return;
+    const list = x.dataset.rb === 'covs' ? sp.cover.pts : sp[x.dataset.rb], row = list[+x.dataset.i], f = x.dataset.f; if (!row) return;
+    const isSta = ['s0', 's1', 'sta', '0'].includes(f), v = isSta ? rbParse(x.value) : ['label', 'type'].includes(f) ? x.value : parseFloat(x.value);
+    if (isSta && v == null) return toast('Type a station like 5+10');
+    row[f] = v === '' || (typeof v === 'number' && !Number.isFinite(v)) ? undefined : v; E.dirty = true; draw();
+  };
+  root.onclick = e => {
+    const d = e.target.closest('[data-rbdel]'); if (d) { const list = d.dataset.rbdel === 'covs' ? sp.cover.pts : sp[d.dataset.rbdel]; list.splice(+d.dataset.i, 1); E.dirty = true; return draw(); }
+    if (e.target.closest('#rb-addcov')) { sp.cover.pts.push([Math.round(sp.startSta + (G?.len || 0) / 2), sp.cover.def]); E.dirty = true; draw(); }
+  };
+  $('#rb-build').onclick = async () => {
+    read(); if (!sp.title) return toast('Give the model a name'); if (sp.route.length < 2) return toast('Draw the route on the map first');
+    const b = $('#rb-build'); b.disabled = true; b.textContent = 'Building… (up to two minutes)';
+    try { const r = await api('/dash/models/build', { method: 'POST', body: { id: E.id || 0, spec: sp } }); E.dirty = false; toast(r.refetched ? `Built: ${r.title}` : `Saved: ${r.title}`); M3D.edit = null; M3D.open = r.id; mod.mount(root); }
+    catch (er) { toast(er.message); b.disabled = false; b.textContent = 'Build'; }
+  };
+  draw();
+  if (sp.route.length > 1) map.fitBounds(L.latLngBounds(sp.route), { padding: [40, 40] }); else if (sp.route.length) map.setView(sp.route[0], 17);
+  setTimeout(() => map.invalidateSize(), 0);
+}
 MODULES.push({
   id: 'models', label: 'RoboBid', title: 'RoboBid', sub: 'Jobs drawn in 3D from the bid drawings, the real ground (USGS laser data) and aerial pictures. Only the logins the owner gave it to see this page.',
   async mount(root) {
+    if (M3D.edit) return rbBuilder(root, this);
     if (M3D.open) return this.viewer(root, M3D.open);
-    M3D.frame = null; root.innerHTML = '<div class="empty small">Loading…</div>';
+    M3D.frame = null; root.oninput = root.onchange = null; root.innerHTML = '<div class="empty small">Loading…</div>';
     let d; try { d = await api('/dash/models'); } catch (e) { root.innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
-    $('#head-actions').innerHTML = d.architect ? '<input type="file" id="m3-file" accept=".html,.htm" hidden><button class="btn" id="m3-up">Upload a model</button>' : '';
+    $('#head-actions').innerHTML = '<button class="btn pri" id="m3-new">New model</button>' + (d.architect ? ' <input type="file" id="m3-file" accept=".html,.htm" hidden><button class="btn" id="m3-up">Upload a model page</button>' : '');
+    $('#m3-new').onclick = () => { M3D.edit = { id: 0, spec: null }; this.mount(root); };
     root.innerHTML = `<div class="card">${d.models.length ? `<div class="tablewrap"><table><thead><tr><th>Model</th><th>Added</th><th></th></tr></thead><tbody>${d.models.map(m => `<tr>
         <td><b>${esc(m.title)}</b><div class="small mute">${Math.round(m.size / 1024).toLocaleString()} KB</div></td>
         <td class="small">${fmtD(String(m.at).slice(0, 10))}${m.by ? `<div class="mute">${esc(m.by)}</div>` : ''}</td>
-        <td style="text-align:right;white-space:nowrap"><button class="btn sm pri" data-m3="${m.id}">Open</button>${d.architect ? ` <button class="btn sm" data-m3rm="${m.id}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
-      : `<div class="empty">No 3D models yet.${d.architect ? ' Upload one with the button above.' : ''}</div>`}</div>`;
+        <td style="text-align:right;white-space:nowrap"><button class="btn sm pri" data-m3="${m.id}">Open</button>${m.kind === 'built' ? ` <button class="btn sm" data-m3ed="${m.id}">Change</button>` : ''}${d.architect ? ` <button class="btn sm" data-m3rm="${m.id}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="empty">No models yet. Press New model to draw one.</div>`}</div>`;
+    if (d.architect) { // who can open RoboBid: the Architect gives it or takes it away
+      root.insertAdjacentHTML('beforeend', '<div class="card" id="m3-people" style="margin-top:12px"><h2>Who can open RoboBid</h2><div class="small mute">Loading…</div></div>');
+      const people = async () => {
+        let p; try { p = await api('/dash/models/people'); } catch (e) { $('#m3-people').innerHTML = `<h2>Who can open RoboBid</h2><div class="notice">${esc(e.message)}</div>`; return; }
+        $('#m3-people').innerHTML = `<h2>Who can open RoboBid</h2><div class="csub">You always can (the Architect). Only you can change this list; each change goes on the person's History.</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0">${p.given.map(u => `<span class="pill" style="display:inline-flex;gap:6px;align-items:center">${esc(u.name)} <button class="btn sm" data-m3take="${u.id}">Take away</button></span>`).join('') || '<span class="small mute">Nobody else yet.</span>'}</div>
+          <div class="bar"><label class="f" style="flex:1 1 260px">Give it to<select id="m3-give"><option value="">Pick a login…</option>${p.logins.map(u => `<option value="${u.id}">${esc(u.name)}</option>`).join('')}</select></label><button class="btn" id="m3-givebtn" style="align-self:end">Give RoboBid</button></div>`;
+        $('#m3-givebtn').onclick = async () => { const id = +$('#m3-give').value; if (!id) return toast('Pick a login first'); try { await api('/dash/models/people', { method: 'PUT', body: { id, give: true } }); toast('RoboBid given'); people(); } catch (er) { toast(er.message); } };
+        $('#m3-people').onclick = async e => { const b = e.target.closest('[data-m3take]'); if (!b) return; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to take it away'; return; }
+          try { await api('/dash/models/people', { method: 'PUT', body: { id: +b.dataset.m3take, give: false } }); toast('RoboBid taken away'); people(); } catch (er) { toast(er.message); } };
+      };
+      people();
+    }
     root.onclick = async e => {
       const o = e.target.closest('[data-m3]'); if (o) { M3D.open = +o.dataset.m3; return this.viewer(root, M3D.open); }
+      const ed = e.target.closest('[data-m3ed]'); if (ed) { try { const r = await api(`/dash/models/${ed.dataset.m3ed}/spec`); M3D.edit = { id: r.id, spec: r.spec }; this.mount(root); } catch (er) { toast(er.message); } return; }
       const r = e.target.closest('[data-m3rm]'); if (!r) return;
       if (r.dataset.armed !== '1') { r.dataset.armed = '1'; r.textContent = 'Click again to remove'; return; }
       try { await api(`/dash/models/${r.dataset.m3rm}/remove`, { method: 'POST' }); toast('Model removed (it can be put back)'); this.mount(root); } catch (er) { toast(er.message); }
@@ -12931,6 +13065,7 @@ MODULES.push({
   },
   async viewer(root, id) {
     $('#head-actions').innerHTML = '<button class="btn" id="m3-back">All models</button>';
+    root.oninput = root.onchange = null;
     $('#m3-back').onclick = () => { M3D.open = null; M3D.frame = null; this.mount(root); };
     root.onclick = null; root.innerHTML = '<div class="empty small">Loading the model…</div>';
     let m; try { m = await api(`/dash/models/${id}`); } catch (e) { M3D.open = null; root.innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }

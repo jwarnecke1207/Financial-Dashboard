@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RoboBid model</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=Barlow:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* RoboBid's general 3D viewer (routes/models.ts fills MODEL). Layout: title strip, full-width 3D view with its key under it, the profile,
+   then the job facts and notes side by side (stacked on a phone). */
+*,*::before,*::after{box-sizing:border-box} body{margin:0} [hidden]{display:none!important}
+:root {
+  --bg: #eceeea; --panel: #f9faf8; --ink: #1c2226; --muted: #5b676d; --line: #d2d8d4;
+  --pipe: #c8102e; --bore: #d9700b; --steel: #2d68ad; --ground: #a4906b; --soil: #8a7553; --water: #3c8bb0; --roadline: #f2c230; --sky: #e3e8e4; --chip: #e2e6e2;
+  --f-display: "Barlow Semi Condensed", "Arial Narrow", Arial, sans-serif; --f-body: "Barlow", "Segoe UI", Arial, sans-serif; --f-mono: "IBM Plex Mono", Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #111519; --panel: #182026; --ink: #e6ebee; --muted: #93a1a8; --line: #2b353c;
+  --pipe: #ff4d62; --bore: #ff9d38; --steel: #62a0e8; --ground: #6e5f46; --soil: #5a4d38; --water: #4aa7cb; --roadline: #f6cf45; --sky: #141a1f; --chip: #222b31; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #111519; --panel: #182026; --ink: #e6ebee; --muted: #93a1a8; --line: #2b353c;
+  --pipe: #ff4d62; --bore: #ff9d38; --steel: #62a0e8; --ground: #6e5f46; --soil: #5a4d38; --water: #4aa7cb; --roadline: #f6cf45; --sky: #141a1f; --chip: #222b31; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--f-body); }
+.wrap { max-width: 1320px; margin: 0 auto; padding-block: 16px 36px; padding-left: max(14px, env(safe-area-inset-left, 0px)); padding-right: max(14px, env(safe-area-inset-right, 0px)); display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+header { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: flex-end; justify-content: space-between; border-bottom: 2px solid var(--ink); padding-bottom: 10px; }
+header > div { min-width: 0; }
+.eyebrow { font: 500 12px/1.3 var(--f-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+h1 { font: 700 clamp(24px, 4vw, 36px)/1.05 var(--f-display); margin: 2px 0 0; text-wrap: balance; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { font: 500 12.5px/1 var(--f-mono); background: var(--chip); border: 1px solid var(--line); border-radius: 3px; padding: 6px 8px; white-space: nowrap; }
+.viewer { position: relative; height: clamp(420px, 72vh, 860px); background: var(--sky); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; touch-action: none; }
+.viewer canvas { display: block; width: 100%; height: 100%; }
+.viewer:fullscreen { height: 100%; border: 0; border-radius: 0; }
+.viewer.full { position: fixed; inset: 0; height: auto; z-index: 50; border: 0; border-radius: 0; }
+body.no-scroll { overflow: hidden; }
+.labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.lab { position: absolute; transform: translate(-50%, -100%); font: 600 12px/1.2 var(--f-body); color: var(--ink); background: color-mix(in srgb, var(--panel) 88%, transparent); border: 1px solid var(--line); border-left: 3px solid var(--muted); padding: 3px 6px; border-radius: 2px; white-space: nowrap; }
+.lab.pipe { border-left-color: var(--pipe); } .lab.bore { border-left-color: var(--bore); } .lab.steel { border-left-color: var(--steel); } .lab.water { border-left-color: var(--water); } .lab.road { border-left-color: var(--roadline); }
+.lab.sta { font: 500 11px/1 var(--f-mono); border: 0; background: none; color: var(--muted); padding: 0; transform: translate(-50%, -50%); }
+.bar { position: absolute; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.bar.top { top: 10px; } .bar.bottom { bottom: 10px; } .bar .push { margin-left: auto; }
+.seg { display: inline-flex; flex-wrap: wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.seg button { font: 600 13px/1 var(--f-body); color: var(--ink); background: none; border: 0; padding: 8px 10px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+.seg button:focus-visible, .tog input:focus-visible, .range input:focus-visible { outline: 2px solid var(--bore); outline-offset: 1px; }
+.tog, .range { display: inline-flex; align-items: center; gap: 6px; font: 600 13px/1 var(--f-body); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 6px 9px; }
+.range input { width: 90px; accent-color: var(--soil); } .tog input { accent-color: var(--pipe); }
+.readout { position: absolute; top: 54px; right: 10px; max-width: min(300px, calc(100% - 20px)); background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--pipe); border-radius: 3px; padding: 8px 10px; font: 13px/1.45 var(--f-body); }
+.readout .rx { float: right; margin: -4px -6px 0 8px; font: 600 18px/1 var(--f-body); color: var(--muted); background: none; border: 0; padding: 2px 6px; cursor: pointer; }
+.readout .st { font: 500 15px/1.2 var(--f-mono); }
+.readout dl { display: grid; grid-template-columns: auto auto; gap: 1px 12px; margin: 4px 0 0; font: 12.5px/1.45 var(--f-mono); font-variant-numeric: tabular-nums; }
+.readout dt { color: var(--muted); } .readout dd { margin: 0; text-align: right; }
+.credit { position: absolute; right: 10px; bottom: 58px; font: 11px/1.3 var(--f-body); background: color-mix(in srgb, var(--panel) 80%, transparent); padding: 2px 6px; border-radius: 2px; pointer-events: none; }
+.key { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: 13.5px; margin-top: -4px; }
+.key span { display: inline-flex; align-items: center; gap: 8px; } .key i { display: inline-block; width: 22px; height: 5px; border-radius: 3px; }
+.profile, .card { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; }
+h2 { font: 700 15px/1.2 var(--f-display); text-transform: uppercase; letter-spacing: .05em; margin: 0 0 6px; }
+.profile svg { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: none; }
+.note { font-size: 12.5px; color: var(--muted); margin: 2px 0 0; }
+.below { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+@media (max-width: 860px) { .below { grid-template-columns: minmax(0, 1fr); } }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 12px 18px; margin: 4px 0 0; }
+.facts div { min-width: 0; } .facts dt { color: var(--muted); font-size: 12.5px; line-height: 1.3; } .facts dd { margin: 2px 0 0; font: 14px/1.35 var(--f-mono); font-variant-numeric: tabular-nums; }
+.checks { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; font-size: 14.5px; }
+.checks li { border-left: 3px solid var(--bore); padding-left: 9px; }
+.small { font-size: 12.5px; color: var(--muted); margin: 0; max-width: 110ch; }
+@media (max-width: 560px) { .readout { top: auto; bottom: 96px; } .seg button { padding: 8px 8px; } .range input { width: 70px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div><div class="eyebrow" id="eyebrow"></div><h1 id="title"></h1></div>
+    <div class="chips" id="chips"></div>
+  </header>
+  <div class="viewer" id="viewer">
+    <div class="labels" id="labels"></div>
+    <div class="credit" id="credit" hidden></div>
+    <div class="bar top">
+      <div class="seg" role="group" aria-label="Views" id="views"></div>
+      <div class="seg push"><button type="button" id="fs" aria-pressed="false">Full screen</button></div>
+    </div>
+    <div class="readout" id="readout" hidden></div>
+    <div class="bar bottom">
+      <div class="seg" role="group" aria-label="Ground picture" id="maps"><button type="button" data-map="photo" aria-pressed="true">Photo</button></div>
+      <div class="seg" role="group" aria-label="Height exaggeration">
+        <button type="button" data-ve="1" aria-pressed="false">Height ×1</button><button type="button" data-ve="3" aria-pressed="true">×3</button><button type="button" data-ve="6" aria-pressed="false">×6</button>
+      </div>
+      <label class="range" for="op">Ground <input id="op" type="range" min="0" max="100" value="55"></label>
+      <label class="tog" for="t-lab"><input id="t-lab" type="checkbox" checked> Labels</label>
+      <label class="tog" for="t-sec"><input id="t-sec" type="checkbox"> Section</label>
+      <label class="tog" for="t-road"><input id="t-road" type="checkbox" checked> Roads</label>
+    </div>
+  </div>
+  <div class="key">
+    <span><i style="background:var(--pipe)"></i>New main, open cut</span><span><i style="background:var(--bore)"></i>New main, bored</span>
+    <span><i style="background:var(--steel)"></i>Crossings and existing lines</span><span><i style="background:var(--water)"></i>Creeks</span><span><i style="background:var(--roadline)"></i>Roads</span>
+  </div>
+  <section class="profile">
+    <h2>Profile along the pipe</h2>
+    <svg id="prof" viewBox="0 0 1000 230" role="img" aria-label="Ground and pipe depth along the route"></svg>
+    <p class="note">Drag along it, or tap a spot, to move the 3D view there. Height stretched so the depths show.</p>
+  </section>
+  <div class="below">
+    <section class="card"><h2>The job</h2><dl class="facts" id="facts"></dl></section>
+    <section class="card" id="notes-card"><h2>Notes</h2><ul class="checks" id="notes"></ul></section>
+  </div>
+  <p class="small" id="about"></p>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+/*__MODEL__*/
+(() => {
+const M = window.MODEL; if (!M) { document.getElementById('title').textContent = 'No model loaded'; return; }
+const FT = 3.28084, G = M.ground, OD = (M.pipe?.od || 8.625) / 12, R = OD / 2;
+const sta = s => { const v = Math.round(s), a = Math.abs(v); return (v < 0 ? '-' : '') + Math.floor(a / 100) + '+' + String(a % 100).padStart(2, '0'); };
+const ft = v => v.toFixed(1) + ' ft';
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---- the real ground (USGS lidar, feet ×10) ---- */
+const DEM = (() => { const b = atob(G.b64), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new Uint16Array(u.buffer); })();
+const demAt = (E, N) => {
+  const c = (E - G.e0) / G.step - 0.5, r = (G.n0 - N) / G.step - 0.5;
+  const i = Math.max(0, Math.min(G.rows - 2, Math.floor(r))), j = Math.max(0, Math.min(G.cols - 2, Math.floor(c))), fr = Math.min(1, Math.max(0, r - i)), fc = Math.min(1, Math.max(0, c - j));
+  const v = (a, b) => DEM[a * G.cols + b] / 10;
+  return v(i, j) * (1 - fr) * (1 - fc) + v(i, j + 1) * (1 - fr) * fc + v(i + 1, j) * fr * (1 - fc) + v(i + 1, j + 1) * fr * fc;
+};
+
+/* ---- the route: stations along the line drawn on the map ---- */
+const RT = M.route, S0 = M.startSta || 0, cum = [0];
+for (let i = 1; i < RT.length; i++) cum.push(cum[i - 1] + Math.hypot(RT[i][0] - RT[i - 1][0], RT[i][1] - RT[i - 1][1]) * FT);
+const LEN = cum[cum.length - 1], S1 = S0 + LEN;
+const along = s => { // [E, N, unit E, unit N] at station s
+  const d = Math.max(0, Math.min(LEN, s - S0)); let i = 1; while (i < RT.length - 1 && cum[i] < d) i++;
+  const a = RT[i - 1], b = RT[i], seg = (cum[i] - cum[i - 1]) || 1, t = (d - cum[i - 1]) / seg, ux = (b[0] - a[0]) / (seg / FT), uy = (b[1] - a[1]) / (seg / FT);
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, ux, uy];
+};
+const toEN = (s, n = 0) => { const [E, N, ux, uy] = along(s), o = n / FT; return [E - uy * o, N + ux * o]; }; // n: feet to the left of the route (+)
+const laser = (s, n = 0) => demAt(...toEN(s, n));
+const stOf = (E, N) => { let best = 1e18, bs = S0; for (let i = 1; i < RT.length; i++) { const a = RT[i - 1], b = RT[i], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((E - a[0]) * dx + (N - a[1]) * dy) / l2)), px = a[0] + dx * t, py = a[1] + dy * t, d = (E - px) ** 2 + (N - py) ** 2; if (d < best) { best = d; bs = S0 + cum[i - 1] + t * (cum[i] - cum[i - 1]); } } return bs; };
+
+/* ---- the pipe: open cut at the cover asked for, bores dipped under what they cross ---- */
+const COV = (M.cover?.pts || []).slice().sort((a, b) => a[0] - b[0]), DEF = +M.cover?.def || 4;
+const coverAt = s => { if (!COV.length) return DEF; if (s <= COV[0][0]) return COV[0][1]; for (let i = 1; i < COV.length; i++) if (s <= COV[i][0]) { const [x0, y0] = COV[i - 1], [x1, y1] = COV[i]; return y0 + (y1 - y0) * (s - x0) / (x1 - x0); } return COV[COV.length - 1][1]; };
+const DS = 2, NS = Math.max(2, Math.ceil(LEN / DS) + 1), PS = [], PG = [], PZ = [];
+for (let k = 0; k < NS; k++) { const s = S0 + Math.min(LEN, k * DS); PS.push(s); PG.push(laser(s)); PZ.push(laser(s) - coverAt(s) - R); }
+const BORES = (M.bores || []).map((b, i) => ({ ...b, n: i + 1, s0: Math.max(S0, Math.min(+b.s0, +b.s1)), s1: Math.min(S1, Math.max(+b.s0, +b.s1)) })).filter(b => b.s1 - b.s0 > 10);
+const idx = s => Math.max(0, Math.min(NS - 1, Math.round((s - S0) / DS)));
+BORES.forEach(b => {
+  const i0 = idx(b.s0), i1 = idx(b.s1), tan = Math.tan((+b.angle || 10) * Math.PI / 180), z0 = PZ[i0], z1 = PZ[i1];
+  let gmin = Infinity; for (let i = i0; i <= i1; i++) gmin = Math.min(gmin, PG[i]);
+  let zb = gmin - (+b.depth || 10) - R; const span = b.s1 - b.s0;
+  if ((z0 - zb) / tan + (z1 - zb) / tan > span) zb = Math.min(z0, z1, (z0 + z1 - tan * span) / 2);
+  for (let i = i0; i <= i1; i++) { const s = PS[i]; PZ[i] = Math.max(zb, z0 - tan * (s - b.s0), z1 - tan * (b.s1 - s)); }
+  const raw = PZ.slice(i0, i1 + 1), w = Math.max(1, Math.round(12 / DS)); // round the corners
+  for (let i = i0 + 1; i < i1; i++) { let t = 0, n = 0; for (let k = -w; k <= w; k++) { const j = i - i0 + k; if (j >= 0 && j < raw.length) { t += raw[j]; n++; } } PZ[i] = t / n; }
+  b.zb = zb; b.deep = gmin - zb - R; b.len = span;
+});
+const pipeEl = s => { const x = (s - S0) / DS, i = Math.max(0, Math.min(NS - 2, Math.floor(x))), f = Math.min(1, Math.max(0, x - i)); return PZ[i] * (1 - f) + PZ[i + 1] * f; };
+const cover = s => laser(s) - pipeEl(s) - R;
+const inBore = s => BORES.find(b => s >= b.s0 && s <= b.s1);
+
+/* ---- the words on the page ---- */
+document.title = M.title || 'RoboBid model';
+document.getElementById('title').textContent = M.title || 'RoboBid model';
+document.getElementById('eyebrow').textContent = M.eyebrow || '';
+let maxCov = 0, maxAt = S0, minCov = 99, minAt = S0; for (const s of PS) { const c = cover(s); if (c > maxCov) { maxCov = c; maxAt = s; } if (!inBore(s) && c < minCov) { minCov = c; minAt = s; } }
+const boreFt = BORES.reduce((t, b) => t + b.len, 0);
+document.getElementById('chips').innerHTML = [`${esc(M.pipe?.size || '')} ${esc(M.pipe?.desc || '')}`.trim(), `${Math.round(LEN).toLocaleString()} ft · Sta ${sta(S0)} to ${sta(S1)}`, BORES.length ? `${BORES.length} bore${BORES.length === 1 ? '' : 's'} · ${Math.round(boreFt).toLocaleString()} ft` : 'Open cut'].filter(Boolean).map(t => `<span class="chip">${t}</span>`).join('');
+document.getElementById('facts').innerHTML = [
+  ['Length', `${Math.round(LEN).toLocaleString()} ft`], ['Pipe', `${M.pipe?.size || ''} ${M.pipe?.desc || ''}`.trim() || '—'], ['Stations', `${sta(S0)} to ${sta(S1)}`],
+  ['Open cut', `≈ ${Math.round(LEN - boreFt).toLocaleString()} ft at ${DEF} ft cover${COV.length ? ' (with changes)' : ''}`],
+  ...BORES.map(b => [`Bore ${b.n}${b.label ? ` (${b.label})` : ''}`, `${sta(b.s0)} to ${sta(b.s1)}, ${Math.round(b.len)} ft, ${b.angle || 10}°, ≈ ${b.deep.toFixed(1)} ft under the low point`]),
+  ['Shallowest cover (open cut)', minCov < 99 ? `≈ ${minCov.toFixed(1)} ft at ${sta(minAt)}` : '—'], ['Deepest cover', `≈ ${maxCov.toFixed(1)} ft at ${sta(maxAt)}`],
+  ['XYZ bore mapping', maxCov >= 15 ? 'needed (15 ft+)' : 'not needed (< 15 ft)'],
+].map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('');
+const notes = (M.notes || []).filter(Boolean);
+document.getElementById('notes').innerHTML = notes.map(n => `<li>${esc(n)}</li>`).join('');
+document.getElementById('notes-card').hidden = !notes.length;
+document.getElementById('about').textContent = `Built ${String(M.builtAt || '').slice(0, 10)} by RoboBid from a route drawn on the map, the depths and bores entered for it, and public map data. ${(M.credits || []).join(' ')} The pipe is drawn thicker than it is so you can see it. For planning and crew briefings, not for staking or setting depths.`;
+
+/* ---- the 3D scene ---- */
+const css = () => { const g = getComputedStyle(document.documentElement), c = k => new THREE.Color(g.getPropertyValue(k).trim()); return { pipe: c('--pipe'), bore: c('--bore'), steel: c('--steel'), soil: c('--soil'), water: c('--water'), sky: c('--sky'), ink: c('--ink'), roadline: c('--roadline') }; };
+const host = document.getElementById('viewer'), labelsEl = document.getElementById('labels');
+const renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); renderer.localClippingEnabled = true; host.prepend(renderer.domElement);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(40, 1, 1, 30000);
+const controls = new THREE.MapControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.12; controls.screenSpacePanning = false; controls.panSpeed = 1.1; controls.rotateSpeed = 0.6; controls.zoomSpeed = 1.2; controls.maxPolarAngle = Math.PI * 0.5; controls.minDistance = 12; controls.maxDistance = 9000;
+scene.add(new THREE.HemisphereLight(0xffffff, 0x777766, 1.0)); const sun = new THREE.DirectionalLight(0xffffff, 0.55); sun.position.set(-400, 700, 300); scene.add(sun);
+const photo = new THREE.TextureLoader().load(M.photo, () => { needsDraw = true; }); photo.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+const TEX = { photo }, CREDIT = {};
+let VE = 3, groupObj = null, C = css(), groundMat, groundMesh = null, pipeMeshes = [], LABELS = [], pick = null, needsDraw = true, clipMats = [], secWall = null;
+const BASE = Math.round(PG.reduce((t, v) => t + v, 0) / PG.length), [EM, NM] = toEN(S0 + LEN / 2);
+const Y = e => (e - BASE) * VE, P = (E, N, e) => new THREE.Vector3((E - EM) * FT, Y(e), -(N - NM) * FT), V = (s, e, n = 0) => { const [E, N] = toEN(s, n); return P(E, N, e); };
+const secPlane = new THREE.Plane(), secOn = () => document.getElementById('t-sec').checked;
+const clip = m => { clipMats.push(m); m.clippingPlanes = secOn() ? [secPlane] : []; return m; };
+let secAt = S0 + LEN / 2;
+const placeSection = () => { const a = V(secAt, BASE), north = V(secAt, BASE, 10).sub(a).normalize(); secPlane.setFromNormalAndCoplanarPoint(north, a); };
+const tube = (pts, r, color, segs) => new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, false, 'centripetal'), segs || Math.max(8, pts.length * 2), r, 10, false), new THREE.MeshStandardMaterial({ color, roughness: 0.45, metalness: 0.1 }));
+const ribbon = (enPts, widthFt, color, opacity, lift = 0.8) => {
+  const inside = ([E, N]) => E > G.e0 + 2 && E < G.e0 + G.w - 2 && N < G.n0 - 2 && N > G.n0 - G.h + 2, out = [];
+  const dense = []; for (let i = 0; i < enPts.length - 1; i++) { const [a, b] = [enPts[i], enPts[i + 1]], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3)); for (let k = 0; k < n; k++) dense.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]); } dense.push(enPts[enPts.length - 1]);
+  let run = []; const flush = () => { if (run.length > 1) out.push(run); run = []; }; dense.forEach(q => inside(q) ? run.push(q) : flush()); flush();
+  return out.map(rn => { const p = [], ix = [], hw = widthFt / 2 / FT;
+    rn.forEach((q, i) => { const a = rn[Math.max(0, i - 1)], b = rn[Math.min(rn.length - 1, i + 1)]; let dx = b[0] - a[0], dy = b[1] - a[1]; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l; [-1, 1].forEach(sg => { const E = q[0] - dy * hw * sg, N = q[1] + dx * hw * sg, v = P(E, N, demAt(E, N) + lift); p.push(v.x, v.y, v.z); }); });
+    for (let i = 0; i < rn.length - 1; i++) { const a = 2 * i; ix.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix);
+    return new THREE.Mesh(g, clip(new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false }))); });
+};
+const across = (s, half) => [toEN(s, -half), toEN(s, half)];
+const L = (text, s, e, n, cls = '') => LABELS.push({ text, s, e, n, cls });
+
+function build() {
+  if (groupObj) { scene.remove(groupObj); groupObj.traverse(o => { o.geometry?.dispose(); if (o.material && o.material !== groundMat) o.material.dispose?.(); }); }
+  const Gr = groupObj = new THREE.Group(); scene.add(Gr); pipeMeshes = []; LABELS = []; clipMats = [];
+  C = css(); scene.background = C.sky; scene.fog = new THREE.Fog(C.sky, 6000, 16000); placeSection();
+  const op = +document.getElementById('op').value / 100;
+  // ground with the picture on it
+  const pos = [], uv = [], ix = [], W = G.cols, H = G.rows;
+  for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) { const E = G.e0 + (c + 0.5) * G.step, N = G.n0 - (r + 0.5) * G.step, v = P(E, N, DEM[r * W + c] / 10); pos.push(v.x, v.y, v.z); uv.push((E - G.e0) / G.w, 1 - (G.n0 - N) / G.h); }
+  for (let r = 0; r < H - 1; r++) for (let c = 0; c < W - 1; c++) { const a = r * W + c, b = a + 1, d = a + W, e = d + 1; ix.push(a, d, b, b, d, e); }
+  const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); gg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); gg.setIndex(ix); gg.computeVertexNormals();
+  if (!groundMat) groundMat = new THREE.MeshStandardMaterial({ map: photo, roughness: 1, side: THREE.DoubleSide });
+  clip(groundMat); groundMat.transparent = op < 0.98; groundMat.opacity = 0.2 + op * 0.8; groundMat.depthWrite = op >= 0.98; groundMat.needsUpdate = true;
+  groundMesh = new THREE.Mesh(gg, groundMat); Gr.add(groundMesh);
+  // roads
+  const RG = new THREE.Group(); RG.name = 'roads'; RG.visible = document.getElementById('t-road').checked; Gr.add(RG);
+  const named = new Map();
+  (M.roads || []).forEach(rd => { ribbon(rd.en, /service|track|path|footway/.test(rd.kind) ? 4 : 6, C.roadline, 0.85).forEach(m => RG.add(m)); if (rd.name) { const mid = rd.en[Math.floor(rd.en.length / 2)]; if (mid[0] > G.e0 && mid[0] < G.e0 + G.w && mid[1] < G.n0 && mid[1] > G.n0 - G.h && !named.has(rd.name)) named.set(rd.name, mid); } });
+  named.forEach((en, name) => { const s = stOf(en[0], en[1]); LABELS.push({ text: name, en, e: demAt(en[0], en[1]) + 2, cls: 'road' }); });
+  // the cut along the route, with the real ground line and elevation lines
+  { const ss = []; for (let s = S0; s <= S1; s += Math.max(2, LEN / 900)) ss.push(s); ss.push(S1);
+    const p = [], ix2 = [], bottom = Math.min(...PZ) - 6;
+    ss.forEach(s => { const a = V(s, laser(s)), b = V(s, bottom); p.push(a.x, a.y, a.z, b.x, b.y, b.z); });
+    for (let k = 0; k < ss.length - 1; k++) { const a = 2 * k; ix2.push(a, a + 2, a + 1, a + 1, a + 2, a + 3); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); g.setIndex(ix2);
+    secWall = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: C.soil, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false })); Gr.add(secWall);
+    const SG = new THREE.Group(); SG.name = 'secgrid'; Gr.add(SG);
+    SG.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(ss.map(s => V(s, laser(s), -0.6))), new THREE.LineBasicMaterial({ color: C.ink })));
+    for (let e = Math.ceil(bottom / 5) * 5; e <= Math.max(...PG); e += 5) { let run = []; const fl = () => { if (run.length > 1) SG.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(run), new THREE.LineBasicMaterial({ color: C.ink, transparent: true, opacity: 0.35 }))); run = []; };
+      ss.forEach(s => laser(s) > e ? run.push(V(s, e, -0.6)) : fl()); fl(); } }
+  // the new main
+  const VR = Math.max(0.8, R * 3), cuts = [S0, ...BORES.flatMap(b => [b.s0, b.s1]), S1].sort((a, b) => a - b);
+  for (let i = 0; i < cuts.length - 1; i++) { const a = cuts[i], b = cuts[i + 1]; if (b - a < 0.5) continue; const pts = []; for (let s = a; s < b; s += 5) pts.push(V(s, pipeEl(s))); pts.push(V(b, pipeEl(b))); if (pts.length < 2) continue; const m = tube(pts, VR, inBore((a + b) / 2) ? C.bore : C.pipe); pipeMeshes.push(m); Gr.add(m); }
+  // bores: entry / exit marks and labels
+  BORES.forEach(b => { [b.s0, b.s1].forEach(s => { const m = new THREE.Mesh(new THREE.ConeGeometry(1.8, 5, 12), new THREE.MeshStandardMaterial({ color: C.bore })); m.position.copy(V(s, laser(s))); m.position.y += 2.5; m.rotation.x = Math.PI; Gr.add(m); });
+    L(`Bore ${b.n}${b.label ? ': ' + b.label : ''}`, (b.s0 + b.s1) / 2, laser((b.s0 + b.s1) / 2) + 8, 0, 'bore');
+    const mid = (b.s0 + b.s1) / 2; let low = mid, lg = Infinity; for (let s = b.s0; s <= b.s1; s += 2) if (laser(s) < lg) { lg = laser(s); low = s; }
+    const top = pipeEl(low) + R; Gr.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([V(low, top, -1), V(low, lg, -1)]), new THREE.LineBasicMaterial({ color: C.water })));
+    L(`≈ ${(lg - top).toFixed(0)} ft cover`, low, (lg + top) / 2, -1, 'water'); });
+  // features
+  const dark = new THREE.MeshStandardMaterial({ color: C.ink, roughness: 0.5 }), yaw = s => { const [, , ux, uy] = along(s); return Math.atan2(uy, ux); };
+  (M.features || []).forEach(f => {
+    const s = Math.max(S0, Math.min(S1, +f.sta || S0)), z = pipeEl(s), lab = f.label || '';
+    if (f.type === 'valve') { const g = new THREE.Group(); [-1, 1].forEach(d => { const c = new THREE.Mesh(new THREE.ConeGeometry(2.1, 3, 14), dark); c.rotation.z = d * Math.PI / 2; c.position.x = -d * 1.5; g.add(c); }); g.position.copy(V(s, z)); g.rotation.y = yaw(s); Gr.add(g); L(lab || 'Valve', s, laser(s) + 6, 0, 'pipe'); }
+    else if (f.type === 'cap') { const m = new THREE.Mesh(new THREE.SphereGeometry(1.7, 14, 10), dark); m.position.copy(V(s, z)); Gr.add(m); L(lab || 'Cap', s, laser(s) + 6, 0, 'pipe'); }
+    else if (f.type === 'tee' || f.type === 'tiein') { const m = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.4, 3.4), dark); m.position.copy(V(s, z)); Gr.add(m); L(lab || (f.type === 'tee' ? 'Tee' : 'Tie-in'), s, laser(s) + 6, 0, 'pipe'); }
+    else if (f.type === 'crossing') { const d = +f.depth || 4, r = Math.max(0.4, (+f.size || 4) / 24), [a, b] = across(s, 70), e = laser(s) - d - r; Gr.add(tube([P(...a, e), P(...b, e)], r, C.steel, 4)); L(`${lab || 'Crossing'}${f.depth ? ` · ${d} ft deep` : ''}`, s, e, 30, 'steel'); }
+    else if (f.type === 'creek') { ribbon(across(s, 80), 9, C.water, 0.85, 0.3).forEach(m => Gr.add(m)); L(lab || 'Creek', s, laser(s, 30) + 3, 30, 'water'); }
+    else if (f.type === 'road') { L(lab || 'Road crossing', s, laser(s) + 4, 0, 'road'); }
+    else L(lab || 'Note', s, laser(s) + 5, 0);
+  });
+  L(`Start · ${sta(S0)}`, S0, laser(S0) + 9, 0, 'pipe'); L(`End · ${sta(S1)}`, S1, laser(S1) + 9, 0, 'pipe');
+  const tick = LEN > 6000 ? 500 : LEN > 2500 ? 200 : 100; for (let s = Math.ceil(S0 / tick) * tick; s <= S1; s += tick) L(sta(s), s, laser(s, 14) + 1, 14, 'sta');
+  pick = new THREE.Group(); pick.visible = false; Gr.add(pick);
+  pick.add(new THREE.Mesh(new THREE.SphereGeometry(2.2, 16, 12), new THREE.MeshBasicMaterial({ color: C.ink })));
+  const cl = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]), new THREE.LineBasicMaterial({ color: C.ink })); cl.name = 'cl'; pick.add(cl);
+  applySection(); drawLabels(true); if (lastPick != null) setPick(lastPick); needsDraw = true;
+}
+function applySection() {
+  const on = secOn(); placeSection();
+  clipMats.forEach(m => { m.clippingPlanes = on ? [secPlane] : []; m.needsUpdate = true; });
+  if (secWall) { secWall.material.opacity = on ? 0.92 : 0.28; secWall.material.depthWrite = on; secWall.material.needsUpdate = true; }
+  const sg = groupObj?.getObjectByName('secgrid'); if (sg) sg.visible = on; needsDraw = true;
+}
+
+/* ---- labels over the canvas ---- */
+let labelEls = [];
+function drawLabels(rebuild) {
+  const on = document.getElementById('t-lab').checked;
+  if (rebuild) { labelsEl.innerHTML = ''; labelEls = LABELS.map(l => { const d = document.createElement('div'); d.className = 'lab ' + l.cls; d.textContent = l.text; labelsEl.appendChild(d); return d; }); }
+  const w = host.clientWidth, h = host.clientHeight;
+  LABELS.forEach((l, i) => { const d = labelEls[i]; if (!d) return; const v = (l.en ? P(l.en[0], l.en[1], l.e) : V(l.s, l.e, l.n)).project(camera);
+    const vis = on && v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05; d.hidden = !vis; if (vis) { d.style.left = ((v.x + 1) / 2 * w).toFixed(1) + 'px'; d.style.top = ((1 - v.y) / 2 * h).toFixed(1) + 'px'; } });
+}
+
+/* ---- reading a spot ---- */
+let lastPick = null; const readout = document.getElementById('readout');
+readout.addEventListener('click', e => { if (!e.target.closest('[data-x]')) return; readout.hidden = true; lastPick = null; if (pick) pick.visible = false; const m = document.getElementById('pm'); if (m) m.style.display = 'none'; needsDraw = true; });
+function setPick(s) {
+  s = Math.max(S0, Math.min(S1, s)); lastPick = s; const e = pipeEl(s), g = laser(s), b = inBore(s);
+  if (pick) { pick.visible = true; pick.position.copy(V(s, e)); pick.getObjectByName('cl').scale.y = Math.max(0.01, (g - e) * VE); }
+  readout.hidden = false;
+  readout.innerHTML = `<button type="button" class="rx" data-x aria-label="Close">×</button><div class="st">Sta ${sta(s)}</div><div style="color:var(--muted)">${b ? `Bore ${b.n}${b.label ? ': ' + esc(b.label) : ''}` : 'Open cut'}</div><dl><dt>Ground</dt><dd>${ft(g)}</dd><dt>Pipe (centre)</dt><dd>${ft(e)}</dd><dt>Cover to top of pipe</dt><dd>≈ ${cover(s).toFixed(1)} ft</dd></dl>`;
+  profMark(s); needsDraw = true;
+}
+
+/* ---- views ---- */
+let fly = null;
+const frame = (s, e, alongD, up, side) => { const t = V(s, e), dir = V(s + 1, e).sub(t).normalize(), sd = new THREE.Vector3(-dir.z, 0, dir.x); return { t, p: t.clone().add(dir.multiplyScalar(alongD)).add(new THREE.Vector3(0, up, 0)).add(sd.multiplyScalar(side)) }; };
+const VIEWS = { over: () => { const ext = Math.max(G.w, G.h) * FT; return frame(S0 + LEN / 2, BASE, -ext * 0.15, ext * 0.55, ext * 0.85); }, start: () => frame(S0, laser(S0), 60, 60, 160), end: () => frame(S1, laser(S1), -60, 60, 160) };
+BORES.forEach(b => { VIEWS['bore' + b.n] = () => { const mid = (b.s0 + b.s1) / 2, span = b.len; return frame(mid, b.zb + 4, 0, 8, Math.max(180, span * 0.85)); }; });
+document.getElementById('views').innerHTML = [['over', 'Whole job'], ['start', 'Start'], ...BORES.map(b => ['bore' + b.n, BORES.length > 1 ? `Bore ${b.n}` : 'Bore']), ['end', 'End']].map(([k, t], i) => `<button type="button" data-view="${k}" aria-pressed="${i === 0}">${esc(t)}</button>`).join('');
+const setVE = v => { const b = document.querySelector(`[data-ve="${v}"]`); if (b && VE !== v) b.click(); };
+function go(name, instant) {
+  const sec = document.getElementById('t-sec'), b = name.startsWith('bore') ? BORES[+name.slice(4) - 1] : null;
+  if (b) { setVE(6); secAt = (b.s0 + b.s1) / 2; if (!sec.checked) sec.checked = true; applySection(); } else if (sec.checked && !instant) { sec.checked = false; applySection(); }
+  const v = VIEWS[name](); document.querySelectorAll('[data-view]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.view === name)));
+  if (instant || matchMedia('(prefers-reduced-motion: reduce)').matches) { camera.position.copy(v.p); controls.target.copy(v.t); fly = null; } else fly = v; needsDraw = true;
+}
+const flyTo = s => { fly = frame(s, pipeEl(s), -30, 50, 160); secAt = s; if (secOn()) applySection(); document.querySelectorAll('[data-view]').forEach(x => x.setAttribute('aria-pressed', 'false')); };
+document.getElementById('views').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) go(b.dataset.view); });
+controls.addEventListener('start', () => { fly = null; }); controls.addEventListener('change', () => { needsDraw = true; });
+
+/* ---- picking ---- */
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2(); let down = null, lastTap = null;
+const sceneSt = p => stOf(p.x / FT + EM, -p.z / FT + NM);
+const aim = ev => { const r = renderer.domElement.getBoundingClientRect(); mouse.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(mouse, camera); };
+const hit = ev => { aim(ev); const h = ray.intersectObjects(pipeMeshes, false)[0]; return h ? sceneSt(h.point) : null; };
+const zoomInAt = ev => { aim(ev); const h = ray.intersectObjects([...pipeMeshes, groundMesh].filter(Boolean), false)[0]; if (!h) return; const off = camera.position.clone().sub(controls.target).multiplyScalar(0.45); fly = { t: h.point.clone(), p: h.point.clone().add(off.length() < 20 ? off.setLength(20) : off) }; needsDraw = true; };
+renderer.domElement.addEventListener('pointerdown', ev => { down = [ev.clientX, ev.clientY]; });
+renderer.domElement.addEventListener('pointerup', ev => {
+  if (down && Math.hypot(ev.clientX - down[0], ev.clientY - down[1]) < 6) { const now = performance.now();
+    if (lastTap && now - lastTap.t < 350 && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) < 30) { zoomInAt(ev); lastTap = null; }
+    else { lastTap = { t: now, x: ev.clientX, y: ev.clientY }; const s = hit(ev); if (s != null) setPick(s); } }
+  down = null; });
+renderer.domElement.addEventListener('pointermove', ev => { if (ev.pointerType !== 'mouse' || ev.buttons) return; const s = hit(ev); renderer.domElement.style.cursor = s != null ? 'pointer' : 'grab'; if (s != null) setPick(s); });
+
+/* ---- the profile strip ---- */
+const prof = document.getElementById('prof'), zLo = Math.floor(Math.min(...PZ) - 3), zHi = Math.ceil(Math.max(...PG) + 3);
+const PX = s => 46 + (s - S0) / (LEN || 1) * 940, PY = e => 14 + (zHi - e) / (zHi - zLo) * 186;
+function drawProfile() {
+  const step = Math.max(1, Math.floor(NS / 600)), g = [], segs = [];
+  for (let i = 0; i < NS; i += step) g.push(`${PX(PS[i]).toFixed(1)},${PY(PG[i]).toFixed(1)}`);
+  let cur = null; for (let i = 0; i < NS; i += step) { const b = !!inBore(PS[i]); if (!cur || cur.b !== b) { if (cur) cur.p.push(`${PX(PS[i]).toFixed(1)},${PY(PZ[i]).toFixed(1)}`); cur = { b, p: [] }; segs.push(cur); } cur.p.push(`${PX(PS[i]).toFixed(1)},${PY(PZ[i]).toFixed(1)}`); }
+  const gs = Math.max(1, Math.ceil((zHi - zLo) / 7 / 5)) * 5; let grid = ''; for (let e = Math.ceil(zLo / gs) * gs; e <= zHi; e += gs) grid += `<line x1="46" x2="986" y1="${PY(e)}" y2="${PY(e)}" stroke="var(--line)"/><text x="40" y="${PY(e) + 4}" text-anchor="end" font-size="11" fill="var(--muted)" font-family="IBM Plex Mono, monospace">${e}</text>`;
+  const tk = LEN > 6000 ? 1000 : LEN > 2500 ? 500 : 100; let ticks = ''; for (let s = Math.ceil(S0 / tk) * tk; s <= S1; s += tk) ticks += `<line x1="${PX(s)}" x2="${PX(s)}" y1="200" y2="205" stroke="var(--muted)"/><text x="${PX(s)}" y="219" text-anchor="middle" font-size="11" fill="var(--muted)" font-family="IBM Plex Mono, monospace">${sta(s)}</text>`;
+  prof.innerHTML = `${grid}${ticks}<polygon points="${PX(S0)},200 ${g.join(' ')} ${PX(S1)},200" fill="var(--ground)" opacity="0.35"/><polyline points="${g.join(' ')}" fill="none" stroke="var(--soil)" stroke-width="1.5"/>
+    ${segs.map(sg => `<polyline points="${sg.p.join(' ')}" fill="none" stroke="var(${sg.b ? '--bore' : '--pipe'})" stroke-width="3" stroke-linejoin="round"/>`).join('')}
+    ${BORES.map(b => `<text x="${PX((b.s0 + b.s1) / 2)}" y="${PY(b.zb) + 16}" text-anchor="middle" font-size="12" fill="var(--bore)" font-weight="600">${esc(b.label || 'Bore ' + b.n)}</text>`).join('')}
+    <g id="pm" style="display:none"><line id="pm-l" stroke="var(--ink)" stroke-width="1"/><circle id="pm-c" r="4" fill="var(--ink)"/></g><rect x="46" y="10" width="940" height="195" fill="transparent"/>`;
+  if (lastPick != null) profMark(lastPick);
+}
+function profMark(s) { const m = document.getElementById('pm'); if (!m) return; m.style.display = ''; const l = document.getElementById('pm-l'), c = document.getElementById('pm-c'); l.setAttribute('x1', PX(s)); l.setAttribute('x2', PX(s)); l.setAttribute('y1', PY(laser(s))); l.setAttribute('y2', PY(pipeEl(s))); c.setAttribute('cx', PX(s)); c.setAttribute('cy', PY(pipeEl(s))); }
+const profS = ev => { const r = prof.getBoundingClientRect(); return S0 + ((ev.clientX - r.left) / r.width * 1000 - 46) / 940 * LEN; };
+let scrub = false;
+prof.addEventListener('pointerdown', ev => { scrub = true; prof.setPointerCapture(ev.pointerId); const s = profS(ev); setPick(s); flyTo(s); });
+prof.addEventListener('pointermove', ev => { if (scrub) { const s = profS(ev); setPick(s); flyTo(s); } else if (ev.pointerType === 'mouse') setPick(profS(ev)); });
+['pointerup', 'pointercancel'].forEach(t => prof.addEventListener(t, () => { scrub = false; }));
+
+/* ---- controls ---- */
+const pickMap = key => { if (!TEX[key]) return; document.querySelectorAll('[data-map]').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.map === key))); groundMat.map = TEX[key]; groundMat.needsUpdate = true; needsDraw = true; const c = document.getElementById('credit'); c.textContent = CREDIT[key] || ''; c.hidden = !CREDIT[key]; };
+document.getElementById('maps').addEventListener('click', e => { const b = e.target.closest('[data-map]'); if (b) pickMap(b.dataset.map); });
+document.querySelectorAll('[data-ve]').forEach(b => b.addEventListener('click', () => { const t = controls.target.clone(), off = camera.position.clone().sub(t), old = VE; VE = +b.dataset.ve; document.querySelectorAll('[data-ve]').forEach(x => x.setAttribute('aria-pressed', String(x === b))); t.y = t.y / old * VE; controls.target.copy(t); camera.position.copy(t.clone().add(off)); build(); }));
+document.getElementById('op').addEventListener('input', e => { const op = +e.target.value / 100; groundMat.transparent = op < 0.98; groundMat.opacity = 0.2 + op * 0.8; groundMat.depthWrite = op >= 0.98; groundMat.needsUpdate = true; needsDraw = true; });
+document.getElementById('t-lab').addEventListener('change', () => { drawLabels(false); needsDraw = true; });
+document.getElementById('t-road').addEventListener('change', e => { const m = groupObj?.getObjectByName('roads'); if (m) m.visible = e.target.checked; needsDraw = true; });
+document.getElementById('t-sec').addEventListener('change', () => { secAt = controls.target ? sceneSt(controls.target) : secAt; applySection(); });
+const fsBtn = document.getElementById('fs'), isFull = () => document.fullscreenElement === host || host.classList.contains('full');
+const fsShow = () => { const on = isFull(); fsBtn.textContent = on ? 'Exit full screen' : 'Full screen'; fsBtn.setAttribute('aria-pressed', String(on)); document.body.classList.toggle('no-scroll', host.classList.contains('full')); };
+const fsFallback = on => { host.classList.toggle('full', on); fsShow(); };
+fsBtn.addEventListener('click', () => { if (isFull()) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else fsFallback(false); return; } if (host.requestFullscreen) host.requestFullscreen().catch(() => fsFallback(true)); else fsFallback(true); });
+document.addEventListener('fullscreenchange', fsShow);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && host.classList.contains('full')) fsFallback(false); });
+const reTheme = () => build();
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', reTheme);
+new MutationObserver(reTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+/* ---- pictures from the dashboard (Azure Maps satellite with road names, street map): offered when they come ---- */
+if (window.parent !== window) {
+  window.addEventListener('message', e => {
+    if (e.source !== window.parent || e.data?.type !== 'ground' || !/^[a-z]{2,12}$/.test(String(e.data.key)) || !/^data:image\/(jpeg|png);base64,/.test(String(e.data.url))) return;
+    const k = e.data.key; TEX[k] = new THREE.TextureLoader().load(e.data.url, () => { needsDraw = true; }); TEX[k].anisotropy = photo.anisotropy; CREDIT[k] = String(e.data.credit || '').slice(0, 200);
+    if (!document.querySelector(`[data-map="${k}"]`)) document.getElementById('maps').insertAdjacentHTML('beforeend', `<button type="button" data-map="${k}" aria-pressed="false">${esc(String(e.data.label || k).slice(0, 20))}</button>`);
+    const about = document.getElementById('about'); if (CREDIT[k] && !about.textContent.includes(CREDIT[k])) about.textContent += ' ' + CREDIT[k];
+    if (k === 'azure') pickMap('azure');
+  });
+  try { window.parent.postMessage({ type: 'model-ready', box: { zone: M.zone, e0: G.e0, n0: G.n0, w: G.w, h: G.h } }, '*'); } catch { /* not in a frame that listens */ }
+}
+
+/* ---- size and loop ---- */
+function resize() { const w = host.clientWidth, h = host.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); needsDraw = true; }
+new ResizeObserver(resize).observe(host); resize();
+build(); drawProfile(); go(VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'over', true);
+(function loop() { requestAnimationFrame(loop);
+  if (fly) { camera.position.lerp(fly.p, 0.08); controls.target.lerp(fly.t, 0.08); needsDraw = true; if (camera.position.distanceTo(fly.p) < 0.5) fly = null; }
+  if (controls.update()) needsDraw = true; if (!needsDraw) return; needsDraw = false; renderer.render(scene, camera); drawLabels(false); })();
+})();
+</script>
+</body>
+</html>

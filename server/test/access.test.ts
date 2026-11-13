@@ -218,6 +218,8 @@ const fail = (s: string) => { fails.push(s); };
   if (om.status !== 200 || !/CANARY-MODEL/.test(om.text)) fail(`The Architect couldn't open a 3D model (${om.status}): the 3D model checks prove nothing`);
   await mustRefuse("Full access (not given 3D models) opening one", "GET", `/dash/models/${ids.model}`, "admin2", "", undefined);
   await mustRefuse("Full access (not the Architect) adding a 3D model", "POST", "/dash/models", "admin2", "", { html: "<html><script></script></html>" });
+  await mustRefuse("Full access (not the Architect) giving RoboBid to someone", "PUT", "/dash/models/people", "admin2", "", { id: ids.emp, give: true });
+  await mustRefuse("Full access (not given RoboBid) building a model", "POST", "/dash/models/build", "admin2", "", { spec: { title: "x", route: [[30, -97], [30.001, -97.001]] } });
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);
   const jobAfter = (await import("../src/db")).db.prepare("SELECT description FROM jobs WHERE id = ?").get(ids.jA1) as { description: string };

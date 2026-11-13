@@ -87,9 +87,15 @@ the technical background for working on the code.
   + NAIP photo + OpenStreetMap; the sources and the build steps live in the session scratchpad, not the repo: the drawings are customer-
   confidential, so models and their data never go in git). Stored in table `models_3d` (soft delete), uploaded by the Architect, shown in a
   `sandbox="allow-scripts"` iframe (srcdoc; no sign-in or dashboard data inside). The server swaps the model's CDN three.js tags for the
-  dashboard's npm `three@0.128.0` inline. Who: the Architect + meta `model_users` (like Invoices; Jeremy Christian added once by name).
+  dashboard's npm `three@0.128.0` inline. Who: the Architect + meta `model_users` (like Invoices; Jeremy Christian added once by name); the Architect gives or takes it on the RoboBid page (`/dash/models/people`, logged on the person's History).
   The page sends the model an Azure Maps satellite + road-names picture (`m3dSatellite`, tiles `satellite` + `hybrid` via /maps/tile)
   after the model posts `model-ready` with its UTM box. Access tests plant a CANARY-MODEL model that only the Architect may open.
+  RoboBid builder (Stage 1 of the loader, 2026-11-12): a model can be BUILT (kind 'built'): the owner/Jeremy draw the route on the Azure
+  satellite map, enter cover, bores (in/out station, angle, cover under the low point) and features; `POST /dash/models/build` saves the
+  spec and fetches the ground (`robobid/dem.ts`: USGS 1 m lidar by HTTP range requests, TNM search retried), NAIP photo and OSM roads
+  (`robobid/build.ts`) into `<data>/models/<id>.json`; a rebuild with the same route skips the fetch. `web/robobid/viewer.html` is the
+  general viewer (MODEL injected at `/*__MODEL__*/`); stations run along the drawn route from the start station. Stage 2 (Claude reads
+  the drawings and fills the builder) is not built.
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).

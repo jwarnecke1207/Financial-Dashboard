@@ -6,6 +6,8 @@ import { whoIs, isArchitect } from "../access";
 import { logAccess } from "../accessLog";
 import { HttpError } from "../shared";
 import { mapsOn, tilePass } from "../maps";
+import { buildAssets, routeBox, LatLon } from "../robobid/build";
+import { dataDir } from "../db";
 
 /*
   3D job models (the owner, 2026-11-12: "how hard would this be to add to the dashboard and make it a page him and i could see"). A model is
@@ -22,6 +24,12 @@ db.exec(`
     added_by TEXT, added_at TEXT NOT NULL DEFAULT (datetime('now')), removed_at TEXT, removed_by TEXT
   );
 `);
+// RoboBid (the owner, 2026-11-12: a loader): a model can also be BUILT here from a route drawn on the map, the cover, bores and features
+// entered for it (spec), and public map data (robobid/build.ts, kept in <data>/models/<id>.json). kind: 'page' (an uploaded page) or 'built'.
+try { db.exec("ALTER TABLE models_3d ADD COLUMN kind TEXT NOT NULL DEFAULT 'page'"); } catch { /* there already */ }
+try { db.exec("ALTER TABLE models_3d ADD COLUMN spec TEXT"); } catch { /* there already */ }
+try { db.exec("ALTER TABLE models_3d ADD COLUMN built_at TEXT"); } catch { /* there already */ }
+const modelDir = path.join(dataDir, "models"); fs.mkdirSync(modelDir, { recursive: true });
 const meta = (k: string) => (db.prepare("SELECT value FROM meta WHERE key = ?").get(k) as { value: string } | undefined)?.value;
 const setMeta = (k: string, v: unknown) => db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(k, JSON.stringify(v));
 export const modelUsers = (): number[] => { try { const v = JSON.parse(meta("model_users") || "[]"); return Array.isArray(v) ? v.map(Number) : []; } catch { return []; } };
@@ -68,16 +76,16 @@ const titleOf = (html: string) => (/<title>([^<]{1,120})<\/title>/i.exec(html)?.
 
 modelsRouter.get("/", handle((req) => {
   const w = who(req);
-  const rows = db.prepare("SELECT id, title, size, added_by AS by, added_at AS at FROM models_3d WHERE removed_at IS NULL ORDER BY id DESC").all();
+  const rows = db.prepare("SELECT id, title, size, kind, added_by AS by, added_at AS at, built_at AS built FROM models_3d WHERE removed_at IS NULL ORDER BY id DESC").all();
   return { models: rows, architect: isArchitect(w.id) };
 }));
 
 /** one model, ready to show: its own three.js script tags (any CDN) swapped for the dashboard's copy */
 modelsRouter.get("/:id(\\d+)", handle((req) => {
   const w = who(req);
-  const m = db.prepare("SELECT id, title, html FROM models_3d WHERE id = ? AND removed_at IS NULL").get(Number(req.params.id)) as { id: number; title: string; html: string } | undefined;
+  const m = db.prepare("SELECT id, title, html, kind, spec FROM models_3d WHERE id = ? AND removed_at IS NULL").get(Number(req.params.id)) as { id: number; title: string; html: string; kind: string; spec: string | null } | undefined;
   if (!m) throw new HttpError(404, "That model isn't here any more.");
-  let html = m.html.replace(/<script\b[^>]*\bsrc=["'][^"']*(three(\.min)?\.js|OrbitControls\.js)["'][^>]*>\s*<\/script>/gi, "");
+  let html = (m.kind === "built" ? builtPage(m.id, m.spec) : m.html).replace(/<script\b[^>]*\bsrc=["'][^"']*(three(\.min)?\.js|OrbitControls\.js)["'][^>]*>\s*<\/script>/gi, "");
   html = html.replace(/<script>/i, threeInline() + "\n<script>");
   return { id: m.id, title: m.title, html, pass: mapsOn() ? tilePass(w.id) : null }; // pass: Azure Maps satellite pictures, laid on the model by the page
 }));
@@ -91,6 +99,95 @@ modelsRouter.post("/", express.json({ limit: "12mb" }), handle((req) => {
   const id = Number(db.prepare("INSERT INTO models_3d (title, html, size, added_by) VALUES (?, ?, ?, ?)").run(title, html, html.length, w.name).lastInsertRowid);
   console.log(`3D models: "${title}" added by ${w.name} (${Math.round(html.length / 1024)} KB)`);
   return { ok: true, id, title };
+}));
+
+/* ---- RoboBid: building a model ---- */
+const FEATURES = ["tiein", "valve", "cap", "tee", "crossing", "creek", "road", "note"];
+const num = (v: unknown, lo: number, hi: number, def: number) => { const n = Number(v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : def; };
+const txt = (v: unknown, n: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+export type Spec = { title: string; eyebrow: string; pipe: { size: string; desc: string; od: number }; startSta: number; route: LatLon[]; cover: { def: number; pts: [number, number][] };
+  bores: { s0: number; s1: number; angle: number; depth: number; label: string }[]; features: { type: string; sta: number; label: string; depth?: number; size?: number }[]; notes: string[] };
+function cleanSpec(b: any): Spec {
+  const route = (Array.isArray(b?.route) ? b.route : []).slice(0, 500).map((p: any) => [num(p?.[0], -90, 90, NaN), num(p?.[1], -180, 180, NaN)] as LatLon).filter((p: LatLon) => p.every(Number.isFinite));
+  if (route.length < 2) throw new HttpError(400, "Draw the route on the map first (at least two points)");
+  const title = txt(b?.title, 120); if (!title) throw new HttpError(400, "Give the model a name");
+  return {
+    title, eyebrow: txt(b?.eyebrow, 160), startSta: num(b?.startSta, -1e6, 1e7, 0),
+    pipe: { size: txt(b?.pipe?.size, 20), desc: txt(b?.pipe?.desc, 60), od: num(b?.pipe?.od, 0.5, 60, 8.625) }, route,
+    cover: { def: num(b?.cover?.def, 0.5, 40, 4), pts: (Array.isArray(b?.cover?.pts) ? b.cover.pts : []).slice(0, 200).map((p: any) => [num(p?.[0], -1e6, 1e7, 0), num(p?.[1], 0, 80, 4)] as [number, number]) },
+    bores: (Array.isArray(b?.bores) ? b.bores : []).slice(0, 30).map((x: any) => ({ s0: num(x?.s0, -1e6, 1e7, 0), s1: num(x?.s1, -1e6, 1e7, 0), angle: num(x?.angle, 2, 30, 10), depth: num(x?.depth, 1, 80, 10), label: txt(x?.label, 60) })),
+    features: (Array.isArray(b?.features) ? b.features : []).slice(0, 300).filter((f: any) => FEATURES.includes(f?.type)).map((f: any) => ({ type: f.type, sta: num(f?.sta, -1e6, 1e7, 0), label: txt(f?.label, 80),
+      ...(f?.depth != null && f.depth !== "" ? { depth: num(f.depth, 0, 80, 4) } : {}), ...(f?.size != null && f.size !== "" ? { size: num(f.size, 0.5, 60, 4) } : {}) })),
+    notes: (Array.isArray(b?.notes) ? b.notes : []).slice(0, 40).map((n: unknown) => txt(n, 300)).filter(Boolean),
+  };
+}
+const assetFile = (id: number) => path.join(modelDir, `${id}.json`);
+let template: string | null = null;
+const viewer = () => (template ??= fs.readFileSync(path.join(__dirname, "..", "..", "web", "robobid", "viewer.html"), "utf8"));
+function builtPage(id: number, specJson: string | null): string {
+  if (!specJson || !fs.existsSync(assetFile(id))) throw new HttpError(409, "This model hasn't been built yet. Open it in the builder and press Build.");
+  const spec = JSON.parse(specJson) as Spec, a = JSON.parse(fs.readFileSync(assetFile(id), "utf8"));
+  const box = routeBox(spec.route);
+  const model = { ...spec, route: box.en.map(([e, n]) => [Math.round(e * 100) / 100, Math.round(n * 100) / 100]), zone: a.zone, ground: a.ground, photo: a.photo, roads: a.roads, credits: a.credits, builtAt: a.builtAt };
+  return viewer().replace("/*__MODEL__*/", `window.MODEL = ${JSON.stringify(model).replace(/</g, "\\u003c")};`);
+}
+const building = new Set<number>();
+
+/** a pass for the builder's map (Azure Maps pictures) */
+modelsRouter.get("/pass", handle((req) => { const w = who(req); return { pass: mapsOn() ? tilePass(w.id) : null }; }));
+/** a built model's inputs, for the builder */
+modelsRouter.get("/:id(\\d+)/spec", handle((req) => {
+  who(req);
+  const m = db.prepare("SELECT id, title, kind, spec, built_at AS built FROM models_3d WHERE id = ? AND removed_at IS NULL").get(Number(req.params.id)) as { id: number; title: string; kind: string; spec: string | null; built: string | null } | undefined;
+  if (!m) throw new HttpError(404, "That model isn't here any more.");
+  if (m.kind !== "built") throw new HttpError(400, "This model was uploaded as a page; it can't be changed in the builder.");
+  return { id: m.id, built: m.built, spec: m.spec ? JSON.parse(m.spec) : null };
+}));
+/** build (or rebuild) a model: save the inputs, fetch the ground, photo and roads when the route moved (30-90 seconds), keep them */
+modelsRouter.post("/build", express.json({ limit: "2mb" }), handle(async (req) => {
+  const w = who(req), spec = cleanSpec(req.body?.spec), id0 = Number(req.body?.id) || 0;
+  let id = id0;
+  if (id) {
+    const m = db.prepare("SELECT kind, spec FROM models_3d WHERE id = ? AND removed_at IS NULL").get(id) as { kind: string; spec: string | null } | undefined;
+    if (!m) throw new HttpError(404, "That model isn't here any more.");
+    if (m.kind !== "built") throw new HttpError(400, "This model was uploaded as a page; it can't be changed in the builder.");
+    const same = m.spec && JSON.stringify((JSON.parse(m.spec) as Spec).route) === JSON.stringify(spec.route) && fs.existsSync(assetFile(id));
+    db.prepare("UPDATE models_3d SET title = ?, spec = ? WHERE id = ?").run(spec.title, JSON.stringify(spec), id);
+    if (same) { db.prepare("UPDATE models_3d SET built_at = datetime('now') WHERE id = ?").run(id); return { ok: true, id, title: spec.title, refetched: false }; }
+  } else id = Number(db.prepare("INSERT INTO models_3d (title, html, size, kind, spec, added_by) VALUES (?, '', 0, 'built', ?, ?)").run(spec.title, JSON.stringify(spec), w.name).lastInsertRowid);
+  if (building.has(id)) throw new HttpError(409, "This model is already being built; give it a minute.");
+  building.add(id);
+  try {
+    const a = await buildAssets(spec.route), body = JSON.stringify(a);
+    fs.writeFileSync(assetFile(id), body);
+    db.prepare("UPDATE models_3d SET built_at = datetime('now'), size = ? WHERE id = ?").run(body.length, id);
+    console.log(`RoboBid: "${spec.title}" built by ${w.name} (${Math.round(body.length / 1024)} KB, ${a.ground.cols}x${a.ground.rows} ground)`);
+    return { ok: true, id, title: spec.title, refetched: true };
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    console.log(`RoboBid: building "${spec.title}" failed: ${(e as Error).message}`);
+    throw new HttpError(502, `The inputs are saved, but the map data couldn't be fetched: ${(e as Error).message}`);
+  } finally { building.delete(id); }
+}));
+
+/* ---- who can open RoboBid: the Architect gives it to people or takes it away (the owner, 2026-11-12: "give me the ability to give
+   individuals that page ... only the architect"); every change logged on the person's History ---- */
+const LOGINS = "active = 1 AND merged_into IS NULL AND COALESCE(login_off, 0) = 0 AND (COALESCE(mfa_on, 0) = 1 OR COALESCE(ms_email, '') <> '')";
+modelsRouter.get("/people", handle((req) => {
+  architect(req);
+  const given = new Set(modelUsers());
+  const all = db.prepare(`SELECT id, name FROM users WHERE ${LOGINS} ORDER BY name`).all() as { id: number; name: string }[];
+  return { given: all.filter((u) => given.has(u.id)), logins: all.filter((u) => !given.has(u.id) && !isArchitect(u.id)) };
+}));
+modelsRouter.put("/people", handle((req) => {
+  const w = architect(req), id = Number(req.body?.id), give = req.body?.give === true;
+  const u = db.prepare(`SELECT id, name FROM users WHERE id = ? AND ${LOGINS}`).get(id) as { id: number; name: string } | undefined;
+  if (!u) throw new HttpError(404, "That login isn't here (or is turned off).");
+  const now = modelUsers(), has = now.includes(u.id);
+  if (give === has) return { ok: true };
+  setMeta("model_users", give ? [...now, u.id] : now.filter((x) => x !== u.id));
+  logAccess({ id: w.id, name: w.name }, u.id, "RoboBid page", give ? "Can open RoboBid (given by the Architect)" : "RoboBid taken away (by the Architect)");
+  return { ok: true };
 }));
 
 /** take a model off the page (kept, restorable: removed_at) */
