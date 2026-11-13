@@ -116,6 +116,10 @@ the technical background for working on the code.
   Owner 2026-11-13: a view-only Foreman role sees only their own crew (`ownCrews`); people dismissed on Employees drop off the board by
   themselves (`dropDismissed`, logged as a 'dismissed' move, put-back-able); "Add people not on the sheet" (`/extras`, office only) puts active
   field employees with time in a board area in the last 30 days into that area's "Extras (not on the crew sheet)" crew, after a ticked list.
+- Field ticket on Time Entry (owner, 2026-11-13: "the full bore log style but no signature panel for the fcc"): `TK_GROUPS` is the form;
+  `TK` keeps the answers (`TK.v`) and photos (`TK.files`) while the form shows a status card and opens the ticket in a side panel laid out
+  like the bore log (plain headings, sized boxes, numbered Yes/No lines). They save with Save time; photos then go to `POST /dash/ticket-docs/
+  :ticket/files` (table `ticket_files`, `ticketAccess` in dash.ts: whoever saved it the same day, or full access; taking one off = full access).
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).

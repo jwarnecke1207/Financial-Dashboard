@@ -869,6 +869,15 @@ db.exec(`
     uploaded_by TEXT, uploaded_at TEXT NOT NULL DEFAULT (datetime('now')),
     removed_at TEXT, removed_by TEXT
   );
+  -- photos and files kept with a field ticket from Time Entry (the owner, 2026-11-13: the bore log style, with photos)
+  CREATE TABLE IF NOT EXISTS ticket_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id INTEGER NOT NULL REFERENCES tickets(id),
+    name TEXT NOT NULL, stored TEXT NOT NULL, size INTEGER NOT NULL,
+    uploaded_by TEXT, uploaded_at TEXT NOT NULL DEFAULT (datetime('now')),
+    removed_at TEXT, removed_by TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_ticket_files_ticket ON ticket_files(ticket_id);
 `);
 // the 3rd party inspector's signature on a daily safety audit, drawn or typed (a small PNG); signature keeps the typed name
 addColumn("safety_audits", "signature_img", "TEXT");

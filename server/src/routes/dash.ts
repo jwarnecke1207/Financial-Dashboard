@@ -15,6 +15,7 @@ import { canInvoice, invoiceUsers } from "./invoices";
 import { canModels } from "./models";
 import { roleNotify, setRoleNotify } from "./attention";
 import { HttpError } from "../shared";
+import { addDocRoutes } from "../docFiles";
 
 /*
   API behind the web dashboard. Every request is scoped on the server by the caller's data limit (see access.ts):
@@ -306,7 +307,7 @@ dashRouter.post("/entries", wrap((req) => {
     const missing = ticketRequired.filter((k) => !String(values[k] ?? "").trim());
     if (missing.length) throw new HttpError(400, `Field ticket is missing: ${missing.join(", ")}`);
   }
-  const hasTicket = !!values && Object.keys(values).length > 0;
+  const hasTicket = (!!values && Object.keys(values).length > 0) || Number(ticket?.files) > 0; // (photos alone make a ticket to keep them on)
 
   const off = db.prepare(`SELECT name, dismissed_at AS d FROM users WHERE id IN (${(userIds as number[]).map(() => "?").join(",")}) AND active = 0`).all(...(userIds as number[])) as unknown as { name: string; d: string | null }[];
   if (off.length) throw new HttpError(400, `${off.map((x) => x.name).join(", ")} ${off.length === 1 ? "is" : "are"} dismissed, so time can't be entered for ${off.length === 1 ? "them" : "them"}`);
@@ -332,7 +333,7 @@ dashRouter.post("/entries", wrap((req) => {
     let ticketId: number | null = null;
     if (hasTicket) {
       const t = db.prepare("INSERT INTO tickets (job_id, date, start_min, end_min, crew, data, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .run(job.id, date, start, end, JSON.stringify(users.map((u) => u.name)), JSON.stringify(values), c.id);
+        .run(job.id, date, start, end, JSON.stringify(users.map((u) => u.name)), JSON.stringify(values ?? {}), c.id);
       ticketId = Number(t.lastInsertRowid);
     }
     const ins = db.prepare("INSERT INTO time_entries (user_id, job_id, date, start_time, end_time, hours, notes, created_by, rank, block, ticket_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
@@ -418,11 +419,12 @@ dashRouter.post("/entries/update", wrap((req) => {
   return { updated: ids.length };
 }));
 
-dashRouter.get("/tickets/:id", wrap((req) => {
-  const c = ctxOf(req); const id = Number(req.params.id);
+/** May this login open a field ticket? An employee their own, anyone else with Jobs, Time History, Payroll Approval or Time Entry (in
+    their areas). add: putting photos on it, for whoever saved it the same day, or full access. */
+function ticketAccess(c: Ctx, id: number, add = false) {
   if (c.kind !== "employee" && !["jobs", "history", "approval", "entry"].some((p) => can(c.w, p))) throw new HttpError(403, "Field tickets come with Jobs or Time History");
   const t = db.prepare("SELECT t.*, j.job_number, j.description FROM tickets t LEFT JOIN jobs j ON j.id = t.job_id WHERE t.id = ?").get(id) as unknown as
-    | { id: number; job_id: number; date: string; start_min: number; end_min: number; crew: string; data: string; job_number: string; description: string } | undefined;
+    | { id: number; job_id: number; date: string; start_min: number; end_min: number; crew: string; data: string; job_number: string; description: string; created_by: number | null; created_at: string } | undefined;
   if (!t) throw new HttpError(404, "Ticket not found");
   const job = db.prepare("SELECT subsidiary_id, job_number, cust FROM jobs WHERE id = ?").get(t.job_id) as { subsidiary_id: number | null; job_number: string; cust: string | null };
   if (c.kind === "employee") {
@@ -431,8 +433,26 @@ dashRouter.get("/tickets/:id", wrap((req) => {
   } else if (c.kind === "super") {
     if (job.subsidiary_id !== c.scopeCompany || (c.codes && !c.codes.has(custCode(job.job_number, job.cust)))) throw new HttpError(403, "Not allowed");
   }
-  return { id: t.id, jobNumber: t.job_number, description: t.description, date: t.date, start: t.start_min, end: t.end_min, crew: JSON.parse(t.crew), values: JSON.parse(t.data) };
+  if (add && !c.w.full && !(t.created_by === c.id && Date.now() - Date.parse(String(t.created_at).replace(" ", "T") + "Z") < 864e5))
+    throw new HttpError(403, "Photos go on a field ticket the day it's saved, by whoever saved it");
+  return t;
+}
+dashRouter.get("/tickets/:id", wrap((req) => {
+  const c = ctxOf(req); const id = Number(req.params.id), t = ticketAccess(c, id);
+  const files = db.prepare("SELECT id, name, size, uploaded_by AS by, uploaded_at AS at FROM ticket_files WHERE ticket_id = ? AND removed_at IS NULL ORDER BY id").all(id);
+  return { id: t.id, jobNumber: t.job_number, description: t.description, date: t.date, start: t.start_min, end: t.end_min, crew: JSON.parse(t.crew), values: JSON.parse(t.data), files };
 }));
+/* Photos and files on a field ticket (Time Entry uploads them right after Save time): POST /dash/ticket-docs/:ticket/files?name=,
+   GET /dash/ticket-docs/files/:id (?view=1); taking one off is full access only (kept in _removed). */
+const ticketDocs = Router();
+addDocRoutes(ticketDocs, { table: "ticket_files", fk: "ticket_id", parent: "tickets", folder: "ticket-files", who: (req, edit, parentId, act) => {
+  const c = ctxOf(req);
+  if (act === "remove" && !c.w.full) throw new HttpError(403, "Only full access takes a photo off a field ticket");
+  if (parentId != null) ticketAccess(c, parentId, !!edit && act === "upload");
+  else if (edit) needPage(c, "entry", "edit");
+  return { name: c.name };
+} });
+dashRouter.use("/ticket-docs", ticketDocs);
 
 // ---------- jobs, customers, employees ----------
 dashRouter.put("/jobs/:jobNumber", wrap((req) => {

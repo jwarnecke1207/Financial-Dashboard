@@ -326,16 +326,18 @@ label.eq input{width:18px;height:18px}
 .bulk{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--accent-soft);border-radius:var(--r);padding:10px 14px;margin-bottom:12px}
 input[type=checkbox],input[type=radio]{accent-color:var(--accent)}
 .tk-wrap{margin:16px 0 0}
-.tk-head{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;margin-bottom:6px}
+.tk-head{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;margin-bottom:4px}
 .tk-head h2{font:800 17px var(--f-display);letter-spacing:-.01em;margin:0}
-fieldset.tkg{border:1px solid var(--line);border-radius:var(--r);padding:8px 14px 14px;margin:12px 0 0;min-width:0}
-fieldset.tkg legend{font-size:12.5px;font-weight:700;color:var(--ink);padding:0 6px}
-.tkgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px 16px;margin-top:4px}
+.tk-card{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border:1px solid var(--line);border-left-width:4px;border-radius:var(--r);padding:12px 14px;background:var(--panel2)}
+.tk-row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+.tk-row>.f{margin-bottom:6px}
 .tkf{min-width:0;border-radius:var(--r-sm)}
-.tkf.wide{grid-column:1/-1}
-.tkf.bad{outline:2px solid var(--bad);outline-offset:4px}
-.tk-q{font-size:12.5px;color:var(--mute);font-weight:600;margin-bottom:3px}
-.tk-opts{display:flex;gap:6px 18px;flex-wrap:wrap}
+.tk-yn{flex:1 1 100%;display:flex;gap:12px;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--line)}
+.tk-yn label.eq{white-space:nowrap}
+.tk-rad{flex:1 1 100%;margin:4px 0 8px}
+.tk-n{font-weight:700;color:var(--mute)}
+.tkf.bad{outline:2px solid var(--bad);outline-offset:3px}
+.tk-opts{display:flex;gap:6px 18px;flex-wrap:wrap;margin-top:4px}
 b.req{color:var(--bad)}
 .app.landing{grid-template-columns:minmax(0,1fr);background:radial-gradient(900px 420px at 50% -80px,var(--accent-soft),transparent 70%)}
 .landing-wrap{max-width:900px;margin:0 auto;padding-top:9vh;text-align:left}
@@ -1957,8 +1959,8 @@ const TK_GROUPS = [
     { k: 'foreman', l: 'Foreman', t: 'text', req: 1 },
     { k: 'supervisor', l: 'Supervisor', t: 'text', req: 1 },
     { k: 'address', l: 'Address', t: 'text', req: 1, wide: 1 },
-    { k: 'leakNo', l: 'Leak #', t: 'text', req: 1, when: tkLeak },
-    { k: 'projectNo', l: 'Project #', t: 'text', req: 1 }] },
+    { k: 'leakNo', l: 'Leak #', t: 'text', req: 1, when: tkLeak, w: '0 1 160px' },
+    { k: 'projectNo', l: 'Project #', t: 'text', req: 1, w: '0 1 160px' }] },
   { g: 'Grade 1', when: tkReg, f: [
     { k: 'calledOff', l: 'Crew called off the leak to go to Grade 1?', t: 'yn', req: 1 },
     { k: 'calledOffTime', l: 'Time crew was called off', t: 'time', req: 1, when: tkYes('calledOff') },
@@ -2014,70 +2016,111 @@ const TK_GROUPS = [
 ];
 const tkOpt = (f, val) => (f.o.find(o => o[0] === val) || [0, val])[1];
 const tkShow = (v, g, f) => (!g.when || g.when(v)) && (!f.when || f.when(v));
+/* The field ticket in its own panel, laid out like the bore log (the owner, 2026-11-13: "i want the full bore log style but no signature
+   panel for the fcc"): plain headings, boxes sized to fit side by side, each Yes/No question on its own numbered line with the answer on
+   the right, and photos. Time Entry shows where it stands and a button that opens it. The answers and photos wait here (TK.v, TK.files)
+   and save with Save time; the photos upload once the entry has its ticket (POST /dash/ticket-docs/:ticket/files). */
+const TK_W = { num: '0 1 140px', time: '0 1 150px', text: '1 1 200px' };
+async function tkUpload(id, f) {
+  const res = await fetch(`/dash/ticket-docs/${id}/files?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: f });
+  const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || 'Upload failed'); return j.id;
+}
 const TK = {
-  root: null,
-  mount(root) {
-    this.root = root;
-    const field = f => {
-      const id = 'tk-' + f.k;
-      let inner;
-      if (f.t === 'yn' || f.t === 'radio') {
-        const opts = f.t === 'yn' ? [['yes', 'Yes'], ['no', 'No']] : f.o;
-        inner = `<div class="tk-q">${esc(f.l)}${f.req ? ' <b class="req">*</b>' : ''}</div><div class="tk-opts">${opts.map(([v, t]) => `<label class="eq"><input type="radio" name="${id}" value="${esc(v)}"> ${esc(t)}</label>`).join('')}</div>`;
-      } else if (f.t === 'check') inner = `<label class="eq"><input type="checkbox" id="${id}"> ${esc(f.l)}</label>`;
-      else inner = `<label class="f" for="${id}">${esc(f.l)}${f.req ? ' <b class="req">*</b>' : ''}<input id="${id}" ${f.t === 'num' ? 'type="number" min="0" step="any" inputmode="decimal"' : 'type="text"'} ${f.t === 'time' ? 'placeholder="e.g. 9:30 AM"' : ''} autocomplete="off"></label>`;
-      return `<div class="tkf${f.wide ? ' wide' : ''}" data-k="${f.k}">${inner}</div>`;
-    };
-    root.innerHTML = `<div class="tk-head"><h2>Field ticket</h2><span class="mute small">${S.kind === 'employee' ? 'Required with every time entry. Fields marked <b class="req">*</b> must be answered.' : 'Optional for superintendents and admins. If you fill it in, it is saved with the entry.'}</span></div>
-      <div class="notice small" id="tk-err" hidden></div>` + TK_GROUPS.map((g, i) => `<fieldset class="tkg" data-g="${i}"><legend>${esc(g.g)}</legend><div class="tkgrid">${g.f.map(field).join('')}</div></fieldset>`).join('');
-    root.addEventListener('input', () => this.refresh());
-    root.addEventListener('change', e => {
-      const el = e.target;
-      if (el.closest('.tkf')?.dataset.k && TK_GROUPS.some(g => g.f.some(f => f.k === el.closest('.tkf').dataset.k && f.t === 'time'))) {
-        const p = parseTime12(el.value, false); if (p.err) { toast(p.err); el.value = ''; } else el.value = p.v == null ? '' : fmtT(p.v);
-      }
-      this.refresh();
-    });
-    this.refresh();
+  root: null, v: {}, files: [],
+  mount(root) { this.root = root; this.draw(); },
+  has() { return Object.values(this.v).some(x => x !== '') || this.files.length > 0; },
+  /* on Time Entry: where the ticket stands, and the button */
+  draw() {
+    const r = this.root; if (!r || !r.isConnected) return;
+    const emp = S.kind === 'employee', errs = this.collect().errors, v = this.v, started = this.has(), nf = this.files.length;
+    const bits = [v.workType && tkOpt(TK_GROUPS[0].f[0], v.workType), v.address, v.leakNo && 'Leak ' + v.leakNo, v.projectNo && 'Project ' + v.projectNo, nf && `${nf} photo${nf === 1 ? '' : 's'} or file${nf === 1 ? '' : 's'}`].filter(Boolean);
+    const [st, c] = !started ? (emp ? ['Not filled in yet', 'var(--bad)'] : ['Not filled in (optional for you)', 'var(--mute)']) : emp && errs.length ? [`${errs.length} answer${errs.length === 1 ? '' : 's'} still needed`, 'var(--warn)'] : ['✓ Filled in', 'var(--good)'];
+    r.innerHTML = `<div class="tk-card" style="border-left-color:${c}"><div style="flex:1 1 220px;min-width:0"><div class="tk-head"><h2>Field ticket</h2><b class="small" style="color:${c}">${st}</b></div>
+      <div class="small mute">${bits.length ? esc(bits.join(' · ')) : emp ? 'Required with every time entry: the leak repair field ticket, with photos if you have them.' : 'Optional for superintendents and admins. If you fill it in, it is saved with the entry.'}</div></div>
+      <button type="button" class="btn${started && !(emp && errs.length) ? '' : ' pri'}" id="tk-open">${started ? 'Open the field ticket' : 'Fill in the field ticket'}</button></div>`;
+    $('#tk-open', r).onclick = () => this.open();
   },
-  read() {
+  /* the panel; errs: the answers still needed, marked */
+  open(errs) {
+    const v = this.v, emp = S.kind === 'employee', job = ($('#t-job')?.value || '').trim(), date = $('#t-date')?.value;
+    const req = f => f.req ? ' <b class="req">*</b>' : '';
+    const fld = f => {
+      const id = 'tk-' + f.k, val = v[f.k] ?? '';
+      if (f.t === 'yn') return `<div class="tkf tk-yn" data-k="${f.k}"><div style="flex:1"><span class="tk-n"></span>${esc(f.l)}${req(f)}</div>${[['yes', 'Yes'], ['no', 'No']].map(([o, t]) => `<label class="eq"><input type="radio" name="${id}" value="${o}" ${val === o ? 'checked' : ''}> ${t}</label>`).join('')}</div>`;
+      if (f.t === 'radio') return `<div class="tkf tk-rad" data-k="${f.k}"><div class="small mute">${esc(f.l)}${req(f)}</div><div class="tk-opts">${f.o.map(([o, t]) => `<label class="eq"><input type="radio" name="${id}" value="${esc(o)}" ${val === o ? 'checked' : ''}> ${esc(t)}</label>`).join('')}</div></div>`;
+      if (f.t === 'check') return `<div class="tkf" data-k="${f.k}" style="flex:1 1 100%;margin:4px 0 8px"><label class="eq"><input type="checkbox" id="${id}" ${val === 'yes' ? 'checked' : ''}> ${esc(f.l)}</label></div>`;
+      return `<label class="f tkf" data-k="${f.k}" style="flex:${f.w || (f.wide ? '2 1 260px' : TK_W[f.t])}"><span>${esc(f.l)}${req(f)}</span><input id="${id}" value="${esc(val)}" ${f.t === 'num' ? 'type="number" min="0" step="any" inputmode="decimal"' : 'type="text"'} ${f.t === 'time' ? 'placeholder="9:30 AM"' : ''} autocomplete="off"></label>`;
+    };
+    const head = g => { const m = g.g.match(/^(.*?)\s*\((.*)\)$/); return m ? `${esc(m[1])} <span class="small mute" style="font-weight:400">(${esc(m[2])})</span>` : esc(g.g); };
+    const html = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Field ticket</h3><div class="small mute">Leak repair field ticket${job ? ` · <span class="mono">${esc(job)}</span>` : ''}${date ? ' · ' + fmtD(date) : ''}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+      <div class="notice small" style="margin-top:10px">${emp ? 'Required with every time entry. Answer the ones marked <b class="req">*</b>. Done takes you back to your time; the ticket saves with it.' : 'Optional for superintendents and admins. Anything you fill in saves with the time entry.'}</div>
+      <form id="tk-f" autocomplete="off" style="margin-top:4px">${TK_GROUPS.map((g, i) => `<div class="tkg" data-g="${i}"><h4 style="margin:16px 0 6px">${head(g)}</h4><div class="tk-row">${g.f.map(fld).join('')}</div></div>`).join('')}</form>
+      <h4 style="margin:18px 0 6px">Photos &amp; documents</h4><div id="tk-pend"></div>
+      <div style="margin-top:8px"><input type="file" id="tk-up" multiple hidden><button class="btn" type="button" id="tk-upb">+ Add photos or files</button></div>
+      <div class="small mute" style="margin-top:6px">A photo of the leak, the site or the paper ticket. On a phone or iPad this also lets you take a photo. They upload when you save the time.</div>
+      <div id="tk-err" class="notice small" style="margin-top:14px;border-color:var(--bad)" hidden></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="btn pri" type="button" id="tk-done">Done, back to the time entry</button><button class="btn" type="button" id="tk-clear">Clear the ticket</button></div>`;
+    if ($('#drawer')) closeDrawer(true);
+    const d = openDrawer(html); d.style.width = 'min(1100px, 100%)'; d._onClose = () => this.draw();
+    const f = $('#tk-f', d);
+    const sync = () => { this.v = this.read(f); this.refresh(d); };
+    f.addEventListener('input', sync);
+    f.addEventListener('change', e => {
+      const k = e.target.closest('.tkf')?.dataset.k;
+      if (k && TK_GROUPS.some(g => g.f.some(x => x.k === k && x.t === 'time'))) { const p = parseTime12(e.target.value, false); if (p.err) { toast(p.err); e.target.value = ''; } else e.target.value = p.v == null ? '' : fmtT(p.v); }
+      sync();
+    });
+    const pend = () => { $('#tk-pend', d).innerHTML = this.files.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${this.files.map((x, i) => `<span class="pill" style="font-size:12px;padding:4px 10px">${esc(x.name)} <span class="mute">${fileSize(x.size)}</span> <button type="button" class="btn sm" data-tkrm="${i}" title="Take it off" style="color:var(--bad);margin-left:4px">✕</button></span>`).join('')}</div>` : '<div class="small mute">None yet.</div>'; };
+    pend();
+    $('#tk-upb', d).onclick = () => $('#tk-up', d).click();
+    $('#tk-up', d).onchange = e => { this.files.push(...e.target.files); e.target.value = ''; pend(); };
+    $('#tk-pend', d).onclick = e => { const x = e.target.closest('[data-tkrm]'); if (x) { this.files.splice(+x.dataset.tkrm, 1); pend(); } };
+    $('#tk-done', d).onclick = () => { const er = emp ? this.collect().errors : []; if (er.length) return this.showErrors(er, d); closeDrawer(); };
+    $('#tk-clear', d).onclick = e => {
+      const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to clear every answer and photo'; return; }
+      this.v = {}; this.files = []; this.open();
+    };
+    this.refresh(d);
+    if (errs?.length) this.showErrors(errs, d);
+  },
+  read(f) {
     const v = {};
-    TK_GROUPS.forEach(g => g.f.forEach(f => {
-      const id = 'tk-' + f.k, r = this.root;
-      if (f.t === 'yn' || f.t === 'radio') v[f.k] = r.querySelector(`input[name="${id}"]:checked`)?.value || '';
-      else if (f.t === 'check') v[f.k] = r.querySelector('#' + id)?.checked ? 'yes' : '';
-      else v[f.k] = (r.querySelector('#' + id)?.value || '').trim();
+    TK_GROUPS.forEach(g => g.f.forEach(x => {
+      const id = 'tk-' + x.k;
+      if (x.t === 'yn' || x.t === 'radio') v[x.k] = f.querySelector(`input[name="${id}"]:checked`)?.value || '';
+      else if (x.t === 'check') v[x.k] = f.querySelector('#' + id)?.checked ? 'yes' : '';
+      else v[x.k] = (f.querySelector('#' + id)?.value || '').trim();
     }));
     return v;
   },
-  refresh() {
-    if (!this.root) return;
-    const v = this.read();
+  /* what shows (some questions only matter after another answer), and the Yes/No questions numbered in order */
+  refresh(d) {
+    const v = this.v; let n = 0;
     TK_GROUPS.forEach((g, i) => {
-      const gs = this.root.querySelector(`.tkg[data-g="${i}"]`); if (!gs) return;
+      const gs = d.querySelector(`.tkg[data-g="${i}"]`); if (!gs) return;
       const gv = !g.when || g.when(v); gs.hidden = !gv;
-      g.f.forEach(f => { const el = gs.querySelector(`.tkf[data-k="${f.k}"]`); if (el) { el.hidden = !(gv && (!f.when || f.when(v))); if (!el.hidden) el.classList.remove('bad'); } });
+      g.f.forEach(f => { const el = gs.querySelector(`.tkf[data-k="${f.k}"]`); if (el) { el.hidden = !(gv && (!f.when || f.when(v))); if (!el.hidden && v[f.k] !== '') el.classList.remove('bad'); } });
     });
+    d.querySelectorAll('.tk-yn').forEach(el => { const s = el.querySelector('.tk-n'); if (s) s.textContent = el.hidden || el.closest('.tkg')?.hidden ? '' : `${++n}. `; });
   },
   collect() {
-    const v = this.read(), values = {}, errors = [];
+    const v = this.v, values = {}, errors = [];
     TK_GROUPS.forEach(g => g.f.forEach(f => {
       if (!tkShow(v, g, f)) return;
-      const val = v[f.k];
+      const val = v[f.k] ?? '';
       if (f.req && S.kind === 'employee' && (val === '' || (f.t === 'num' && !(+val >= 0)))) errors.push({ k: f.k, l: f.l });
       if (val !== '') values[f.k] = f.t === 'num' ? +val : val;
     }));
     return { values, errors };
   },
-  showErrors(errors) {
-    const box = this.root.querySelector('#tk-err');
-    this.root.querySelectorAll('.tkf.bad').forEach(e => e.classList.remove('bad'));
-    errors.forEach(e => this.root.querySelector(`.tkf[data-k="${e.k}"]`)?.classList.add('bad'));
-    box.hidden = !errors.length;
+  showErrors(errors, d) {
+    d.querySelectorAll('.tkf.bad').forEach(e => e.classList.remove('bad'));
+    errors.forEach(e => d.querySelector(`.tkf[data-k="${e.k}"]`)?.classList.add('bad'));
+    const box = $('#tk-err', d); box.hidden = !errors.length;
     box.innerHTML = errors.length ? `<b>Finish the field ticket to save time.</b> Still needed: ${errors.map(e => esc(e.l)).join(', ')}.` : '';
-    this.root.querySelector('.tkf.bad')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    d.querySelector('.tkf.bad')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   },
-  reset() { if (this.root) this.mount(this.root); }
+  reset() { this.v = {}; this.files = []; this.draw(); }
 };
 /** Who opens a field ticket (the server's GET /dash/tickets/:id): an employee their own, anyone else with Jobs, Time History, Payroll Approval or Time Entry */
 const seesTickets = () => S.kind === 'employee' || ['jobs', 'history', 'approval', 'entry'].some(p => may(p));
@@ -2094,9 +2137,19 @@ async function openTicket(id) {
       }).join('');
       return rows ? `<h2 class="mute" style="font:700 13px var(--f-display);margin:16px 0 4px">${esc(g.g.replace(/ \(.*\)/, ''))}</h2><div class="tablewrap"><table><tbody>${rows}</tbody></table></div>` : '';
     }).join('');
-    return `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Field ticket</h3><div class="mute small">${fmtD(t.date)} · <span class="mono">${esc(t.jobNumber)}</span> ${esc(t.description || '')}</div><div class="mute small">${fmtT(t.start)} – ${fmtT(t.end)} · ${esc((t.crew || []).join(', '))}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>${body}`;
+    const files = (t.files || []).length ? `<h4 style="margin:18px 0 6px">Photos &amp; documents</h4><div class="tablewrap"><table><tbody>${t.files.map(f => `<tr><td>${esc(f.name)}<div class="small mute">${fileSize(f.size)} · ${esc(f.by || '')} ${esc(String(f.at || '').slice(0, 10))}</div></td><td style="text-align:right;white-space:nowrap"><button class="btn sm" type="button" data-tkf="${f.id}" data-act="view">View</button> <button class="btn sm" type="button" data-tkf="${f.id}" data-act="dl">Download</button></td></tr>`).join('')}</tbody></table></div>` : '';
+    return `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Field ticket</h3><div class="mute small">${fmtD(t.date)} · <span class="mono">${esc(t.jobNumber)}</span> ${esc(t.description || '')}</div><div class="mute small">${fmtT(t.start)} – ${fmtT(t.end)} · ${esc((t.crew || []).join(', '))}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>${body}${files}`;
   };
   const d = openDrawer(draw(), draw); bindDrawer(d);
+  d.addEventListener('click', async e => {
+    const b = e.target.closest('[data-tkf]'); if (!b) return; const view = b.dataset.act === 'view', f = (t.files || []).find(x => String(x.id) === b.dataset.tkf);
+    const w = view ? window.open('', '_blank') : null;
+    try {
+      const res = await fetch(`/dash/ticket-docs/files/${b.dataset.tkf}${view ? '?view=1' : ''}`, { headers: { Authorization: 'Bearer ' + S.token } });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not open the file');
+      const blob = await res.blob(); if (w) { const url = URL.createObjectURL(blob); w.location = url; setTimeout(() => URL.revokeObjectURL(url), 60000); } else saveBlob(blob, f ? f.name : 'file');
+    } catch (er) { if (w) w.close(); toast(er.message); }
+  });
 }
 
 /* ============ time rules (billing blocks, half-hour rounding, equipment) ============ */
@@ -2242,12 +2295,13 @@ MODULES.push({
       if (s.v == null || en.v == null) return toast('Enter a start and end time.');
       if (!equipment.length) return toast('Check at least one piece of equipment.');
       if (!notes) return toast('Notes are required on every entry.');
-      const tkr = TK.collect(); TK.showErrors(tkr.errors);
-      if (tkr.errors.length) return toast('Finish the field ticket before saving time.');
+      const tkr = TK.collect();
+      if (tkr.errors.length) { TK.open(tkr.errors); return toast('Finish the field ticket before saving time.'); }
       const segs = splitDays(s.v, en.v), btn = $('#t-save'); btn.disabled = true;
       try {
-        const r = await api('/dash/entries', { method: 'POST', body: { date, jobNumber: job, userIds: S.crew.map(c => Number(c.id)), start: s.v, end: en.v, notes, equipment, rank: $('#t-rank').value, ticket: { values: tkr.values } } });
-        toast(`Saved ${S.crew.length} ${S.crew.length === 1 ? 'person' : 'people'} · ${fmtH(S.crew.length * sum(segs, x => x.h))} hrs${segs.length > 1 ? ' · split into ' + segs.length + ' blocks' : ''}`);
+        const r = await api('/dash/entries', { method: 'POST', body: { date, jobNumber: job, userIds: S.crew.map(c => Number(c.id)), start: s.v, end: en.v, notes, equipment, rank: $('#t-rank').value, ticket: { values: tkr.values, files: TK.files.length } } });
+        let bad = 0; if (r.ticketId) for (const [i, f] of TK.files.entries()) { $('#t-sum').textContent = `Uploading ${f.name} (${i + 1} of ${TK.files.length})…`; try { await tkUpload(r.ticketId, f); } catch (er) { bad++; toast(`${f.name}: ${er.message}`); } }
+        toast(`Saved ${S.crew.length} ${S.crew.length === 1 ? 'person' : 'people'} · ${fmtH(S.crew.length * sum(segs, x => x.h))} hrs${segs.length > 1 ? ' · split into ' + segs.length + ' blocks' : ''}${bad ? ` · ${bad} photo${bad === 1 ? '' : 's'} didn't upload` : ''}`);
         S.crew = []; crew(); $('#t-notes').value = ''; $('#tf').querySelectorAll('input[data-eq]').forEach(i => i.checked = false); TK.reset(); $('#t-emp').focus();
         await reloadLive();
       } catch (er) { toast(er.message); }
