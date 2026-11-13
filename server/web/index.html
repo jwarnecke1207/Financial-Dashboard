@@ -11012,6 +11012,7 @@ MODULES.push({
       <form id="in-f" style="margin-top:12px">
       ${sec('Job information', row(tx('date_reported', 'Date reported', { type: 'date', w: '0 1 170px' }), tx('job_no', 'Job number', { w: '0 1 220px', ph: 'Search: job #, street, town' }), tx('job_name', 'Job name'), tx('customer', 'Customer'))
         + row(tx('location', 'Location of incident (address & GPS)', { w: '1 1 100%' }))
+        + (edit ? '<div style="margin:-4px 0 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn sm" type="button" id="in-gpsgo">Find GPS for this address</button><span class="small mute" id="in-gpsmsg"></span></div>' : '')
         + (has('county_state', 'highway') ? row(tx('county_state', 'County / State (first form)'), tx('highway', 'Highway (MVA info only, first form)')) : '')
         + row(tx('completed_by', 'Person completing report'), tx('reported_to_safety', 'Time / date reported to Safety Dept', { type: 'datetime-local', w: '0 1 230px' }), tx('asset_ref', 'Fleet # involved', { w: '0 1 160px', list: 'in-assets', ph: '1-8034' }))
         + `<datalist id="in-assets">${(this.d.assets || []).map(a => `<option value="${esc(a.ref)}">${esc(a.name)}</option>`).join('')}</datalist>`)}
@@ -11074,6 +11075,24 @@ MODULES.push({
     this.wireFiles(d, r);
     if (!edit) return;
     const set = (k, v) => { const i = d.querySelector(`[data-k="${k}"]`); if (i && v != null) i.value = v; };
+    /* GPS for the address in Location of incident (the owner, 2026-11-13): the button, or by itself when the address is typed and the GPS box is
+       empty. The coordinates go beside the address and into the GPS box; they save with the report. */
+    const gpsGo = async auto => {
+      const loc = d.querySelector('[data-k="location"]'), gps = d.querySelector('[data-k="gps"]'), msg = $('#in-gpsmsg', d); if (!loc || !msg) return;
+      const addr = loc.value.replace(/\s*\(?\s*-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+\s*\)?\s*$/, '').trim();
+      if (!addr) { if (!auto) toast('Type the address in Location of incident first'); return; }
+      msg.textContent = 'Looking it up…';
+      try {
+        const g = await api('/dash/incidents/gps?q=' + encodeURIComponent(addr));
+        if (g.none) { msg.textContent = 'No match for that address. Check the spelling, or add the town.'; return; }
+        const ll = `${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}`;
+        loc.value = `${addr} (${ll})`; if (gps) gps.value = ll;
+        [loc, gps].forEach(i => i && i.dispatchEvent(new Event('input', { bubbles: true })));
+        msg.innerHTML = `${g.exact ? '✓ Found' : 'Closest match (street or town only, so check it)'}: ${esc(g.found)} <a class="btn sm" href="https://www.google.com/maps?q=${encodeURIComponent(ll)}" target="_blank" rel="noopener">Check it on a map</a>`;
+      } catch (e) { msg.textContent = e.message; }
+    };
+    if ($('#in-gpsgo', d)) $('#in-gpsgo', d).onclick = () => gpsGo(false);
+    d.querySelector('[data-k="location"]')?.addEventListener('change', () => { if (!d.querySelector('[data-k="gps"]')?.value.trim()) gpsGo(true); });
     combo($('#in-emp', d), async q => q.trim().length < 2 ? [] : (await api('/dash/incidents/people?q=' + encodeURIComponent(q.trim()))).map(p => ({ value: p, label: p.name, sub: `${p.ext ? '#' + p.ext : 'no employee #'} · ${p.comp || ''} ${p.rank || ''}${p.active ? '' : ' · inactive'}` })),
       it => { const p = it.value; set('emp_name', p.name); set('emp_no', p.ext || ''); if (p.isn) set('isn_no', p.isn); if (!d.querySelector('[data-k="exp_bobcat"]').value) set('exp_bobcat', inTenure(p.start)); $('#in-emp', d).value = ''; });
     safetyJobBox(d.querySelector('[data-k="job_no"]'), '/dash/incidents', j => { set('job_no', j.job); set('job_name', j.name); if (j.customer) set('customer', j.customer); });

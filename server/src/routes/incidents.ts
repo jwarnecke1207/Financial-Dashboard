@@ -8,6 +8,7 @@ import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { readFirstCall } from "../firstCall";
 import { incidentPdf } from "../incidentPdf";
 import { HttpError } from "../shared";
+import { lookUp, mapsOn } from "../maps";
 
 /*
   Incident reports: the Safety department's "First Call for Incident/Accident Reporting" form, filled in on the dashboard instead of
@@ -85,6 +86,23 @@ incidentsRouter.get("/jobs", handle((req) => {
   who(req, true);
   return findJobs(str(req.query.q, 80));
 }));
+
+/* GPS for the place it happened (the owner, 2026-11-13: "search the GPS coordinates of the address that they place in the 'Location of
+   Incident' box"): the typed address looked up on Azure Maps, the same lookup the job and permit maps use. Nothing is saved here; the form
+   puts the coordinates beside the address and in the GPS box, and they save with the report. */
+incidentsRouter.get("/gps", async (req, res) => {
+  try {
+    who(req, true);
+    const q = str(req.query.q, 200).replace(/\(?\s*-?\d{1,3}\.\d+\s*,\s*-?\d{1,3}\.\d+\s*\)?/g, " ").replace(/\s+/g, " ").trim(); // (coordinates already in the box are left out)
+    if (!q) throw new HttpError(400, "Type the address in Location of incident first");
+    if (!mapsOn()) throw new HttpError(503, "The address lookup isn't turned on (it needs the Azure Maps key on the server)");
+    const g = await lookUp({ query: q });
+    res.json(g ? { lat: g.lat, lon: g.lon, exact: g.exact, found: g.found } : { none: true });
+  } catch (e) {
+    if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
+    console.log(`Incident GPS lookup: ${(e as Error).message}`); res.status(502).json({ error: "The address lookup didn't answer. Try again in a minute." });
+  }
+});
 
 incidentsRouter.get("/people", handle((req) => {
   who(req, true);
