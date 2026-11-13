@@ -449,7 +449,8 @@ a.btn{text-decoration:none;color:var(--ink);display:inline-flex;align-items:cent
 .rb-dragging{opacity:.35}
 .rb-tray{border-style:dashed}
 .rb-savebar{position:sticky;bottom:0;z-index:6;display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:14px;padding:10px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom, 0px));background:var(--panel);border:1px solid var(--accent);border-radius:10px;box-shadow:0 -6px 20px rgba(0,0,0,.12)}
-.rb-chk td{vertical-align:top}.rb-chk input{width:100%;min-width:180px}
+.rb-chk td{vertical-align:top}
+.fs-btns{display:inline-flex;gap:4px;margin:4px 0 0 6px;vertical-align:middle;flex-wrap:wrap}.rb-chk input{width:100%;min-width:180px}
 </style>
 
 <div class="app">
@@ -477,6 +478,20 @@ const fmtT = m => { if (m == null) return ''; if (m === 1440) return '12:00 AM';
 const parseT = v => { if (!v) return null; const [h, m] = v.split(':').map(Number); return h * 60 + m; };
 const key = s => String(s).replace(/[^A-Za-z0-9_\-.~:@+]/g, '_').slice(0, 190);
 const custCode = id => { const p = String(id).split('-'); return p.length >= 3 && /^\d+$/.test(p[0]) ? p[1] : p[0]; };
+/* A field that used to save the moment it changed gets its own Save and Cancel beside it instead (the owner, 2026-11-13: "make the save
+   button standard on just about everything"). save() does the writing and throws on failure; Cancel puts the field back as it was. Leaving
+   the page with one showing warns once (go(), beforeunload: .fs-btns). */
+function fieldSave(el, save) {
+  if (!el || el.nextElementSibling?.classList.contains('fs-btns')) return;
+  const span = document.createElement('span'); span.className = 'fs-btns';
+  span.innerHTML = '<button type="button" class="btn sm pri">Save</button><button type="button" class="btn sm">Cancel</button>'; el.after(span);
+  const [sv, cn] = span.querySelectorAll('button');
+  const reset = () => { if (el.type === 'checkbox') el.checked = el.defaultChecked; else if (el.tagName === 'SELECT') { const d = [...el.options].find(o => o.defaultSelected) || el.options[0]; el.value = d ? d.value : ''; } else el.value = el.defaultValue; span.remove(); };
+  const keep = () => { if (el.type === 'checkbox') el.defaultChecked = el.checked; else if (el.tagName === 'SELECT') [...el.options].forEach(o => { o.defaultSelected = o.value === el.value; }); else el.defaultValue = el.value; };
+  sv.onclick = async ev => { ev.preventDefault(); ev.stopPropagation(); sv.disabled = true; try { await save(); keep(); span.remove(); } catch (e) { sv.disabled = false; toast(e.message); } };
+  cn.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); reset(); };
+}
+const fieldsWaiting = () => !!document.querySelector('#main .fs-btns, #layer .fs-btns');
 const toast = msg => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2600); };
 const debounce = (fn, ms = 160) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 /* Light or dark (the owner, 2026-11-12, in the ✎ menu): kept on this device; 'auto' follows the device's setting */
@@ -1212,7 +1227,7 @@ new MutationObserver(() => navDraw()).observe(document.getElementById('layer') |
 function go(id, back) {
   if (S.chosen && S.uid && S.annNudged !== S.uid) { S.annNudged = S.uid; setTimeout(annNudge, 1200); } // (once a sign-in: announcements for someone with no Home)
   if (!drawerMayClose()) return; // a panel with unsaved changes (Roles and access): warned once, the next try goes ahead
-  if (S.view?.unsaved?.() && id !== S.view.id) { if (!S.leaveArmed) { S.leaveArmed = true; toast('Some changes aren\'t saved yet. Press Save (or Cancel), or go again to leave without saving.'); return; } S.view.discard?.(); } S.leaveArmed = false;
+  if ((S.view?.unsaved?.() || fieldsWaiting()) && id !== S.view?.id) { if (!S.leaveArmed) { S.leaveArmed = true; toast('Some changes aren\'t saved yet. Press Save (or Cancel), or go again to leave without saving.'); return; } S.view.discard?.(); } S.leaveArmed = false;
   S.navBack = !!back || !!S.keepFilters; S.keepFilters = false; // going back to a page keeps the filters it had (the owner, 2026-11-11); opening it fresh sets them as usual; a Needs-your-attention line sets them (keepFilters)
   if (id === 'access') id = 'logins'; // the Access page was folded into Logins (2026-11-10): old links and bookmarks
   const ok = allowedModules(); if (!ok.includes(id)) id = ok[0];
@@ -1301,6 +1316,7 @@ function verBar() {
 setInterval(verCheck, 5 * 60e3);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') verCheck(); });
 window.addEventListener('focus', verCheck);
+window.addEventListener('beforeunload', e => { if (S.view?.unsaved?.() || fieldsWaiting()) { e.preventDefault(); e.returnValue = ''; } }); // any page with changes waiting for Save
 window.addEventListener('beforeunload', e => { if (typeof oqm !== 'undefined' && oqm.drafts && Object.keys(oqm.drafts).length) { e.preventDefault(); e.returnValue = ''; } }); // unsaved OQ Matrix ticks
 /* a person's own required tasks (their OQ panel): take one off, add one from the list, or undo either */
 document.addEventListener('click', async e => {
@@ -2789,7 +2805,7 @@ function jmDraw() {
   if (c) {
     JM.home = L.marker([c[0], c[1]], { icon: L.divIcon({ className: '', html: '<div class="jm-home"><span>⌂</span></div>', iconSize: [30, 40], iconAnchor: [15, 38], popupAnchor: [0, -34] }), interactive: live, draggable: live && ed, keyboard: false, zIndexOffset: -1000 })
       .bindPopup(`<b>${set ? 'Job location' : 'Job address'}</b><br>${set ? `Placed by hand${JM.d.pinBy ? ' by ' + esc(JM.d.pinBy) : ''}${JM.d.pinAt ? ' on ' + fmtD(JM.d.pinAt.slice(0, 10)) : ''}` : esc(JM.d.place || JM.job?.id || '')}${!set && !c[2] ? '<br><span class="small mute">Placed by the street or town only, so it may be off.</span>' : ''}${ed ? `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap"><button class="btn sm" data-jm="pin:0">Move it</button>${set ? '<button class="btn sm" data-jm="pinclear:0">Use the address again</button>' : ''}</div>` : ''}`).addTo(JM.map);
-    if (live && ed) JM.home.on('dragend', ev => { const ll = ev.target.getLatLng(); jmPinSave([+ll.lat.toFixed(7), +ll.lng.toFixed(7)]); });
+    if (live && ed) JM.home.on('dragend', ev => { const ll = ev.target.getLatLng(), p = [+ll.lat.toFixed(7), +ll.lng.toFixed(7)]; if (JM.st?.mode !== 'pin') jmStart({ mode: 'pin' }); JM.st.pin = p; JM.home?.setLatLng(p); jmBarDraw(); }); // (saved with Save location)
   }
   const off = jmSpread(); JM.spreadSig = JSON.stringify([...off]);
   for (const x of JM.d.items) {
@@ -2874,7 +2890,7 @@ function jmMapClick(e) {
   if (st.mode === 'line') { st.pts.push(p); jmPre(); jmBarDraw(); }
   else if (st.mode === 'event') { const h = jmSnap(p); jmForm({ kind: 'event', type: st.type, coords: h.at, line_id: h.line, event_date: TODAY, details: {} }); }
   else if (st.mode === 'move') { const h = jmSnap(p); st.at = h.at; st.line = h.line; jmPre(); jmBarDraw(); }
-  else if (st.mode === 'pin') jmPinSave(p);
+  else if (st.mode === 'pin') { st.pin = p; JM.home?.setLatLng(p); jmBarDraw(); } // the pin waits for Save location (the owner, 2026-11-13: Save buttons)
 }
 /** where the job is, placed by hand (null: take it off, so the address lookup places it again) */
 async function jmPinSave(p) {
@@ -2914,13 +2930,14 @@ function jmBarDraw() {
   el.innerHTML = st.mode === 'free' ? `<div><b>Drawing freehand</b> ${sel(JM_LINE)} <span>${len}</span></div><div class="jm-help">${st.pan ? 'Drag to move the map, then tap ✏️ Draw to keep drawing.' : 'Drag along the route with your finger or the mouse. Lift and drag again to keep going from the end.'}</div><div class="jm-btns"><button type="button" data-jmb="pan">${st.pan ? '✏️ Draw' : '✋ Move map'}</button><button type="button" data-jmb="unstroke"${st.strokes.length ? '' : ' disabled'}>Undo last stroke</button><button type="button" class="pri" data-jmb="finish"${n > 1 ? '' : ' disabled'}>Finish</button><button type="button" data-jmb="cancel">Cancel</button></div>`
     : st.mode === 'line' ? `<div><b>Drawing a line</b> ${sel(JM_LINE)} <span>${n} point${n === 1 ? '' : 's'} · ${len}</span></div><div class="jm-help">Tap the map to add points along the route. Drag a point to move it, tap it to take it out.</div><div class="jm-btns"><button type="button" data-jmb="undo"${n ? '' : ' disabled'}>Undo point</button><button type="button" class="pri" data-jmb="finish"${n > 1 ? '' : ' disabled'}>Finish</button><button type="button" data-jmb="cancel">Cancel</button></div>`
     : st.mode === 'event' ? `<div><b>Adding</b> ${sel(JM_EV)}</div><div class="jm-help">Tap the map where it is. Near a line it snaps onto it. Keep tapping to add more.</div><div class="jm-btns"><button type="button" class="pri" data-jmb="cancel">Done</button></div>`
-    : st.mode === 'pin' ? `<div><b>Placing the job pin</b></div><div class="jm-help">Tap the map where the job is. You can also drag the red pin.</div><div class="jm-btns"><button type="button" data-jmb="cancel">Cancel</button></div>`
+    : st.mode === 'pin' ? `<div><b>Placing the job pin</b></div><div class="jm-help">${st.pin ? 'Not saved yet: press Save location, or tap or drag again to move it.' : 'Tap the map where the job is. You can also drag the red pin.'}</div><div class="jm-btns"><button type="button" data-jmb="cancel">Cancel</button>${st.pin ? '<button type="button" class="pri" data-jmb="pinsave">Save location</button>' : ''}</div>`
     : st.mode === 'points' ? `<div><b>Moving the points of ${esc(jmName(st.item))}</b> <span>${len}</span></div><div class="jm-help">Drag a white point to move it, tap it to take it out. Drag or tap a small point to add one there.</div><div class="jm-btns"><button type="button" class="pri" data-jmb="save">Save</button><button type="button" data-jmb="cancel">Cancel</button></div>`
     : `<div><b>Moving ${esc(jmName(st.item))}</b>${jmWhere(st.at, st.line) ? ' · ' + esc(jmWhere(st.at, st.line)) : ''}</div><div class="jm-help">Drag it, or tap the map where it goes.</div><div class="jm-btns"><button type="button" class="pri" data-jmb="save">Save</button><button type="button" data-jmb="cancel">Cancel</button></div>`;
 }
 async function jmBarAct(a) {
   const st = JM.st; if (!st) return;
   if (a === 'cancel') return jmStop();
+  if (a === 'pinsave') return st.pin ? jmPinSave(st.pin) : undefined;
   if (a === 'undo') { st.pts.pop(); jmPre(); jmBarDraw(); return; }
   if (a === 'unstroke') { st.pts.length = st.strokes.pop() ?? 0; jmPre(); jmBarDraw(); return; }
   if (a === 'pan') { st.pan = !st.pan; jmPanSet(); jmBarDraw(); return; }
@@ -4633,8 +4650,7 @@ MODULES.push({
     root.addEventListener('change', async e => {
       const s = e.target.closest('select[data-mv]'); if (!s || !s.value) return;
       const id = s.dataset.mv, to = s.value, week = cq.week;
-      try { await api('/dash/crew-moves', { method: 'PUT', body: { week, userId: Number(id), crewKey: to === 'auto' ? null : to } }); if (cq.movesWeek === week) { if (to === 'auto') delete cq.moves[id]; else cq.moves[id] = to; } toast(to === 'auto' ? 'Back to the automatic crew' : 'Moved'); this.update(); }
-      catch (er) { toast(er.message); s.value = ''; }
+      fieldSave(s, async () => { await api('/dash/crew-moves', { method: 'PUT', body: { week, userId: Number(id), crewKey: to === 'auto' ? null : to } }); if (cq.movesWeek === week) { if (to === 'auto') delete cq.moves[id]; else cq.moves[id] = to; } toast(to === 'auto' ? 'Back to the automatic crew' : 'Moved'); setTimeout(() => this.update(), 0); });
     });
     this.empOpts = null; this.loadLineup();
     api('/dash/crew-names').then(d => { cq.names = d.names || {}; this.update(); }).catch(() => { });
@@ -4676,7 +4692,7 @@ MODULES.push({
     $('#cr-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) this.previewLineup(f); };
     el.onchange = async e => {
       const s = e.target.closest('select[data-lu]'); if (!s) return;
-      try { await api('/dash/crew-lineup/' + encodeURIComponent(s.dataset.lu), { method: 'PATCH', body: { userId: s.value ? Number(s.value) : null } }); toast('Foreman updated'); this.loadLineup(); } catch (er) { toast(er.message); }
+      fieldSave(s, async () => { await api('/dash/crew-lineup/' + encodeURIComponent(s.dataset.lu), { method: 'PATCH', body: { userId: s.value ? Number(s.value) : null } }); toast('Foreman updated'); setTimeout(() => this.loadLineup(), 0); });
     };
   },
   async previewLineup(file) {
@@ -4768,11 +4784,12 @@ MODULES.push({
         <span style="flex:1"></span><button class="btn" data-lt="day">Daily lineup</button><button class="btn" data-lt="map">Map</button><button class="btn" data-lt="cal">Calendar</button><button class="btn" data-lt="bore">Bore rigs</button></div>
       <h2 id="lu-title" style="margin:0 0 12px"></h2>
       <datalist id="lu-types">${LU_TYPES.map(t => `<option value="${t}">`).join('')}</datalist><datalist id="lu-emps">${[...S.EMPS.values()].filter(e => !e.term).map(e => `<option value="${esc(e.name)}" label="${e.ext ? '#' + esc(e.ext) : 'no employee #'}${e.rank ? ' · ' + esc(e.rank) : ''}">`).join('')}</datalist><datalist id="lu-lvs"></datalist>
-      <div id="lu-body"></div>`;
-    const setDay = d => { if (!d) return; this.flush(); lq.date = d; this.load(); };
+      <div id="lu-body"></div><div id="lu-savebar" class="rb-savebar" style="display:none"><b></b><span style="flex:1"></span><button class="btn" id="lu-cancel">Cancel</button><button class="btn pri" id="lu-save">Save</button></div>`;
+    $('#lu-save').onclick = () => this.saveAll(); $('#lu-cancel').onclick = () => { this.timers.clear(); this.saveBar(); toast('Changes dropped'); this.load(); };
+    const setDay = d => { if (!d || !this.leaveOk()) return; lq.date = d; this.load(); };
     $('#lu-date').onchange = e => setDay(e.target.value);
     $('#lu-prev').onclick = () => setDay(addDays(lq.date, lq.tab === 'day' || lq.tab === 'map' ? -1 : -7)); $('#lu-next').onclick = () => setDay(addDays(lq.date, lq.tab === 'day' || lq.tab === 'map' ? 1 : 7)); $('#lu-today').onclick = () => setDay(TODAY);
-    root.querySelectorAll('[data-lt]').forEach(b => b.onclick = () => { this.flush(); lq.tab = b.dataset.lt; this.load(); });
+    root.querySelectorAll('[data-lt]').forEach(b => b.onclick = () => { if (!this.leaveOk()) return; lq.tab = b.dataset.lt; this.load(); });
     $('#lu-xl').onclick = async () => {
       try { const r = await fetch('/dash/lineup/export?week=' + weekStart(lq.date), { headers: { Authorization: 'Bearer ' + S.token } }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Download failed');
         saveBlob(await r.blob(), `lineup-week-of-${weekStart(lq.date)}.xlsx`); } catch (e) { toast(e.message); }
@@ -4927,9 +4944,17 @@ MODULES.push({
     if (tr) this.markRow(tr, s.crews[+tr.dataset.r] || {});
     this.queue(card.dataset.sec, () => this.saveSection(+card.dataset.sec));
   },
-  queue(k, fn) { clearTimeout(this.timers.get(k)?.t); this.timers.set(k, { t: setTimeout(() => { this.timers.delete(k); fn(); }, 700), fn }); },
-  /* save anything still waiting (before changing day or page) */
-  flush() { for (const [k, v] of this.timers || []) { clearTimeout(v.t); this.timers.delete(k); v.fn(); } },
+  /* Changes wait for Save (the owner, 2026-11-13: "make the save button standard"): each area (or bore rig) with changes is kept here until
+     the Save bar's Save; Cancel loads the day again. Changing day, tab or page with changes waiting warns once. */
+  queue(k, fn) {
+    this.timers.set(k, { fn }); this.saveBar();
+    const st = document.querySelector(String(k).startsWith('rig') ? `[data-rig="${String(k).slice(3)}"] [data-st]` : `[data-sec="${k}"] [data-st]`); if (st) st.innerHTML = '<span style="color:var(--warn)">Not saved yet</span>';
+  },
+  async saveAll() { const list = [...this.timers]; this.timers.clear(); for (const [, v] of list) await v.fn(); this.saveBar(); if (list.length) toast('Saved'); },
+  saveBar() { const b = $('#lu-savebar'), n = this.timers?.size || 0; if (!b) return; b.style.display = n ? 'flex' : 'none'; b.querySelector('b').textContent = `${n} ${n === 1 ? 'area' : 'areas'} with changes not saved yet`; },
+  unsaved() { return !!this.timers?.size; },
+  discard() { this.timers?.clear(); },
+  leaveOk() { if (!this.timers?.size) return true; if (!this.leaveArmed) { this.leaveArmed = true; toast('Some changes aren\'t saved yet. Press Save (or Cancel), or try again to leave without saving.'); return false; } this.leaveArmed = false; this.timers.clear(); this.saveBar(); return true; },
   async saveSection(i, redraw) {
     const s = this.day.sections[i], st = document.querySelector(`[data-sec="${i}"] [data-st]`), date = this.day.date;
     if (st) st.textContent = 'Saving…';
@@ -4952,6 +4977,7 @@ MODULES.push({
     }
     const selTr = t.closest('#lu-body [data-sec] .lu-crew[data-r]');
     if (selTr) { this.sel = `${lq.date}:${selTr.closest('[data-sec]').dataset.sec}:${selTr.dataset.r}`; document.querySelectorAll('#lu-body .lu-crew.lu-sel').forEach(x => x !== selTr && x.classList.remove('lu-sel')); selTr.classList.add('lu-sel'); }
+    if ((t.closest('[data-lstart]') || t.closest('[data-lcopy]')) && this.timers.size) await this.saveAll(); // (the day is loaded again after these)
     if (t.closest('[data-lstart]')) { try { const r = await api(`/dash/lineup/day/${lq.date}/start`, { method: 'POST', body: {} }); toast(`${r.crews} crews in ${r.areas} area${r.areas === 1 ? '' : 's'} brought in with their LV #, foreman and phone${r.from ? ` from ${fmtD(r.from)}` : ''}. Fill in each row, or press ↺ on a row to bring its job and address from the day before.`); this.load(); } catch (er) { toast(er.message); } return; }
     if (t.closest('[data-lcopy]')) { try { const r = await api(`/dash/lineup/day/${lq.date}/copy`, { method: 'POST', body: { from: t.closest('[data-lcopy]').dataset.lcopy } }); toast(`Copied ${r.copied} area${r.copied === 1 ? '' : 's'}`); this.load(); } catch (er) { toast(er.message); } return; }
     if (t.closest('[data-ladd]')) {
@@ -4968,13 +4994,13 @@ MODULES.push({
       const c = s.crews[+t.closest('[data-lsub]').dataset.lsub]; if (!c) return;
       if (!DETAIL.some(k => c[k])) return toast('Fill in the row first, or press Off or Sod.');
       c.sub = 'now'; clearTimeout(this.timers.get(String(i))?.t); this.timers.delete(String(i));
-      t.closest('[data-lsub]').disabled = true; await this.saveSection(i, true); return;
+      t.closest('[data-lsub]').disabled = true; this.saveBar(); await this.saveSection(i, true); return;
     }
     if (t.closest('[data-loff]')) {
       const b = t.closest('[data-loff]'), c = s.crews[+b.dataset.loff]; if (!c) return;
       DETAIL.forEach(k => { c[k] = ''; }); c.address = b.dataset.kind; c.sub = 'now'; clearTimeout(this.timers.get(String(i))?.t); this.timers.delete(String(i));
       card.querySelectorAll('[data-loff],[data-lsub]').forEach(x => { if (x.dataset.loff === b.dataset.loff || x.dataset.lsub === b.dataset.loff) x.disabled = true; });
-      await this.saveSection(i, true); return;
+      this.saveBar(); await this.saveSection(i, true); return;
     }
     if (t.closest('[data-lfill]')) { if (fill(s.crews[+t.closest('[data-lfill]').dataset.lfill])) redraw(); return; }
     if (t.closest('[data-lfillall]')) { let n = 0; s.crews.forEach(c => { if (!DETAIL.some(k => c[k]) && fill(c)) n++; }); toast(n ? `Filled ${n} row${n === 1 ? '' : 's'} from the day before` : 'No empty rows with an earlier day to fill from'); if (n) redraw(); return; }
@@ -5069,7 +5095,7 @@ MODULES.push({
   async boreClick(e) {
     const t = e.target, b = this.bore;
     if (t.closest('[data-bcopy]')) { try { const r = await api(`/dash/lineup/bore/${b.week}/copy`, { method: 'POST', body: { from: t.closest('[data-bcopy]').dataset.bcopy } }); toast(`Started ${r.copied} rig${r.copied === 1 ? '' : 's'}`); this.load(); } catch (er) { toast(er.message); } return; }
-    if (t.closest('[data-badd]')) { b.rigs.push({ id: null, name: '', cells: b.rows.map(() => Array(6).fill('')) }); this.drawBore(); this.saveRig(b.rigs.length - 1); return; }
+    if (t.closest('[data-badd]')) { b.rigs.push({ id: null, name: '', cells: b.rows.map(() => Array(6).fill('')) }); this.drawBore(); const k = b.rigs.length - 1; this.queue('rig' + k, () => this.saveRig(k)); return; }
     const card = t.closest('[data-rig]'); if (!card || !t.closest('[data-bdel]')) return;
     const btn = t.closest('[data-bdel]'), i = +card.dataset.rig; if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'Click again to remove'; return; }
     clearTimeout(this.timers.get('rig' + i)?.t); this.timers.delete('rig' + i);
@@ -6948,11 +6974,11 @@ MODULES.push({
     const payCols = (p, b) => { const w = v => b ? `<b>${v}</b>` : v; return `<td class="num"${p.dbl ? ' style="color:var(--accent-text)"' : ''}>${p.dbl ? w(fmtH(p.dbl)) : ''}</td><td class="num"${p.ot + p.dt ? ' style="color:#d9480f"' : ''}>${p.ot + p.dt ? w(fmtH(p.ot + p.dt)) : ''}</td>${d.money !== false ? `<td class="num">${p.pd ? w(money(p.pd)) : ''}</td><td class="num">${p.rig ? w(money(p.rig)) : ''}</td>` : `<td class="num">${p.pdDays ? w((n => n + ' day' + (n === 1 ? '' : 's'))(p.pdDays)) : ''}</td><td class="num">${p.rigH ? w(fmtH(p.rigH) + ' h') : ''}</td>`}`; };
     const ap = d.approval, state = ap ? (ap.valid ? 'yes' : 'changed') : 'no';
     el.innerHTML = `<div class="card" style="margin-bottom:14px;border:2px solid ${state === 'yes' ? 'var(--good)' : x.missing ? 'var(--bad)' : state === 'changed' ? 'var(--warn)' : 'var(--line)'}">
-        <label style="display:flex;gap:10px;align-items:flex-start;cursor:${d.canApprove || state === 'yes' ? 'pointer' : 'not-allowed'};font-size:15px"><input type="checkbox" id="ap-ok" ${state === 'yes' ? 'checked' : ''} ${(d.canApprove || (state !== 'no' && ed)) ? '' : 'disabled'} style="margin-top:3px;width:18px;height:18px">
-          <span><b>Approved:</b> the payroll for <b>${esc(x.area)}</b>, week of ${fmtD(x.week)} · ${fmtH(x.hours)} hrs · ${x.rows.length} people
-          <div class="small" style="margin-top:3px;color:${state === 'yes' ? 'var(--good)' : x.missing ? 'var(--bad)' : 'var(--mute)'}">${state === 'yes' ? `Approved by ${esc(ap.by)} ${fmtD(String(ap.at).slice(0, 10))}. Untick to take it back.`
+        <div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap;font-size:15px"><span style="flex:none">${state === 'yes' ? `<button class="btn" data-apgo="0" ${ed ? '' : 'disabled'}>Undo approval</button>` : `<button class="btn pri" data-apgo="1" ${d.canApprove ? '' : 'disabled'}>Approve</button>`}</span>
+          <span style="flex:1 1 240px;min-width:0"><b>${state === 'yes' ? 'Approved' : 'Approve'}:</b> the payroll for <b>${esc(x.area)}</b>, week of ${fmtD(x.week)} · ${fmtH(x.hours)} hrs · ${x.rows.length} people
+          <div class="small" style="margin-top:3px;color:${state === 'yes' ? 'var(--good)' : x.missing ? 'var(--bad)' : 'var(--mute)'}">${state === 'yes' ? `Approved by ${esc(ap.by)} ${fmtD(String(ap.at).slice(0, 10))}. Undo approval takes it back.`
             : state === 'changed' ? `Approved by ${esc(ap.by)}, but time changed since. Check it and approve it again.`
-            : x.missing ? `Can't be approved yet: ${x.missing} day${x.missing === 1 ? ' is' : 's are'} missing. Every weekday needs time or a 0.` : d.waitFriday ? 'A week can be approved from its Friday on.' : !ed ? 'You can look but not approve.' : 'Everyone is accounted for. Tick to approve.'}</div></span></label></div>
+            : x.missing ? `Can't be approved yet: ${x.missing} day${x.missing === 1 ? ' is' : 's are'} missing. Every weekday needs time or a 0.` : d.waitFriday ? 'A week can be approved from its Friday on.' : !ed ? 'You can look but not approve.' : 'Everyone is accounted for. Press Approve.'}</div></span></div></div>
       ${x.missing && ed ? `<div class="notice small" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">Click a red <b>Missing</b> to enter a 0 for that day, with the reason: <select id="ap-reason" class="in" style="width:auto;padding:4px 8px">${d.reasons.map(r => `<option${r === aq.reason ? ' selected' : ''}>${esc(r)}</option>`).join('')}</select> <span class="mute">Or have the foreman enter the time on Time Entry.</span></div>` : ''}
       ${(d.checks || []).length ? `<div class="notice small" style="margin:10px 0;border-color:var(--warn)"><b>Things to check before approving (${d.checks.length})</b> <span class="mute">· pointed out to help; they don't stop approval</span>
         <ul style="margin:6px 0 0;padding-left:4px;list-style:none">${d.checks.map(c => `<li style="margin:5px 0;display:flex;gap:8px;align-items:flex-start"><span aria-hidden="true" style="flex:none;width:8px;height:8px;border-radius:50%;margin-top:6px;background:${c.tone === 'bad' ? 'var(--bad)' : c.tone === 'warn' ? 'var(--warn)' : 'var(--info)'}"></span>
@@ -7025,6 +7051,7 @@ MODULES.push({
   },
   async click(e) {
     const t = e.target;
+    const ag = t.closest('[data-apgo]'); if (ag) { ag.disabled = true; return this.approveGo(ag.dataset.apgo === '1'); }
     const add = t.closest('[data-zadd]'); if (add) { const [u, d] = add.dataset.zadd.split('|'); add.disabled = true; return this.mark([[+u, d]]); }
     const day = t.closest('[data-zday]'); if (day) { e.preventDefault(); const dd = day.dataset.zday, i = this.d.data.days.indexOf(dd); return this.mark(this.d.data.rows.filter(r => r.cells[i].st === 'missing').map(r => [r.id, dd])); }
     const rm = t.closest('[data-zrm]'); if (rm) { e.preventDefault(); const [u, d] = rm.dataset.zrm.split('|'); try { await api('/dash/day-marks', { method: 'DELETE', body: { userId: +u, date: d } }); this.load(); } catch (er) { toast(er.message); } return; }
@@ -7052,8 +7079,10 @@ MODULES.push({
   },
   async change(e) {
     if (e.target.id === 'ap-reason') { aq.reason = e.target.value; return; }
-    if (e.target.id !== 'ap-ok') return;
-    try { await api('/dash/approval/approve', { method: 'POST', body: { area: this.d.area, week: this.d.week, approve: e.target.checked } }); toast(e.target.checked ? `Approved ${this.d.area}, week of ${fmtD(this.d.week)}` : 'Approval taken off'); }
+  },
+  /* Approve / Undo approval are buttons (the owner, 2026-11-13: Save buttons standard; it was a tick box that saved when ticked) */
+  async approveGo(yes) {
+    try { await api('/dash/approval/approve', { method: 'POST', body: { area: this.d.area, week: this.d.week, approve: yes } }); toast(yes ? `Approved ${this.d.area}, week of ${fmtD(this.d.week)}` : 'Approval taken off'); }
     catch (er) { toast(er.message); }
     this.load();
   },
@@ -7324,7 +7353,7 @@ MODULES.push({
     const add = $('#lent-add');
     if (add) combo(add, async q => q.trim().length < 2 ? [] : (await api('/dash/users?q=' + encodeURIComponent(q))).map(u => ({ value: u, label: u.name, sub: `${u.username} · ${u.company || 'no company'}${u.role === 'admin' ? ' · full access (already has it)' : ''}` })), async it => {
       add.value = ''; if (r.keep.some(k => k.id === it.value.id)) return;
-      await this.saveEntry({ paused: true, keep: [...r.keep.map(k => k.id), it.value.id] }, `${it.value.name} keeps Time Entry.`);
+      add.value = it.value.name; fieldSave(add, () => this.saveEntry({ paused: true, keep: [...r.keep.map(k => k.id), it.value.id] }, `${it.value.name} keeps Time Entry.`));
     });
   },
   async saveEntry(body, msg) { try { await api('/dash/time-entry-rollout', { method: 'PUT', body }); toast(msg); await this.update(); } catch (er) { toast(er.message); } },
@@ -7384,7 +7413,7 @@ MODULES.push({
     if (add) combo(add, async q => q.trim().length < 2 ? [] : (await api('/dash/users?q=' + encodeURIComponent(q))).map(u => ({ value: u, label: u.name, sub: `${u.username} · ${u.company || 'no company'}${u.role === 'admin' ? ' · full access' : ''}` })), async it => {
       const u = it.value; add.value = '';
       if (u.role === 'admin') return toast(`${u.name} has full access. To give them this role, open their Change panel and pick it as their role.`);
-      try { const r = await api(`/dash/positions/${p.id}/people`, { method: 'POST', body: { id: u.id } }); toast(`${u.name} is now in ${p.name}${r.was?.length ? ` (moved from ${r.was.join(', ')}: one role each)` : ''}.${p.limit === 'company' ? ' Set their company and areas in the list.' : ''}`); await this.update(); } catch (er) { toast(er.message); }
+      add.value = u.name; fieldSave(add, async () => { const r = await api(`/dash/positions/${p.id}/people`, { method: 'POST', body: { id: u.id } }); toast(`${u.name} is now in ${p.name}${r.was?.length ? ` (moved from ${r.was.join(', ')}: one role each)` : ''}.${p.limit === 'company' ? ' Set their company and areas in the list.' : ''}`); setTimeout(() => this.update(), 0); });
     });
   },
   readPos() {
@@ -7936,7 +7965,7 @@ async function tcpPermitBox(box, id) {
 const pmTabs = cur => `<div class="bar" style="gap:6px;margin-bottom:12px" role="tablist">${[['permits', 'Permits'], ['tcp', 'Traffic Control'], ['requests', 'Permit Requests']].filter(([id]) => id === cur || allowedModules().includes(id)).map(([id, l]) => `<button class="btn${cur === id ? ' pri' : ''}" data-pmtab="${id}" role="tab" aria-selected="${cur === id}">${l}</button>`).join('')}</div>`;
 document.addEventListener('click', e => { const b = e.target.closest('[data-pmtab]'); if (b && S.view?.id !== b.dataset.pmtab) go(b.dataset.pmtab); });
 MODULES.push({
-  id: 'tcp', page: 'permits', label: 'Traffic Control', title: 'Permits',
+  id: 'tcp', rnote(n) { fieldSave(n, async () => { await api(`/dash/tcp/rentals/${n.dataset.rnote}/note`, { method: 'PUT', body: { note: n.value } }); const x = this.d.rentals.find(y => y.id === +n.dataset.rnote); if (x) x.note = n.value; toast('Note saved'); }); }, page: 'permits', label: 'Traffic Control', title: 'Permits',
   sub: 'Traffic control: whose barricades are out, when they went up and when they come off. Superintendents and foremen ask for setups and removals from their job pages.',
   async mount(root) {
     const ed = may('permits', 'edit');
@@ -7961,10 +7990,10 @@ MODULES.push({
       if (e.target.closest('[data-tcmore]')) { tq.shown += 200; return this.update(); }
     });
     root.addEventListener('change', async e => {
-      const st = e.target.closest('[data-tcst]'); if (st) { const v = st.value; st.disabled = true; return tcpSetStatus(+st.dataset.tcst, v, () => this.load()); }
-      const n = e.target.closest('[data-rnote]'); if (!n) return;
-      try { await api(`/dash/tcp/rentals/${n.dataset.rnote}/note`, { method: 'PUT', body: { note: n.value } }); const r = this.d.rentals.find(x => x.id === +n.dataset.rnote); if (r) r.note = n.value; toast('Note saved'); } catch (er) { toast(er.message); }
+      const st = e.target.closest('[data-tcst]'); if (st) return fieldSave(st, () => tcpSetStatus(+st.dataset.tcst, st.value, () => this.load()));
+      const n = e.target.closest('[data-rnote]'); if (n) this.rnote(n);
     });
+    root.addEventListener('input', e => { const n = e.target.closest('[data-rnote]'); if (n) this.rnote(n); });
     await this.load();
   },
   async load() {
@@ -8147,13 +8176,13 @@ if (!S.navBack) { cf.company = S.company || ''; cf.area = ''; } // back: keep th
       : own ? 'No report loaded yet. The office loads the NetSuite Job Profit report.' : 'No report loaded yet. Click <b>Upload NetSuite report</b> and choose the Job Profit report (.xlsx or .csv).';
     this.update();
   },
-  async toggleCount(e) {
+  toggleCount(e) {
     const cb = e.target.closest('[data-cnt]'); if (!cb) return;
-    const names = [cb.dataset.cnt], leave = !cb.checked;
-    names.forEach(n => { const r = this.data.rows.find(x => x[0] === n); if (r) r[15] = leave ? 1 : 0; });
-    this.update();
-    try { await api('/dash/job-costs/exclude', { method: 'POST', body: { jobNumbers: names, excluded: leave } }); toast(leave ? 'Left out of the calculations' : 'Counted again'); }
-    catch (er) { toast(er.message); this.load(); }
+    fieldSave(cb, async () => { // saved with its Save button (the owner, 2026-11-13)
+      const names = [cb.dataset.cnt], leave = !cb.checked;
+      await api('/dash/job-costs/exclude', { method: 'POST', body: { jobNumbers: names, excluded: leave } }); toast(leave ? 'Left out of the calculations' : 'Counted again');
+      names.forEach(n => { const r = this.data.rows.find(x => x[0] === n); if (r) r[15] = leave ? 1 : 0; }); setTimeout(() => this.update(), 0);
+    });
   },
   fillAreas() {
     const rows = (this.data?.rows || []).filter(r => !cf.company || (cf.company === '__none' ? !r[12] : r[12] === cf.company));
@@ -8376,8 +8405,7 @@ MODULES.push({
     };
     $('#inv-bt').onchange = async e => {
       const c = e.target.closest('[data-bout]'); if (!c) return; const j = this.bill.jobs.find(x => x.job === c.dataset.bout);
-      try { await api('/dash/invoices/billing/mark', { method: 'POST', body: { week: this.bill.week, jobs: [c.dataset.bout], billed: c.checked } }); if (j) j.outside = c.checked ? (S.me?.name || 'you') : ''; this.drawBilling(); this.drawTiles(); }
-      catch (er) { toast(er.message); c.checked = !c.checked; }
+      fieldSave(c, async () => { await api('/dash/invoices/billing/mark', { method: 'POST', body: { week: this.bill.week, jobs: [c.dataset.bout], billed: c.checked } }); if (j) j.outside = c.checked ? (S.me?.name || 'you') : ''; setTimeout(() => { this.drawBilling(); this.drawTiles(); }, 0); });
     };
     $('#inv-nrs').onchange = e => { INV.nrSince = e.target.value; this.drawNoRev(); };
     $('#inv-nri').onchange = e => { INV.nrInact = e.target.checked; this.drawNoRev(); };
@@ -9513,7 +9541,7 @@ MODULES.push({
       try { await api(`/dash/payroll/groups/${encodeURIComponent(code)}/members/${id}`, { method: 'DELETE' }); toast('Removed.'); await this.loadGroups(); this.load(); } catch (er) { toast(er.message); }
     };
     el.querySelectorAll('[data-gadd]').forEach(inp => combo(inp, async q => (await api('/dash/users?q=' + encodeURIComponent(q))).map(u => ({ value: u, label: u.name, sub: `${u.username} · ${u.company || 'no company'}` })), async it => {
-      try { await api(`/dash/payroll/groups/${encodeURIComponent(inp.dataset.gadd)}/members`, { method: 'POST', body: { userId: it.value.id } }); toast(`${it.value.name} added.`); await this.loadGroups(); this.load(); } catch (er) { toast(er.message); }
+      inp.value = it.value.name; fieldSave(inp, async () => { await api(`/dash/payroll/groups/${encodeURIComponent(inp.dataset.gadd)}/members`, { method: 'POST', body: { userId: it.value.id } }); toast(`${it.value.name} added.`); await this.loadGroups(); this.load(); });
     }));
   },
   async loadRules() {
@@ -9529,13 +9557,13 @@ MODULES.push({
       ${standing.length ? `<div class="tablewrap"><table><tbody>${standing.map(x => `<tr><td>${esc(x.employee)}<div class="mute small">${x.always ? 'Every weekday, even with no time' : 'Days they work'}${x.job ? ' · ' + esc(x.job) : ''}</div></td><td class="num">${money(x.amount)}</td><td class="num"><button class="btn sm danger" data-delst="${x.userId}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="mute small">None set.</div>'}
       <form id="pns" style="margin-top:10px" autocomplete="off"><div class="row"><label class="f">Employee<div class="combo"><input id="pse" placeholder="Search a name" required></div></label><label class="f">Amount per day<input id="psa" type="number" min="1" step="1" required></label><label class="f">Show on job (optional)<input id="psj" placeholder="01-ATD-00000"></label></div>
         <label class="eq"><input type="checkbox" id="psw"> Pay every weekday, even with no time entered</label><button class="btn pri" type="submit" style="margin-top:8px">Save standing amount</button></form>`;
-    el.onchange = async e => {
-      const inp = e.target.closest('[data-rule]'), w = e.target.closest('#pwel'), rg = e.target.closest('#prig');
-      try {
-        if (inp) await api('/dash/payroll/rules/' + inp.dataset.rule, { method: 'PATCH', body: { amount: +inp.value } });
-        else if (w || rg) await api('/dash/payroll/welder', { method: 'PUT', body: { amount: +$('#pwel').value, ranks: welder.ranks, rigRate: +$('#prig').value } });
-        else return; toast('Saved'); await this.load();
-      } catch (er) { toast(er.message); }
+    el.onchange = el.oninput = e => { // each amount has its own Save (the owner, 2026-11-13)
+      const x = e.target.closest('[data-rule],#pwel,#prig'); if (!x) return;
+      fieldSave(x, async () => {
+        if (x.dataset.rule) await api('/dash/payroll/rules/' + x.dataset.rule, { method: 'PATCH', body: { amount: +x.value } });
+        else await api('/dash/payroll/welder', { method: 'PUT', body: { amount: +$('#pwel').value, ranks: welder.ranks, rigRate: +$('#prig').value } });
+        toast('Saved'); setTimeout(() => this.load(), 0);
+      });
     };
     el.onclick = async e => {
       const b = e.target.closest('[data-delrule],[data-delst]'); if (!b) return;
@@ -9842,7 +9870,7 @@ MODULES.push({
       const yg = $('#fl-ydgo', d); if (yg) yg.onclick = () => { const v = $('#fl-yd', d).value; office('yard', { yard: v === '__t' ? null : v }, v === '__t' ? 'Back to Tenna\'s yard' : v === '-' ? 'In the field' : `Yard: ${v}`); };
       const wn = $('#fl-wnone', d); if (wn) wn.onclick = () => office('assign', { emp: '-' }, 'Nobody has it');
       const wt = $('#fl-wten', d); if (wt) wt.onclick = () => office('assign', { emp: null }, 'Back to Tenna\'s');
-      const wi = $('#fl-who', d); if (wi) combo(wi, async q => q.length < 2 ? [] : (await api('/dash/fleet/people?q=' + encodeURIComponent(q))).map(u => ({ value: u, label: u.name, sub: `#${u.ext}${u.company ? ' · ' + u.company : ''}` })), it => office('assign', { emp: it.value.ext }, `${it.value.name} has it`));
+      const wi = $('#fl-who', d); if (wi) combo(wi, async q => q.length < 2 ? [] : (await api('/dash/fleet/people?q=' + encodeURIComponent(q))).map(u => ({ value: u, label: u.name, sub: `#${u.ext}${u.company ? ' · ' + u.company : ''}` })), it => { wi.value = it.value.name; fieldSave(wi, () => office('assign', { emp: it.value.ext }, `${it.value.name} has it`)); });
       const redraw = async () => { try { hrs = await api(`/dash/fleet/${a.id}/hours`); const F = MODULES.find(m => m.id === 'fleet'); F.d = flPrep(await api('/dash/fleet')); F.byId = new Map(F.d.allAssets.map(x => [x.id, x])); Object.assign(a, F.byId.get(a.id) || {}); } catch (e) { toast(e.message); } if ($('#drawer') === d) { const y = d.scrollTop; d.innerHTML = html(); d.scrollTop = y; wire(); } const P = S.view; if (P?.load && P.id !== 'fleet') P.load(); else if (P?.id === 'fleet') P.update?.(); };
       const go = $('#fl-svgo', d); if (go) go.onclick = async () => { go.disabled = true; try { await api(`/dash/fleet/${a.id}/service`, { method: 'POST', body: { date: $('#fl-svd', d).value, hours: $('#fl-svh', d).value, miles: $('#fl-svm', d).value, what: $('#fl-svw', d).value } }); toast('Service recorded'); await redraw(); } catch (e) { go.disabled = false; toast(e.message); } };
       d.querySelectorAll('[data-flsvdel]').forEach(b => b.onclick = async () => { if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Confirm'; return; } try { await api(`/dash/fleet/service/${b.dataset.flsvdel}`, { method: 'DELETE' }); toast('Removed'); await redraw(); } catch (e) { toast(e.message); } });
@@ -10014,10 +10042,11 @@ MODULES.push({
     $('#fs-k').onclick = e => { const b = e.target.closest('[data-fsk]'); if (!b) return; fsq.show = b.dataset.fsk === 'all' ? '' : b.dataset.fsk; this.drawFilters(); this.update(); scrollToEl('#fs-t'); };
     $('#fs-more').onclick = e => { if (e.target.closest('[data-more]')) { fsq.shown += 200; this.update(); } };
     wireSort($('#fs-t'), () => fsq.sort, st => { fsq.sort = st; this.update(); }, [], e => { const tr = e.target.closest('tr[data-fid]'); if (tr) fleetOpen(+tr.dataset.fid); });
-    $('#fs-iv').onchange = async e => {
+    $('#fs-iv').onchange = $('#fs-iv').oninput = e => { // saved with the Save beside it (the owner, 2026-11-13)
       const el = e.target.closest('[data-fsiv],[data-fsiu]'); if (!el) return; const key = el.dataset.fsiv || el.dataset.fsiu, [category, sub1] = JSON.parse(key), row = el.closest('tr');
-      const i = row.querySelector('[data-fsiv]'), u = row.querySelector('[data-fsiu]').value; if (el.dataset.fsiu && i.value === '') return; // a unit with no number yet: wait for the number
-      try { await api('/dash/fleet/service-intervals', { method: 'PUT', body: { category, sub1, every: i.value === '' ? null : +i.value, unit: u } }); toast(i.value ? `Service every ${(+i.value).toLocaleString()} ${u}` : 'Interval cleared'); this.load(); } catch (er) { toast(er.message); }
+      const i = row.querySelector('[data-fsiv]'); fieldSave(row.querySelector('[data-fsiu]'), async () => {
+        const u = row.querySelector('[data-fsiu]').value; await api('/dash/fleet/service-intervals', { method: 'PUT', body: { category, sub1, every: i.value === '' ? null : +i.value, unit: u } });
+        toast(i.value ? `Service every ${(+i.value).toLocaleString()} ${u}` : 'Interval cleared'); i.defaultValue = i.value; setTimeout(() => this.load(), 0); });
     };
     this.load();
   },
@@ -10273,7 +10302,7 @@ MODULES.push({
       try { const r = await api(`/dash/fleet/period?kind=${b.dataset.firm}&from=${from}&to=${to}`, { method: 'DELETE' }); toast(`Removed the ${b.dataset.firm === 'fuel' ? 'fuel' : 'idling'} report for ${fmtD(from)} – ${fmtD(to)} (${r.removed} assets)`); fiq.per = ''; this.load(); } catch (er) { b.disabled = false; toast(er.message); }
     };
     const per = $('#fi-per'); if (per) per.onchange = e => { fiq.per = e.target.value; drawRm(); this.update(); };
-    const pr = $('#fi-price'); if (pr) pr.onchange = async e => { try { await api('/dash/fleet/fuel-price', { method: 'PUT', body: { price: e.target.value } }); toast(e.target.value ? 'Fuel price saved' : 'Fuel price cleared'); this.load(); } catch (er) { toast(er.message); } };
+    const pr = $('#fi-price'); if (pr) pr.onchange = pr.oninput = () => fieldSave(pr, async () => { await api('/dash/fleet/fuel-price', { method: 'PUT', body: { price: pr.value } }); toast(pr.value ? 'Fuel price saved' : 'Fuel price cleared'); setTimeout(() => this.load(), 0); });
     this.drawFilters(); this.update();
   },
   drawFilters() {
@@ -12802,8 +12831,8 @@ MODULES.push({
     $('#om').addEventListener('toggle', e => { if (e.target.dataset?.omothers != null) oqm.openOthers = e.target.open; }, true);
     $('#om').addEventListener('toggle', e => { const d = e.target; if (d.dataset?.ommother) { if (d.open) oqm.sel['open:' + d.dataset.ommother] = 1; else delete oqm.sel['open:' + d.dataset.ommother]; } }, true);
     $('#om').onchange = async e => {
-      const s = e.target.closest('select[data-omr]'); if (!s) return; s.disabled = true;
-      try { await api('/dash/oq/roles', { method: 'PUT', body: { key: s.dataset.omr, role: s.value === '__def' ? null : s.value } }); toast('Saved'); this.d = await oqData(true); this.update(); } catch (er) { toast(er.message); s.disabled = false; }
+      const s = e.target.closest('select[data-omr]'); if (!s) return;
+      fieldSave(s, async () => { await api('/dash/oq/roles', { method: 'PUT', body: { key: s.dataset.omr, role: s.value === '__def' ? null : s.value } }); toast('Saved'); this.d = await oqData(true); setTimeout(() => this.update(), 0); });
     };
     this.load();
   },

@@ -124,6 +124,10 @@ the technical background for working on the code.
   presses Save (with Cancel to drop it); don't write to the server straight from a change/drag/blur. A page holding unsaved edits gives its
   MODULES entry `unsaved()` (and `discard()`): `go()` then warns once before leaving, and add a `beforeunload` check. Crew board: RB.pending /
   RB.fore, `PUT /dash/crew-roster/save` (all or nothing), a sticky Save bar, Undo last save; "Still to sort out" list at the bottom.
+  Lineup: changed areas and bore rigs wait in `this.timers` (no timer) for the `#lu-savebar` Save; day/tab change warns (`leaveOk`).
+  A single field (a pick list, a box, a tick, a name picked from a search) uses `fieldSave(el, save)`: Save and Cancel appear beside it;
+  `fieldsWaiting()` makes leaving warn. Payroll Approval is an Approve / Undo approval button (`approveGo`). Job pin: Save location.
+  Left instant on purpose (only the person's own screen): Home for, hiding a Needs-your-attention line, the phone notification tick.
 - Buttons (owner, 2026-11-12): anything that does something is a button (`btn sm`, or `<a href="#" class="btn sm">`), never an
   underlined text link; plain links are only for names and numbers you open (a job number, a person). Side by side, no dots between.
 - Colors are CSS variables in three theme blocks (light, dark media query, `[data-theme=dark]`); add new ones to all three.
