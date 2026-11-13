@@ -41,6 +41,7 @@ import { jobMapsRouter } from "./routes/jobMaps";
 import { invoicesRouter } from "./routes/invoices";
 import { leaksRouter } from "./routes/leaks";
 import { oqRouter } from "./routes/oq";
+import { modelsRouter } from "./routes/models";
 import { mapsRouter, startGeocoder } from "./maps";
 import { drawMajorAsBuilt, addMajorConstructionOrder, fileMajorDocs } from "./asbuiltMajor";
 import { db } from "./db";
@@ -124,6 +125,7 @@ app.use("/dash/invoices", requireAuth, requireMoney, invoicesRouter); // the own
 app.use("/dash/job-map", requireAuth, jobMapsRouter); // pipe routes and welds / tie-ins drawn on each job's map
 app.use("/dash/bore-logs", requireAuth, boreLogsRouter); // the drilling team's bore logs (Poly Distribution)
 app.use("/dash/leaks", requireAuth, leaksRouter); // Atmos leak sheets to jobs (office)
+app.use("/dash/models", requireAuth, modelsRouter); // 3D job models (the Architect and the logins in meta model_users)
 app.use("/dash/oq", requireAuth, oqRouter); // the OQ tracker (admins only for now)
 app.use("/dash", requireAuth, dashRouter);
 
@@ -204,6 +206,7 @@ if (process.env.PROVISION_ADMIN) {
 }
 
 const PORT = Number(process.env.PORT) || 4000;
+export { app }; // the access tests read every address from it (test/access.test.ts)
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Time entry API listening on http://0.0.0.0:${PORT}`);
 });

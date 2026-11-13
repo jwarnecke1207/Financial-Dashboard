@@ -28,7 +28,7 @@ db.exec(`
 export const geoKey = (key: string, city: string) => `${key}|${String(city || "").trim().toLowerCase()}`;
 
 /* ---- map pictures ---- */
-const STYLES: Record<string, string> = { road: "microsoft.base.road", satellite: "microsoft.imagery", dark: "microsoft.base.darkgrey" };
+const STYLES: Record<string, string> = { road: "microsoft.base.road", satellite: "microsoft.imagery", dark: "microsoft.base.darkgrey", hybrid: "microsoft.base.hybrid.road" }; // hybrid: road lines and names, see-through, laid over satellite (3D models)
 export const mapsRouter = Router(); // /maps (the pass is checked here, since <img> tiles can't send the sign-in header)
 mapsRouter.get("/tile/:style/:z(\\d+)/:x(\\d+)/:y(\\d+)", async (req, res) => {
   const c = readClaims(String(req.query.t || ""));

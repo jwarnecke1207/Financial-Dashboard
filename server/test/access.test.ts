@@ -1,0 +1,231 @@
+/* Access and Money tests (the agents review #7, the owner 2026-11-12: "definitely 7").
+
+   Builds a made-up company in a throwaway folder (never real data), starts the dashboard on it, signs in as each kind of login and asks
+   every page of the server for its data. Planted marker values ("canaries") show up wherever a login gets data it shouldn't:
+   another company's jobs, another area's time, another person's time, or any dollar amount without the Money tag.
+
+   Run: cd server && npm run test:access   (deploy.ps1 runs it first and stops if anything fails)
+   A failure names the login, the address it asked and what it saw. If a rule changed on purpose, change EXPECT below in the same commit. */
+import fs from "fs";
+import os from "os";
+import path from "path";
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bobcat-access-test-"));
+const PORT = 47000 + Math.floor(Math.random() * 2000);
+Object.assign(process.env, { DATA_DIR: dir, JWT_SECRET: "dev-only-secret-change-me", PORT: String(PORT), NODE_ENV: "test", AZURE_MAPS_KEY: "" });
+for (const k of ["INBOX_EMAIL", "INBOX_APP_PASSWORD", "ANTHROPIC_API_KEY", "BACKUP_KEY", "ENTRA_CLIENT_ID", "READ_ONLY", "SEED_IMPORT", "PROVISION_LOGIN", "PROVISION_ADMIN", "PROVISION_STANDING", "PROVISION_WELDER_AMOUNT", "FORWARD_TO"]) delete process.env[k];
+const BASE = `http://127.0.0.1:${PORT}`;
+
+/* ---- what each login may never see ---- */
+/* A marker is a planted value: a word in a job, permit or note, a made-up person's name, or an odd number of hours or dollars that
+   nothing else has. Each name below lists what it looks like in an answer. */
+const MARK: Record<string, RegExp> = {
+  "JOB COSTS $": /987654|876543|111111\.11/, "PER DIEM $": /(?<![\d.])61\.37(?!\d)/, "INVOICE $": /55555\.55/, "CONTRACT PRICE $": /4,?321,?987/,
+  "A01 JOB": /CANARY-A01-JOB/, "A02 JOB": /CANARY-A02-JOB/, "BETA JOB": /CANARY-BETA-JOB/,
+  "A01 PERMIT": /CANARY-A01-PERMIT/, "A02 PERMIT": /CANARY-A02-PERMIT/, "BETA PERMIT": /CANARY-BETA-PERMIT/,
+  "OTHER PERSON'S TIME (A01)": /CANARY-OTHERTIME|(?<![\d.])7\.1[34](?!\d)/, "A02 TIME": /CANARY-A02-TIME|(?<![\d.])6\.(29|31)(?!\d)/,
+  "BETA TIME": /CANARY-BETA-TIME|(?<![\d.])5\.4[79](?!\d)/, "ALPHA PERSON": /Canary Alphaworker|Canary Areatwo/, "BETA PERSON": /Canary Betaworker/,
+  "3D MODEL": /CANARY-MODEL/, // a 3D job model: only the Architect and the logins in meta model_users
+};
+const MONEY = ["JOB COSTS $", "PER DIEM $", "INVOICE $", "CONTRACT PRICE $"];
+const ALPHA = ["3D MODEL", "A01 JOB", "A02 JOB", "A01 PERMIT", "A02 PERMIT", "OTHER PERSON'S TIME (A01)", "A02 TIME", "ALPHA PERSON"];
+const BETA = ["BETA JOB", "BETA PERMIT", "BETA TIME", "BETA PERSON"];
+type L = { key: string; label: string; forbid: string[]; mustSee?: string[]; cos: string[]; out?: boolean };
+const LOGINS: L[] = [
+  { key: "admin2", label: "Full access (not given 3D models)", forbid: ["3D MODEL"], mustSee: [...MONEY, ...ALPHA.filter((m) => m !== "3D MODEL"), ...BETA], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "estimator", label: "Estimator (Money tag)", forbid: ["3D MODEL"], mustSee: ["JOB COSTS $"], cos: ["", "Alpha Co"] },
+  { key: "permits", label: "Permits team (no Money)", forbid: [...MONEY, "3D MODEL"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "superA", label: "Superintendent, Alpha area A01", forbid: [...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL"], mustSee: ["OTHER PERSON'S TIME (A01)", "A01 JOB"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "foremanA", label: "Foreman, Alpha area A01", forbid: [...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "betaOnly", label: "Beta company only (many pages, no Money)", forbid: [...MONEY, ...ALPHA], mustSee: ["BETA JOB", "BETA TIME"], cos: ["", "Alpha Co", "Beta Co", "OQs"] },
+  { key: "emp", label: "Employee (own time only)", forbid: [...MONEY, "3D MODEL", "OTHER PERSON'S TIME (A01)", "A02 TIME", "BETA TIME", "A01 PERMIT", "A02 PERMIT", "BETA PERMIT"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "off", label: "Turned-off login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA], cos: [""], out: true },
+  { key: "gone", label: "Inactive login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA], cos: [""] },
+];
+/* Answers that are right even though a marker shows (each with the reason). [login key, address start, marker] */
+const EXPECT: [string, string, string][] = [];
+
+/* ---- the made-up company ---- */
+const ids: Record<string, number> = {};
+async function seed() {
+  const { db } = await import("../src/db");
+  const ins = (table: string, row: Record<string, unknown>) => { // fills any other required column with a blank
+    const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string; notnull: number; dflt_value: unknown; pk: number; type: string }[];
+    const r: Record<string, unknown> = { ...row };
+    for (const c of cols) if (c.notnull && c.dflt_value == null && !c.pk && !(c.name in r)) r[c.name] = /INT|REAL|NUM/i.test(c.type) ? 0 : "";
+    const k = Object.keys(r);
+    return Number(db.prepare(`INSERT INTO ${table} (${k.join(", ")}) VALUES (${k.map(() => "?").join(", ")})`).run(...(k.map((x) => r[x]) as any[])).lastInsertRowid);
+  };
+  const alpha = ins("subsidiaries", { name: "Alpha Co", code: "91", active: 1 }), beta = ins("subsidiaries", { name: "Beta Co", code: "92", active: 1 });
+  Object.assign(ids, { alpha, beta });
+  const pos = (n: string) => (db.prepare("SELECT id FROM access_positions WHERE name = ?").get(n) as { id: number }).id;
+  const user = (key: string, o: Record<string, unknown>) => { ids[key] = ins("users", { name: o.name ?? key, username: key, password_hash: "not-a-password", role: "employee", active: 1, mfa_on: 1, ...o }); return ids[key]; };
+  user("owner", { name: "Test Owner", role: "admin", architect: 1, subsidiary_id: alpha });
+  user("admin2", { name: "Test Admin", role: "admin", subsidiary_id: alpha });
+  user("estimator", { name: "Test Estimator", subsidiary_id: alpha, access: JSON.stringify({ pages: { money: "view", costing: "view", bids: "view", jobs: "view", overview: "view" }, limit: "none" }) });
+  user("permits", { name: "Test Permits", subsidiary_id: alpha }); db.prepare("INSERT INTO user_positions (pos_id, user_id) VALUES (?, ?)").run(pos("Permits team"), ids.permits);
+  for (const [k, p] of [["superA", "Superintendent"], ["foremanA", "Foreman"]]) {
+    user(k, { name: `Test ${p}`, subsidiary_id: alpha, areas: "A01" });
+    db.prepare("INSERT INTO user_positions (pos_id, user_id) VALUES (?, ?)").run(pos(p), ids[k]);
+    db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?)").run(ids[k], alpha, JSON.stringify(["A01"]));
+  }
+  const betaPages = Object.fromEntries(["overview", "jobs", "history", "permits", "payroll", "approval", "lineup", "crews", "employees", "jobfiles", "costing", "fleet", "incidents", "audits", "jsas", "borelogs", "jobmap", "requests", "jobrequests"].map((p) => [p, "view"]));
+  user("betaOnly", { name: "Test Beta Office", subsidiary_id: beta, access: JSON.stringify({ pages: betaPages, limit: "companies", companies: [beta] }) });
+  user("emp", { name: "Test Employee", subsidiary_id: alpha, external_id: "E100" });
+  user("off", { name: "Test Off", role: "admin", login_off: 1 });
+  user("gone", { name: "Test Gone", role: "admin", active: 0 });
+  const w200 = user("w200", { name: "Canary Alphaworker", subsidiary_id: alpha, external_id: "E200", mfa_on: 0 });
+  const w300 = user("w300", { name: "Canary Areatwo", subsidiary_id: alpha, external_id: "E300", mfa_on: 0 });
+  const w400 = user("w400", { name: "Canary Betaworker", subsidiary_id: beta, external_id: "E400", mfa_on: 0 });
+
+  const job = (n: string, desc: string, sid: number, extra: Record<string, unknown> = {}) => ins("jobs", { job_number: n, description: desc, subsidiary_id: sid, active: 1, status: "open", ...extra });
+  const jA1 = job("91-A01-00001", "CANARY-A01-JOB 100 Main St", alpha, { contract: "$4,321,987.65" });
+  const jA2 = job("91-A02-00001", "CANARY-A02-JOB 200 Oak St", alpha), jB = job("92-B01-00001", "CANARY-BETA-JOB 300 Elm St", beta);
+  Object.assign(ids, { jA1, jA2, jB });
+  // a file and a map note on each job, so a job's own pages have something to give away
+  for (const [j, m] of [[jA1, "A01"], [jA2, "A02"], [jB, "BETA"]] as const) {
+    ins("job_files", { job_id: j, name: `CANARY-${m}-JOB report.pdf`, stored: `test-${m}`, category: "Report", size: 10, uploaded_by: "test" });
+    ins("job_map_items", { job_id: j, kind: "event", type: "weld", coords: "[32.7,-97.1]", label: `CANARY-${m}-JOB weld`, note: `CANARY-${m}-JOB note` });
+  }
+  const today = new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10); // (Central-ish)
+  // each made-up person's hours are an odd number nothing else has, once as imported time and once as typed in on the dashboard
+  const time = (u: number, j: number, note: string, h: number[]) => h.forEach((hours, i) => ins("time_entries", { user_id: u, job_id: j, date: today, start_time: i ? "16:00" : "07:00", end_time: i ? "18:00" : "15:00", hours, notes: note, source: i ? "dashboard" : "import" }));
+  time(ids.emp, jA1, "MINE-E100", [8, 8]); time(w200, jA1, "CANARY-OTHERTIME", [7.13, 7.14]); time(w300, jA2, "CANARY-A02-TIME", [6.29, 6.31]); time(w400, jB, "CANARY-BETA-TIME", [5.47, 5.49]);
+  const permit = (area: string, addr: string, sid: number) => ins("permits", { key: addr.toLowerCase(), area, kind: "Leak", address: addr, city: "Testville", status: "open", subsidiary_id: sid, req_date: today });
+  ids.pA1 = permit("A01", "CANARY-A01-PERMIT 1 First St", alpha); ids.pA2 = permit("A02", "CANARY-A02-PERMIT 2 Second St", alpha); ids.pB = permit("B01", "CANARY-BETA-PERMIT 3 Third St", beta);
+  ins("job_costs", { project_number: "91-A01-00001", description: "Alpha job", revenue: 987654.32, costs: 876543.21, profit: 111111.11, company: "Alpha Co" });
+  ins("per_diem_standing", { user_id: w200, amount: 61.37, always: 1 });
+  ids.model = ins("models_3d", { title: "Test model", html: '<!doctype html><html lang="en"><head><title>Test model</title></head><body><script>/* CANARY-MODEL */</script></body></html>', size: 120 });
+  try { ins("invoices", { amount: 55555.55, customer: "Atmos", job_id: jA1 }); } catch { ins("invoices", { amount: 55555.55, customer: "Atmos" }); }
+}
+
+/* ---- every address the server answers, read from the app itself ---- */
+type R = { method: string; path: string };
+function routesOf(app: any): R[] {
+  const out: R[] = [];
+  const mount = (layer: any) => {
+    if (layer.path) return layer.path;
+    const s: string = layer.regexp?.source ?? "";
+    if (s === "^\\/?$" || s === "^\\/?(?=\\/|$)") return "";
+    return s.replace(/^\^/, "").replace(/\\\/\?\(\?=\\\/\|\$\)$/, "").replace(/\\\//g, "/").replace(/\$$/, "");
+  };
+  const walk = (stack: any[], prefix: string) => {
+    for (const l of stack) {
+      if (l.route) for (const m of Object.keys(l.route.methods)) for (const p of [].concat(l.route.path)) out.push({ method: m.toUpperCase(), path: prefix + p });
+      else if (l.name === "router" && l.handle?.stack) walk(l.handle.stack, prefix + mount(l));
+    }
+  };
+  walk(app._router.stack, "");
+  return out;
+}
+
+/* ---- sign-ins and asking ---- */
+const jwt = require("jsonwebtoken");
+const tok = (key: string) => jwt.sign({ id: ids[key], name: key, username: key, role: ["owner", "admin2", "off", "gone"].includes(key) ? "admin" : "employee", amr: "mfa" }, "dev-only-secret-change-me");
+async function ask(method: string, p: string, key: string | null, co = "", body?: unknown, extra: Record<string, string> = {}) {
+  const h: Record<string, string> = { ...extra }; if (key) h.Authorization = "Bearer " + tok(key); if (co) h["X-Bobcat-Company"] = encodeURIComponent(co);
+  if (body !== undefined) h["Content-Type"] = "application/json";
+  try {
+    const r = await fetch(BASE + p, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000) });
+    return { status: r.status, text: await r.text() };
+  } catch (e) { return { status: 0, text: String((e as Error).message) }; }
+}
+
+const fails: string[] = [], notes: string[] = [];
+// the server's own messages are kept out of the way and shown only when something fails
+const say = console.log.bind(console), serverLog: string[] = [];
+console.log = (...a: unknown[]) => { serverLog.push(a.map(String).join(" ")); }; console.warn = console.log; console.error = console.log;
+const fail = (s: string) => { fails.push(s); };
+
+(async () => {
+  const { app } = await import("../src/index");
+  await seed();
+  for (let i = 0; i < 50 && (await ask("GET", "/health", null)).status !== 200; i++) await new Promise((r) => setTimeout(r, 200));
+  const all = routesOf(app).filter((r) => r.path.startsWith("/"));
+  const open = new Set(["/health", "/version", "/", "/index.html", "*"]);
+  const fixed = all.filter((r) => !r.path.includes(":") && !r.path.includes("*") && !open.has(r.path));
+  const gets = fixed.filter((r) => r.method === "GET" && !/^\/(auth|backup|maps)\b/.test(r.path));
+  say(`Test company built. The server answers ${all.length} addresses; checking ${gets.length} that take no id, as ${LOGINS.length} kinds of login.`);
+
+  // 1. no sign-in: every /dash address (any method) says "sign in"
+  for (const r of all.filter((r) => r.path.startsWith("/dash") || r.path.startsWith("/favorites"))) {
+    const p = r.path.replace(/:[a-zA-Z_]+(\([^)]*\))?\??/g, "1");
+    const a = await ask(r.method, p, null, "", r.method === "GET" ? undefined : {});
+    if (a.status !== 401) fail(`No sign-in: ${r.method} ${r.path} answered ${a.status} instead of 401`);
+  }
+
+  // 2. every login, every page, every company it could pick: no markers it shouldn't see, no server errors
+  const seen: Record<string, Set<string>> = {};
+  for (const L of LOGINS) {
+    seen[L.key] = new Set();
+    for (const co of L.cos) for (const r of gets) {
+      const a = await ask("GET", r.path, L.key, co);
+      if (a.status >= 500) fail(`${L.label}: GET ${r.path}${co ? ` (in ${co})` : ""} broke (${a.status}): ${a.text.slice(0, 160)}`);
+      if (L.out && a.status !== 401) fail(`${L.label}: GET ${r.path} answered ${a.status}; a turned-off login must be signed out (401)`);
+      if (a.status >= 300) continue;
+      for (const m of [...L.forbid, ...(L.mustSee ?? [])]) if (MARK[m].test(a.text)) seen[L.key].add(m);
+      for (const m of L.forbid) if (MARK[m].test(a.text) && !EXPECT.some(([k, p, x]) => k === L.key && r.path.startsWith(p) && x === m))
+        fail(`${L.label}: GET ${r.path}${co ? ` (in ${co})` : ""} shows ${m}`);
+    }
+    for (const m of L.mustSee ?? []) if (!seen[L.key].has(m)) fail(`${L.label} never saw ${m} anywhere: the test company isn't being read (the test itself is broken)`);
+  }
+
+  // 3. every page that takes an id or a date, with each made-up job, permit and person (another company's, another area's, another person's)
+  const today = new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10), d0 = new Date(today + "T12:00:00Z"), monday = new Date(d0.getTime() - ((d0.getUTCDay() + 6) % 7) * 864e5).toISOString().slice(0, 10);
+  const byId = all.filter((r) => r.method === "GET" && r.path.includes(":") && !/^\/(auth|backup|maps)\b/.test(r.path));
+  const fill = (p: string): string[] => {
+    const m = p.match(/:(\w+)(\([^)]*\))?\??/); if (!m) return [p];
+    const n = m[1].toLowerCase(), vals = /date|week/.test(n) ? [today, monday] : /jobnumber|^no$/.test(n) ? ["91-A01-00001", "91-A02-00001", "92-B01-00001"]
+      : /jobid/.test(n) ? [ids.jA1, ids.jA2, ids.jB] : /uid/.test(n) ? [ids.w200, ids.w300, ids.w400]
+      : [...new Set([ids.jA1, ids.jA2, ids.jB, ids.pA1, ids.pA2, ids.pB, ids.w200, ids.w300, ids.w400])];
+    if (/style/.test(n)) return [];
+    return vals.flatMap((v) => fill(p.replace(m[0], String(v))));
+  };
+  let nId = 0;
+  for (const L of LOGINS.filter((x) => x.forbid.length)) for (const co of L.cos.slice(0, 2)) for (const r of byId) for (const p of fill(r.path)) {
+    const a = await ask("GET", p, L.key, co); nId++;
+    if (a.status >= 500) fail(`${L.label}: GET ${p}${co ? ` (in ${co})` : ""} broke (${a.status}): ${a.text.slice(0, 160)}`);
+    if (L.out && a.status !== 401) fail(`${L.label}: GET ${p} answered ${a.status}; a turned-off login must be signed out (401)`);
+    if (a.status >= 300) continue;
+    for (const m of L.forbid) if (MARK[m].test(a.text) && !EXPECT.some(([k, x0, x]) => k === L.key && r.path.startsWith(x0) && x === m)) fail(`${L.label}: GET ${p}${co ? ` (in ${co})` : ""} shows ${m}`);
+  }
+  say(`Also asked ${byId.length} pages that take an id or a date (${nId} questions).`);
+
+  // 4. pages by id: another company's job files, permits, a job
+  const idProbe = async (label: string, key: string, co: string, p: string, okIfNot: (s: number, t: string) => boolean) => { const a = await ask("GET", p, key, co); if (!okIfNot(a.status, a.text)) fail(`${label}: GET ${p} answered ${a.status}: ${a.text.slice(0, 120)}`); };
+  const denied = (s: number, t: string) => s >= 400 && s < 500 || (s === 200 && !/CANARY-A0|Main St|Oak St/.test(t));
+  await idProbe("Beta-only login opening an Alpha job's files", "betaOnly", "Beta Co", `/dash/job-files/${ids.jA1}`, denied);
+  await idProbe("Beta-only login opening an Alpha job's files (in Alpha)", "betaOnly", "Alpha Co", `/dash/job-files/${ids.jA1}`, denied);
+  await idProbe("Area A01 super opening an area A02 job's files", "superA", "Alpha Co", `/dash/job-files/${ids.jA2}`, denied);
+  await idProbe("Employee opening a job's files", "emp", "Alpha Co", `/dash/job-files/${ids.jA1}`, denied);
+
+  // 5. changes need Change access; previews and Logins are the Architect's
+  const mustRefuse = async (label: string, method: string, p: string, key: string, co: string, body: unknown, extra: Record<string, string> = {}) => {
+    const a = await ask(method, p, key, co, body, extra);
+    if (a.status < 400 || a.status >= 500) fail(`${label}: ${method} ${p} answered ${a.status} (should be refused): ${a.text.slice(0, 120)}`);
+  };
+  await mustRefuse("Super (no Permits page) adding a permit", "PUT", "/dash/permits/new", "superA", "Alpha Co", { address: "9 Test Rd", area: "A01" });
+  await mustRefuse("Beta-only (Permits view) adding a permit", "PUT", "/dash/permits/new", "betaOnly", "Beta Co", { address: "9 Test Rd", area: "B01" });
+  await mustRefuse("Super (Jobs view) changing a job", "PUT", "/dash/jobs/91-A01-00001", "superA", "Alpha Co", { description: "changed" });
+  await mustRefuse("Employee closing jobs", "POST", "/dash/jobs-close", "emp", "Alpha Co", { jobs: ["91-A01-00001"] });
+  await mustRefuse("Full access (not the Architect) previewing someone", "GET", "/dash/me", "admin2", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
+  await mustRefuse("Full access (not the Architect) opening the employee page settings", "GET", "/dash/employee-pages", "admin2", "", undefined);
+  await mustRefuse("A preview trying to save", "PUT", "/dash/me/theme", "owner", "", { theme: "dark" }, { "X-Bobcat-Preview": String(ids.emp) });
+  await mustRefuse("Permits team (no Money) opening Job Costing", "GET", "/dash/job-costs", "permits", "", undefined);
+  await mustRefuse("Permits team (no Money) opening Bids", "GET", "/dash/bids", "permits", "", undefined);
+  // 3D models: the Architect opens one; full access that wasn't given the page can't, nor add one
+  const om = await ask("GET", `/dash/models/${ids.model}`, "owner", "");
+  if (om.status !== 200 || !/CANARY-MODEL/.test(om.text)) fail(`The Architect couldn't open a 3D model (${om.status}): the 3D model checks prove nothing`);
+  await mustRefuse("Full access (not given 3D models) opening one", "GET", `/dash/models/${ids.model}`, "admin2", "", undefined);
+  await mustRefuse("Full access (not the Architect) adding a 3D model", "POST", "/dash/models", "admin2", "", { html: "<html><script></script></html>" });
+  const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
+  if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);
+  const jobAfter = (await import("../src/db")).db.prepare("SELECT description FROM jobs WHERE id = ?").get(ids.jA1) as { description: string };
+  if (jobAfter.description !== "CANARY-A01-JOB 100 Main St") fail("A refused change still changed the job");
+
+  if (fails.length) say(`\nThe server's own messages:\n${serverLog.slice(-40).join("\n")}`);
+  say(fails.length ? `\n${fails.length} problem${fails.length === 1 ? "" : "s"}:\n- ${fails.join("\n- ")}` : "All access and Money checks passed.");
+  for (const n of notes) say("Note: " + n);
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* the server still has it open; the OS clears its temp folder */ }
+  process.exit(fails.length ? 1 : 0);
+})().catch((e) => { say("The test itself broke:", e); process.exit(2); });

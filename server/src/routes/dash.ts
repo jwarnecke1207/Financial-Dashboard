@@ -12,6 +12,7 @@ import { accessSnap, accessDiff, logAccess, logAccessChange, Snap } from "../acc
 import { toV2, checkSame, v2Words, roleStart } from "../access2";
 import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
 import { canInvoice, invoiceUsers } from "./invoices";
+import { canModels } from "./models";
 import { HttpError } from "../shared";
 
 /*
@@ -162,7 +163,7 @@ dashRouter.get("/me", wrap((req) => {
   let list = c.w.full ? comps : own.filter((x) => x.name.toLowerCase() !== "oqs" || can(cw, "oq"));
   if (!c.w.full) { const f = list.filter(opens); if (f.length) list = f; }
   return {
-    user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, invoices: canInvoice(c.id), architect: isArchitect(c.id),
+    user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, invoices: canInvoice(c.id), models: canModels(c.id), architect: isArchitect(c.id),
       attOff: !!(db.prepare("SELECT home_att_off AS v FROM users WHERE id = ?").get(c.id) as { v: number | null } | undefined)?.v,
       theme: (db.prepare("SELECT theme AS v FROM users WHERE id = ?").get(c.id) as { v: string | null } | undefined)?.v || null,
       tilePrefs: ((r) => { try { const v = JSON.parse(r?.t || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })(db.prepare("SELECT tile_prefs AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined),

@@ -83,6 +83,13 @@ the technical background for working on the code.
   access or the `announce` tag. Web push is done by hand (RFC 8291 encryption checked against the RFC's example; VAPID key pair made
   once in meta `vapid_keys`, never shown); only real push-service hosts are sent to (`PUSH_HOSTS`). `pushAttention()` every 30 min,
   6 AM-7 PM Central, sends new or grown attention lines (`users.push_att_state`). The service worker caches nothing.
+- 3D job models (`routes/models.ts`, page `models` under Jobs): self-contained model pages Claude builds per job (drawings + USGS 1-m lidar
+  + NAIP photo + OpenStreetMap; the sources and the build steps live in the session scratchpad, not the repo: the drawings are customer-
+  confidential, so models and their data never go in git). Stored in table `models_3d` (soft delete), uploaded by the Architect, shown in a
+  `sandbox="allow-scripts"` iframe (srcdoc; no sign-in or dashboard data inside). The server swaps the model's CDN three.js tags for the
+  dashboard's npm `three@0.128.0` inline. Who: the Architect + meta `model_users` (like Invoices; Jeremy Christian added once by name).
+  The page sends the model an Azure Maps satellite + road-names picture (`m3dSatellite`, tiles `satellite` + `hybrid` via /maps/tile)
+  after the model posts `model-ready` with its UTM box. Access tests plant a CANARY-MODEL model that only the Architect may open.
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).
@@ -102,6 +109,18 @@ the technical background for working on the code.
   the last 2 hours (`go.js`, UserPromptSubmit, records it in `.claude/state/`). Don't work around a block; ask the owner.
 - `checks.js` (Stop) runs the checks below whenever server code or index.html changed, and sends Claude back until they pass.
 - Skills: `/deploy` (deploy, confirm, push) and `/test-copy` (local server on a copy of test data, test logins).
+
+## Access and Money tests (`server/test/access.test.ts`, `npm run test:access`, about a minute)
+- Builds a made-up company in a temp folder (Alpha Co areas A01/A02, Beta Co; never real data), starts the server on it and signs in as
+  full access, an estimator (Money), the Permits team, an A01 superintendent and foreman, a Beta-only office login, an employee, a turned-off
+  and an inactive login. It asks every GET address the app has (read from `app._router`, so new routes are covered automatically), the ones
+  with an id or date filled with each made-up job/permit/person, in each company. Planted markers (`MARK`: odd dollar amounts, odd hours,
+  CANARY words in jobs, permits, notes, file names and people) must never show for a login whose `forbid` lists them; full access must see
+  all of them (else the test itself is broken). Also: no sign-in -> 401 on every /dash address, no 500s, view-only can't change, previews
+  and Logins are the Architect's.
+- `azure/deploy.ps1` runs it first and deploys nothing if it fails. A new kind of data that one login mustn't see: plant a marker for it.
+  A rule changed on purpose: change `forbid` or add to `EXPECT` (with the reason) in the same commit.
+- Checked by breaking access.ts on purpose (everyone sees money; every company; every job's files): each was caught (2026-11-12).
 
 ## Editing and checking
 - Edits to the big files are usually small exact-string patches (a Python script with `assert s.count(a) == 1`,

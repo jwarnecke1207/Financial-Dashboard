@@ -8,7 +8,9 @@ description: Put the dashboard live on the Azure server and confirm it took, the
 Only after the owner said **"go"** in their own message for these changes. The guard hook (`.claude/hooks/guard.js`) refuses
 `deploy.ps1` unless they did within the last 2 hours; never try to get around it.
 
-1. **Checks pass.** The Stop hook runs them, but run them now if code changed since: `cd server && npx tsc --noEmit`, and
+1. **Checks pass.** deploy.ps1 also runs the access and Money tests (`server/test/access.test.ts`) first and stops if any fail: read the
+   failure, fix the code (or, if a rule changed on purpose, the test), never skip it.
+   The Stop hook runs the code checks, but run them now if code changed since: `cd server && npx tsc --noEmit`, and
    `node --check` on the largest `<script>` of `server/web/index.html`.
 2. **Deploy** with the PowerShell tool (not Bash: Git Bash's tar reads `C:` as a remote host):
    `Set-Location "<project folder>"; powershell -ExecutionPolicy Bypass -File .\azure\deploy.ps1`

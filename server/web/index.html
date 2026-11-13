@@ -433,6 +433,7 @@ table.cal td.c-ok{color:var(--ink);font-weight:600}
 @media (prefers-reduced-motion:no-preference){.drawer{animation:in .18s ease-out}@keyframes in{from{transform:translateX(24px);opacity:.4}}}
 @media (prefers-reduced-motion:reduce){button.tile,.btn{transition:none}button.tile:hover{transform:none}}
 a.btn{text-decoration:none;color:var(--ink);display:inline-flex;align-items:center;gap:4px;vertical-align:middle;margin:1px 0;width:auto} /* action links drawn as the standard button (the owner, 2026-11-12) */
+.m3-frame{display:block;width:100%;height:calc(100vh - 170px);min-height:560px;border:0;border-radius:6px;background:transparent} /* 3D job models */
 </style>
 
 <div class="app">
@@ -985,7 +986,7 @@ const mvaLogin = () => S.previewing ? !!S.previewing.mva : !S.full && !!S.access
 const cosOf = id => MODULES.find(m => m.id === id)?.cos, ownsPage = id => !!cosOf(id)?.includes(S.company);
 const OQ_SHARED = ['jobs', 'job', 'employees', 'employee', 'dupes']; // Jobs and Employees in OQs, every company's (the user asked 2026-11-05)
 const MONEY_MODS = new Set(['costing', 'inbox', 'invoices', 'payroll', 'bids']); // money pages: full access or the Money tag (the owner, 2026-11-11)
-const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'overview' ? true : m.id === 'invoices' ? !!S.canInvoice && !S.previewing : m.id === 'logins' ? !!S.architect && !S.previewing : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id)).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
+const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'overview' ? true : m.id === 'invoices' ? !!S.canInvoice && !S.previewing : m.id === 'models' ? !!S.canModels && !S.previewing : m.id === 'logins' ? !!S.architect && !S.previewing : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id)).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
   .filter(id => !NOT_ROLLED_OUT.has(id))
   .filter(id => OWN_PAGES_CO.includes(S.company) ? ownsPage(id) || id === 'logins' || id === 'backup' || (S.company === OQ_CO && OQ_SHARED.includes(id)) : !(S.company && cosOf(id) && !cosOf(id).includes(S.company)))
   .sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b) - ownsPage(a) : 0); // Fleet and Safety open on their own first page
@@ -12849,9 +12850,101 @@ async function epOq(id) {
 
 /* ============ boot ============ */
 /* Side menu groups. A page not listed here sits on its own at the top; a group with only one page you can open shows that page on its own. */
+/* ============ 3D job models (routes/models.ts; the owner, 2026-11-12: "make it a page him and i could see"). A model is one self-contained
+   page made by Claude from a job's drawings, the USGS laser ground and aerial photos; it runs in a sandboxed frame (no sign-in, no dashboard
+   data inside it). The dashboard then lays its own Azure Maps satellite picture with road names on the model's ground (the owner: "azure maps
+   is already on the dashboard"): the model says where it is (model-ready: its UTM box), this page fetches the tiles through /maps/tile,
+   bends them onto that box and hands the picture back (ground). Only the Architect and the logins in meta model_users see the page. ============ */
+const M3D = { open: null, frame: null, pass: null };
+const m3dUtm = (lat, lon, zone) => { // GRS80 to UTM (Krueger series), metres
+  const a = 6378137, f = 1 / 298.257222101, k0 = 0.9996, lon0 = (-183 + 6 * zone) * Math.PI / 180, n = f / (2 - f), A = a / (1 + n) * (1 + n * n / 4 + n ** 4 / 64);
+  const al = [n / 2 - 2 * n * n / 3 + 5 * n ** 3 / 16, 13 * n * n / 48 - 3 * n ** 3 / 5, 61 * n ** 3 / 240], e = Math.sqrt(f * (2 - f));
+  const phi = lat * Math.PI / 180, lam = lon * Math.PI / 180 - lon0, t = Math.sinh(Math.atanh(Math.sin(phi)) - e * Math.atanh(e * Math.sin(phi)));
+  const xi = Math.atan2(t, Math.cos(lam)), eta = Math.atanh(Math.sin(lam) / Math.sqrt(1 + t * t));
+  let E = eta, N = xi; for (let j = 0; j < 3; j++) { E += al[j] * Math.cos(2 * (j + 1) * xi) * Math.sinh(2 * (j + 1) * eta); N += al[j] * Math.sin(2 * (j + 1) * xi) * Math.cosh(2 * (j + 1) * eta); }
+  return [500000 + k0 * A * E, k0 * A * N];
+};
+const m3dLatLon = (E, N, zone) => { // the other way, by Newton steps on the formula above
+  let lat = N / 110946, lon = -183 + 6 * zone + (E - 500000) / (111320 * Math.cos(lat * Math.PI / 180));
+  for (let k = 0; k < 6; k++) {
+    const [e0, n0] = m3dUtm(lat, lon, zone), d = 1e-5, [e1, n1] = m3dUtm(lat + d, lon, zone), [e2, n2] = m3dUtm(lat, lon + d, zone);
+    const a = (e1 - e0) / d, b = (e2 - e0) / d, c = (n1 - n0) / d, dd = (n2 - n0) / d, det = a * dd - b * c, dE = E - e0, dN = N - n0;
+    lat += (dd * dE - b * dN) / det; lon += (-c * dE + a * dN) / det;
+  }
+  return [lat, lon];
+};
+async function m3dSatellite(box, pass) {
+  const Z = 18, T = 256, S = T * 2 ** Z;
+  const merc = (lat, lon) => [(lon + 180) / 360 * S, (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * S];
+  const cs = [[0, 0], [box.w, 0], [0, box.h], [box.w, box.h]].map(([dx, dy]) => merc(...m3dLatLon(box.e0 + dx, box.n0 - dy, box.zone)));
+  const tx0 = Math.floor(Math.min(...cs.map(c => c[0])) / T), tx1 = Math.floor(Math.max(...cs.map(c => c[0])) / T), ty0 = Math.floor(Math.min(...cs.map(c => c[1])) / T), ty1 = Math.floor(Math.max(...cs.map(c => c[1])) / T);
+  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 80) return null; // a model this big would need too many map pictures
+  const mosaic = document.createElement('canvas'); mosaic.width = (tx1 - tx0 + 1) * T; mosaic.height = (ty1 - ty0 + 1) * T; const mc = mosaic.getContext('2d');
+  const load = src => new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => no(new Error('no picture')); im.src = src; });
+  const url = (style, x, y) => `/maps/tile/${style}/${Z}/${x}/${y}?t=${encodeURIComponent(pass)}`;
+  const jobs = []; for (let x = tx0; x <= tx1; x++) for (let y = ty0; y <= ty1; y++) jobs.push((async () => {
+    const [a, b] = await Promise.all([load(url('satellite', x, y)), load(url('hybrid', x, y)).catch(() => null)]); // road names on top, when Azure has them
+    mc.drawImage(a, (x - tx0) * T, (y - ty0) * T); if (b) mc.drawImage(b, (x - tx0) * T, (y - ty0) * T);
+  })());
+  await Promise.all(jobs);
+  const W = Math.min(2048, Math.round(box.w / 0.5)), H = Math.min(2048, Math.round(box.h / 0.5)), step = 16, gw = Math.ceil(W / step) + 1, gh = Math.ceil(H / step) + 1, g = new Float64Array(gw * gh * 2);
+  for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) { const [mx, my] = merc(...m3dLatLon(box.e0 + Math.min(W, i * step) * box.w / W, box.n0 - Math.min(H, j * step) * box.h / H, box.zone)); g[(j * gw + i) * 2] = mx - tx0 * T; g[(j * gw + i) * 2 + 1] = my - ty0 * T; }
+  const src = mc.getImageData(0, 0, mosaic.width, mosaic.height).data, out = document.createElement('canvas'); out.width = W; out.height = H;
+  const oc = out.getContext('2d'), img = oc.createImageData(W, H), px = img.data, MW = mosaic.width, MH = mosaic.height;
+  for (let y = 0; y < H; y++) { const j = Math.floor(y / step), fy = (y - j * step) / step;
+    for (let x = 0; x < W; x++) { const i = Math.floor(x / step), fx = (x - i * step) / step, a = (j * gw + i) * 2, b = a + 2, c = a + gw * 2, d = c + 2;
+      const sx = (g[a] * (1 - fx) + g[b] * fx) * (1 - fy) + (g[c] * (1 - fx) + g[d] * fx) * fy, sy = (g[a + 1] * (1 - fx) + g[b + 1] * fx) * (1 - fy) + (g[c + 1] * (1 - fx) + g[d + 1] * fx) * fy;
+      const s = (Math.min(MH - 1, Math.max(0, sy | 0)) * MW + Math.min(MW - 1, Math.max(0, sx | 0))) * 4, o = (y * W + x) * 4;
+      px[o] = src[s]; px[o + 1] = src[s + 1]; px[o + 2] = src[s + 2]; px[o + 3] = 255; } }
+  oc.putImageData(img, 0, 0); return out.toDataURL('image/jpeg', 0.86);
+}
+window.addEventListener('message', async e => {
+  const f = M3D.frame; if (!f || e.source !== f.contentWindow || e.data?.type !== 'model-ready' || !M3D.pass) return;
+  const b = e.data.box; if (!b || ![b.zone, b.e0, b.n0, b.w, b.h].every(Number.isFinite) || b.w > 5000 || b.h > 5000) return;
+  try { const url = await m3dSatellite(b, M3D.pass); if (url && f.isConnected) f.contentWindow.postMessage({ type: 'ground', key: 'azure', label: 'Satellite', url, credit: 'Satellite picture and road names © Microsoft (Azure Maps).' }, '*'); }
+  catch { /* no Azure picture: the model keeps its own photo */ }
+});
+MODULES.push({
+  id: 'models', label: '3D models', title: '3D job models', sub: 'Jobs drawn in 3D from the bid drawings, the real ground (USGS laser data) and aerial pictures. Only the logins the owner gave it to see this page.',
+  async mount(root) {
+    if (M3D.open) return this.viewer(root, M3D.open);
+    M3D.frame = null; root.innerHTML = '<div class="empty small">Loading…</div>';
+    let d; try { d = await api('/dash/models'); } catch (e) { root.innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
+    $('#head-actions').innerHTML = d.architect ? '<input type="file" id="m3-file" accept=".html,.htm" hidden><button class="btn" id="m3-up">Upload a model</button>' : '';
+    root.innerHTML = `<div class="card">${d.models.length ? `<div class="tablewrap"><table><thead><tr><th>Model</th><th>Added</th><th></th></tr></thead><tbody>${d.models.map(m => `<tr>
+        <td><b>${esc(m.title)}</b><div class="small mute">${Math.round(m.size / 1024).toLocaleString()} KB</div></td>
+        <td class="small">${fmtD(String(m.at).slice(0, 10))}${m.by ? `<div class="mute">${esc(m.by)}</div>` : ''}</td>
+        <td style="text-align:right;white-space:nowrap"><button class="btn sm pri" data-m3="${m.id}">Open</button>${d.architect ? ` <button class="btn sm" data-m3rm="${m.id}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+      : `<div class="empty">No 3D models yet.${d.architect ? ' Upload one with the button above.' : ''}</div>`}</div>`;
+    root.onclick = async e => {
+      const o = e.target.closest('[data-m3]'); if (o) { M3D.open = +o.dataset.m3; return this.viewer(root, M3D.open); }
+      const r = e.target.closest('[data-m3rm]'); if (!r) return;
+      if (r.dataset.armed !== '1') { r.dataset.armed = '1'; r.textContent = 'Click again to remove'; return; }
+      try { await api(`/dash/models/${r.dataset.m3rm}/remove`, { method: 'POST' }); toast('Model removed (it can be put back)'); this.mount(root); } catch (er) { toast(er.message); }
+    };
+    if (d.architect) {
+      $('#m3-up').onclick = () => $('#m3-file').click();
+      $('#m3-file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+        try { const r = await api('/dash/models', { method: 'POST', body: { html: await f.text() } }); toast(`Added: ${r.title}`); this.mount(root); } catch (er) { toast(er.message); } };
+      pageDrop(root, { input: '#m3-file', text: 'Drag a 3D model page (.html) here, or click to pick it', busy: 'Drop the model to add it' });
+    }
+  },
+  async viewer(root, id) {
+    $('#head-actions').innerHTML = '<button class="btn" id="m3-back">All models</button>';
+    $('#m3-back').onclick = () => { M3D.open = null; M3D.frame = null; this.mount(root); };
+    root.onclick = null; root.innerHTML = '<div class="empty small">Loading the model…</div>';
+    let m; try { m = await api(`/dash/models/${id}`); } catch (e) { M3D.open = null; root.innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
+    if (M3D.open !== id) return;
+    M3D.pass = m.pass;
+    const th = document.documentElement.dataset.theme; // the dashboard's Light/Dark goes into the model
+    const html = th ? m.html.replace(/<html\b([^>]*)>/i, (all, rest) => `<html${rest.replace(/\sdata-theme="[^"]*"/, '')} data-theme="${th}">`) : m.html;
+    root.innerHTML = '<iframe class="m3-frame" sandbox="allow-scripts" allow="fullscreen" referrerpolicy="no-referrer"></iframe>';
+    const f = root.querySelector('iframe'); f.title = m.title; M3D.frame = f; f.srcdoc = html;
+  },
+});
 const RAIL_GROUPS = [
   { label: 'Time', ids: ['entry', 'history', 'approval', 'crews', 'lineup', 'payroll'] },
-  { label: 'Jobs', ids: ['jobs', 'bids', 'jobrequests', 'customers', 'costing'] },
+  { label: 'Jobs', ids: ['jobs', 'bids', 'models', 'jobrequests', 'customers', 'costing'] },
   { label: 'Permits', ids: ['permits', 'tcp', 'requests'] }, // its own folder (the owner, 2026-11-12: "roll permit requests under the permit thing... its own little folder")
   { label: 'Admin', ids: ['employees', 'logins', 'import', 'inbox', 'backup'] },
   { label: 'Fleet', ids: ['fleethome', 'fleet', 'fleetsvc', 'fleetreg'], fleet: 1 }, // in All companies
@@ -13029,7 +13122,7 @@ const rushBanner = () => (S.newReq ? `<div class="notice" style="display:flex;ju
 document.addEventListener('click', e => { if (e.target.closest('[data-gorush]')) { pq.view = 'open'; go('permits'); } });
 async function start() {
   const me = await api('/dash/me');
-  S.uid = me.user.id; S.canInvoice = !!me.user.invoices; S.kind = me.user.kind; S.userName = me.user.name; S.userExt = me.user.ext || ''; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.tilePrefs = me.user.tilePrefs || {};
+  S.uid = me.user.id; S.canInvoice = !!me.user.invoices; S.canModels = !!me.user.models; S.kind = me.user.kind; S.userName = me.user.name; S.userExt = me.user.ext || ''; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.tilePrefs = me.user.tilePrefs || {};
   // Light/Dark follows the login (the owner, 2026-11-12): the one saved on it wins; never picked on the login yet, this device's pick is saved to it
   if (me.user.theme) themeSet(me.user.theme);
   else { let t0 = null; try { t0 = localStorage.getItem('bobcat-theme'); } catch {} if (t0 === 'light' || t0 === 'dark') api('/dash/me/theme', { method: 'PUT', body: { theme: t0 } }).catch(() => {}); }

@@ -32,6 +32,13 @@ $sites {
 }
 "@ | Set-Content (Join-Path $PSScriptRoot 'Caddyfile') -Encoding ASCII
 
+# The access and Money tests first (server/test/access.test.ts, on a made-up company, never real data): if any login can see what it
+# shouldn't (another company, another area's or person's time, dollar amounts without the Money tag), nothing is deployed.
+Write-Host 'Running the access and Money tests (about a minute)...'
+Push-Location (Join-Path $root 'server')
+try { & npm run -s test:access | Out-Host; $testRc = $LASTEXITCODE } finally { Pop-Location }
+if ($testRc) { throw 'The access and Money tests failed (see above), so nothing was deployed.' }
+
 $tar = Join-Path $env:TEMP 'bobcat-deploy.tgz'
 Push-Location $root
 try {

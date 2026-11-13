@@ -11,7 +11,8 @@
     "import-jobs": "tsx src/importJobs.ts",
     "import-employees": "tsx src/importEmployees.ts",
     "import-time-entries": "tsx src/importTimeEntries.ts",
-    "import-seed": "tsx src/importSeed.ts"
+    "import-seed": "tsx src/importSeed.ts",
+    "test:access": "tsx test/access.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",
@@ -30,6 +31,7 @@
     "pdf-parse": "^1.1.1",
     "pdfkit": "^0.20.2",
     "qrcode": "^1.5.4",
+    "three": "0.128.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
