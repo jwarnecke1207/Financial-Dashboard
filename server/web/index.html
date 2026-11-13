@@ -1497,7 +1497,7 @@ const HT_SRC = {
   lk: () => api('/dash/leaks/timing'),
   bid: () => api('/dash/bids'),
   tcp: () => fetch('/dash/tcp', { headers: { Authorization: 'Bearer ' + S.token, 'X-Bobcat-Company': encodeURIComponent('Poly Distribution') } }).then(r => r.ok ? r.json() : Promise.reject(new Error('Traffic control'))),
-  bore: () => fetch('/dash/bore-logs', { headers: { Authorization: 'Bearer ' + S.token, 'X-Bobcat-Company': encodeURIComponent('Poly Distribution') } }).then(r => r.ok ? r.json() : Promise.reject(new Error('Bore logs'))),
+  bore: () => fetch('/dash/bore-logs?lite=1', { headers: { Authorization: 'Bearer ' + S.token, 'X-Bobcat-Company': encodeURIComponent('Poly Distribution') } }).then(r => r.ok ? r.json() : Promise.reject(new Error('Bore logs'))), // (just what the tiles need: no rods; the owner, 2026-11-13: faster Home)
 };
 const htCache = {}; // src -> { at, p }
 const HT_TTL = { lk: 15 * 60e3 }; // how long a tile's data is kept (default a minute; leak timing changes once a day)
@@ -1762,15 +1762,15 @@ async function homeMapCard(wrap) {
       ${L0.lu ? `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-hml="lu"${on.lu ? ' checked' : ''}> Today's lineup crews</label>` : ''}${L0.pm ? `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-hml="pm"${on.pm ? ' checked' : ''}> Open permits</label>` : ''}</div></div>
     <div class="ht-mapbox"></div><div class="small mute ht-mapnote">Loading the map…</div>`;
   const box = wrap.querySelector('.ht-mapbox'), note = wrap.querySelector('.ht-mapnote');
-  const [lu, pmMap, pmList] = await Promise.all([L0.lu ? api('/dash/lineup/map/' + TODAY).catch(() => null) : null, L0.pm ? api('/dash/permits/map').catch(() => null) : null, L0.pm ? htLoad('pmlist') : null]);
+  const [lu, pmMap] = await Promise.all([L0.lu ? api('/dash/lineup/map/' + TODAY).catch(() => null) : null, L0.pm ? api('/dash/permits/map?open=1').catch(() => null) : null]); // (the open permits come with the map: no whole permit list; 2026-11-13)
   const pass = lu?.pass || pmMap?.pass;
   if (!pass || (lu && !lu.on) || (pmMap && !pmMap.on)) { box.innerHTML = '<div class="empty">The map isn\'t turned on yet. It needs the Azure Maps key on the server.</div>'; note.textContent = ''; return; }
   let L; try { L = await mapIn(HMAP, box, pass, v => { if (v.startsWith('p:')) htOpenPermit(+v.slice(2)); else openJob(v.slice(2)); }); } catch (e) { note.textContent = e.message; return; }
   const draw = fit => {
     HMAP.dots.clearLayers(); const shown = [], sw = c => `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${c};margin-right:5px;vertical-align:-1px"></span>`;
     let nLu = 0, nPm = 0;
-    if (on.pm && pmMap && pmList) for (const p of pmList.permits.filter(x => (x.status || 'open') === 'open')) {
-      const g = pmMap.pts?.[p.id]; if (!g) continue; const st = pmStage({ status: 'open', ...p }); nPm++; shown.push([g[0], g[1]]);
+    if (on.pm && pmMap?.open) for (const [id, address, city, area, rush, st] of pmMap.open) {
+      const p = { id, address, city, area, rush }, g = pmMap.pts?.[id]; if (!g) continue; nPm++; shown.push([g[0], g[1]]);
       mapDot(L, g, { c: PM_MAP_C[st] || '#7a7f8c', big: !!p.rush }).bindTooltip(esc(p.address || ''), { direction: 'top', offset: [0, -6] })
         .bindPopup(`<div style="font:500 13px/1.4 inherit;min-width:200px"><div style="font-weight:700">${p.rush ? '⚡ ' : ''}${esc(p.address || '')}</div><div>${esc([p.city, p.area].filter(Boolean).join(' · '))}</div><div>${sw(PM_MAP_C[st] || '#7a7f8c')}${esc(PM_STAGE_LABEL[st] || st)}</div><button type="button" class="btn sm" data-mapopen="p:${p.id}" style="margin-top:6px">Open the permit</button></div>`).addTo(HMAP.dots);
     }

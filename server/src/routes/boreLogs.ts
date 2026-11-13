@@ -147,6 +147,9 @@ const getLog = (w: Who, id: number) => {
 boreLogsRouter.get("/", handle((req) => {
   const w = who(req), c = coOf(w);
   const own = ownBoreLogsOnly(w);
+  /* ?lite=1 (Home's bore tiles; the owner, 2026-11-13: faster Home): just what the tiles count and list, without the rods, checklists and files */
+  if (req.query.lite === "1") return { logs: (db.prepare("SELECT id, status, log_date, footage, address, foreman, job_no, created_by_id FROM bore_logs WHERE (? IS NULL OR subsidiary_id = ?) ORDER BY log_date DESC, id DESC").all(c, c) as Record<string, any>[])
+    .filter((r) => !own || r.created_by_id === w.id).map(({ created_by_id: _, ...r }) => r) };
   const logs = (db.prepare("SELECT * FROM bore_logs WHERE (? IS NULL OR subsidiary_id = ?) ORDER BY log_date DESC, id DESC").all(c, c) as Record<string, any>[])
     .filter((r) => !own || r.created_by_id === w.id).map((r) => { const x = parse(r); return { ...x, signature: !!x.signature, prebore: x.prebore ? { stop: !!x.prebore.stop, paper: !!x.prebore.paper, shared: x.prebore.shared_from || 0 } : null }; }) as Record<string, any>[];
   const ids = new Set(logs.map((l) => l.id));

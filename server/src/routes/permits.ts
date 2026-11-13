@@ -139,7 +139,11 @@ permitsRouter.get("/map", handle((req) => {
   const rows = (db.prepare(`SELECT id, key, city, area, ${DATED} FROM permits WHERE in_co(subsidiary_id)`).all() as unknown as { id: number; key: string; city: string; area: string; status: string; done_at: string | null; req_date: string; updated_at: string }[]).filter((r) => !A || A.has(String(r.area).toUpperCase()));
   const p = permitPoints(rows);
   if (p.waiting.length) void geocodePermits(); // new addresses: look them up now rather than at the next round
-  return { on: true, pass: tilePass(w.id), ...p };
+  /* ?open=1 (Home's map tile; the owner, 2026-11-13: faster Home): the open permits with what their dot needs, so Home doesn't download the
+     whole permit list (~0.9 MB) for it. [id, address, city, area, rush, step] (the step from the rulebook) */
+  const open = req.query.open === "1" ? (db.prepare("SELECT * FROM permits WHERE in_co(subsidiary_id) AND status = 'open'").all() as Record<string, any>[])
+    .filter((r) => !A || A.has(String(r.area).toUpperCase())).map((r) => [r.id, r.address || "", r.city || "", r.area || "", r.rush ? 1 : 0, RULES.permitStage({ ...r, status: "open" })]) : undefined;
+  return { on: true, pass: tilePass(w.id), ...p, ...(open ? { open } : {}) };
 }));
 
 /** The open expedite jobs this login can see (for the menu count and the Overview). */
