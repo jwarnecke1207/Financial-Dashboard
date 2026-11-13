@@ -451,7 +451,27 @@ addDocRoutes(ticketDocs, { table: "ticket_files", fk: "ticket_id", parent: "tick
   if (parentId != null) ticketAccess(c, parentId, !!edit && act === "upload");
   else if (edit) needPage(c, "entry", "edit");
   return { name: c.name };
-} });
+}, after: (tid, by) => { try { ticketFilesToJob(tid, by); } catch (e) { console.error("Field ticket photos to the job's Files:", e); } } });
+/** A field ticket's photos and files go in its job's Files too (the owner, 2026-11-13: "put the photos in the job files too"), as
+    "Field ticket"; a copy each (job_files.ticket_file_id), so the job keeps it whatever happens to the ticket. One taken off the ticket
+    comes off the job's Files (kept in _removed). */
+function ticketFilesToJob(tid: number, by: string) {
+  const t = db.prepare("SELECT job_id, date, data FROM tickets WHERE id = ?").get(tid) as { job_id: number | null; date: string; data: string } | undefined;
+  if (!t?.job_id) return;
+  let addr = ""; try { addr = String(JSON.parse(t.data || "{}").address || ""); } catch { /* no address */ }
+  const rows = db.prepare("SELECT f.id, f.name, f.stored, f.size, f.uploaded_by AS by FROM ticket_files f WHERE f.ticket_id = ? AND f.removed_at IS NULL AND NOT EXISTS (SELECT 1 FROM job_files j WHERE j.ticket_file_id = f.id)").all(tid) as { id: number; name: string; stored: string; size: number; by: string | null }[];
+  const md = `${+t.date.slice(5, 7)}/${+t.date.slice(8, 10)}/${t.date.slice(0, 4)}`;
+  for (const f of rows) {
+    const from = path.join(dataDir, "ticket-files", String(tid), f.stored); if (!fs.existsSync(from)) continue;
+    const dir = path.join(dataDir, "job-files", String(t.job_id)), stored = crypto.randomUUID();
+    fs.mkdirSync(dir, { recursive: true }); fs.copyFileSync(from, path.join(dir, stored));
+    db.prepare("INSERT INTO job_files (job_id, name, stored, category, description, size, uploaded_by, ticket_file_id) VALUES (?, ?, ?, 'Field ticket', ?, ?, ?, ?)")
+      .run(t.job_id, f.name, stored, `Field ticket ${md}${addr ? " · " + addr : ""}`.slice(0, 300), f.size, f.by || by, f.id);
+  }
+  db.prepare("UPDATE job_files SET removed_at = datetime('now'), removed_by = ? WHERE removed_at IS NULL AND ticket_file_id IN (SELECT id FROM ticket_files WHERE ticket_id = ? AND removed_at IS NOT NULL)").run(by, tid);
+}
+// the photos put on field tickets before they went to the job's Files too
+for (const r of db.prepare("SELECT DISTINCT ticket_id AS t FROM ticket_files WHERE removed_at IS NULL").all() as { t: number }[]) { try { ticketFilesToJob(r.t, "Dashboard update"); } catch (e) { console.error(e); } }
 dashRouter.use("/ticket-docs", ticketDocs);
 
 // ---------- jobs, customers, employees ----------

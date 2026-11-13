@@ -5503,7 +5503,7 @@ MODULES.push({
       <div class="row">${inp('action', 'Action needed', ' placeholder="Locates & print, permit, wait…"')}${inp('status_note', 'Where it stands')}</div>
       <div class="row">${inp('tag', 'Office note', ' placeholder="O&M, DB, Print…"')}${pick('status', 'Status', [['open', 'Open'], ['done', 'Done'], ['cancelled', 'Cancelled']])}</div>
       <label class="f" style="margin-bottom:12px">Notes<textarea data-k="notes" rows="3"${dis}>${esc(p.notes || '')}</textarea></label>
-      ${id != null ? `${h('Attachments')}<div id="pm-files" style="margin-bottom:14px"><div class="small mute">Loading…</div></div>` : ''}
+      ${id != null || edit ? `${h('Photos &amp; files')}<div id="pm-files" style="margin-bottom:14px">${id != null ? '<div class="small mute">Loading…</div>' : ''}</div>` : ''}
       <datalist id="pm-kinds">${uniq('kind').map(k => `<option value="${esc(k)}">`).join('')}</datalist><datalist id="pm-fccs">${fccs.map(k => `<option value="${esc(k)}">`).join('')}</datalist><datalist id="pm-assignees">${uniq('assignee').map(k => `<option value="${esc(k)}">`).join('')}</datalist>
       <div id="pm-msg" class="small" style="margin-bottom:8px"></div>
       ${edit ? `<button class="btn pri" type="submit">${id == null ? 'Add permit' : 'Save'}</button>` : ''}${id != null && edit && S.unlimited ? ' <button class="btn danger" type="button" id="pm-del">Delete permit</button>' : ''}
@@ -5512,6 +5512,7 @@ MODULES.push({
     if ($('#pm-del', d)) $('#pm-del', d).onclick = e => { const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to delete'; return; } this.remove([id]); };
     if (id != null) tcpPermitBox($('#pm-tcp', d), id);
     if (id != null) pmFiles($('#pm-files', d), id, edit, n => { const q = this.byId.get(id); if (q && (q.nfiles || 0) !== n) { q.nfiles = n; this.update(); } });
+    const pend = []; if (id == null && edit) docsPend($('#pm-files', d), pend); // a new permit: sent once it's added
     const read = x => { const o = {}; x.querySelectorAll('[data-k]').forEach(i => { o[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value.trim(); }); return o; };
     d.querySelector('[data-k="fcc"]')?.addEventListener('input', e => { p.fcc = e.target.value; $('#pm-fcc-info').innerHTML = contact(); });
     $('#pm-f', d).onsubmit = async ev => {
@@ -5519,6 +5520,7 @@ MODULES.push({
       const body = read(d);
       try {
         const r = await api('/dash/permits/' + (id == null ? 'new' : id), { method: 'PUT', body });
+        const bad = pend.length ? await docsSend('/dash/permits', r.permit.id, pend) : 0; if (pend.length) r.permit.nfiles = pend.length - bad;
         const np = { ...r.permit, ...(p.seen ? { seen: p.seen } : {}) };
         if (id == null) this.d.permits.unshift(np); else this.d.permits[this.d.permits.findIndex(x => x.id === id)] = np;
         this.byId.set(np.id, np); closeDrawer(); toast(id == null ? 'Permit added' : 'Saved'); this.update();
@@ -5555,39 +5557,58 @@ async function pmUpload(pid, f) {
   const res = await fetch(`/dash/permits/${pid}/files?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: f });
   const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || 'Upload failed'); return j.id;
 }
-/** Draw a permit's attachments into el (View, Download, Remove) with + Attach when canAdd; onCount(n) hears how many there are. */
-async function pmFiles(el, pid, canAdd, onCount) {
-  let files; try { files = await api(`/dash/permits/${pid}/files`); } catch (e) { el.innerHTML = `<div class="small mute">${esc(e.message)}</div>`; return; }
-  if (!el.isConnected) return; if (onCount) onCount(files.length);
-  const rm = may('permits', 'edit');
-  el.innerHTML = (files.length ? `<div class="tablewrap"><table><tbody>${files.map(f => `<tr><td style="display:flex;gap:10px;align-items:center">${IN_PIC.test(f.name) ? `<img data-pfthumb="${f.id}" alt="" width="56" height="56" style="object-fit:cover;border-radius:6px;background:var(--bg);flex:none">` : ''}<div>${esc(f.name)}<div class="small mute">${fmtBytes(f.size)} · ${esc(f.by || '')} ${esc(String(f.at).slice(0, 10))}</div></div></td>
-      <td style="text-align:right;white-space:nowrap"><button class="btn sm" type="button" data-pf="${f.id}" data-act="view">View</button> <button class="btn sm" type="button" data-pf="${f.id}" data-act="dl">Download</button>${rm ? ` <button class="btn sm" type="button" data-pf="${f.id}" data-act="rm">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small mute">None yet.</div>')
-    + (canAdd ? `<div style="margin-top:8px"><input type="file" data-pfin accept="${PM_ACCEPT}" multiple hidden><button class="btn sm" type="button" data-pfadd>📎 Attach PDFs or pictures</button> <span class="small mute" data-pfmsg></span></div>` : '');
-  const inp = el.querySelector('[data-pfin]');
+/* Photos and files on a record (the owner, 2026-11-13: "i need to be able to add photos and files to the traffic control and permits
+   entries"): the list (a small picture of each photo, View, Download, Remove) and + Add photos or files (any kind of file; on a phone it can
+   take the picture). base is the record's address: GET base/:id/files, POST base/:id/files?name=, GET and DELETE base/files/:fid.
+   A record not saved yet keeps them in a list (docsPend) and sends them once it has its id (docsSend). */
+async function docsUpload(base, id, f) {
+  const res = await fetch(`${base}/${id}/files?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: f });
+  const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || 'Upload failed'); return j.id;
+}
+/** send the files kept for a record that was just saved; how many didn't go */
+async function docsSend(base, id, files) { let bad = 0; for (const f of files) { try { await docsUpload(base, id, f); } catch (er) { bad++; toast(`${f.name}: ${er.message}`); } } return bad; }
+const DOCS_ADD = '📎 Add photos or files';
+/** the box for a record not saved yet: files (an array) fill up here and are sent after the save */
+function docsPend(el, files) {
+  const draw = () => { el.innerHTML = (files.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${files.map((f, i) => `<span class="pill" style="font-size:12px;padding:4px 10px">${esc(f.name)} <span class="mute">${fileSize(f.size)}</span> <button type="button" class="btn sm" data-dprm="${i}" title="Take it off" style="color:var(--bad);margin-left:4px">✕</button></span>`).join('')}</div>` : '')
+    + `<input type="file" data-dpin multiple hidden><button class="btn sm" type="button" data-dpadd>${DOCS_ADD}</button> <span class="small mute">They upload when you save.</span>`;
+    el.querySelector('[data-dpin]').onchange = e => { files.push(...e.target.files); e.target.value = ''; draw(); }; };
+  el.onclick = e => { if (e.target.closest('[data-dpadd]')) return el.querySelector('[data-dpin]').click(); const x = e.target.closest('[data-dprm]'); if (x) { files.splice(+x.dataset.dprm, 1); draw(); } };
+  draw();
+}
+/** a saved record's photos and files into el; o = { base, id, canAdd, canRm, onCount(n) } */
+async function docsBox(el, o) {
+  let files; try { files = await api(`${o.base}/${o.id}/files`); } catch (e) { el.innerHTML = `<div class="small mute">${esc(e.message)}</div>`; return; }
+  if (!el.isConnected) return; o.onCount?.(files.length);
+  const again = () => docsBox(el, o);
+  el.innerHTML = (files.length ? `<div class="tablewrap"><table><tbody>${files.map(f => `<tr><td style="display:flex;gap:10px;align-items:center">${IN_PIC.test(f.name) ? `<img data-dthumb="${f.id}" alt="" width="56" height="56" style="object-fit:cover;border-radius:6px;background:var(--bg);flex:none">` : ''}<div>${esc(f.name)}<div class="small mute">${fmtBytes(f.size)} · ${esc(f.by || '')} ${esc(String(f.at).slice(0, 10))}</div></div></td>
+      <td style="text-align:right;white-space:nowrap"><button class="btn sm" type="button" data-df="${f.id}" data-act="view">View</button> <button class="btn sm" type="button" data-df="${f.id}" data-act="dl">Download</button>${o.canRm ? ` <button class="btn sm" type="button" data-df="${f.id}" data-act="rm">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small mute">None yet.</div>')
+    + (o.canAdd ? `<div style="margin-top:8px"><input type="file" data-dfin multiple hidden><button class="btn sm" type="button" data-dfadd>${DOCS_ADD}</button> <span class="small mute" data-dfmsg></span></div>` : '');
+  const inp = el.querySelector('[data-dfin]');
   if (inp) inp.onchange = async e => {
     const fs = [...e.target.files]; e.target.value = ''; let ok = 0;
-    for (const f of fs) { el.querySelector('[data-pfmsg]').textContent = `Uploading ${f.name}…`; try { await pmUpload(pid, f); ok++; } catch (er) { toast(`${f.name}: ${er.message}`); } }
-    if (ok) toast(`${ok} file${ok === 1 ? '' : 's'} attached`); pmFiles(el, pid, canAdd, onCount);
+    for (const f of fs) { el.querySelector('[data-dfmsg]').textContent = `Uploading ${f.name}…`; try { await docsUpload(o.base, o.id, f); ok++; } catch (er) { toast(`${f.name}: ${er.message}`); } }
+    if (ok) toast(`${ok} file${ok === 1 ? '' : 's'} added`); again();
   };
   el.onclick = async e => {
-    if (e.target.closest('[data-pfadd]')) return inp && inp.click();
-    const b = e.target.closest('[data-pf]'); if (!b) return; const fid = b.dataset.pf, act = b.dataset.act, f = files.find(x => String(x.id) === fid);
+    if (e.target.closest('[data-dfadd]')) return inp && inp.click();
+    const b = e.target.closest('[data-df]'); if (!b) return; const fid = b.dataset.df, act = b.dataset.act, f = files.find(x => String(x.id) === fid);
     if (act === 'rm') {
       if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to remove'; return; }
-      try { await api('/dash/permits/files/' + fid, { method: 'DELETE' }); toast('Removed'); pmFiles(el, pid, canAdd, onCount); } catch (er) { toast(er.message); }
+      try { await api(`${o.base}/files/${fid}`, { method: 'DELETE' }); toast('Removed'); again(); } catch (er) { toast(er.message); }
       return;
     }
     const w = act === 'view' ? window.open('', '_blank') : null;
     try {
-      const res = await fetch(`/dash/permits/files/${fid}${act === 'view' ? '?view=1' : ''}`, { headers: { Authorization: 'Bearer ' + S.token } });
+      const res = await fetch(`${o.base}/files/${fid}${act === 'view' ? '?view=1' : ''}`, { headers: { Authorization: 'Bearer ' + S.token } });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not open the file');
-      const url = URL.createObjectURL(await res.blob());
-      if (w) w.location = url; else { const a = document.createElement('a'); a.href = url; a.download = f ? f.name : 'file'; document.body.append(a); a.click(); a.remove(); }
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      const blob = await res.blob(); if (w) { const url = URL.createObjectURL(blob); w.location = url; setTimeout(() => URL.revokeObjectURL(url), 60000); } else saveBlob(blob, f ? f.name : 'file');
     } catch (er) { if (w) w.close(); toast(er.message); }
   };
-  for (const img of [...el.querySelectorAll('img[data-pfthumb]')].slice(0, 30)) { try { const res = await fetch(`/dash/permits/files/${img.dataset.pfthumb}?view=1`, { headers: { Authorization: 'Bearer ' + S.token } }); if (res.ok && img.isConnected) img.src = URL.createObjectURL(await res.blob()); } catch { /* the name is still there */ } }
+  for (const img of [...el.querySelectorAll('img[data-dthumb]')].slice(0, 30)) { try { const res = await fetch(`${o.base}/files/${img.dataset.dthumb}?view=1`, { headers: { Authorization: 'Bearer ' + S.token } }); if (res.ok && img.isConnected) img.src = URL.createObjectURL(await res.blob()); } catch { /* the name is still there */ } }
 }
+/** a permit's photos and files (the Permits drawer, a permit request) */
+const pmFiles = (el, pid, canAdd, onCount) => docsBox(el, { base: '/dash/permits', id: pid, canAdd, canRm: may('permits', 'edit'), onCount });
 
 /* ============ MODULE: Permit Requests (superintendents send in addresses) ============ */
 /* A superintendent types the addresses that need a permit (one or many, or pastes a list), with the area, type, FCC, the date it's
@@ -8131,6 +8152,7 @@ MODULES.push({
       <div class="row">${inp('sched_off', 'Planned removal', 'date')}${inp('off_date', 'Taken off', 'date')}</div>
       <div class="row">${inp('contact', 'Field contact', 'text', ' list="tc-contacts"')}${sel('checked', 'Checked', ['Yes', 'Check'])}</div>
       <label class="f">Notes / traffic phasing<textarea data-k="notes" rows="5"${dis}>${esc(s.notes || '')}</textarea></label>
+      ${id != null || ed ? `<h4 style="margin:14px 0 6px">Photos &amp; files</h4><div id="tc-files" style="margin-bottom:12px">${id != null ? '<div class="small mute">Loading…</div>' : ''}</div>` : ''}
       <datalist id="tc-contacts">${d.contacts.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
       ${s.permit ? `<div class="small" style="margin:6px 0 10px">Permit: <b>${esc(s.permit.no || 'no permit # yet')}</b>${s.permit.issued ? ' · issued' : ''}${s.permit.expires ? ` · expires ${fmtD(s.permit.expires)}` : ''}</div>` : id != null ? '<div class="small mute" style="margin:6px 0 10px">No permit found with this job # or street.</div>' : ''}
       ${ed ? `<button class="btn pri" type="submit">${id == null ? 'Add setup' : 'Save'}</button>${id != null ? ' <button class="btn danger" type="button" id="tc-cancel">Cancel this setup</button>' : ''}` : ''}
@@ -8139,9 +8161,12 @@ MODULES.push({
     const dr = openDrawer(html);
     dr.querySelector('[data-close]').onclick = closeDrawer;
     const re = () => { closeDrawer(); this.load(); };
+    const pend = [];
+    if (id != null) docsBox($('#tc-files', dr), { base: '/dash/tcp', id, canAdd: ed || may('tcpask'), canRm: ed });
+    else if (ed) docsPend($('#tc-files', dr), pend);
     $('#tc-f', dr).onsubmit = async e => {
       e.preventDefault(); const body = {}; dr.querySelectorAll('[data-k]').forEach(i => body[i.dataset.k] = i.value.trim());
-      try { await api(`/dash/tcp/${id == null ? 'new' : id}`, { method: 'PUT', body }); toast('Saved'); re(); } catch (er) { toast(er.message); }
+      try { const r = await api(`/dash/tcp/${id == null ? 'new' : id}`, { method: 'PUT', body }); const bad = pend.length ? await docsSend('/dash/tcp', r.id, pend) : 0; toast(bad ? `Saved, but ${bad} file${bad === 1 ? '' : 's'} didn't upload` : 'Saved'); re(); } catch (er) { toast(er.message); }
     };
     if ($('#tc-cancel', dr)) $('#tc-cancel', dr).onclick = async e => { const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to cancel it'; return; } try { await api(`/dash/tcp/${id}/cancel`, { method: 'POST' }); toast('Setup cancelled (kept, and can be put back)'); re(); } catch (er) { toast(er.message); } };
     if ($('#tc-askdone', dr)) $('#tc-askdone', dr).onclick = async () => { try { await api(`/dash/tcp/${id}/ask-done`, { method: 'POST' }); toast('Ask cleared'); re(); } catch (er) { toast(er.message); } };

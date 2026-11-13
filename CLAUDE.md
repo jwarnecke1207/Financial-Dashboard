@@ -120,6 +120,10 @@ the technical background for working on the code.
   `TK` keeps the answers (`TK.v`) and photos (`TK.files`) while the form shows a status card and opens the ticket in a side panel laid out
   like the bore log (plain headings, sized boxes, numbered Yes/No lines). They save with Save time; photos then go to `POST /dash/ticket-docs/
   :ticket/files` (table `ticket_files`, `ticketAccess` in dash.ts: whoever saved it the same day, or full access; taking one off = full access).
+  Each one is also copied into the job's Files as "Field ticket" (`ticketFilesToJob`, job_files.ticket_file_id; owner 2026-11-13).
+- Photos and files on a record (owner, 2026-11-13): front end `docsBox(el, {base, id, canAdd, canRm})` (saved record) and `docsPend` + `docsSend`
+  (a new one, sent after the save); server `addDocRoutes` + `GET base/:id/files`. Used by Permits (`permit_files`, also on a new permit) and
+  Traffic Control setups (`tcp_files`, tcp.ts `tcpFileWho`: add = change on Permits or the ask tag, remove = change on Permits). Reuse it.
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).

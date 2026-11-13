@@ -5,6 +5,7 @@ import { whoIs, can, unlimited, deniedMessage, Who, jobAllowed } from "../access
 import { lineupAreas } from "./lineup";
 import { addrKey, splitAddr } from "../addr";
 import { HttpError } from "../shared";
+import { addDocRoutes } from "../docFiles";
 
 /*
   Traffic Control (the owner, 2026-11-12: Jared's "TCP Tracker Poly" workbook and Site Barricade's "Open Job Report" go with the permits).
@@ -176,9 +177,40 @@ function rentCheck(setups: ReturnType<typeof shape>[]) {
   });
 }
 
+/* Photos and files on a setup (the owner, 2026-11-13: "i need to be able to add photos and files to the traffic control and permits
+   entries"): docFiles.ts gives POST /:id/files?name=, GET /files/:fid (?view=1), DELETE /files/:fid; GET /:id/files lists them. Seeing them:
+   whoever sees the setup (the Permits page, or the ask tag with Jobs); adding: change on Permits or the ask tag; taking one off: change on
+   Permits. Held to areas like the setups. */
+db.exec(`
+  CREATE TABLE IF NOT EXISTS tcp_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    setup_id INTEGER NOT NULL REFERENCES tcp_setups(id),
+    name TEXT NOT NULL, stored TEXT NOT NULL, size INTEGER NOT NULL,
+    uploaded_by TEXT, uploaded_at TEXT NOT NULL DEFAULT (datetime('now')),
+    removed_at TEXT, removed_by TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_tcp_files_setup ON tcp_files(setup_id);
+`);
+function tcpFileWho(req: Request, edit = false, sid?: number, act?: "upload" | "remove"): Who {
+  const w = me(req);
+  const s = sid != null ? (db.prepare("SELECT area, req_by_id AS rb FROM tcp_setups WHERE in_co(subsidiary_id) AND id = ?").get(sid) as { area: string; rb: number | null } | undefined) : undefined;
+  if (sid != null && !s) throw new HttpError(404, "That setup is no longer here");
+  if (s && !unlimited(w) && s.area && !lineupAreas(w).has(s.area.toUpperCase()) && s.rb !== w.id) throw new HttpError(403, "That job is outside your areas");
+  if (act === "remove") { if (can(w, "permits", "edit")) return w; throw new HttpError(403, "Only someone who can change traffic control can take a file off"); }
+  if (edit) { if (can(w, "permits", "edit") || can(w, "tcpask")) return w; throw new HttpError(403, deniedMessage("permits", "edit")); }
+  if (can(w, "permits") || (can(w, "tcpask") && can(w, "jobs"))) return w;
+  throw new HttpError(403, deniedMessage("permits", "view"));
+}
+addDocRoutes(tcpRouter, { table: "tcp_files", fk: "setup_id", parent: "tcp_setups", folder: "tcp-files", who: tcpFileWho });
+tcpRouter.get("/:id(\\d+)/files", handle((req) => {
+  const id = Number(req.params.id); tcpFileWho(req, false, id);
+  return db.prepare("SELECT id, name, size, uploaded_by AS by, uploaded_at AS at FROM tcp_files WHERE setup_id = ? AND removed_at IS NULL ORDER BY id").all(id);
+}));
+const tcpFileCounts = () => new Map((db.prepare("SELECT setup_id AS s, COUNT(*) AS n FROM tcp_files WHERE removed_at IS NULL GROUP BY setup_id").all() as unknown as { s: number; n: number }[]).map((r) => [r.s, r.n]));
+
 tcpRouter.get("/", handle((req) => {
-  const w = who(req), t = today(), pm = permitMap();
-  const setups = setupsFor(w).map((s) => shape(s, t, pm));
+  const w = who(req), t = today(), pm = permitMap(), nf = tcpFileCounts();
+  const setups = setupsFor(w).map((s) => ({ ...shape(s, t, pm), nfiles: nf.get(s.id) || 0 }));
   const contacts = [...new Set(setups.map((s) => s.contact).filter(Boolean))].sort();
   const up = (k: string) => db.prepare("SELECT at, by, file FROM tcp_uploads WHERE kind = ? ORDER BY id DESC LIMIT 1").get(k) ?? null;
   return { today: t, setups, rentals: unlimited(w) ? rentCheck(setups) : [], vendors: TCP_VENDORS, closures: TCP_CLOSURES, contacts, edit: can(w, "permits", "edit"), ask: can(w, "tcpask"),
