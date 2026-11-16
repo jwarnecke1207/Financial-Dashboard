@@ -10,6 +10,7 @@ import { incidentPdf } from "../incidentPdf";
 import { HttpError } from "../shared";
 import { lookUp, mapsOn } from "../maps";
 import { injuryFromIncident } from "./legal";
+import { RULES } from "../rules";
 
 /*
   Incident reports: the Safety department's "First Call for Incident/Accident Reporting" form, filled in on the dashboard instead of
@@ -50,6 +51,7 @@ const TEXT: Record<string, number> = {
   ticket_811: 60, dig_up_no: 60, vehicle_id: 60, trailer_id: 60, equipment_id: 60, ua_why_not: 300,
   super_notified: 100, foreman_reporting: 100, supervisor_on_duty: 100, customer_rep: 150, description: 10000, asset_ref: 120, follow_up: 10000,
   pipe_diameter: 40, pipe_depth: 40, release_duration: 100, cover_depth: 20,
+  division: 40, event_type: 100, cause: 120, fault: 40, fault_note: 1000, dot_recordable: 20, police_no: 200, evidence_hold: 1000, // (the Safety review)
   tp_vehicle_plate: 80, tp_trailer_plate: 80, tp_witnesses: 1000, tc_vehicle_plate: 80, tc_trailer_plate: 80, tc_witnesses: 1000,
 };
 const YN = ["medical_needed", "ambulance_emp", "med_3p_vehicle", "ambulance_3p_vehicle", "med_3p_contractor", "ambulance_3p_contractor", "other_involved", "vehicle_towed",
@@ -65,6 +67,10 @@ function clean(b: Record<string, unknown>) {
   const t = str(b.incident_time, 5); o.incident_time = /^\d{2}:\d{2}$/.test(t) ? t : null;
   const r = str(b.reported_to_safety, 16); o.reported_to_safety = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(r) ? r : null;
   o.classes = JSON.stringify(Array.isArray(b.classes) ? CLASSES.filter((c) => (b.classes as unknown[]).includes(c)) : []);
+  // the Safety review's fixed choices (the rulebook's INC_REVIEW); event type and cause keep other words
+  if (o.division && !RULES.INC_REVIEW.division.includes(o.division)) o.division = null;
+  if (o.fault && !RULES.INC_REVIEW.fault.includes(o.fault)) o.fault = null;
+  if (o.dot_recordable && !RULES.INC_REVIEW.dot.includes(o.dot_recordable)) o.dot_recordable = null;
   if (!o.incident_date) throw new HttpError(400, "Enter the date of the incident");
   if (!o.emp_name && !o.description) throw new HttpError(400, "Enter the employee and a brief description");
   return o;

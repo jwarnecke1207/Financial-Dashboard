@@ -186,6 +186,22 @@
   R.ticketLines = v => R.TICKET_FORM.map(g => ({ g: g.g.replace(/ \(.*\)/, ''), rows: g.f.filter(f => v[f.k] != null && v[f.k] !== '').map(f =>
     [f.l, f.t === 'yn' ? (v[f.k] === 'yes' ? 'Yes' : 'No') : f.t === 'radio' ? R.ticketOpt(f, v[f.k]) : f.t === 'check' ? 'Yes' : String(v[f.k])]) })).filter(x => x.rows.length);
 
+  /* ---- the Safety review on an incident report (the owner, 2026-11-16, Legal step 3: "fault, cause, drug test and division on incident
+     reports"): the choices. Event type and cause are suggestions (other words are kept); division, fault and DOT are fixed. ---- */
+  R.INC_REVIEW = {
+    division: ['Distribution (Poly)', 'Pipeline', 'West Texas', 'Crane', 'Hydro X', 'E&I', 'Facilities'],
+    fault: ['At-fault', 'Non-fault', 'Contributory', 'Not established', 'Not applicable'],
+    dot: ['No', 'Yes', 'Potential'],
+    eventType: ['MVA', 'MVA - CMV', 'MVA - Animal', 'Utility Damage - Gas', 'Utility Damage - Telecom', 'Utility Damage - Water', 'Utility Damage - Electric', 'Utility Damage - Other',
+      'Property Damage - Company Asset', 'Property Damage - 3rd Party', 'Facility Damage', 'Gas Release', 'Injury', 'Electrical Contact', 'Weather', 'Other'],
+    cause: ['Backing / Blind Maneuvering', 'Following Distance / Inattention', 'Struck by Third Party', 'Lane Change / Merge', 'Intersection / Failure to Yield',
+      'Maneuvering - Fixed Object / Run-off Road', 'Fatigue / Fell Asleep', 'Cargo Securement', 'Mechanical Failure', 'Animal Strike', 'Weather', 'Material Handling',
+      'Overhead Contact', 'Excavation Damage', 'Excavation Damage - Unmarked 3rd Party Facility', 'Excavation Damage - Facility Mismarked', 'Excavation Damage - Mechanical Equipment',
+      'Mechanized Equipment in Tolerance Zone', 'Bore Path Deviation', 'Probe Rod Contact', 'Hydrovac Operations', 'Backfill Damage', 'Secondary Impact - Rock / Concrete',
+      'Excavation Edge Failure', 'Pre-existing / Abandoned Facility', 'Line of Fire / Pressurised Equipment', 'Work Zone / Traffic Control', 'Subcontractor Operations',
+      'Fall from Equipment Deck', 'Other'],
+  };
+
   /* ---- OSHA recordable injuries, 29 CFR 1904.7 (Legal, the owner 2026-11-16): which treatments make an injury recordable and which are
      first aid. A case's OSHA 300 column is its most serious outcome: death, then days away, then restricted work / job transfer, then any
      treatment beyond first aid (or losing consciousness, or a significant diagnosis). First aid alone is not recordable. ---- */

@@ -177,7 +177,10 @@ the technical background for working on the code.
   "to classify" case for a report ticked FA Only by Physician / Beyond FA Only or medical needed = yes, or links a case for the same person within 3 days
   (`sameCase`); a case once made is never changed by the report. 2026 reports were done once (meta `legal_incidents_2026`). Corrective actions carry
   `incident_id`; the incident panel shows Legal's people a Legal box (`lgIncBox`, `/for-incident/:id`). Needs your attention (step 2): category `legal` (keys lginj, lgca,
-  lgproof, lghrs; `legalAttention()` in legal.ts) shows only to canLegal logins and is never given or ticked for a role (no AUTO entry). The safety workbook loads by upload (`/import` preview, `/import/apply`; facts only, never its analyst notes). Access test marker CANARY-LEGAL.
+  lgproof, lghrs; `legalAttention()` in legal.ts) shows only to canLegal logins and is never given or ticked for a role (no AUTO entry). Step 3: incident
+  reports have a Safety review (division, event type, cause, fault + note, DOT, police #, evidence; choices = rulebook `INC_REVIEW`); the workbook's
+  Incident Register loads by the same upload (`regRows`/`regMatch`/`regFill`/`regNew` in legal.ts: matched within a day by employee #, last name, job #; fills
+  blank boxes only; unmatched = a closed report "from the register"; `incidents.register_ref`, set by the loader only; analyst notes never loaded). The safety workbook loads by upload (`/import` preview, `/import/apply`; facts only, never its analyst notes). Access test marker CANARY-LEGAL.
 - Time edits reviewed by payroll (owner, 2026-11-13: "the person doing payroll gets a tag that says edited and the ability to accept or deny"):
   `src/editReview.ts`. A time change by anyone but payroll (`reviewsPay`: Change on Payroll + every company) sets `edit_review='pending'` with
   `review_base` = the entry just before (`baseOf` before the UPDATE, then `markEdited`); call both on any new way of changing time. Payroll: the

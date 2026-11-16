@@ -36,6 +36,7 @@ export type Rules = {
   oqNoneFor: (rf: ReqFor, p: OqPerson) => boolean;
   oqNoneAtAll: (perCustomerNone: boolean[], p: OqPerson) => boolean;
   oqCounted: <X extends [string, string]>(req: string[], tasks: X[]) => X[];
+  INC_REVIEW: { division: string[]; fault: string[]; dot: string[]; eventType: string[]; cause: string[] };
   OSHA_TREATMENTS: { k: string; l: string; rec: number }[];
   OSHA_CLASSES: { k: string; l: string; rec: boolean; dart: boolean }[];
   oshaClass: (k: unknown) => { k: string; l: string; rec: boolean; dart: boolean } | null;

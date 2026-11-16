@@ -1,7 +1,7 @@
 import express, { Router, Request, Response } from "express";
 import * as XLSX from "xlsx";
 import { db } from "../db";
-import { whoIs, isArchitect, canLegal, legalUsers, setLegalUsers, Who } from "../access";
+import { whoIs, isArchitect, canLegal, legalUsers, setLegalUsers, Who, can } from "../access";
 import { logAccess } from "../accessLog";
 import { HttpError } from "../shared";
 import { addDocRoutes, DocError } from "../docFiles";
@@ -430,12 +430,75 @@ const classOf = (t: string) => {
   return "review";
 };
 const sheetRows = (wb: XLSX.WorkBook, name: string) => { const sn = wb.SheetNames.find((n) => n.trim().toLowerCase() === name.toLowerCase()); return sn ? XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sn], { header: 1, blankrows: true, defval: null, raw: true }) : null; };
+/* ---- the safety workbook's Incident Register (the owner, 2026-11-16, Legal step 3: "load the 192-event register"): each event is matched to the
+   dashboard's incident report for the same person within a day (or the same job #, or employee #), and fills that report's blank boxes only
+   (the Safety review: division, event type, cause, fault, DOT, police #, evidence; and the drug test, other people involved, product release
+   when the report left them blank). An event with no report can be added as a closed report "from the register". The register's analyst
+   notes (Open Items & Exposure Notes) are never loaded. ---- */
+type RegRow = { ref: string; date: string; emp: string; ext: string | null; job: string; client: string; location: string; division: string | null; eventType: string;
+  cause: string; fault: string | null; faultNote: string | null; third: string | null; test: string | null; testWhy: string | null; dot: string | null; police: string | null; release: string | null; evidence: string | null };
+const lastName = (s: string) => normName(s).split(" ").filter((x) => x.length > 1).pop() ?? "";
+const jobKey = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+function regRows(rows: unknown[][]): RegRow[] {
+  const h = rows.findIndex((r) => cell(r?.[0]) === "Ref" && /incident date/i.test(cell(r?.[1]))); if (h < 0) return [];
+  const yn = (v: string) => (/^yes/i.test(v) ? "yes" : /^no\b/i.test(v) ? "no" : /^n\/?a$/i.test(v) ? "na" : null);
+  const out: RegRow[] = [];
+  for (const r of rows.slice(h + 1)) {
+    const ref = cell(r?.[0]), date = dateOf(r?.[1]); if (!ref || !date || /void/i.test(cell(r[2]) + cell(r[11]))) continue;
+    const f = cell(r[13]), fault = /^at-fault/i.test(f) ? "At-fault" : /^non-fault/i.test(f) ? "Non-fault" : /^contributory/i.test(f) ? "Contributory" : /undetermined|not established/i.test(f) ? "Not established" : /^n\/a/i.test(f) ? "Not applicable" : null;
+    const dv = cell(r[25]), division = /distribution/i.test(dv) ? "Distribution (Poly)" : /pipeline/i.test(dv) ? "Pipeline" : /west/i.test(dv) ? "West Texas" : /crane/i.test(dv) ? "Crane" : /hydro/i.test(dv) ? "Hydro X" : /e&i/i.test(dv) ? "E&I" : /facilit/i.test(dv) ? "Facilities" : null;
+    const d = cell(r[18]), t = cell(r[15]), ev = cell(r[23]), pol = cell(r[19]), rel = cell(r[22]);
+    out.push({ ref, date, emp: cell(r[5]).replace(/\s+\d{3,5}$/, ""), ext: /\b(\d{3,5})\b/.exec(cell(r[6]))?.[1] ?? null, job: cell(r[9]), client: cell(r[8]), location: cell(r[10]), division,
+      eventType: cell(r[11]), cause: cell(r[12]), fault, faultNote: fault && f.toLowerCase() !== fault.toLowerCase() ? f.slice(0, 1000) : null, third: yn(cell(r[14])),
+      test: /^yes/i.test(t) ? "yes" : /^no$/i.test(t) ? "no" : /^n\/a$/i.test(t) ? "na" : null, testWhy: cell(r[16]) || null,
+      dot: /^yes/i.test(d) ? "Yes" : /potential/i.test(d) ? "Potential" : /^no$/i.test(d) ? "No" : null, police: pol && !/^(none|n\/a|not recorded)/i.test(pol) ? pol.slice(0, 200) : null,
+      release: /^yes/i.test(rel) ? "yes" : /^no\b/i.test(rel) ? "no" : null, evidence: ev && !/^(none|to confirm)/i.test(ev) ? ev.slice(0, 1000) : null });
+  }
+  return out;
+}
+/** the dashboard's report for a register event: within a day, scored on employee #, last name and job # (each report used once) */
+function regMatch(list: RegRow[]) {
+  const used = new Set<number>(), out: { row: RegRow; match: { id: number; date: string; emp: string; what: string } | null; loaded: boolean }[] = [];
+  const cands = (r: RegRow) => (db.prepare("SELECT id, incident_date AS d, emp_no, emp_name, job_no, substr(COALESCE(description, ''), 1, 120) AS what, register_ref FROM incidents WHERE status <> 'void' AND incident_date BETWEEN date(?, '-1 day') AND date(?, '+1 day')").all(r.date, r.date) as Record<string, any>[]);
+  const scored = list.map((row) => ({ row, best: cands(row).map((c) => ({ c, s: (row.ext && c.emp_no === row.ext ? 3 : 0) + (lastName(row.emp) && lastName(row.emp) === lastName(c.emp_name) ? 2 : 0)
+    + (jobKey(row.job) && jobKey(c.job_no) && (jobKey(row.job).includes(jobKey(c.job_no)) || jobKey(c.job_no).includes(jobKey(row.job))) ? 2 : 0) + (c.d === row.date ? 1 : 0) })).filter((x) => x.s >= 3).sort((a, b) => b.s - a.s) }));
+  const already = (ref: string) => db.prepare("SELECT id FROM incidents WHERE register_ref = ?").get(`Register Ref ${ref}`) as { id: number } | undefined;
+  for (const x of scored) {
+    const had = already(x.row.ref); if (had) { used.add(had.id); out.push({ row: x.row, match: null, loaded: true }); continue; }
+    const m = x.best.find((b) => !used.has(b.c.id) && !b.c.register_ref); if (m) used.add(m.c.id);
+    out.push({ row: x.row, match: m ? { id: m.c.id, date: m.c.d, emp: m.c.emp_name || "", what: m.c.what } : null, loaded: false });
+  }
+  return out;
+}
+/** fill a report's blank boxes from a register event (nothing on the report is overwritten); returns the boxes filled */
+function regFill(id: number, r: RegRow, by: string) {
+  const cur = db.prepare("SELECT * FROM incidents WHERE id = ?").get(id) as Record<string, any>;
+  const want: Record<string, string | null> = { division: r.division, event_type: r.eventType || null, cause: r.cause || null, fault: r.fault, fault_note: r.faultNote, dot_recordable: r.dot,
+    police_no: r.police, evidence_hold: r.evidence, ua_collected: r.test, ua_why_not: r.test === "no" ? r.testWhy : null, other_involved: r.third, product_release: r.release };
+  const set = Object.entries(want).filter(([k, v]) => v && (cur[k] == null || cur[k] === ""));
+  db.prepare(`UPDATE incidents SET ${[...set.map(([k]) => `${k} = ?`), "register_ref = ?"].join(", ")}, updated_by = ?, updated_at = datetime('now') WHERE id = ?`).run(...set.map(([, v]) => v), `Register Ref ${r.ref}`, by, id);
+  return set.length;
+}
+/** a register event with no report: a closed report from the register (its injury, if any, makes its Legal case like any report) */
+function regNew(r: RegRow, by: string) {
+  const cls = /^mva/i.test(r.eventType) ? ["MVA"] : /damage|equipment/i.test(r.eventType) ? ["PD"] : /beyond first aid/i.test(r.eventType) ? ["Beyond FA Only"] : [];
+  const id = Number(db.prepare(`INSERT INTO incidents (incident_date, emp_name, emp_no, job_no, customer, location, description, classes, status, closed_by, closed_at, created_by, updated_by, updated_at,
+      division, event_type, cause, fault, fault_note, dot_recordable, police_no, evidence_hold, ua_collected, ua_why_not, other_involved, product_release, register_ref)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'closed', ?, datetime('now'), ?, ?, datetime('now'), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+    r.date, r.emp || null, r.ext, r.job || null, r.client || null, r.location || null,
+    `${[r.eventType, r.cause].filter(Boolean).join(": ")} (from the safety workbook's incident register, Ref ${r.ref}; there was no incident report for it in the dashboard)`,
+    JSON.stringify(cls), by, `${by} (safety workbook register)`, by, r.division, r.eventType || null, r.cause || null, r.fault, r.faultNote, r.dot, r.police, r.evidence,
+    r.test, r.test === "no" ? r.testWhy : null, r.third, r.release, `Register Ref ${r.ref}`).lastInsertRowid);
+  injuryFromIncident(id, by);
+  return id;
+}
+
 legalRouter.post("/import", rawBody, handle((req) => {
   who(req);
   const buf = req.body as Buffer; if (!Buffer.isBuffer(buf) || !buf.length) throw new HttpError(400, "No file received");
   let wb: XLSX.WorkBook; try { wb = XLSX.read(buf, { type: "buffer" }); } catch { throw new HttpError(400, "That file could not be read as Excel"); }
-  const ir = sheetRows(wb, "Recordable vs Non-Recordable"), cr = sheetRows(wb, "Register Corrective Actions"), hr = sheetRows(wb, "Input-Lagging");
-  if (!ir && !cr && !hr) throw new HttpError(400, "This doesn't look like the safety workbook: it has no \"Recordable vs Non-Recordable\" or \"Register Corrective Actions\" tab.");
+  const ir = sheetRows(wb, "Recordable vs Non-Recordable"), cr = sheetRows(wb, "Register Corrective Actions"), hr = sheetRows(wb, "Input-Lagging"), rr = sheetRows(wb, "Incident Register");
+  if (!ir && !cr && !hr && !rr) throw new HttpError(400, "This doesn't look like the safety workbook: it has no \"Recordable vs Non-Recordable\" or \"Register Corrective Actions\" tab.");
   const coName = new Map(companies().map((c) => [c.id, c.name]));
   const injuries: Record<string, unknown>[] = [], cas: Record<string, unknown>[] = [];
   if (ir) {
@@ -473,13 +536,16 @@ legalRouter.post("/import", rawBody, handle((req) => {
       hours.push({ log, name: names.get(log)!, m, hours: Math.round(n), now });
     }
   }
-  return { injuries, cas, hours };
+  const register = rr ? regMatch(regRows(rr)) : [];
+  return { injuries, cas, hours, register };
 }));
 legalRouter.post("/import/apply", handle((req) => {
   const w = who(req);
   const inj = Array.isArray(req.body?.injuries) ? req.body.injuries.slice(0, 500) : [], ca = Array.isArray(req.body?.cas) ? req.body.cas.slice(0, 2000) : [];
   const hrs = Array.isArray(req.body?.hours) ? req.body.hours.slice(0, 2000) : [], logs = new Set(logsOf().map((l) => l.log));
-  let ni = 0, nc = 0, nh = 0, kept = 0;
+  let ni = 0, nc = 0, nh = 0, kept = 0, rf = 0, rn = 0;
+  const reg = Array.isArray(req.body?.register) ? req.body.register.slice(0, 1000) : [];
+  if (reg.length && !can(w, "incidents", "edit")) throw new HttpError(403, "Loading the incident register changes incident reports: that needs Change on Incident Reports.");
   db.exec("BEGIN");
   try {
     for (const x of inj) {
@@ -509,9 +575,20 @@ legalRouter.post("/import/apply", handle((req) => {
       if (db.prepare("SELECT 1 AS x FROM legal_hours WHERE log = ? AND month = ?").get(log, m)) { kept++; continue; }
       if (setOsha(log, m, Math.round(n), w.name, "workbook")) nh++;
     }
+    // the incident register: fill the matched reports' blank boxes, or add the event as a closed report (each register Ref once)
+    for (const x of reg) {
+      const v = (k: string, n = 300) => str(x?.row?.[k], n), pick = (k: string, list: string[]) => { const t = v(k); return t && list.includes(t) ? t : null; }, ynv = (k: string) => { const t = v(k); return t === "yes" || t === "no" || t === "na" ? t : null; };
+      const row: RegRow = { ref: v("ref", 20) ?? "", date: ymd(x?.row?.date) ?? "", emp: v("emp", 100) ?? "", ext: v("ext", 20), job: v("job", 60) ?? "", client: v("client", 100) ?? "", location: v("location", 300) ?? "",
+        division: pick("division", RULES.INC_REVIEW.division), eventType: v("eventType", 100) ?? "", cause: v("cause", 120) ?? "", fault: pick("fault", RULES.INC_REVIEW.fault), faultNote: v("faultNote", 1000),
+        third: ynv("third"), test: ynv("test"), testWhy: v("testWhy", 300), dot: pick("dot", RULES.INC_REVIEW.dot), police: v("police", 200), release: ynv("release"), evidence: v("evidence", 1000) };
+      if (!/^\d+$/.test(row.ref) || !row.date || db.prepare("SELECT 1 AS x FROM incidents WHERE register_ref = ?").get(`Register Ref ${row.ref}`)) continue;
+      const mid = Number(x?.matchId);
+      if (mid) { if (!db.prepare("SELECT 1 AS x FROM incidents WHERE id = ? AND register_ref IS NULL").get(mid)) continue; regFill(mid, row, w.name); rf++; }
+      else if (x?.addNew === true) { regNew(row, w.name); rn++; }
+    }
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
-  return { injuries: ni, cas: nc, hours: nh, kept };
+  return { injuries: ni, cas: nc, hours: nh, kept, regFilled: rf, regNew: rn };
 }));
 
 /* ---- Needs your attention (the owner, 2026-11-16, step 2: reminders for Glen): what Legal's people should look at. attention.ts shows

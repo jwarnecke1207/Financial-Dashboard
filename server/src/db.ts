@@ -762,6 +762,9 @@ db.exec(`
 addColumn("incidents", "product_release", "TEXT");
 addColumn("incidents", "line_marked", "TEXT"); // Product release: "Line marked?" yes / no, and the depth of cover in feet (the owner, 2026-11-16)
 addColumn("incidents", "cover_depth", "TEXT");
+// the Safety review (the owner, 2026-11-16, Legal step 3): division, event type, cause, fault (+ a note), DOT recordable, police / case #, evidence
+// held; register_ref = the safety workbook's incident register Ref it was matched to or loaded from (set by the loader only, routes/legal.ts)
+for (const c of ["division", "event_type", "cause", "fault", "fault_note", "dot_recordable", "police_no", "evidence_hold", "register_ref"]) addColumn("incidents", c, "TEXT");
 db.prepare(`UPDATE incidents SET product_release = 'yes' WHERE product_release IS NULL AND (
   (COALESCE(pipe_diameter, '') <> '' AND lower(pipe_diameter) NOT IN ('n/a', 'na', 'none', 'no', '0')) OR (COALESCE(pipe_depth, '') <> '' AND lower(pipe_depth) NOT IN ('n/a', 'na', 'none', 'no', '0'))
   OR (COALESCE(release_duration, '') <> '' AND lower(release_duration) NOT IN ('n/a', 'na', 'none', 'no', '0')))`).run();

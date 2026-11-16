@@ -10859,19 +10859,29 @@ const flWin = e => !e ? 'none' : e < TODAY ? 'expired' : e <= FL_DAYS(TODAY, 30)
 const FL_DOC_TABS = [['fleetreg', 'Registrations'], ['fleetinsp', 'Inspections'], ['fleetpermits', 'Permits & Cab Cards']];
 const FL_DOC_LABEL = 'Registrations & Permits', FL_DOC_TITLE = 'Registrations, Inspections & Permits';
 const flDocTabs = cur => `<div class="bar" style="margin-bottom:12px">${FL_DOC_TABS.map(([t, l]) => `<button class="btn${t === cur ? ' pri' : ''}" data-fdtab="${t}">${esc(l)}</button>`).join('')}</div>`;
+/** Registrations, Inspections and Permits & Cab Cards take Tenna reports too (the owner, 2026-11-16: "a load tenna report for the active
+    registrations, inspections, and permits page"): one Upload + the drop box, the same loader as Fleet Assets (flLoadFiles) */
+function flDocUpload(root, imp, after) {
+  if (!imp || !$('#fd-imp')) return;
+  $('#fd-imp').onclick = () => $('#fd-file').click();
+  $('#fd-file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) flLoadFiles(fs, after); };
+  pageDrop(root, { input: '#fd-file', text: "Drag Tenna's Active & Expired Registrations Detail here (or any Tenna report), or click to pick it", busy: 'Drop the report to load it' });
+}
 const fleetDocPage = (id, doc, plural, sub, more = {}) => {
   const f = { q: '', cat: '', org: '', div: '', who: '', win: '', sort: { key: 'exp', dir: 'asc' }, shown: 200 };
   PAGE_OF[id] = 'fleet'; // the same access as Fleet Assets
   MODULES.push({
     id, cos: ['Fleet'], label: FL_DOC_LABEL, title: FL_DOC_TITLE, sub, ...more,
     mount(root) {
-      $('#head-actions').innerHTML = `<button class="btn" id="fd-csv">Download CSV</button>`;
+      const imp = may('fleet', 'edit') && S.unlimited; // (loading Tenna reports: change on Fleet and every company, as Fleet Assets)
+      $('#head-actions').innerHTML = `<button class="btn" id="fd-csv">Download CSV</button>${imp ? ' <input type="file" id="fd-file" accept=".xlsx,.xls,.csv" multiple hidden><button class="btn pri" id="fd-imp" title="Tenna&#39;s Active &amp; Expired Registrations Detail, or any other Tenna report">Upload</button>' : ''}`;
       root.innerHTML = `${flDocTabs(id)}
         <div class="kpis" id="fd-k" style="margin-bottom:14px"></div><div class="bar" id="fd-filters"></div>
         <div class="small mute" id="fd-count" style="margin:-4px 0 8px"></div><div class="tablewrap" id="fd-t"><div class="empty small">Loading…</div></div><div id="fd-more"></div>`;
       $('#fd-k').onclick = e => { const b = e.target.closest('[data-fdk]'); if (!b) return; Object.assign(f, { q: '', cat: '', org: '', div: '', who: '', win: b.dataset.fdk === 'all' ? '' : b.dataset.fdk, shown: 200 }); this.drawFilters(); this.update(); scrollToEl('#fd-t'); };
       root.querySelectorAll('[data-fdtab]').forEach(b => b.onclick = () => go(b.dataset.fdtab));
       $('#fd-csv').onclick = () => this.csv();
+      flDocUpload(root, imp, () => this.load());
       $('#fd-more').onclick = e => { if (e.target.closest('[data-more]')) { f.shown += 200; this.update(); } };
       wireSort($('#fd-t'), () => f.sort, st => { f.sort = st; this.update(); }, [], e => { const tr = e.target.closest('tr[data-fid]'); if (tr) MODULES.find(m => m.id === 'fleet').open.call(this, +tr.dataset.fid); });
       this.load();
@@ -10939,10 +10949,12 @@ MODULES.push({
   id: 'fleetpermits', hidden: true, parent: 'fleetreg', cos: ['Fleet'], label: FL_DOC_LABEL, title: FL_DOC_TITLE, sub: 'Cab cards, annual and overweight permits and warranties from Tenna, with the permit #, state and a copy of each.',
   mount(root) {
     const edit = may('fleet', 'edit');
-    $('#head-actions').innerHTML = `<button class="btn" id="fp-csv">Download CSV</button>${edit ? ' <button class="btn pri" id="fp-add">+ Add permit or cab card</button>' : ''}`;
+    const imp = edit && S.unlimited;
+    $('#head-actions').innerHTML = `<button class="btn" id="fp-csv">Download CSV</button>${edit ? ' <button class="btn pri" id="fp-add">+ Add permit or cab card</button>' : ''}${imp ? ' <input type="file" id="fd-file" accept=".xlsx,.xls,.csv" multiple hidden><button class="btn" id="fd-imp" title="Tenna&#39;s Active &amp; Expired Registrations Detail, or any other Tenna report">Upload</button>' : ''}`;
     root.innerHTML = `${flDocTabs('fleetpermits')}<div class="kpis" id="fp-k" style="margin-bottom:14px"></div><div class="bar" id="fp-filters"></div>
       <div class="small mute" id="fp-count" style="margin:-4px 0 8px"></div><div class="tablewrap" id="fp-t"><div class="empty small">Loading…</div></div><div id="fp-more"></div>`;
     root.querySelectorAll('[data-fdtab]').forEach(b => b.onclick = () => go(b.dataset.fdtab));
+    flDocUpload(root, imp, () => this.load());
     $('#fp-k').onclick = e => {
       const b = e.target.closest('[data-fpk]'); if (!b) return; const k = b.dataset.fpk;
       Object.assign(fpq, { q: '', kind: '', win: '', state: '', div: '', copy: '', shown: 200 });
@@ -11225,6 +11237,7 @@ MODULES.push({
     const sec = (t, body, open = true) => `<details ${open ? 'open' : ''} style="border:1px solid var(--line);border-radius:10px;padding:8px 12px 4px;margin:0 0 10px"><summary class="small" style="font-weight:700;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;margin-bottom:6px">${t}</summary>${body}</details>`;
     const row = (...x) => `<div style="display:flex;gap:10px;flex-wrap:wrap">${x.join('')}</div>`;
     const has = (...ks) => ks.some(k => r[k]);
+    const selF = (k, label, opts) => `<label class="f" style="flex:1 1 180px">${label}<select data-k="${k}" ${dis}><option value=""></option>${[...opts, ...(r[k] && !opts.includes(r[k]) ? [r[k]] : [])].map(o => `<option${r[k] === o ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`; // (the Safety review's fixed choices)
     const classes = this.d.classes.filter(c => c !== 'Spill' || r.classes.includes('Spill')); // Spill was only on the first form
     const third = (p, t) => sec(t, row(tx(p + 'vehicle_plate', 'Vehicle VIN / license plate'), tx(p + 'trailer_plate', 'Trailer VIN / license plate'))
       + row(yn(p + 'dashcam', 'Dash cam?'), yn(p + 'towed', 'Towed?'), yn(p + 'insurance', 'Insurance?')) + ta(p + 'witnesses', 'Witnesses (name, phone, additional info)', 2), has(p + 'vehicle_plate', p + 'trailer_plate', p + 'witnesses') || r.classes.includes('MVA') || id == null);
@@ -11264,6 +11277,11 @@ MODULES.push({
         + `<div id="in-rel"${r.product_release === 'yes' ? '' : ' hidden'}>` + row(tx('pipe_diameter', 'Diameter of pipe'), tx('pipe_depth', 'Depth of pipe'), yn('located_marked', 'Was it located and marked?', false))
         + row(tx('release_duration', 'How long was the release'), `<div class="f" style="flex:1 1 230px"><span>Dig method</span><div style="display:flex;gap:14px;margin-top:6px">${[['soft', 'Soft dig'], ['mechanical', 'Mechanical']].map(([v, l]) => `<label style="display:flex;gap:5px;align-items:center"><input type="radio" name="in-dig" data-dig value="${v}" ${r.dig_method === v ? 'checked' : ''} ${dis}>${l}</label>`).join('')}</div></div>`) + '</div>')}
       ${third('tp_', '3rd party vehicle information')}${third('tc_', '3rd party contractor information')}
+      ${sec('Safety review', row(selF('division', 'Division', RULES.INC_REVIEW.division), tx('event_type', 'Event type', { list: 'in-evt' }), tx('cause', 'Cause', { list: 'in-cause', w: '1 1 260px' }))
+        + row(selF('fault', 'Fault', RULES.INC_REVIEW.fault), tx('fault_note', 'Fault note (what it rests on)', { w: '2 1 300px' }))
+        + row(selF('dot_recordable', 'DOT recordable', RULES.INC_REVIEW.dot), tx('police_no', 'Police / case #'), tx('evidence_hold', 'Evidence held (dash cam, photos, 811 tickets)', { w: '2 1 300px' }))
+        + `<datalist id="in-evt">${RULES.INC_REVIEW.eventType.map(o => `<option value="${esc(o)}">`).join('')}</datalist><datalist id="in-cause">${RULES.INC_REVIEW.cause.map(o => `<option value="${esc(o)}">`).join('')}</datalist>`
+        + (r.register_ref ? `<div class="small mute" style="margin-bottom:6px">Matched to the safety workbook's incident register (${esc(r.register_ref)}).</div>` : ''), has('division', 'event_type', 'cause', 'fault', 'dot_recordable'))}
       ${id != null ? sec('Safety department follow-up', ta('follow_up', 'Notes after the first call (claim #, police case #, corrective action, what\'s still open)', 4)) : ''}
       <div id="in-msg" class="small" style="margin:6px 0"></div>
       ${edit ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" type="submit">${id == null ? 'Save report' : 'Save'}</button>
@@ -11559,6 +11577,7 @@ MODULES.push({
       ['super_notified', 'Superintendent notified'], ['foreman_reporting', 'Foreman reporting'], ['foreman_present', 'Foreman present'], ['supervisor_on_duty', 'Supervisor on duty'], ['customer_notified', 'Customer rep notified'], ['customer_rep', 'Customer rep'],
       ['ua_collected', 'UA collected'], ['ua_why_not', 'Why no UA'], ['pipe_diameter', 'Pipe diameter'], ['pipe_depth', 'Pipe depth'], ['product_release', 'Product release'], ['line_marked', 'Line marked'], ['cover_depth', 'Depth of cover (ft)'], ['located_marked', 'Located and marked'], ['release_duration', 'Release duration'], ['dig_method', 'Dig method'],
       ['tp_vehicle_plate', '3rd party vehicle'], ['tp_insurance', '3rd party insurance'], ['tp_witnesses', '3rd party witnesses'], ['tc_vehicle_plate', '3rd party contractor vehicle'], ['tc_witnesses', 'Contractor witnesses'],
+      ['division', 'Division'], ['event_type', 'Event type'], ['cause', 'Cause'], ['fault', 'Fault'], ['fault_note', 'Fault note'], ['dot_recordable', 'DOT recordable'], ['police_no', 'Police / case #'], ['evidence_hold', 'Evidence held'], ['register_ref', 'Register Ref'],
       ['follow_up', 'Follow-up'], ['date_reported', 'Date reported'], ['reported_to_safety', 'Reported to Safety'], ['completed_by', 'Completed by'], ['source_folder', 'Loaded from folder']];
     const rows = [[...H.map(h => h[1]), 'Documents'], ...this.sorted(this.filtered()).map(r => [...H.map(([k]) => k === 'classes' ? r.classes.join('; ') : ['medical_needed', 'ambulance_emp', 'med_3p_vehicle', 'med_3p_contractor', 'other_involved', 'vehicle_towed', 'foreman_present', 'customer_notified', 'ua_collected', 'product_release', 'located_marked', 'tp_insurance'].includes(k) ? inYN(r[k]) : r[k]), r.files.length])];
     saveBlob(new Blob(['﻿' + rows.map(x => x.map(qq).join(',')).join('\r\n')], { type: 'text/csv' }), `incident-reports-${TODAY}.csv`);
@@ -13761,6 +13780,8 @@ async function lgUpload(file, after) {
   let r; try { const res = await fetch('/dash/legal/import', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: await file.arrayBuffer() }); r = await res.json(); if (!res.ok) throw new Error(r.error || 'Upload failed'); }
   catch (e) { d.innerHTML = `<h2>The workbook</h2><div class="notice">${esc(e.message)}</div><button class="btn" data-close>Close</button>`; $('[data-close]', d).onclick = () => closeDrawer(); return; }
   const ni = r.injuries.filter(x => !x.loaded).length, nc = r.cas.filter(x => !x.loaded).length, H = r.hours || [], hNew = H.filter(x => x.now == null), hDiff = H.filter(x => x.now != null && x.now !== x.hours);
+  const RG = r.register || [], rMatch = RG.filter(x => !x.loaded && x.match), rNew = RG.filter(x => !x.loaded && !x.match), rDone = RG.filter(x => x.loaded).length;
+  const rgRow = x => `${fmtD(x.row.date)} · ${esc(x.row.emp || '')} · ${esc(x.row.eventType || '')}${x.row.cause ? ` (${esc(x.row.cause)})` : ''}${x.row.fault ? ` · ${esc(x.row.fault)}` : ''}`;
   const hBy = [...new Set(hNew.map(x => x.name))].map(n => { const L = hNew.filter(x => x.name === n).map(x => x.m).sort(); return `${esc(n)}: ${L.length} month${L.length === 1 ? '' : 's'} (${fmtD(L[0] + '-01').replace(/\/1\//, '/')} to ${fmtD(L[L.length - 1] + '-01').replace(/\/1\//, '/')})`; });
   d.innerHTML = `<h2>The safety workbook</h2><div class="csub">Nothing is saved until you press Load. Cases and actions loaded before (the same workbook Ref) are left as they are. Only facts come in: the workbook's analyst notes stay in the workbook.</div>
     <h3 style="margin-top:14px">Injury cases: ${ni} new${r.injuries.length - ni ? `, ${r.injuries.length - ni} already here` : ''}</h3>
@@ -13773,14 +13794,21 @@ async function lgUpload(file, after) {
     <h3 style="margin-top:14px">Monthly hours (OSHA records): ${hNew.length} month${hNew.length === 1 ? '' : 's'} new</h3>
     ${H.length ? `${hNew.length ? `<label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="lg-hrs" checked> <span>Load them. ${hBy.join('; ')}</span></label>` : '<div class="small mute">Every month here is already in.</div>'}
       ${hDiff.length ? `<div class="small" style="color:var(--warn);margin-top:4px">${hDiff.length} month${hDiff.length === 1 ? ' already has' : 's already have'} different hours, left as they are (change them under OSHA hours).</div>` : ''}` : '<div class="small mute">None found in this file.</div>'}
-    <div class="bar" style="margin-top:14px"><button class="btn pri" id="lg-load"${ni + nc + hNew.length ? '' : ' disabled'}>Load the ticked ones</button><button class="btn" data-close>Cancel</button></div>`;
+    <h3 style="margin-top:14px">Incident register: ${rMatch.length} matched to a report, ${rNew.length} with no report${rDone ? `, ${rDone} already loaded` : ''}</h3>
+    ${RG.length ? `<div class="small mute">A matched event fills that report's blank boxes only (division, event type, cause, fault, DOT, police #, evidence, drug test); nothing on the report is overwritten. The register's analyst notes are not loaded.</div>
+      ${rMatch.length ? `<details style="margin-top:6px"><summary class="small"><b>${rMatch.length} matched</b>: check a few (register event → the dashboard's report)</summary><div class="tablewrap"><table><tbody>${rMatch.map(x => { const i = RG.indexOf(x);
+        return `<tr><td><input type="checkbox" data-lgrm="${i}" checked></td><td class="small">Ref ${esc(x.row.ref)}: ${rgRow(x)}</td><td class="small mute">→ ${fmtD(x.match.date)} · ${esc(x.match.emp)} · ${esc(x.match.what)}</td></tr>`; }).join('')}</tbody></table></div></details>` : ''}
+      ${rNew.length ? `<details style="margin-top:6px"><summary class="small"><b>${rNew.length} with no report in the dashboard</b>: ticked ones are added as closed reports marked "from the register"</summary><div class="tablewrap"><table><tbody>${rNew.map(x => { const i = RG.indexOf(x);
+        return `<tr><td><input type="checkbox" data-lgrn="${i}" checked></td><td class="small">Ref ${esc(x.row.ref)}: ${rgRow(x)}</td></tr>`; }).join('')}</tbody></table></div></details>` : ''}` : '<div class="small mute">None found in this file.</div>'}
+    <div class="bar" style="margin-top:14px"><button class="btn pri" id="lg-load"${ni + nc + hNew.length + rMatch.length + rNew.length ? '' : ' disabled'}>Load the ticked ones</button><button class="btn" data-close>Cancel</button></div>`;
   $('[data-close]', d).onclick = () => closeDrawer();
   $('#lg-load', d).onclick = async e => {
     const injuries = r.injuries.filter((x, i) => $(`[data-lgi="${i}"]`, d)?.checked), cas = r.cas.filter((x, i) => $(`[data-lgc="${i}"]`, d)?.checked);
     const hours = $('#lg-hrs', d)?.checked ? hNew : [];
-    if (!injuries.length && !cas.length && !hours.length) return toast('Tick at least one');
+    const register = [...RG.filter((x, i) => $(`[data-lgrm="${i}"]`, d)?.checked).map(x => ({ row: x.row, matchId: x.match.id })), ...RG.filter((x, i) => $(`[data-lgrn="${i}"]`, d)?.checked).map(x => ({ row: x.row, addNew: true }))];
+    if (!injuries.length && !cas.length && !hours.length && !register.length) return toast('Tick at least one');
     e.target.disabled = true;
-    try { const o = await api('/dash/legal/import/apply', { method: 'POST', body: { injuries, cas, hours } }); toast(`Loaded ${o.injuries} injury case${o.injuries === 1 ? '' : 's'}, ${o.cas} corrective action${o.cas === 1 ? '' : 's'} and ${o.hours} month${o.hours === 1 ? '' : 's'} of hours`); closeDrawer(true); after?.(); }
+    try { const o = await api('/dash/legal/import/apply', { method: 'POST', body: { injuries, cas, hours, register } }); toast(`Loaded ${o.injuries} injury case${o.injuries === 1 ? '' : 's'}, ${o.cas} corrective action${o.cas === 1 ? '' : 's'}, ${o.hours} month${o.hours === 1 ? '' : 's'} of hours${o.regFilled + o.regNew ? `, ${o.regFilled} report${o.regFilled === 1 ? '' : 's'} filled in and ${o.regNew} added from the register` : ''}`); closeDrawer(true); after?.(); }
     catch (er) { e.target.disabled = false; toast(er.message); }
   };
 }

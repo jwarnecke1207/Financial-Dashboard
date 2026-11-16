@@ -29,6 +29,7 @@ const TELLTALE: [string, RegExp][] = [
   ["foremen's time entry window (entryWindow)", /back\s*===\s*0\s*&&\s*hour\s*<\s*9/],
   ["the field ticket form (TICKET_FORM)", /k:\s*['"]calledOffTime['"]/],
   ["OSHA recordable treatments (OSHA_TREATMENTS)", /k:\s*['"]sutures['"]/],
+  ["incident Safety review choices (INC_REVIEW)", /['"]Probe Rod Contact['"]/],
 ];
 const files: string[] = [path.join(root, "web", "index.html")];
 const walk = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (/\.(ts|js)$/.test(f.name)) files.push(p); } };
@@ -94,6 +95,8 @@ same(RULES.oshaRule({ treatments: ["sutures"], days_restricted: 3 }).says, "rest
 same(RULES.oshaRule({ treatments: [], days_away: 2, days_restricted: 5 }).says, "days_away", "days away beat restricted");
 same(RULES.oshaRule({}).says, "", "nothing known: no answer");
 same([RULES.oshaGap({ treatments: ["sutures"], classification: "first_aid" }), RULES.oshaGap({ treatments: ["sutures"], classification: "other" }), RULES.oshaGap({ treatments: ["sutures"], classification: "not_work" }), RULES.oshaGap({ treatments: ["tetanus"], classification: "first_aid" })], [true, false, false, false], "the gap: rule says recordable, marked first aid");
+// the Safety review on incident reports (Legal step 3, the owner 2026-11-16): fault and DOT are fixed choices
+same([RULES.INC_REVIEW.fault, RULES.INC_REVIEW.dot], [["At-fault", "Non-fault", "Contributory", "Not established", "Not applicable"], ["No", "Yes", "Potential"]], "Safety review: fault and DOT choices");
 
 if (fails.length) { console.log(`The rulebook test found ${fails.length} problem${fails.length > 1 ? "s" : ""}:`); for (const f of fails) console.log("- " + f); process.exit(1); }
 console.log("Rulebook: every shared rule is written once (web/rules.js), the page loads it, and the rules give the decided answers.");
