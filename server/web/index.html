@@ -12246,12 +12246,20 @@ MODULES.push({
       if ((this.queue || []).length) { this.heldCheck = { data: r.checklist, file: f }; toast('Pre-bore checklist read: it goes with the next bore log'); return this.nextDrop(); }
       return this.askMore('log', { f, r, q }); // only the checklist so far: ask for the bore log's picture (the user, 2026-11-09)
     }
+    /* the checklist right AFTER its bore log (the owner, 2026-11-16: "When the Bore Foreman uploads a filled out pre bore checklist, its not getting
+       filled out on the screen"): page 2 of the same PDF, or the next picture, is the checklist: it goes with this bore log (and the ones after it) */
+    if (r.page_kind !== 'both' && this.d.reader && (this.queue || []).length) {
+      try {
+        const nx = await this.readFile(this.queue[0]);
+        if (nx.page_kind === 'checklist' && nx.checklist) { const cf = this.queue.shift(); this.heldCheck = { data: nx.checklist, file: cf }; this.drawQueue(); if (q) q = { ...q, n: Math.max(q.k, q.n - 1) }; }
+      } catch { /* not read: as before */ }
+    }
     const held = this.heldCheck; if (!(this.queue || []).length) this.heldCheck = null; // in a batch the checklist goes with every bore log after it (one checklist a job a day)
     const ck = r.page_kind === 'both' ? r.checklist : held?.data;
     if (!ck && !noAsk && !(q && q.n > 1)) return this.askMore('checklist', { f, r, q }); // one bore log picture with no checklist: ask for its picture, or fill it in (a batch fills it in)
     const L = r.log || {};
-    await this.startNew({ ...L, _read: { name: f.name, unsure: r.unsure || [] }, _pending: held ? [held.file, f] : [f], _file: f, _q: q, ...(ck ? { prebore: ck } : {}) },
-      ck ? { file: held?.file || f, paper: true, q } : { file: f, q });
+    await this.startNew({ ...L, _read: { name: f.name, unsure: r.unsure || [] }, _pending: held && r.page_kind !== 'both' ? [held.file, f] : [f], _file: f, _q: q, ...(ck ? { prebore: ck } : {}) },
+      ck ? { file: (r.page_kind === 'both' ? null : held?.file) || f, paper: true, q } : { file: f, q });
   },
   /* one picture at a time (a phone's camera): after the checklist, ask for the bore log's picture; after a bore log with no checklist,
      ask for the checklist's picture (the user, 2026-11-09: "it allowed him to take the picture of his pre bore checklist, but then did not
