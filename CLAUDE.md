@@ -173,7 +173,10 @@ the technical background for working on the code.
   rulebook's `oshaRule`/`oshaGap`, 29 CFR 1904.7), rates per OSHA log (Bobcat Contracting = Pipeline + Poly; hours = the log's official OSHA hours for the
   month in `legal_hours` (typed, or loaded from the workbook's Input-Lagging tab), else dashboard time by the employee's company, else a month with no hours
   shown as a warning; the time isn't loaded for every company for the whole year yet, owner 2026-11-16), corrective actions (`legal_cas`, proof files `legal_ca_files`). Every save logged before/after (`legal_changes`);
-  removes are soft. The safety workbook loads by upload (`/import` preview, `/import/apply`; facts only, never its analyst notes). Access test marker CANARY-LEGAL.
+  removes are soft. Incident reports feed it (step 1, 2026-11-16): `injuryFromIncident` (legal.ts, called after every incident save) makes a
+  "to classify" case for a report ticked FA Only by Physician / Beyond FA Only or medical needed = yes, or links a case for the same person within 3 days
+  (`sameCase`); a case once made is never changed by the report. 2026 reports were done once (meta `legal_incidents_2026`). Corrective actions carry
+  `incident_id`; the incident panel shows Legal's people a Legal box (`lgIncBox`, `/for-incident/:id`). The safety workbook loads by upload (`/import` preview, `/import/apply`; facts only, never its analyst notes). Access test marker CANARY-LEGAL.
 - Time edits reviewed by payroll (owner, 2026-11-13: "the person doing payroll gets a tag that says edited and the ability to accept or deny"):
   `src/editReview.ts`. A time change by anyone but payroll (`reviewsPay`: Change on Payroll + every company) sets `edit_review='pending'` with
   `review_base` = the entry just before (`baseOf` before the UPDATE, then `markEdited`); call both on any new way of changing time. Payroll: the

@@ -9,6 +9,7 @@ import { readFirstCall } from "../firstCall";
 import { incidentPdf } from "../incidentPdf";
 import { HttpError } from "../shared";
 import { lookUp, mapsOn } from "../maps";
+import { injuryFromIncident } from "./legal";
 
 /*
   Incident reports: the Safety department's "First Call for Incident/Accident Reporting" form, filled in on the dashboard instead of
@@ -147,6 +148,7 @@ incidentsRouter.post("/", express.json({ limit: "1mb" }), handle((req) => {
   }
   const cols = Object.keys(o);
   const r = db.prepare(`INSERT INTO incidents (${cols.join(", ")}, created_by, updated_by, updated_at) VALUES (${cols.map(() => "?").join(", ")}, ?, ?, datetime('now'))`).run(...cols.map((k) => o[k]), w.name, w.name);
+  injuryFromIncident(Number(r.lastInsertRowid), w.name); // an injury: its case in Legal, to classify (routes/legal.ts)
   return { ok: true, id: Number(r.lastInsertRowid) };
 }));
 
@@ -155,6 +157,7 @@ incidentsRouter.put("/:id(\\d+)", express.json({ limit: "1mb" }), handle((req) =
   mustSee(w, id); if (mvaOnly(w) && !isMva(o.classes)) throw new HttpError(403, "Your login only handles motor vehicle accidents: the report has to stay ticked MVA");
   const r = db.prepare(`UPDATE incidents SET ${cols.map((k) => `${k} = ?`).join(", ")}, updated_by = ?, updated_at = datetime('now') WHERE id = ?`).run(...cols.map((k) => o[k]), w.name, id);
   if (!r.changes) throw new HttpError(404, "Report not found");
+  injuryFromIncident(id, w.name); // (an injury ticked later makes its Legal case now; a case already made isn't touched)
   return { ok: true };
 }));
 

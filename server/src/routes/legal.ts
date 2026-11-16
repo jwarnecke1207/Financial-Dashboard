@@ -49,6 +49,7 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_legal_changes ON legal_changes(kind, rec_id);
 `);
+try { db.exec("ALTER TABLE legal_cas ADD COLUMN incident_id INTEGER"); } catch { /* there already */ }
 
 const handle = (fn: (req: Request, res: Response) => unknown) => (req: Request, res: Response) => {
   try { const out = fn(req, res); if (!res.headersSent) res.json(out ?? { ok: true }); }
@@ -195,6 +196,57 @@ legalRouter.post("/injuries/:id(\\d+)/restore", handle((req) => {
   return { ok: true };
 }));
 
+/* ---- incident reports -> Legal (the owner, 2026-11-16, step 1: "tie it to incident reports"): an incident report with an injury
+   (First aid by a physician, Beyond first aid, or Medical attention needed = Yes) gets an injury case in Legal by itself, "to classify",
+   when it's saved; a case already there for the same person within 3 days (typed in, or loaded from the workbook) is linked instead of
+   doubled. A case once made is never changed by the report afterwards (Legal's decisions stand). Corrective actions can point at a report. ---- */
+const INJ_CLASSES = ["FA Only by Physician", "Beyond FA Only"];
+const normName = (s: unknown) => String(s ?? "").toLowerCase().replace(/\(.*?\)/g, " ").replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+const dayGap = (a: string, b: string) => Math.abs(new Date(a + "T00:00:00Z").getTime() - new Date(b + "T00:00:00Z").getTime()) / 864e5;
+/** a case for the same person within 3 days (not removed): by login, or by name */
+const sameCase = (p: { user_id?: number | null; emp_name?: string | null; case_date: string }, not?: (r: Record<string, any>) => boolean) =>
+  (db.prepare("SELECT * FROM legal_injuries WHERE removed_at IS NULL AND case_date BETWEEN date(?, '-3 days') AND date(?, '+3 days')").all(p.case_date, p.case_date) as Record<string, any>[])
+    .filter((r) => (!not || !not(r)) && ((p.user_id && r.user_id === p.user_id) || (normName(p.emp_name) && normName(r.emp_name) === normName(p.emp_name))))
+    .sort((a, b) => dayGap(a.case_date, p.case_date) - dayGap(b.case_date, p.case_date))[0] ?? null;
+/** called after an incident report is saved (incidents.ts); never throws (the report's save comes first) */
+export function injuryFromIncident(incId: number, by: string) {
+  try {
+    const r = db.prepare("SELECT id, incident_date, emp_no, emp_name, emp_position, location, description, medical_needed, medical_where, classes, status FROM incidents WHERE id = ?").get(incId) as Record<string, any> | undefined;
+    if (!r || r.status === "void" || !r.incident_date) return;
+    let cls: string[] = []; try { cls = JSON.parse(r.classes || "[]"); } catch { /* none */ }
+    if (!cls.some((c) => INJ_CLASSES.includes(c)) && r.medical_needed !== "yes") return;
+    if (db.prepare("SELECT 1 AS x FROM legal_injuries WHERE incident_id = ?").get(incId)) return; // (already made or linked, even if removed since)
+    const u = (r.emp_no ? db.prepare("SELECT id, name, subsidiary_id AS c FROM users WHERE external_id = ? AND merged_into IS NULL ORDER BY active DESC").get(String(r.emp_no)) : null) as { id: number; name: string; c: number } | null;
+    const p = { user_id: u?.id ?? null, emp_name: r.emp_name || u?.name || "", case_date: r.incident_date as string };
+    const had = sameCase(p, (x) => !!x.incident_id);
+    if (had) {
+      db.prepare("UPDATE legal_injuries SET incident_id = ?, updated_at = datetime('now'), updated_by = ? WHERE id = ?").run(incId, by, had.id);
+      logChange("injury", had.id, by, [["Incident report", "", `Linked to incident report #${incId} (same person, ${had.case_date === r.incident_date ? "same day" : "within 3 days"})`]]);
+      return;
+    }
+    const what = [r.description, r.medical_where ? `Medical: ${r.medical_where}` : "", cls.length ? `Ticked on the report: ${cls.join(", ")}` : ""].filter(Boolean).join("\n").slice(0, 4000);
+    const id = Number(db.prepare(`INSERT INTO legal_injuries (subsidiary_id, case_date, user_id, emp_name, emp_ext, job_title, incident_id, place, what, treatments, classification, source_ref, created_by)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`).run(coOk(u?.c) ?? null, r.incident_date, u?.id ?? null, p.emp_name || "(no name on the report)", r.emp_no || null, r.emp_position || null, incId,
+      r.location || null, what || null, JSON.stringify(cls.includes("Beyond FA Only") ? ["otherTreat"] : []), `Incident report #${incId}`, `${by} (from the incident report)`).lastInsertRowid);
+    logChange("injury", id, by, [["Made from the incident report", "", `#${incId}: to classify`]]);
+  } catch (e) { console.log(`Legal: couldn't make the injury case for incident report #${incId}: ${(e as Error).message}`); }
+}
+/* once: the 2026 incident reports already in (meta legal_incidents_2026; later ones are made as they're saved) */
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'legal_incidents_2026'").get()) {
+  const ids = (db.prepare("SELECT id FROM incidents WHERE incident_date >= '2026-01-01' ORDER BY incident_date, id").all() as { id: number }[]).map((r) => r.id);
+  for (const id of ids) injuryFromIncident(id, "Dashboard");
+  const n = (db.prepare("SELECT COUNT(*) AS n FROM legal_injuries WHERE source_ref LIKE 'Incident report #%'").get() as { n: number }).n;
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legal_incidents_2026', ?)").run(JSON.stringify({ at: new Date().toISOString(), reports: ids.length, cases: n }));
+  console.log(`Legal: ${n} injury case(s) made from the 2026 incident reports (${ids.length} reports looked at)`);
+}
+/** an incident report's Legal side: its injury case and corrective actions (only for Legal's people) */
+legalRouter.get("/for-incident/:id(\\d+)", handle((req) => {
+  who(req); const id = Number(req.params.id);
+  const inj = db.prepare("SELECT id, case_date, emp_name, classification, treatments, died, days_away, days_restricted FROM legal_injuries WHERE incident_id = ? AND removed_at IS NULL").get(id) as Record<string, any> | undefined;
+  const cas = db.prepare("SELECT id, action, action_type, owner, due_date, done_date, verified, evidence, (SELECT COUNT(*) FROM legal_ca_files f WHERE f.ca_id = a.id AND f.removed_at IS NULL) AS files FROM legal_cas a WHERE incident_id = ? AND removed_at IS NULL ORDER BY id").all(id);
+  return { injury: inj ? injRow(inj) : null, cas, today: today() };
+}));
+
 /* ---- hours (the owner, 2026-11-16: the dashboard doesn't have a full year of time for every company yet, "we should be updating that soon"):
    each OSHA log's official hours for a month (the OSHA records: typed in, or loaded from the safety workbook's Input-Lagging tab) come
    first; a month without them uses the time in the dashboard for that log's companies (by the employee's company); a month with
@@ -279,11 +331,12 @@ const casRouter = Router();
 legalRouter.use("/cas", casRouter);
 const VERIFIED = new Set(["asserted", "evidenced", "verified"]);
 const CA_LABEL: Record<string, string> = { source_type: "From", source_ref: "Reference", event_date: "Event date", subsidiary_id: "Company", who: "Employee or crew",
-  emp_ext: "Employee #", action_type: "Kind of action", action: "Action", owner: "Owner", due_date: "Due", done_date: "Done", evidence: "Proof held", verified: "Checked", notes: "Notes" };
+  emp_ext: "Employee #", incident_id: "Incident report", action_type: "Kind of action", action: "Action", owner: "Owner", due_date: "Due", done_date: "Done", evidence: "Proof held", verified: "Checked", notes: "Notes" };
 const caFields = (b: Record<string, unknown>) => {
   const o = {
     source_type: str(b.source_type, 60), source_ref: str(b.source_ref, 120), event_date: ymd(b.event_date), subsidiary_id: coOk(b.subsidiary_id), who: str(b.who, 300),
-    emp_ext: str(b.emp_ext, 60), action_type: str(b.action_type, 60), action: str(b.action, 4000), owner: str(b.owner, 120), due_date: ymd(b.due_date), done_date: ymd(b.done_date),
+    emp_ext: str(b.emp_ext, 60), incident_id: Number(b.incident_id) && db.prepare("SELECT 1 AS x FROM incidents WHERE id = ?").get(Number(b.incident_id)) ? Number(b.incident_id) : null,
+    action_type: str(b.action_type, 60), action: str(b.action, 4000), owner: str(b.owner, 120), due_date: ymd(b.due_date), done_date: ymd(b.done_date),
     evidence: str(b.evidence, 1000), verified: VERIFIED.has(String(b.verified)) ? String(b.verified) : "asserted", notes: str(b.notes, 4000),
   };
   if (!o.action) throw new HttpError(400, "Say what the corrective action is");
@@ -391,7 +444,8 @@ legalRouter.post("/import", rawBody, handle((req) => {
       const ref = cell(r?.[0]); if (!ref || /^totals?$/i.test(ref)) { if (!ref) continue; break; }
       const d = dateOf(r[1]); if (!d) continue;
       const e = findEmp(cell(r[3])), what = cell(r[4]), src = `Workbook Ref ${ref}`, c = coFor(cell(r[2]), "", e.user?.c ?? null);
-      injuries.push({ ref: src, case_date: d, subsidiary_id: c, company: c ? coName.get(c) : null, emp_name: e.user ? e.user.name : e.name, emp_ext: e.ext, user_id: e.user?.id ?? null,
+      const join = sameCase({ user_id: e.user?.id ?? null, emp_name: e.user ? e.user.name : e.name, case_date: d }, (x) => /^Workbook /.test(String(x.source_ref || "")));
+      injuries.push({ join: join ? { id: join.id, from: join.source_ref, decided: !!join.classification } : null, ref: src, case_date: d, subsidiary_id: c, company: c ? coName.get(c) : null, emp_name: e.user ? e.user.name : e.name, emp_ext: e.ext, user_id: e.user?.id ?? null,
         what, treatments: treatOf(what), classification: classOf(cell(r[5])), reportedAs: cell(r[5]), decided_note: [cell(r[5]) && `Reported as: ${cell(r[5])}`, cell(r[7]) && `Rule basis (workbook): ${cell(r[7])}`].filter(Boolean).join("\n"),
         loaded: !!db.prepare("SELECT 1 AS x FROM legal_injuries WHERE source_ref = ?").get(src) });
     }
@@ -430,7 +484,17 @@ legalRouter.post("/import/apply", handle((req) => {
   try {
     for (const x of inj) {
       const src = str(x?.ref, 60); if (!src || !/^Workbook Ref /.test(src) || db.prepare("SELECT 1 AS x FROM legal_injuries WHERE source_ref = ?").get(src)) continue;
-      const o = injFields({ ...x, decided_by: null }), id = Number(db.prepare(`INSERT INTO legal_injuries (${Object.keys(o).join(", ")}, source_ref, created_by) VALUES (${Object.keys(o).map(() => "?").join(", ")}, ?, ?)`).run(...Object.values(o), src, w.name).lastInsertRowid);
+      const o = injFields({ ...x, decided_by: null });
+      const join = sameCase({ user_id: o.user_id, emp_name: o.emp_name, case_date: o.case_date! }, (r) => /^Workbook /.test(String(r.source_ref || "")));
+      if (join) { // the case from the incident report: the workbook fills what isn't decided yet; Legal's own decisions stay
+        const fill: Record<string, unknown> = { source_ref: src };
+        if (!join.classification) { fill.classification = o.classification; fill.treatments = o.treatments; fill.decided_note = [join.decided_note, o.decided_note].filter(Boolean).join("\n"); }
+        if (!join.subsidiary_id) fill.subsidiary_id = o.subsidiary_id;
+        db.prepare(`UPDATE legal_injuries SET ${Object.keys(fill).map((k) => `${k} = ?`).join(", ")}, updated_at = datetime('now'), updated_by = ? WHERE id = ?`).run(...(Object.values(fill) as (string | number | null)[]), w.name, join.id);
+        logChange("injury", join.id, w.name, [["Joined with the safety workbook's case", "", src + (join.classification ? " (the OSHA column already decided here was kept)" : "")]]); ni++;
+        continue;
+      }
+      const id = Number(db.prepare(`INSERT INTO legal_injuries (${Object.keys(o).join(", ")}, source_ref, created_by) VALUES (${Object.keys(o).map(() => "?").join(", ")}, ?, ?)`).run(...Object.values(o), src, w.name).lastInsertRowid);
       logChange("injury", id, w.name, [["Loaded from the safety workbook", "", src]]); ni++;
     }
     for (const x of ca) {

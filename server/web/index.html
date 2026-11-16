@@ -11274,6 +11274,8 @@ MODULES.push({
         <input type="file" id="in-up" multiple hidden><button class="btn" id="in-upb" type="button">+ Add photos, videos or files</button><span class="small mute" id="in-upm"></span></div>
         <div class="small mute" style="margin-top:6px">Any kind of file, up to 500 MB each. On a phone or iPad this also lets you take a photo or video.${id == null ? ' They upload when you save the report.' : ''}</div>` : ''}`;
     const d = openDrawer(html()); d.style.width = 'min(900px, 100%)';
+    if (id != null && S.canLegal) { const box = document.createElement('div'); box.style.cssText = 'margin-top:18px;padding-top:12px;border-top:2px solid var(--line)'; d.append(box);
+      lgIncBox(box, { id, date: r.incident_date, emp: r.emp_name || '', ext: r.emp_no || '', c: '' }, () => this.open(id)); } // (Legal: its injury case and corrective actions)
     const read = () => {
       const o = { classes: [...d.querySelectorAll('[data-cls]:checked')].map(c => c.dataset.cls), dig_method: d.querySelector('[data-dig]:checked')?.value || '' };
       d.querySelectorAll('#in-f [data-k]').forEach(i => o[i.dataset.k] = i.value.trim());
@@ -13761,7 +13763,7 @@ async function lgUpload(file, after) {
   d.innerHTML = `<h2>The safety workbook</h2><div class="csub">Nothing is saved until you press Load. Cases and actions loaded before (the same workbook Ref) are left as they are. Only facts come in: the workbook's analyst notes stay in the workbook.</div>
     <h3 style="margin-top:14px">Injury cases: ${ni} new${r.injuries.length - ni ? `, ${r.injuries.length - ni} already here` : ''}</h3>
     ${r.injuries.length ? `<div class="tablewrap"><table><thead><tr><th></th><th>Date</th><th>Employee</th><th>Company</th><th>Marked as</th><th>The rule says</th></tr></thead><tbody>${r.injuries.map((x, i) => { const rule = RULES.oshaRule(x);
-      return `<tr${x.loaded ? ' style="opacity:.5"' : ''}><td><input type="checkbox" data-lgi="${i}"${x.loaded ? ' disabled' : ' checked'}></td><td class="small" style="white-space:nowrap">${fmtD(x.case_date)}</td><td>${esc(x.emp_name || '')}${x.user_id ? '' : ' <span class="small mute">(not matched to a login)</span>'}</td>
+      return `<tr${x.loaded ? ' style="opacity:.5"' : ''}><td><input type="checkbox" data-lgi="${i}"${x.loaded ? ' disabled' : ' checked'}></td><td class="small" style="white-space:nowrap">${fmtD(x.case_date)}</td><td>${esc(x.emp_name || '')}${x.user_id ? '' : ' <span class="small mute">(not matched to a login)</span>'}${x.join && !x.loaded ? `<div class="small mute">Joins the case already made from ${esc(x.join.from || 'the dashboard')}${x.join.decided ? ' (its OSHA column stays)' : ''}</div>` : ''}</td>
       <td class="small">${esc(x.company || '?')}</td><td class="small">${esc(lgClass(x.classification))}</td><td class="small">${rule.says ? esc(lgClass(rule.says)) : '—'}${RULES.oshaGap(x) ? ' ' + lgPill('to settle', 'var(--warn)') : ''}</td></tr>`; }).join('')}</tbody></table></div>` : '<div class="small mute">None found in this file.</div>'}
     <h3 style="margin-top:14px">Corrective actions: ${nc} new${r.cas.length - nc ? `, ${r.cas.length - nc} already here` : ''}</h3>
     ${r.cas.length ? `<div class="tablewrap"><table><thead><tr><th></th><th>From</th><th>Who</th><th>Action</th><th>Due</th><th>Done</th></tr></thead><tbody>${r.cas.map((x, i) => `<tr${x.loaded ? ' style="opacity:.5"' : ''}><td><input type="checkbox" data-lgc="${i}"${x.loaded ? ' disabled' : ' checked'}></td>
@@ -13794,6 +13796,36 @@ async function lgRemoved(kind, after) {
     try { await api(`${base}/${b.dataset.lgback}/restore`, { method: 'POST' }); toast('Put back'); draw(); after?.(); } catch (er) { toast(er.message); }
   };
   draw();
+}
+/** link a record to one of the dashboard's incident reports: search, pick, unlink. inc = { id, date, emp } or null; onChange(inc) */
+function lgIncPick(el, inc, onChange) {
+  const draw = () => {
+    el.innerHTML = inc ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="small">Linked: incident report${inc.date ? ` from ${fmtD(inc.date)}` : ` #${inc.id}`}${inc.emp ? `, ${esc(inc.emp)}` : ''}</span><button class="btn sm" type="button" data-incx>Unlink</button></div>`
+      : `<div style="position:relative"><input data-incq placeholder="Search incident reports: name, date or words" autocomplete="off"><div data-incres></div></div>`;
+    const q = el.querySelector('[data-incq]');
+    if (q) q.oninput = debounce(async () => { const v = q.value.trim(), res = el.querySelector('[data-incres]'); if (v.length < 2) { res.innerHTML = ''; return; }
+      try { const L = await api(`/dash/legal/incidents?q=${encodeURIComponent(v)}`); res.innerHTML = L.length ? L.map(i => `<button type="button" class="btn sm" style="display:block;width:100%;text-align:left;margin-top:4px" data-lginc="${i.id}">${fmtD(i.date)} · ${esc(i.emp || '')} · <span class="small mute">${esc(i.what || '')}</span></button>`).join('') : '<div class="small mute">No incident report matches.</div>';
+        res.onclick = e => { const b = e.target.closest('[data-lginc]'); if (!b) return; const i = L.find(z => z.id === +b.dataset.lginc); inc = { id: i.id, date: i.date, emp: i.emp }; draw(); onChange(inc); }; } catch (er) { res.innerHTML = `<div class="small mute">${esc(er.message)}</div>`; } }, 250);
+    const x = el.querySelector('[data-incx]'); if (x) x.onclick = () => { inc = null; draw(); onChange(null); };
+  };
+  draw();
+}
+/** open a Legal page and one of its records (from an incident report) */
+const lgGo = (page, id) => { S.lgOpen = { page, id }; return (S.company === LEGAL_CO ? Promise.resolve() : chooseCompany(LEGAL_CO)).then(() => go(page)); };
+/** the Legal side of an incident report (only for Legal's people): its injury case, its corrective actions, + Add a corrective action */
+async function lgIncBox(el, inc, reopen) {
+  let r; try { r = await api(`/dash/legal/for-incident/${inc.id}`); } catch (e) { el.innerHTML = `<h4>Legal</h4><div class="small mute">${esc(e.message)}</div>`; return; }
+  LG.today = r.today;
+  const j = r.injury, rule = j ? RULES.oshaRule(j) : null, cl = j ? RULES.oshaClass(j.classification) : null;
+  el.innerHTML = `<h4 style="margin:0 0 6px">Legal <span class="small mute" style="font-weight:400">(only you and the people given Legal see this)</span></h4>
+    <div class="small" style="margin-bottom:8px">${j ? `Injury case: ${cl ? lgPill(cl.l.replace(/ \(.*\)$/, ''), cl.rec ? 'var(--bad)' : '') : lgPill('To classify', 'var(--warn)')}${RULES.oshaGap(j) ? ' ' + lgPill('to settle', 'var(--warn)') : ''}${rule?.says ? ` <span class="mute">The OSHA rule says: ${esc(lgClass(rule.says))}</span>` : ''} <button class="btn sm" type="button" data-lgopen="legalinj|${j.id}">Open the case</button>`
+      : '<span class="mute">No injury case: only reports with first aid by a physician, beyond first aid, or medical attention get one.</span>'}</div>
+    ${r.cas.length ? `<div class="tablewrap"><table><tbody>${r.cas.map(a => { const st = caState(a); return `<tr><td>${lgPill(st[0], st[1])}</td><td class="small">${a.action_type ? `<b>${esc(a.action_type)}:</b> ` : ''}${esc(String(a.action || '').slice(0, 120))}</td><td class="small">${a.due_date ? 'Due ' + fmtD(a.due_date) : ''}</td><td style="text-align:right"><button class="btn sm" type="button" data-lgopen="legalca|${a.id}">Open</button></td></tr>`; }).join('')}</tbody></table></div>` : '<div class="small mute">No corrective actions yet.</div>'}
+    <button class="btn sm" type="button" data-lgaddca style="margin-top:8px">+ Add a corrective action</button>`;
+  el.onclick = e => {
+    const o = e.target.closest('[data-lgopen]'); if (o) { const [page, id] = o.dataset.lgopen.split('|'); if (closeDrawer() !== false) lgGo(page, +id); return; }
+    if (e.target.closest('[data-lgaddca]')) lgCaOpen(null, { source_type: 'Incident', source_ref: `Incident report #${inc.id}`, incident_id: inc.id, inc, event_date: inc.date, who: inc.emp || '', emp_ext: inc.ext || '', subsidiary_id: inc.c || '' }, reopen);
+  };
 }
 const lgDirty = d => { let dirty = false; d.addEventListener('input', () => { dirty = true; }); d.addEventListener('change', () => { dirty = true; });
   d._canClose = () => !dirty || confirm('Leave without saving these changes?'); return { clear: () => { dirty = false; } }; };
@@ -13831,7 +13863,7 @@ MODULES.push({
     if ($('#lg-people')) lgPeople($('#lg-people'));
     this.load();
   },
-  async load() { await Promise.all([this.rates(), this.cases()]); },
+  async load() { await Promise.all([this.rates(), this.cases()]); const o = S.lgOpen; if (o?.page === 'legalinj') { S.lgOpen = null; this.open(o.id); } },
   async rates() {
     try { LG.rates = await api(`/dash/legal/rates?month=${LG.month}`); } catch (e) { const b = $('#lg-rates'); if (b) b.innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
     this.drawRates();
@@ -13866,7 +13898,7 @@ MODULES.push({
       ${L.length ? `<div class="tablewrap"><table><thead><tr><th>Date</th><th>Employee</th><th>Company</th><th>What happened</th><th>Marked as</th><th>The OSHA rule says</th><th style="text-align:right">Days away / restricted</th></tr></thead><tbody>
       ${L.map(x => { const r = RULES.oshaRule(x), gap = RULES.oshaGap(x), cl = RULES.oshaClass(x.classification);
         return `<tr class="click" data-lginj="${x.id}"${gap ? ' style="background:color-mix(in srgb,var(--warn) 9%,transparent)"' : ''}><td class="small" style="white-space:nowrap">${fmtD(x.case_date)}</td><td>${esc(x.emp_name || '')}${x.emp_ext ? ` <span class="small mute">#${esc(x.emp_ext)}</span>` : ''}${x.privacy ? ` ${lgPill('Privacy case', '')}` : ''}</td>
-        <td class="small">${esc(x.company || '')}</td><td class="small" style="min-width:200px">${esc(String(x.what || '').slice(0, 130))}</td>
+        <td class="small">${x.company ? esc(x.company) : lgPill('Pick the company', 'var(--warn)')}</td><td class="small" style="min-width:200px">${esc(String(x.what || '').slice(0, 130))}${x.source_ref && /^Incident report/.test(x.source_ref) ? '<div class="mute">From the incident report</div>' : ''}</td>
         <td>${cl ? lgPill(cl.l.replace(/ \(.*\)$/, ''), cl.rec ? 'var(--bad)' : cl.k === 'review' ? 'var(--warn)' : '') : lgPill('Not decided yet', 'var(--warn)')}</td>
         <td class="small">${r.says ? esc(lgClass(r.says).replace(/ \(.*\)$/, '')) : '<span class="mute">Tick the treatment</span>'}${gap ? ' ' + lgPill('to settle', 'var(--warn)') : ''}</td>
         <td style="text-align:right" class="small">${x.days_away || 0} / ${x.days_restricted || 0}</td></tr>`; }).join('')}</tbody></table></div>`
@@ -13911,13 +13943,7 @@ MODULES.push({
       box.style.borderColor = gap ? 'var(--warn)' : '';
       box.innerHTML = r.says ? `<b>The OSHA rule says: ${esc(lgClass(r.says))}</b>${r.why.length ? `<div class="small">Because: ${r.why.map(esc).join('; ')}</div>` : ''}${gap ? `<div class="small" style="color:var(--warn);margin-top:4px"><b>This is marked as not recordable.</b> Under 29 CFR 1904.7 it is recordable. Settle it: change the column, or say why below.</div>` : ''}`
         : '<span class="small mute">Tick the treatment and the days to see what the OSHA rule says.</span>'; };
-    const incDraw = () => { $('#li-inc', d).innerHTML = inc ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="small">Linked: incident report from ${fmtD(inc.date)}${inc.emp ? `, ${esc(inc.emp)}` : ''}</span><button class="btn sm" type="button" id="li-incx">Unlink</button></div>`
-      : `<div style="position:relative"><input id="li-incq" placeholder="Search incident reports: name, date or words" autocomplete="off"><div id="li-incres"></div></div>`;
-      const q = $('#li-incq', d); if (q) q.oninput = debounce(async () => { const v = q.value.trim(); const res = $('#li-incres', d); if (v.length < 2) { res.innerHTML = ''; return; }
-        try { const L = await api(`/dash/legal/incidents?q=${encodeURIComponent(v)}`); res.innerHTML = L.length ? L.map(i => `<button type="button" class="btn sm" style="display:block;width:100%;text-align:left;margin-top:4px" data-lginc="${i.id}">${fmtD(i.date)} · ${esc(i.emp || '')} · <span class="small mute">${esc(i.what || '')}</span></button>`).join('') : '<div class="small mute">No incident report matches.</div>';
-          res.onclick = e => { const b = e.target.closest('[data-lginc]'); if (!b) return; const i = L.find(z => z.id === +b.dataset.lginc); inc = { id: i.id, date: i.date, emp: i.emp }; incDraw(); d.dispatchEvent(new Event('change')); }; } catch (er) { res.innerHTML = `<div class="small mute">${esc(er.message)}</div>`; } }, 250);
-      const x2 = $('#li-incx', d); if (x2) x2.onclick = () => { inc = null; incDraw(); d.dispatchEvent(new Event('change')); }; };
-    incDraw(); rule();
+    lgIncPick($('#li-inc', d), inc, v => { inc = v; d.dispatchEvent(new Event('change')); }); rule();
     d.addEventListener('change', e => { if (e.target.matches?.('[data-lgt],#li-died,#li-class')) rule(); });
     d.addEventListener('input', e => { if (e.target.matches?.('#li-away,#li-restr')) rule(); });
     $('#li-emp', d).oninput = debounce(async () => { uid = null; const v = $('#li-emp', d).value.trim(), res = $('#li-empres', d); if (v.length < 2) { res.innerHTML = ''; return; }
@@ -13996,6 +14022,7 @@ MODULES.push({
     try { const r = await api('/dash/legal/cas'); LG.cas = r.cas; LG.cos = r.companies; LG.today = r.today; } catch (e) { const b = $('#lc-list'); if (b) b.innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
     if ($('#lc-co')) $('#lc-co').innerHTML = lgCoOpts(LG.cf.co, 'Every company');
     this.draw();
+    const o = S.lgOpen; if (o?.page === 'legalca') { S.lgOpen = null; this.open(o.id); }
   },
   draw() {
     const box = $('#lc-list'); if (!box || !LG.cas) return;
@@ -14019,9 +14046,16 @@ MODULES.push({
         <td class="small">${esc(a.owner || '') || '<span class="mute">Nobody</span>'}</td></tr>`; }).join('')}</tbody></table></div>`
       : `<div class="empty">${A.length ? 'Nothing matches.' : 'No corrective actions yet. Press + Add a corrective action, or upload the safety workbook to load its list.'}</div>`;
   },
-  open(id) {
-    const a = id ? LG.cas.find(r => r.id === id) : { verified: 'asserted', subsidiary_id: '' };
+  open(id) { lgCaOpen(id, null, () => this.load()); },
+});
+/** one corrective action's panel (id = null: a new one, pre = what to start it with); after() once saved or removed */
+async function lgCaOpen(id, pre, after) {
+  if (!LG.cas) { try { const r = await api('/dash/legal/cas'); LG.cas = r.cas; LG.cos = r.companies; LG.today = r.today; } catch (e) { return toast(e.message); } }
+  const self = { load: async () => { try { const r = await api('/dash/legal/cas'); LG.cas = r.cas; LG.cos = r.companies; } catch { /* the list redraws next time */ } after?.(); }, draw: () => MODULES.find(m => m.id === 'legalca')?.draw?.(), open: i => lgCaOpen(i, null, after) };
+  {
+    const a = id ? LG.cas.find(r => r.id === id) : { verified: 'asserted', subsidiary_id: '', ...(pre || {}) };
     if (!a) return;
+    let inc = a.inc || (a.incident_id ? { id: a.incident_id } : null);
     const v = (k) => esc(a[k] || '');
     const d = openDrawer(`<h2>${id ? 'Corrective action' : 'New corrective action'}</h2>${a.wb_ref ? `<div class="small mute">Loaded from the safety workbook (${esc(a.wb_ref)})</div>` : ''}
       <datalist id="lc-from"><option>Incident</option><option>Client inspection</option><option>Daily safety audit</option><option>OSHA</option><option>Other</option></datalist>
@@ -14031,6 +14065,7 @@ MODULES.push({
         <label class="f">Date of the event<input type="date" id="lc-a-ev" value="${v('event_date')}"></label><label class="f">Company<select id="lc-a-co">${lgCoOpts(a.subsidiary_id, '—')}</select></label>
         <label class="f">Employee or crew<input id="lc-a-who" value="${v('who')}"></label><label class="f">Employee #<input id="lc-a-ext" value="${v('emp_ext')}"></label>
         <label class="f">Kind of action<input id="lc-a-kind" list="lc-kind" value="${v('action_type')}"></label><label class="f">Owner<input id="lc-a-owner" value="${v('owner')}" placeholder="Who has to get it done"></label></div>
+      <div class="f" style="margin-top:10px"><span>Incident report</span><div id="lc-a-inc"></div></div>
       <label class="f" style="margin-top:10px">The action<textarea id="lc-a-act" rows="4">${v('action')}</textarea></label>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:10px">
         <label class="f">Due<input type="date" id="lc-a-due" value="${v('due_date')}"></label><label class="f">Done<input type="date" id="lc-a-done" value="${v('done_date')}"></label>
@@ -14040,23 +14075,24 @@ MODULES.push({
       <div class="bar" style="margin-top:14px"><button class="btn pri" id="lc-a-save">Save</button><button class="btn" id="lc-a-cancel">Cancel</button><span style="flex:1"></span>${id ? '<button class="btn" id="lc-a-rm">Remove</button>' : ''}</div>
       ${id ? '<h3 style="margin-top:16px">Proof (files)</h3><div id="lc-a-files"></div><h3 style="margin-top:16px">History</h3><div id="lc-a-hist"><div class="small mute">Loading…</div></div>' : '<div class="small mute" style="margin-top:8px">Save it first, then add the proof (photos, the training record, the signed form).</div>'}`);
     const dirty = lgDirty(d);
+    lgIncPick($('#lc-a-inc', d), inc, x => { inc = x; d.dispatchEvent(new Event('change')); });
     $('#lc-a-cancel', d).onclick = () => closeDrawer();
     $('#lc-a-save', d).onclick = async e => {
       const g = s => $(s, d).value;
       const body = { source_type: g('#lc-a-type'), source_ref: g('#lc-a-ref'), event_date: g('#lc-a-ev'), subsidiary_id: +g('#lc-a-co') || null, who: g('#lc-a-who'), emp_ext: g('#lc-a-ext'), action_type: g('#lc-a-kind'),
-        owner: g('#lc-a-owner'), action: g('#lc-a-act'), due_date: g('#lc-a-due'), done_date: g('#lc-a-done'), verified: g('#lc-a-ver'), evidence: g('#lc-a-ev2'), notes: g('#lc-a-notes') };
+        owner: g('#lc-a-owner'), action: g('#lc-a-act'), due_date: g('#lc-a-due'), done_date: g('#lc-a-done'), verified: g('#lc-a-ver'), evidence: g('#lc-a-ev2'), notes: g('#lc-a-notes'), incident_id: inc?.id || null };
       e.target.disabled = true;
-      try { const r = await api(id ? `/dash/legal/cas/${id}` : '/dash/legal/cas', { method: id ? 'PUT' : 'POST', body }); dirty.clear(); toast('Saved'); closeDrawer(true); await this.load(); if (!id && r.id) this.open(r.id); }
+      try { const r = await api(id ? `/dash/legal/cas/${id}` : '/dash/legal/cas', { method: id ? 'PUT' : 'POST', body }); dirty.clear(); toast('Saved'); closeDrawer(true); await self.load(); if (!id && r.id) lgCaOpen(r.id, null, after); }
       catch (er) { e.target.disabled = false; toast(er.message); }
     };
     if (id) {
-      docsBox($('#lc-a-files', d), { base: '/dash/legal/cas', id, canAdd: true, canRm: true, onCount: n => { if (a.files !== n) { a.files = n; this.draw(); } } });
+      docsBox($('#lc-a-files', d), { base: '/dash/legal/cas', id, canAdd: true, canRm: true, onCount: n => { if (a.files !== n) { a.files = n; self.draw(); } } });
       lgHistory($('#lc-a-hist', d), `/dash/legal/cas/${id}/history`);
       $('#lc-a-rm', d).onclick = async e => { const b = e.target; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to remove (it can be put back)'; return; }
-        try { await api(`/dash/legal/cas/${id}/remove`, { method: 'POST' }); dirty.clear(); toast('Removed (it can be put back)'); closeDrawer(true); this.load(); } catch (er) { toast(er.message); } };
+        try { await api(`/dash/legal/cas/${id}/remove`, { method: 'POST' }); dirty.clear(); toast('Removed (it can be put back)'); closeDrawer(true); self.load(); } catch (er) { toast(er.message); } };
     }
-  },
-});
+  }
+}
 MODULES.push({
   id: 'models', label: 'RoboBid', title: 'RoboBid', sub: 'Jobs drawn in 3D from the bid drawings, the real ground (USGS laser data) and aerial pictures. Only the logins the owner gave it to see this page.',
   async mount(root) {
