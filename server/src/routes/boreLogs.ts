@@ -97,6 +97,9 @@ function clean(b: Record<string, any>) {
    clearance), Q4 (can see the rod pass, when Q3 is No), and both foremen's sign-off (on screen, or on the paper that's attached). A No
    means STOP - DO NOT DRILL: the log can only go on once they tick that their supervisor cleared it. ---- */
 try { db.exec("ALTER TABLE bore_logs ADD COLUMN prebore TEXT"); } catch { /* already there */ }
+/* the bore superintendent doesn't need a pre-bore checklist (the owner, 2026-11-16: "When he uploads bore logs for other people, he should be able to
+   bypass the pre-bore checklist"): a new log with { prebore: { skip: true } } from the bore superintendent (or full access) has none; prebore_skip = who */
+try { db.exec("ALTER TABLE bore_logs ADD COLUMN prebore_skip TEXT"); } catch { /* already there */ }
 export const PB_UTILS = ["Gas Main", "Gas Service", "Water Main", "Water Service", "Sewer Main", "Sewer Service", "Fiber", "Electric", "Storm Drain", "Drops"];
 export function cleanPrebore(v: any, by: string) {
   if (!v || typeof v !== "object") throw new DocError(400, "Fill in the pre-bore checklist first");
@@ -173,7 +176,10 @@ boreLogsRouter.get("/people", handle((req) => {
 boreLogsRouter.post("/", express.json({ limit: "4mb" }), handle((req) => {
   const w = who(req, true), o: Record<string, string | number | null> = clean(req.body ?? {}), submit = req.body?.submit === true;
   const from = Number(req.body?.prebore?.from) || 0; // the checklist of another bore on this job today
-  o.prebore = JSON.stringify(from ? sharedPrebore(w, from, o) : cleanPrebore(req.body?.prebore, w.name)); // the pre-bore checklist comes first
+  if (req.body?.prebore?.skip === true) { // the bore superintendent: no checklist
+    if (!isBoreApprover(w)) throw new DocError(403, "Only the bore superintendent can enter a bore log without the pre-bore checklist");
+    o.prebore = null; o.prebore_skip = w.name;
+  } else o.prebore = JSON.stringify(from ? sharedPrebore(w, from, o) : cleanPrebore(req.body?.prebore, w.name)); // the pre-bore checklist comes first
   if (submit && !o.signature) throw new DocError(400, "Sign it before you submit it");
   o.subsidiary_id = coOf(w) ?? POLY; o.created_by_id = w.id; o.status = submit ? "submitted" : "draft";
   if (submit) { o.submitted_by = w.name; }
