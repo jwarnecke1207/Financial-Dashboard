@@ -9,6 +9,8 @@ import { lineupAreas } from "./lineup";
 import { logAccess } from "../accessLog";
 import { HttpError } from "../shared";
 import { addrKey, splitAddr, cityName } from "../addr";
+import { PDFDocument } from "pdf-lib";
+import { readLeakSheets, fccOf, notesOf, areaInfo, Leak } from "./leaks";
 
 /*
   Job requests (the owner, 2026-11-10: "a job request form that has a drag and drop upload function and gives the admin entering jobs the
@@ -72,6 +74,11 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'jobrequests_access_2026'")
 for (const [c, d] of [["needs_info", "INTEGER NOT NULL DEFAULT 0"], ["info_back", "INTEGER NOT NULL DEFAULT 0"]] as const) { try { db.exec(`ALTER TABLE job_requests ADD COLUMN ${c} ${d}`); } catch { /* there */ } }
 try { db.exec("ALTER TABLE job_request_files ADD COLUMN job_file_id INTEGER"); } catch { /* there */ }
 try { db.exec("ALTER TABLE job_requests ADD COLUMN permit_id INTEGER"); } catch { /* there */ } // sent to Permits: the permit it became (or was noted on)
+/* Leak sheets (the owner, 2026-11-16: a superintendent's uploaded leak sheets didn't fill in the leak # or address): a PDF of Atmos leak
+   sheets added to a request is read with the Jobs page's reader (leaks.ts readLeakSheets): the leak # (leak_no), the leak's details (leak_info,
+   the job's notes when it's entered), address, city and FCC. A PDF with several leaks makes one request per leak (/:id/leaks), each with its
+   own page(s) of the PDF; the extra requests are the same requester's, company, job type, area and work order. */
+for (const c of ["leak_no TEXT NOT NULL DEFAULT ''", "leak_info TEXT"]) { try { db.exec(`ALTER TABLE job_requests ADD COLUMN ${c}`); } catch { /* there */ } }
 db.exec("UPDATE job_requests SET status = 'new', needs_info = 1 WHERE status = 'missing'");
 db.exec("UPDATE job_request_files SET job_file_id = 0 WHERE job_file_id IS NULL AND request_id IN (SELECT id FROM job_requests WHERE status = 'entered')"); // copied before job_file_id was kept
 
@@ -96,7 +103,7 @@ const text = (v: unknown, n = 3000) => (v == null ? "" : String(v)).replace(/\r/
 export const JOB_REQUEST_KINDS = ["Per Foot", "Bid", "Hourly", "Man Hour", "Vac", "Call Out", "Copper Service", "Welder Only", "Restoration"];
 
 type Row = { id: number; subsidiary_id: number | null; status: string; needs_info: number; info_back: number; req_by_id: number | null; req_by: string | null; job_id: number | null; permit_id: number | null; address: string; city: string; kind: string };
-const COLS = `r.id, r.subsidiary_id, s.name AS company, r.kind, r.address, r.city, r.area, r.fcc, r.wo, r.work, r.status, r.needs_info, r.info_back, r.missing, r.missing_by, r.missing_at,
+const COLS = `r.id, r.subsidiary_id, s.name AS company, r.kind, r.address, r.city, r.area, r.fcc, r.wo, r.work, r.leak_no, r.leak_info, r.status, r.needs_info, r.info_back, r.missing, r.missing_by, r.missing_at,
   r.resent_at, r.reply, r.job_id, r.job_number, r.permit_id, r.entered_by, r.entered_at, r.cancel_why, r.cancelled_by, r.cancelled_at, r.req_by, r.req_by_id, r.req_at, r.updated_by, r.updated_at,
   (SELECT COUNT(*) FROM job_request_files f WHERE f.request_id = r.id AND f.removed_at IS NULL) AS nfiles`;
 const FROM = "FROM job_requests r LEFT JOIN subsidiaries s ON s.id = r.subsidiary_id";
@@ -115,7 +122,8 @@ const open = (r: { status: string; needs_info: number }) => r.status === "new" |
 
 /** the fields of a request, cleaned (company: a name; a login held to a company always gets its own) */
 function fields(w: Who, b: Record<string, unknown>) {
-  const o = { kind: str(b.kind, 40), address: str(b.address, 200), city: str(b.city, 80), area: str(b.area, 20).toUpperCase(), fcc: str(b.fcc, 80), wo: str(b.wo, 80), work: b.work === undefined ? "" : text(b.work) };
+  const o = { kind: str(b.kind, 40), address: str(b.address, 200), city: str(b.city, 80), area: str(b.area, 20).toUpperCase(), fcc: str(b.fcc, 80), wo: str(b.wo, 80), work: b.work === undefined ? "" : text(b.work),
+    leak_no: str(b.leak_no, 12).replace(/\D/g, ""), leak_info: b.leak_info === undefined ? null : text(b.leak_info, 2000) || null };
   if (!JOB_REQUEST_KINDS.includes(o.kind)) throw new HttpError(400, "Pick the job type");
   if (!o.address) throw new HttpError(400, "Enter the address");
   // no "What's the work?" box (the owner, 2026-11-10: "i do not need this box"); older requests keep theirs
@@ -164,8 +172,8 @@ jobRequestsRouter.get("/:id(\\d+)", handle((req) => {
 /** Send a new request (its files are uploaded right after, to /:id/files) */
 jobRequestsRouter.post("/", express.json(), handle((req) => {
   const w = who(req, true), f = fields(w, req.body ?? {});
-  const id = Number(db.prepare("INSERT INTO job_requests (subsidiary_id, kind, address, city, area, fcc, wo, work, req_by, req_by_id, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))")
-    .run(f.sid, f.kind, f.address, f.city, f.area, f.fcc, f.wo, f.work, w.name, w.id, w.name).lastInsertRowid);
+  const id = Number(db.prepare("INSERT INTO job_requests (subsidiary_id, kind, address, city, area, fcc, wo, work, leak_no, leak_info, req_by, req_by_id, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))")
+    .run(f.sid, f.kind, f.address, f.city, f.area, f.fcc, f.wo, f.work, f.leak_no, f.leak_info, w.name, w.id, w.name).lastInsertRowid);
   event(id, w.name, "Sent");
   return { ok: true, id };
 }));
@@ -175,7 +183,8 @@ jobRequestsRouter.put("/:id(\\d+)", express.json(), handle((req) => {
   const w = who(req, true), r = mine(w, Number(req.params.id));
   if (!open(r)) throw new HttpError(400, r.status === "entered" ? "This job was already entered; change it on the job" : "This request was cancelled");
   const f = fields(w, req.body ?? {}), keepCo = unlimited(w) && !str(req.body?.company);
-  db.prepare("UPDATE job_requests SET subsidiary_id = COALESCE(?, subsidiary_id), kind = ?, address = ?, city = ?, area = ?, fcc = ?, wo = ?, work = ? WHERE id = ?").run(keepCo || r.status === "entered" ? null : f.sid, f.kind, f.address, f.city, f.area, f.fcc, f.wo, f.work, r.id);
+  db.prepare("UPDATE job_requests SET subsidiary_id = COALESCE(?, subsidiary_id), kind = ?, address = ?, city = ?, area = ?, fcc = ?, wo = ?, work = ?, leak_no = ?, leak_info = COALESCE(?, leak_info) WHERE id = ?")
+    .run(keepCo || r.status === "entered" ? null : f.sid, f.kind, f.address, f.city, f.area, f.fcc, f.wo, f.work, f.leak_no, f.leak_info, r.id);
   touch(r.id, w.name); event(r.id, w.name, "Details changed");
   return { ok: true };
 }));
@@ -264,8 +273,9 @@ jobRequestsRouter.post("/:id(\\d+)/enter", express.json(), handle((req) => {
   const made: string[] = [];
   try {
     if (!job) {
-      const id = Number(db.prepare("INSERT INTO jobs (job_number, description, active, subsidiary_id, contract, contact, afe, status, opened) VALUES (?, ?, 1, ?, ?, ?, ?, 'open', ?)")
-        .run(num, str(b.desc, 300) || `${r.address}${r.city ? ` - ${r.city}` : ""}`, r.subsidiary_id, str(b.contract, 80) || null, str(b.contact, 80) || null, str(b.afe, 80) || null, new Date().toISOString().slice(0, 10)).lastInsertRowid);
+      const lk = r as unknown as { leak_no: string; leak_info: string | null }, notes = lk.leak_info || (lk.leak_no ? `Leak ${lk.leak_no}` : null); // (a leak: its details, like a job made from the leak sheets)
+      const id = Number(db.prepare("INSERT INTO jobs (job_number, description, active, subsidiary_id, contract, contact, afe, status, opened, notes) VALUES (?, ?, 1, ?, ?, ?, ?, 'open', ?, ?)")
+        .run(num, str(b.desc, 300) || `${r.address}${r.city ? ` - ${r.city}` : ""}`, r.subsidiary_id, str(b.contract, 80) || null, str(b.contact, 80) || null, str(b.afe, 80) || null, new Date().toISOString().slice(0, 10), notes).lastInsertRowid);
       job = { id, subsidiary_id: r.subsidiary_id };
     }
     copied = copyFiles(r, job.id, w.name, made);
@@ -310,8 +320,8 @@ jobRequestsRouter.post("/:id(\\d+)/permit", express.json(), handle((req) => {
         .run([old.notes, `Sent again from job request #${r.id} by ${w.name} ${today}${text(b.notes, 500) ? ": " + text(b.notes, 500) : ""}`].filter(Boolean).join("; ").slice(0, 2000), rush, need, f.job_number || "", w.name, reqName, f.req_by_id ?? null, asker?.ext ?? null, now, pid);
     } else {
       pid = Number(db.prepare(`INSERT INTO permits (key, area, list, kind, address, city, fcc, job_no, leak_no, req_date, need_by, rush, contact, notes, status, sources, entered_by, updated_by,
-        req_by, req_by_id, req_emp, req_at, reviewed, subsidiary_id) VALUES (?, ?, '', ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, 'open', 'Job request', ?, ?, ?, ?, ?, ?, 0, COALESCE(?, cur_co()))`)
-        .run(key, String(f.area || "").toUpperCase(), f.kind === "Copper Service" ? "Copper Service" : "", street, city, f.fcc || "", f.job_number || "", today, need, rush, reqName, note, w.name, w.name, reqName, f.req_by_id ?? null, asker?.ext ?? null, now, f.subsidiary_id ?? null).lastInsertRowid);
+        req_by, req_by_id, req_emp, req_at, reviewed, subsidiary_id) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 'Job request', ?, ?, ?, ?, ?, ?, 0, COALESCE(?, cur_co()))`)
+        .run(key, String(f.area || "").toUpperCase(), f.kind === "Copper Service" ? "Copper Service" : "", street, city, f.fcc || "", f.job_number || "", f.leak_no || "", today, need, rush, reqName, note, w.name, w.name, reqName, f.req_by_id ?? null, asker?.ext ?? null, now, f.subsidiary_id ?? null).lastInsertRowid);
     }
     // the request's files go with it (copies: the request and the job keep theirs)
     const files = db.prepare("SELECT name, stored, size FROM job_request_files WHERE request_id = ? AND removed_at IS NULL ORDER BY id").all(r.id) as { name: string; stored: string; size: number }[];
@@ -327,6 +337,103 @@ jobRequestsRouter.post("/:id(\\d+)/permit", express.json(), handle((req) => {
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); for (const p of made) fs.rmSync(p, { force: true }); throw e; }
   return { ok: true, permit_id: pid, again, files: n };
+}));
+
+/* ---- leak sheets ---- */
+type FoundLeak = { leakNo: string; address: string; city: string; fcc: string; info: string; area: string; pages: number[]; pic: boolean; already: string; fileId?: number };
+/** the leaks in a PDF, ready for a request: the area from the town (that company's jobs), and anything already made for that leak */
+async function leaksIn(buf: Buffer, co: string, notId = 0): Promise<{ leaks: FoundLeak[]; pics: number }> {
+  const { leaks, pics } = await readLeakSheets(buf, 20); if (!leaks.length) return { leaks: [], pics };
+  let info: ReturnType<typeof areaInfo> | null = null; try { info = areaInfo(co); } catch (e) { console.error("job request leak areas", e); }
+  const req = db.prepare("SELECT id FROM job_requests WHERE leak_no = ? AND status <> 'cancelled' AND id <> ? ORDER BY id DESC LIMIT 1");
+  const job = db.prepare("SELECT job_number AS n FROM jobs WHERE notes LIKE ? ORDER BY id DESC LIMIT 1");
+  return { pics, leaks: leaks.map((l: Leak & { pic?: boolean }) => {
+    const city = cityName(l.town) || l.town, r = req.get(l.leakNo, notId) as { id: number } | undefined, j = job.get(`Leak ${l.leakNo}%`) as { n: string } | undefined;
+    return { leakNo: l.leakNo, address: l.address, city, fcc: fccOf(l.repairTech), info: notesOf(l), area: info?.townArea(city, 3) || "", pages: l.pages, pic: !!l.pic,
+      already: j ? `job ${j.n}` : r ? `job request #${r.id}` : "" };
+  }) };
+}
+const coName = (sid: number | null) => sid == null ? "" : ((db.prepare("SELECT name FROM subsidiaries WHERE id = ?").get(sid) as { name: string } | undefined)?.name ?? "");
+const pageCo = (req: Request) => { try { return decodeURIComponent(String(req.headers["x-bobcat-company"] || "")).slice(0, 80); } catch { return ""; } };
+
+/** Read a PDF before the request is sent (the request form): the leaks in it, to fill the form. Nothing is kept. */
+jobRequestsRouter.post("/read-leaks", express.raw({ type: () => true, limit: "40mb" }), handle(async (req) => {
+  const w = who(req, true);
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, "No file received");
+  const co = !unlimited(w) ? coName(w.company ?? w.subsidiaryId ?? null) : pageCo(req);
+  return await leaksIn(req.body, co);
+}));
+
+/** Read the PDFs already on a request (a request sent before leak sheets were read, or from the request's panel) */
+jobRequestsRouter.post("/:id(\\d+)/read-leaks", express.json(), handle(async (req) => {
+  const w = who(req, true), r = mine(w, Number(req.params.id));
+  const files = db.prepare("SELECT id, name, stored FROM job_request_files WHERE request_id = ? AND removed_at IS NULL ORDER BY id").all(r.id) as { id: number; name: string; stored: string }[];
+  const out: FoundLeak[] = []; let pics = 0, read = 0;
+  for (const f of files) {
+    const p = path.join(dataDir, "job-request-files", String(r.id), f.stored); if (!fs.existsSync(p)) continue;
+    const buf = fs.readFileSync(p); if (buf.subarray(0, 5).toString() !== "%PDF-" || /^Leak sheet \d+\.pdf$/i.test(f.name)) continue; // (one leak's own pages, made from another file)
+    if (++read > 5) break;
+    let got; try { got = await leaksIn(buf, coName(r.subsidiary_id), r.id); } catch (e) { if (e instanceof HttpError && e.status === 400) continue; throw e; } // (a PDF that isn't leak sheets, or too many picture pages: skipped)
+    pics += got.pics; out.push(...got.leaks.map((l) => ({ ...l, fileId: f.id })));
+  }
+  return { leaks: out, pics };
+}));
+
+/** Put the leaks found on this request: the first leak is this request, every other leak a new request (the same requester, company, job
+    type, area and work order), each with its own page(s) of the PDF when the PDF holds more than one leak. Body: { leaks: [{ fileId, pages,
+    leakNo, address, city, fcc, info, area }] } (the first one's address, city and FCC replace this request's; the form sends what it shows). */
+jobRequestsRouter.post("/:id(\\d+)/leaks", express.json({ limit: "1mb" }), handle(async (req) => {
+  const w = who(req, true), r = mine(w, Number(req.params.id));
+  if (!office(w) && r.req_by_id !== w.id) throw new HttpError(403, "That's someone else's job request");
+  const L = (Array.isArray(req.body?.leaks) ? req.body.leaks : []).slice(0, 40).map((x: any) => ({
+    fileId: Number(x.fileId) || 0, pages: (Array.isArray(x.pages) ? x.pages : []).map(Number).filter((n: number) => Number.isInteger(n) && n >= 0).slice(0, 10),
+    leakNo: str(x.leakNo, 12).replace(/\D/g, ""), address: str(x.address, 200), city: str(x.city, 80), fcc: str(x.fcc, 80), info: text(x.info, 2000), area: str(x.area, 20).toUpperCase() }));
+  if (!L.length) throw new HttpError(400, "No leaks to put on it");
+  if (L.length > 1 && r.status !== "new") throw new HttpError(400, "This job was already entered: it can't be split into one request per leak");
+  if (!open(r)) throw new HttpError(400, "This request can't be changed now");
+  const full = db.prepare("SELECT * FROM job_requests WHERE id = ?").get(r.id) as Record<string, any>;
+  const fileOf = db.prepare("SELECT id, name, stored FROM job_request_files WHERE id = ? AND request_id = ? AND removed_at IS NULL");
+  const docs = new Map<number, PDFDocument>(), bufs = new Map<number, Buffer>(), names = new Map<number, string>(), perFile = new Map<number, number>();
+  for (const l of L) perFile.set(l.fileId, (perFile.get(l.fileId) ?? 0) + 1);
+  for (const id of perFile.keys()) {
+    const f = fileOf.get(id, r.id) as { id: number; name: string; stored: string } | undefined; if (!f) continue;
+    try { const b = fs.readFileSync(path.join(dataDir, "job-request-files", String(r.id), f.stored)); bufs.set(id, b); names.set(id, f.name); docs.set(id, await PDFDocument.load(b, { ignoreEncryption: true })); } catch (e) { console.error("job request leak pages", e); }
+  }
+  // each leak's own page(s), when its PDF has more than one leak; a PDF with one leak is that leak's sheet (this request keeps it; another
+  // request gets a copy of it)
+  const pdfs = await Promise.all(L.map(async (l: (typeof L)[number], i: number) => {
+    const src = docs.get(l.fileId); if (!src) return null;
+    if ((perFile.get(l.fileId) ?? 0) < 2) return i === 0 ? null : bufs.get(l.fileId) ?? null;
+    const idx = l.pages.filter((i: number) => i < src.getPageCount()); if (!idx.length) return null;
+    const out = await PDFDocument.create(); (await out.copyPages(src, idx)).forEach((p) => out.addPage(p)); return Buffer.from(await out.save());
+  }));
+  const made: string[] = [], ids: number[] = [];
+  const addPdf = (rid: number, l: (typeof L)[number], pdf: Buffer | null) => {
+    if (!pdf) return;
+    const dir = path.join(dataDir, "job-request-files", String(rid)); fs.mkdirSync(dir, { recursive: true });
+    const stored = crypto.randomUUID(); fs.writeFileSync(path.join(dir, stored), pdf); made.push(path.join(dir, stored));
+    db.prepare("INSERT INTO job_request_files (request_id, name, stored, size, uploaded_by) VALUES (?, ?, ?, ?, ?)").run(rid, (perFile.get(l.fileId) ?? 0) < 2 ? names.get(l.fileId) || `Leak sheet ${l.leakNo || rid}.pdf` : `Leak sheet ${l.leakNo || rid}.pdf`, stored, pdf.length, `${w.name} (from ${names.get(l.fileId) || "the leak sheets"})`);
+  };
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    L.forEach((l: (typeof L)[number], i: number) => {
+      if (i === 0) {
+        db.prepare("UPDATE job_requests SET leak_no = ?, leak_info = ?, address = COALESCE(NULLIF(?, ''), address), city = COALESCE(NULLIF(?, ''), city), fcc = COALESCE(NULLIF(?, ''), fcc), area = CASE WHEN area = '' THEN ? ELSE area END WHERE id = ?")
+          .run(l.leakNo, l.info || null, l.address, l.city, l.fcc, l.area, r.id);
+        addPdf(r.id, l, pdfs[i]); ids.push(r.id);
+        event(r.id, w.name, L.length > 1 ? `Leak sheets read: ${L.length} leaks, one request each` : "Leak sheet read", L.map((x: (typeof L)[number]) => `Leak ${x.leakNo} · ${[x.address, x.city].filter(Boolean).join(", ")}`).join("\n"));
+        return;
+      }
+      const nid = Number(db.prepare(`INSERT INTO job_requests (subsidiary_id, kind, address, city, area, fcc, wo, work, leak_no, leak_info, req_by, req_by_id, req_at, updated_by, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, datetime('now'))`).run(full.subsidiary_id ?? null, full.kind, l.address || full.address, l.city, full.area || l.area, l.fcc || full.fcc, full.wo, l.leakNo, l.info || null,
+        full.req_by, full.req_by_id ?? null, full.req_at, w.name).lastInsertRowid);
+      addPdf(nid, l, pdfs[i]); ids.push(nid);
+      event(nid, w.name, "Sent", `Leak ${l.leakNo}: from the leak sheets on job request #${r.id}${full.req_by && full.req_by !== w.name ? ` (sent by ${full.req_by})` : ""}`);
+    });
+    touch(r.id, w.name);
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); for (const p of made) fs.rmSync(p, { force: true }); throw e; }
+  return { ok: true, ids };
 }));
 
 /* files: the requester and the office, while the request can still change (adding), and anyone who can see it (opening). A file added

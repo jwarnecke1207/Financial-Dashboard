@@ -41,8 +41,11 @@ const townKey = (s: string) => cityName(s).toLowerCase().replace(/\bft\.?\s*/g, 
 
 /** Each page's text, lines kept (pdf-parse's own way of joining a page's text). */
 async function pagesOf(buf: Buffer) {
+  // a plain copy (not a Node Buffer): the PDF reader copies what it's given with the same kind of object, and a Buffer copy can land
+  // inside a shared memory block it then reads from the start of ("bad XRef entry" on a good PDF)
+  const own = new Uint8Array(new ArrayBuffer(buf.length)); own.set(buf);
   const pages: string[] = [];
-  await pdfParse(buf, { pagerender: (p: any) => p.getTextContent({ normalizeWhitespace: false, disableCombineTextItems: false }).then((tc: any) => {
+  await pdfParse(own as unknown as Buffer, { pagerender: (p: any) => p.getTextContent({ normalizeWhitespace: false, disableCombineTextItems: false }).then((tc: any) => {
     let last: number | undefined, t = "";
     for (const it of tc.items) { t += last === undefined || last === it.transform[5] ? it.str : "\n" + it.str; last = it.transform[5]; }
     pages.push(t); return t;
@@ -61,7 +64,7 @@ const LEAK_PROMPT = `These are Atmos Energy leak sheets (FORM 1879), scanned or 
 For EVERY page, in order, return one item: page = its page number in this PDF (1 = first), leak_no = the large 6 to 9 digit number centered at the very top (digits only; "" if the page has none), and these values from the block at the top left of the page, copied exactly as printed (not the checkboxes further down):
 ${LEAK_FIELDS.map(([k, l]) => `${k} = "${l}:"`).join("; ")}.
 date_found as MM/DD/YYYY. Use "" for anything blank or not on the page. Do not guess or fill in anything that is not printed.`;
-async function readPictures(buf: Buffer, idx: number[]): Promise<Map<number, string>> {
+async function readPictures(buf: Buffer, idx: number[]): Promise<Map<number, string>> { // (the leak sheets reader: readLeakSheets)
   const out = new Map<number, string>(); if (!idx.length) return out;
   if (!process.env.ANTHROPIC_API_KEY) throw new HttpError(503, "These leak sheets are pictures (printed to PDF), and reading pictures needs the server's Anthropic key. Load the original PDF from Atmos instead.");
   const src = await PDFDocument.load(buf, { ignoreEncryption: true }), client = new Anthropic();
@@ -92,6 +95,7 @@ async function readPictures(buf: Buffer, idx: number[]): Promise<Map<number, str
 }
 type Leak = { leakNo: string; town: string; address: string; found: string; source: string; gas: string; cgi: string; meter: string; surfaceLeak: string; surfaceMain: string;
   pipe: string; county: string; surveyJob: string; grade: string; mapsheet: string; mapsco: string; technician: string; repairTech: string; pages: number[] };
+export type { Leak };
 function readLeak(text: string): Omit<Leak, "pages"> | null {
   const leakNo = (text.match(/^\s*(\d{6,9})\s*$/m) || [])[1]; if (!leakNo || !/Town:/.test(text)) return null;
   const f = (label: string) => ((text.match(new RegExp(`^\\s*${label}:[ \\t]*(.*)$`, "mi")) || [])[1] || "").replace(/\s+/g, " ").trim();
@@ -103,7 +107,7 @@ function readLeak(text: string): Omit<Leak, "pages"> | null {
 /** The FCC (the job's contact): "Tech Assigned to Repair Leak" is "Last, First M" ("Avila, Edward N") -> "Edward Avila", spelled as on the
     FCC list when it's there. A name in parentheses is the one they go by and wins (the user asked 2026-11-05): "Posey, William (Hunter)"
     -> "Hunter Posey"; a whole name there ("(Hunter Posey)") is used as it is. */
-function fccOf(raw: string) {
+export function fccOf(raw: string) {
   const nick = ((raw.match(/\(([^)]+)\)/) || [])[1] || "").replace(/-[A-Z]{2,4}\b/g, "").replace(/\s+/g, " ").trim();
   const [last = "", rest = ""] = raw.replace(/\([^)]*\)/g, " ").replace(/-[A-Z]{2,4}\b/g, "").split(",").map((x) => x.trim());
   const first = nick && !/\s/.test(nick) ? nick : rest.split(/\s+/).filter((w) => w.replace(/\./g, "").length > 1)[0] || rest.split(/\s+/)[0] || "";
@@ -112,14 +116,14 @@ function fccOf(raw: string) {
   return known?.name ?? name.toLowerCase().replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
 }
 /** The job's notes: the leak's details, one line */
-const notesOf = (l: Leak) => [`Leak ${l.leakNo}`, l.found && `found ${l.found.slice(5, 7)}/${l.found.slice(8)}/${l.found.slice(0, 4)}`, l.source && `source: ${l.source}`, l.grade && `grade ${l.grade}`, l.cgi && `CGI ${l.cgi}`,
+export const notesOf = (l: Leak) => [`Leak ${l.leakNo}`, l.found && `found ${l.found.slice(5, 7)}/${l.found.slice(8)}/${l.found.slice(0, 4)}`, l.source && `source: ${l.source}`, l.grade && `grade ${l.grade}`, l.cgi && `CGI ${l.cgi}`,
   (l.surfaceLeak || l.surfaceMain) && `surface over leak/main: ${l.surfaceLeak || "?"}/${l.surfaceMain || "?"}`, l.pipe && `pipe: ${l.pipe}`, l.meter && `meter ${l.meter}`, l.surveyJob && `survey job ${l.surveyJob}`,
   l.mapsco && `mapsco ${l.mapsco}`, l.mapsheet && `mapsheet ${l.mapsheet}`, l.county && `${l.county} County`, l.technician && `found by ${l.technician}`, l.repairTech && `repair tech ${l.repairTech}`].filter(Boolean).join(" · ");
 
 /* What the jobs already say about each area: the job number pattern (01-D02-00558), its next number, its company; and each town's usual area.
    co (the company the sheets are loaded in, 2026-11-05): the areas and towns come only from that company's jobs (Arlington's jobs are mostly
    US HydroX's ATM, but loaded in Poly Distribution its leaks belong in D02). Jobs already at an address are still found in every company. */
-function areaInfo(co = "") {
+export function areaInfo(co = "") {
   const jobs = db.prepare("SELECT j.job_number AS n, j.description AS d, s.name AS comp FROM jobs j LEFT JOIN subsidiaries s ON s.id = j.subsidiary_id").all() as unknown as { n: string; d: string; comp: string | null }[];
   const mine = (j: { comp: string | null }) => !co || (j.comp || "").toLowerCase() === co.toLowerCase();
   const byArea = new Map<string, { prefixes: Map<string, number>; nums: Map<string, number[]>; width: number; comps: Map<string, number>; count: number }>();
@@ -205,17 +209,24 @@ leaksRouter.get("/timing", handle((req) => {
   return { today, rows: out };
 }));
 
+/** Read a PDF of Atmos leak sheets: every leak, with its page(s) (0 = first). Text pages are read here; picture pages (printed to PDF,
+    scanned) go to Claude, up to maxPics of them (more: a PDF this size isn't read). Also used by Job Requests (a superintendent's upload). */
+export async function readLeakSheets(buf: Buffer, maxPics = 60): Promise<{ leaks: (Leak & { pic?: boolean })[]; pics: number }> {
+  if (buf.subarray(0, 5).toString() !== "%PDF-") throw new HttpError(400, "That isn't a PDF. Upload the leak sheets as a PDF.");
+  let pages: string[]; try { pages = await pagesOf(buf); } catch (e) { console.error("Leak sheets: couldn't open the PDF", e); throw new HttpError(400, "That PDF couldn't be opened. It needs to be the leak sheets as a PDF."); }
+  // pages with (almost) no text are pictures: Claude reads those
+  const pics = pages.map((t, i) => (t.replace(/\s+/g, "").length < 40 ? i : -1)).filter((i) => i >= 0);
+  if (pics.length > maxPics) throw new HttpError(400, `That PDF has ${pics.length} picture pages. Load ${maxPics} or fewer at a time.`);
+  const read = await readPictures(buf, pics); for (const [i, t] of read) pages[i] = t;
+  const leaks: (Leak & { pic?: boolean })[] = [];
+  pages.forEach((t, i) => { const l = readLeak(t); if (l) leaks.push({ ...l, pages: [i], ...(read.has(i) ? { pic: true } : {}) }); else if (leaks.length) leaks[leaks.length - 1].pages.push(i); }); // a page with no leak # belongs to the leak before it (its sketch)
+  return { leaks, pics: pics.length };
+}
+
 leaksRouter.post("/read", express.raw({ type: () => true, limit: "40mb" }), handle(async (req) => {
   const w = office(req);
   if (!Buffer.isBuffer(req.body) || !req.body.length) throw new HttpError(400, "No file received");
-  if (req.body.subarray(0, 5).toString() !== "%PDF-") throw new HttpError(400, "That isn't a PDF. Upload the leak sheets as a PDF.");
-  let pages: string[]; try { pages = await pagesOf(req.body); } catch (e) { console.error("Leak sheets: couldn't open the PDF", e); throw new HttpError(400, "That PDF couldn't be opened. It needs to be the leak sheets as a PDF."); }
-  // pages with (almost) no text are pictures: Claude reads those
-  const pics = pages.map((t, i) => (t.replace(/\s+/g, "").length < 40 ? i : -1)).filter((i) => i >= 0);
-  if (pics.length > 60) throw new HttpError(400, `That PDF has ${pics.length} picture pages. Load 60 or fewer at a time.`);
-  const read = await readPictures(req.body, pics); for (const [i, t] of read) pages[i] = t;
-  const leaks: (Leak & { pic?: boolean })[] = [];
-  pages.forEach((t, i) => { const l = readLeak(t); if (l) leaks.push({ ...l, pages: [i], ...(read.has(i) ? { pic: true } : {}) }); else if (leaks.length) leaks[leaks.length - 1].pages.push(i); }); // a page with no leak # belongs to the leak before it (its sketch)
+  const { leaks, pics: npics } = await readLeakSheets(req.body), pics = { length: npics };
   if (!leaks.length) throw new HttpError(400, pics.length ? "No leak sheets found in those pictures. Check it's the Atmos leak sheets, or load the original PDF from Atmos." : "No leak sheets found in that PDF (each page starts with the leak # and Town:)");
   fs.mkdirSync(upDir, { recursive: true });
   for (const f of fs.readdirSync(upDir)) { const p = path.join(upDir, f); if (Date.now() - fs.statSync(p).mtimeMs > 864e5) fs.rmSync(p, { force: true }); }

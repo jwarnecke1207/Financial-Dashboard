@@ -5905,6 +5905,12 @@ async function jrUpload(id, f) {
   const res = await fetch(`/dash/job-requests/${id}/files?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: f });
   const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || 'Upload failed'); return j.id;
 }
+/** Leak sheets (the owner, 2026-11-16): a PDF added to a request is read for Atmos leak sheets (the Jobs page's reader); [] when it has none */
+async function jrReadLeaks(f) {
+  const res = await fetch('/dash/job-requests/read-leaks', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/pdf', ...(S.company ? { 'X-Bobcat-Company': encodeURIComponent(S.company) } : {}) }, body: f });
+  const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || 'Could not read it'); return j.leaks || [];
+}
+const jrLeakLine = l => `<b class="mono">Leak ${esc(l.leakNo)}</b> · ${esc([l.address, l.city].filter(Boolean).join(', '))}${l.fcc ? ` <span class="mute">· ${esc(l.fcc)}</span>` : ''}${l.already ? ` <span class="pill warn">already on ${esc(l.already)}</span>` : ''}`;
 /** the drag-and-drop box (a label around a hidden file picker: tap to pick, or drop files on it) */
 const jrDropHtml = (id, hint) => `<label class="jr-drop" style="display:block;border:2px dashed var(--line);border-radius:10px;padding:18px 12px;text-align:center;cursor:pointer;background:var(--panel2)">
   <input type="file" id="${id}" multiple hidden><div style="font-size:15px;font-weight:700">📎 Drag files here <span class="mute" style="font-weight:500">or tap to pick them</span></div>
@@ -6307,12 +6313,13 @@ MODULES.push({
       <div class="row"><label class="f" style="grid-column:span 2">Address<input data-jf="address" required value="${esc(v.address)}" placeholder="1234 Main St"></label>
         <label class="f">City<input data-jf="city" value="${esc(v.city)}" placeholder="Fort Worth"></label></div>
       <div class="row"><label class="f">FCC / Atmos contact<input data-jf="fcc" list="jr-fccs" value="${esc(v.fcc)}" placeholder="Atmos coordinator"></label>
-        <label class="f">Atmos work order / project #<input data-jf="wo" value="${esc(v.wo)}" placeholder="C 0825348, 080.95666…"></label></div>
+        <label class="f">Atmos work order / project #<input data-jf="wo" value="${esc(v.wo)}" placeholder="C 0825348, 080.95666…"></label>
+        <label class="f">Leak #<input data-jf="leak_no" class="mono" inputmode="numeric" value="${esc(v.leak_no || '')}" placeholder="From the leak sheet"></label></div>${v.leak_info ? `<input type="hidden" data-jf="leak_info" value="${esc(v.leak_info)}">` : ''}
       ${v.work ? `<label class="f" style="display:block;margin-bottom:12px">What's the work?<textarea data-jf="work" rows="3">${esc(v.work)}</textarea></label>` : ''}
       <datalist id="jr-fccs">${d.fcc.map(f => `<option value="${esc(f)}">`).join('')}</datalist><datalist id="jr-areas">${d.areas.map(a => `<option value="${esc(a)}">`).join('')}</datalist>`;
   },
   readFields(el) { const o = {}; el.querySelectorAll('[data-jf]').forEach(i => { o[i.dataset.jf] = i.value; }); return o; },
-  blank() { const d = this.d; return { company: d.limited ? '' : (OWN_PAGES_CO.includes(S.company) ? '' : S.company || ''), kind: '', address: '', city: '', area: d.limited && d.areas.length === 1 ? d.areas[0] : '', fcc: '', wo: '', work: '' }; },
+  blank() { const d = this.d; return { company: d.limited ? '' : (OWN_PAGES_CO.includes(S.company) ? '' : S.company || ''), kind: '', address: '', city: '', area: d.limited && d.areas.length === 1 ? d.areas[0] : '', fcc: '', wo: '', work: '', leak_no: '', leak_info: '' }; },
   /* ---- the request form ---- */
   drawForm() {
     const d = this.d, el = $('#jr-form'); if (!d.edit) { el.innerHTML = ''; return; }
@@ -6321,30 +6328,58 @@ MODULES.push({
     el.innerHTML = `<details class="card" style="margin:0" ${d.office && !this.formOpen ? '' : 'open'} id="jr-det"><summary style="cursor:pointer;list-style:none"><h2 style="margin:0;display:inline">${d.office ? '+ New job request' : 'Request a job'}</h2>
       <div class="small mute" style="margin-top:4px">Fill in what you know and attach the paperwork (construction order, maps, prints, pictures). The office enters the job, or sends it back to you as Missing Info.</div></summary>
       <form id="jr-f" autocomplete="off" style="margin-top:12px">${this.fieldsHtml(this.v)}
-      <div style="margin:0 0 6px">${jrDropHtml('jr-up', 'Construction orders, maps, prints, pictures: any kind of file')}</div><div id="jr-pend" style="margin-bottom:12px"></div>
+      <div style="margin:0 0 6px">${jrDropHtml('jr-up', 'Construction orders, maps, prints, pictures, leak sheets: any kind of file. Leak sheets fill in the leak # and address.')}</div><div id="jr-pend" style="margin-bottom:12px"></div>
       <div id="jr-msg" class="small" style="margin-bottom:8px"></div><button class="btn pri" type="submit" id="jr-send">Send to the office</button></form></details>`;
     const f = $('#jr-f');
     $('#jr-det').ontoggle = e => { this.formOpen = e.target.open; };
     f.addEventListener('input', () => { this.v = this.readFields(f); });
     f.addEventListener('change', () => { this.v = this.readFields(f); });
-    $('#jr-up').onchange = e => { this.pending.push(...e.target.files); e.target.value = ''; this.drawPending(); };
+    $('#jr-up').onchange = e => { const add = [...e.target.files]; this.pending.push(...add); e.target.value = ''; this.drawPending(); add.forEach(f => this.readLeaks(f)); };
     $('#jr-pend').onclick = e => { const x = e.target.closest('[data-jrrm]'); if (x) { this.pending.splice(+x.dataset.jrrm, 1); this.drawPending(); } };
     f.onsubmit = e => { e.preventDefault(); this.send(); };
     this.drawPending();
   },
   drawPending() {
     const el = $('#jr-pend'); if (!el) return;
-    el.innerHTML = this.pending.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${this.pending.map((f, i) => `<span class="pill" style="font-size:12px;padding:4px 10px">${esc(f.name)} <span class="mute">${fileSize(f.size)}</span> <a href="#" class="btn sm" data-jrrm="${i}" title="Take it off" style="color:var(--bad);text-decoration:none;margin-left:4px">✕</a></span>`).join('')}</div>` : '';
+    const tag = f => f._lk === 'reading' ? ' <span class="mute">· reading the leak sheet…</span>' : f._leaks?.length ? ` <span style="color:var(--good)">· ${f._leaks.length} leak${f._leaks.length === 1 ? '' : 's'}</span>` : '';
+    const L = this.leaks();
+    el.innerHTML = (this.pending.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap">${this.pending.map((f, i) => `<span class="pill" style="font-size:12px;padding:4px 10px">${esc(f.name)} <span class="mute">${fileSize(f.size)}</span>${tag(f)} <a href="#" class="btn sm" data-jrrm="${i}" title="Take it off" style="color:var(--bad);text-decoration:none;margin-left:4px">✕</a></span>`).join('')}</div>` : '')
+      + (L.length > 1 ? `<div class="notice" style="margin-top:10px;border-color:var(--info)"><b>${L.length} leaks: one request for each</b><div class="small mute" style="margin:2px 0 6px">The first one is in the boxes above. Each of the others goes as its own request with the same job type, area and work order, and its own page of the leak sheets.</div>${L.map(l => `<div class="small" style="padding:2px 0">${jrLeakLine(l)}</div>`).join('')}</div>`
+        : L.length === 1 && L[0].already ? `<div class="small" style="margin-top:8px">${jrLeakLine(L[0])}</div>` : '');
+  },
+  /** every leak read from the files waiting to go, in order */
+  leaks() { return this.pending.flatMap(f => (f._leaks || []).map(l => ({ ...l, file: f }))); },
+  /** a PDF added to the form: read it for leak sheets; the first leak fills the boxes (address, city, leak #, FCC and area when empty) */
+  readLeaks(f) {
+    if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') return;
+    f._lk = 'reading'; this.drawPending();
+    f._wait = jrReadLeaks(f).then(ls => { f._leaks = ls; }, () => { f._leaks = []; }).finally(() => {
+      f._lk = 'done'; if (!this.pending.includes(f)) return;
+      const first = this.leaks()[0];
+      if (first && f._leaks.length && first.file === f) {
+        const fm = $('#jr-f'), v = fm ? this.readFields(fm) : this.v, okArea = !this.d.limited || this.d.areas.includes(first.area);
+        this.v = { ...v, address: first.address || v.address, city: first.city || v.city, leak_no: first.leakNo, leak_info: first.info, fcc: v.fcc || first.fcc, area: v.area || (okArea ? first.area : '') };
+        this.drawForm(); toast(f._leaks.length > 1 ? `Read ${f._leaks.length} leaks from ${f.name}: one request for each` : `Read leak ${first.leakNo} from ${f.name}`);
+      } else this.drawPending();
+    });
   },
   async send() {
     const f = $('#jr-f'), v = this.readFields(f), b = $('#jr-send'), msg = $('#jr-msg');
     if (!v.kind) return toast('Pick the job type'); if (!v.address.trim()) return toast('Enter the address');
     if (!this.d.limited && !v.company) return toast('Pick the company');
     b.disabled = true; msg.textContent = 'Sending…';
+    if (this.pending.some(f => f._lk === 'reading')) { msg.textContent = 'Reading the leak sheets first…'; await Promise.all(this.pending.map(f => f._wait).filter(Boolean)); }
     let id; try { id = (await api('/dash/job-requests', { method: 'POST', body: v })).id; } catch (e) { b.disabled = false; msg.textContent = ''; return toast(e.message); }
     let bad = 0;
-    for (const [i, file] of this.pending.entries()) { msg.textContent = `Uploading ${file.name} (${i + 1} of ${this.pending.length})…`; try { await jrUpload(id, file); } catch (e) { bad++; toast(`${file.name}: ${e.message}`); } }
-    toast(bad ? `Sent, but ${bad} file${bad === 1 ? '' : 's'} didn't upload: open the request and add ${bad === 1 ? 'it' : 'them'} again` : 'Sent to the office');
+    for (const [i, file] of this.pending.entries()) { msg.textContent = `Uploading ${file.name} (${i + 1} of ${this.pending.length})…`; try { file._id = await jrUpload(id, file); } catch (e) { bad++; toast(`${file.name}: ${e.message}`); } }
+    // more than one leak: the others become their own requests (the first is the one just sent, as the boxes show it)
+    const L = this.leaks().filter(l => l.file._id); let split = 0;
+    if (L.length > 1) {
+      msg.textContent = 'Making one request per leak…';
+      const body = L.map((l, i) => ({ fileId: l.file._id, pages: l.pages, leakNo: i ? l.leakNo : v.leak_no || l.leakNo, address: i ? l.address : v.address, city: i ? l.city : v.city, fcc: i ? l.fcc : v.fcc, info: i || (v.leak_no || '') === l.leakNo ? l.info : '', area: l.area }));
+      try { split = (await api(`/dash/job-requests/${id}/leaks`, { method: 'POST', body: { leaks: body } })).ids.length; } catch (e) { toast(`Sent, but the leaks weren't split: ${e.message}. Open the request and press Read the leak sheets.`); }
+    }
+    toast(bad ? `Sent, but ${bad} file${bad === 1 ? '' : 's'} didn't upload: open the request and add ${bad === 1 ? 'it' : 'them'} again` : split > 1 ? `Sent to the office: ${split} requests, one per leak` : 'Sent to the office');
     this.v = this.blank(); this.pending = []; this.formOpen = false; await this.load();
   },
   /* ---- the list ---- */
@@ -6355,7 +6390,7 @@ MODULES.push({
     const shows = d.office ? [['new', 'Waiting to be entered'], ['back', 'Info sent in'], ['entered', 'Entered'], ['cancelled', 'Cancelled'], ['all', 'All']] : [['open', 'With the office'], ['entered', 'Entered'], ['cancelled', 'Cancelled'], ['all', 'All']];
     $('#jr-show').innerHTML = shows.map(([v, l]) => `<option value="${v}"${v === jr.show ? ' selected' : ''}>${l} (${cnt(v)})</option>`).join('');
     $('#jr-lsub').textContent = d.office ? 'Every request in this company. Open one to enter the job, send it back as Missing Info, or send it to Permits.' : 'The jobs you sent in. Open one to see it, add files or change it.';
-    const q = jr.q.trim().toLowerCase(), hit = r => !q || [r.address, r.city, r.area, r.fcc, r.wo, r.work, r.job_number, r.req_by, r.kind, r.missing].some(x => String(x || '').toLowerCase().includes(q));
+    const q = jr.q.trim().toLowerCase(), hit = r => !q || [r.address, r.city, r.area, r.fcc, r.wo, r.work, r.job_number, r.req_by, r.kind, r.missing, r.leak_no].some(x => String(x || '').toLowerCase().includes(q));
     this.drawWaiting(waiting.filter(hit));
     const L = rows.filter(r => inShow(r, jr.show) && hit(r));
     $('#jr-t').innerHTML = L.length ? `<table><thead><tr><th>Sent</th><th>Job</th><th>Atmos</th><th>Where it stands</th><th class="num">Files</th></tr></thead><tbody>${L.map(r => {
@@ -6366,7 +6401,7 @@ MODULES.push({
         : r.status === 'new' && r.resent_at ? `<div class="small"><span class="pill info">Info sent back ${jrWhen(r.resent_at)}</span></div>` : r.status === 'cancelled' ? `<div class="small mute">${esc(r.cancelled_by || '')} ${jrWhen(r.cancelled_at)}</div>` : '');
       const toPermits = r.permit_id ? '<div class="small"><span class="pill info">Sent to Permits</span></div>' : '';
       return `<tr data-jr="${r.id}" style="cursor:pointer"><td class="small">${jrWhen(r.req_at)}<div class="mute">${r.req_by_id === d.me ? 'You' : esc(r.req_by || '')}</div></td>
-        <td>${jrKind(r.kind)} <b>${esc(jrWhere(r))}</b>${r.area ? ` <span class="mono small mute">${esc(r.area)}</span>` : ''}<div class="small mute" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.work || '')}</div></td>
+        <td>${jrKind(r.kind)} <b>${esc(jrWhere(r))}</b>${r.area ? ` <span class="mono small mute">${esc(r.area)}</span>` : ''}${r.leak_no ? ` <span class="mono small">leak ${esc(r.leak_no)}</span>` : ''}<div class="small mute" style="max-width:420px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.work || '')}</div></td>
         <td class="small">${r.wo ? `<span class="mono">${esc(r.wo)}</span>` : ''}<div class="mute">${esc(r.fcc || '')}</div></td>
         <td><b style="color:${c}">${l}</b>${more}${toPermits}</td><td class="num">${r.nfiles || ''}</td></tr>`; }).join('')}</tbody></table>`
       : `<div class="empty">${!d.rows.length && !d.office ? "You haven't sent any job requests yet." : 'Nothing here.'}</div>`;
@@ -6400,8 +6435,8 @@ MODULES.push({
       ${r.permit_id ? `<div class="notice" style="margin-top:12px;border-color:var(--info)"><b>Sent to Permits</b> <span class="small mute">permit request #${r.permit_id}</span>${may('permits') ? ' <button class="btn sm" data-jrpermit>Open Permits</button>' : ''}<div class="small mute" style="margin-top:4px">${esc(r.req_by || 'The requester')} can follow it on their Permit Requests page.</div></div>` : ''}
       ${r.status === 'cancelled' ? `<div class="notice" style="margin-top:12px"><b>Cancelled</b> <span class="small mute">${esc(r.cancelled_by || '')} · ${jrWhen(r.cancelled_at)}</span>${r.cancel_why ? `<div style="margin-top:4px">${esc(r.cancel_why)}</div>` : ''}</div>` : ''}
       <div id="jr-act" style="margin-top:14px"></div>
-      <div id="jr-view"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:14px">${fld('Company', esc(r.company || ''))}${fld('Job type', esc(r.kind))}${fld('Address', esc(r.address))}${fld('City', esc(r.city))}${fld('Area', esc(r.area))}${fld('FCC / Atmos contact', esc(r.fcc))}${fld('Atmos work order / project #', esc(r.wo))}</div>
-        <div style="margin-top:12px">${fld("What's the work", esc(r.work))}</div></div>
+      <div id="jr-view"><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:14px">${fld('Company', esc(r.company || ''))}${fld('Job type', esc(r.kind))}${fld('Address', esc(r.address))}${fld('City', esc(r.city))}${fld('Area', esc(r.area))}${fld('FCC / Atmos contact', esc(r.fcc))}${fld('Atmos work order / project #', esc(r.wo))}${fld('Leak #', r.leak_no ? `<span class="mono">${esc(r.leak_no)}</span>` : '')}</div>
+        <div style="margin-top:12px">${fld("What's the work", esc(r.work))}</div>${r.leak_info ? `<div style="margin-top:12px">${fld('From the leak sheet', esc(r.leak_info))}</div>` : ''}</div>
       <h4 style="margin:18px 0 6px">Files</h4><div id="jr-files"></div>
       <h4 style="margin:18px 0 6px">History</h4><div class="small">${r.events.map(e => `<div style="padding:4px 0;border-bottom:1px solid var(--line)"><b>${esc(e.what)}</b> <span class="mute">${esc(e.by || '')} · ${jrWhen(e.at)}</span>${e.note ? `<div style="white-space:pre-wrap">${esc(e.note)}</div>` : ''}</div>`).join('')}</div>`;
     const dr = openDrawer(html());
@@ -6416,6 +6451,7 @@ MODULES.push({
       if (r.canEdit && r.needs_info) B.push(`<button class="btn ${r.office ? '' : 'pri'}" data-jra="fix">Fix it and send</button>`);
       if (r.canEdit) B.push('<button class="btn" data-jra="edit">Edit details</button>');
       if (r.canEdit && r.status === 'new') B.push('<button class="btn" data-jra="cancel">Cancel request</button>');
+      if (r.canEdit && r.status === 'new' && !r.leak_no && r.files.some(f => /\.pdf$/i.test(f.name))) B.push('<button class="btn" data-jra="leaks">Read the leak sheets</button>');
       act.innerHTML = B.length ? `<div style="display:flex;gap:8px;flex-wrap:wrap">${B.join('')}</div><div id="jr-panel"></div>` : '<div id="jr-panel"></div>';
     };
     buttons();
@@ -6438,6 +6474,23 @@ MODULES.push({
       const a = e.target.closest('[data-jra]')?.dataset.jra; if (!a) return;
       if (a === 'edit') return edit(false);
       if (a === 'fix') return edit(true);
+      if (a === 'leaks') {
+        const p = panel('<div class="small mute">Reading the leak sheets in the files… (scanned ones take up to a minute)</div>');
+        let got; try { got = await api(`/dash/job-requests/${id}/read-leaks`, { method: 'POST', body: {} }); } catch (er) { p.innerHTML = `<div class="small" style="color:var(--bad)">${esc(er.message)}</div>`; return; }
+        const L = got.leaks || [];
+        if (!L.length) { p.innerHTML = '<div class="small">No Atmos leak sheets found in the PDFs on this request.</div> <button class="btn sm" data-jrx style="margin-top:8px">Close</button>'; $('[data-jrx]', p).onclick = () => { p.innerHTML = ''; }; return; }
+        p.innerHTML = `<h4 style="margin:0 0 6px">${L.length === 1 ? 'Leak sheet found' : `${L.length} leaks found`}</h4>
+          <div class="small mute" style="margin-bottom:8px">${L.length === 1 ? 'Puts the leak #, address, city and FCC on this request.' : `This request becomes the first leak; each of the others becomes its own request from ${esc(r.req_by || 'the same person')}, with the same job type, area and work order and its own page of the leak sheets.`}</div>
+          ${L.map(l => `<div class="small" style="padding:3px 0;border-bottom:1px solid var(--line)">${jrLeakLine(l)}</div>`).join('')}
+          <div style="margin-top:10px"><button class="btn pri" data-jrlgo>${L.length === 1 ? 'Put it on this request' : `Make ${L.length} requests, one per leak`}</button> <button class="btn" data-jrx>Never mind</button></div>`;
+        p.onclick = async ev => {
+          if (ev.target.closest('[data-jrx]')) { p.innerHTML = ''; return; }
+          if (!ev.target.closest('[data-jrlgo]')) return;
+          try { const res = await api(`/dash/job-requests/${id}/leaks`, { method: 'POST', body: { leaks: L } }); toast(res.ids.length > 1 ? `${res.ids.length} requests, one per leak` : 'Leak # put on the request'); } catch (er) { return toast(er.message); }
+          reload();
+        };
+        return;
+      }
       if (a === 'missing') {
         const chips = ['Address', 'City', 'Atmos work order / project #', 'FCC', 'Construction order', 'Map / prints', 'Scope of work'];
         const p = panel(`<h4 style="margin:0 0 6px">What's missing?</h4><div class="small mute" style="margin-bottom:8px">${esc(r.req_by || 'The requester')} sees this at the top of their Home and Job Requests page until they fix it and resend it.</div>

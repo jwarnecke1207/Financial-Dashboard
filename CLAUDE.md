@@ -130,6 +130,10 @@ the technical background for working on the code.
   like the bore log (plain headings, sized boxes, numbered Yes/No lines). They save with Save time; photos then go to `POST /dash/ticket-docs/
   :ticket/files` (table `ticket_files`, `ticketAccess` in dash.ts: whoever saved it the same day, or full access; taking one off = full access).
   Each one is also copied into the job's Files as "Field ticket" (`ticketFilesToJob`, job_files.ticket_file_id; owner 2026-11-13).
+- Leak sheets on Job Requests (owner, 2026-11-16): a PDF added to a request is read with the Jobs page's leak sheet reader (leaks.ts
+  `readLeakSheets`, shared): leak # (`job_requests.leak_no`), details (`leak_info`, the job's notes on Enter job; the leak # goes to Permits too),
+  address, city, FCC, area. Several leaks = one request per leak (`POST /dash/job-requests/:id/leaks`; extra requests keep the requester, company,
+  type, area, work order; each gets its own pages). The form reads on drop (`/read-leaks`); an older request has Read the leak sheets (`/:id/read-leaks`).
 - Photos and files on a record (owner, 2026-11-13): front end `docsBox(el, {base, id, canAdd, canRm})` (saved record) and `docsPend` + `docsSend`
   (a new one, sent after the save); server `addDocRoutes` + `GET base/:id/files`. Used by Permits (`permit_files`, also on a new permit) and
   Traffic Control setups (`tcp_files`, tcp.ts `tcpFileWho`: add = change on Permits or the ask tag, remove = change on Permits). Reuse it.
@@ -195,5 +199,7 @@ the technical background for working on the code.
 - Local test server: `DATA_DIR=<a test folder, never live data>`, `JWT_SECRET=dev-only-secret-change-me`, `PORT=4010`,
   `npx tsx src/index.ts`. Restart after editing index.html. Test tokens: `jwt.sign({id, amr: 'mfa'}, secret)` (amr must
   be the string "mfa"). The browser keeps the token in localStorage `bobcat-token`.
+  PDF reading (pdf-parse) fails under tsx ("bad XRef entry"): to test a PDF reader, `npm run build` and run `node dist/index.js` instead.
+  Give pdf-parse a plain Uint8Array copy, never a Node Buffer (leaks.ts `pagesOf`): a Buffer can sit inside a shared memory block and break the read.
 - Deploy: `powershell -ExecutionPolicy Bypass -File .\azure\deploy.ps1`, then check `/version` and grep the live HTML for
   the change.
