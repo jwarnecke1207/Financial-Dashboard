@@ -1,0 +1,451 @@
+import express, { Router, Request, Response } from "express";
+import * as XLSX from "xlsx";
+import { db } from "../db";
+import { whoIs, isArchitect, canLegal, legalUsers, setLegalUsers, Who } from "../access";
+import { logAccess } from "../accessLog";
+import { HttpError } from "../shared";
+import { addDocRoutes, DocError } from "../docFiles";
+import { RULES } from "../rules";
+
+/*
+  Legal (the owner, 2026-11-16: "a new subsidiary called legal that has all of the stuff that safety currently has plus this stuff"): a
+  company on Choose a company with Safety's pages (Incident Reports, Daily Safety Audits, JSAs: the same records) plus:
+    - Injury rates (OSHA 300): every injury case, put in its OSHA 300 column, with the treatment ticked; the rulebook (oshaRule, 29 CFR
+      1904.7) says what the rule makes it, and a case the rule says is recordable but is marked otherwise is flagged to settle. Rates
+      (TRIR, DART, lost time, severity) per OSHA log from the hours worked: time in the dashboard by the employee's company, unless the
+      official OSHA hours were typed in for that company and month (legal_hours).
+    - Corrective actions: what was promised after an incident or finding, who owns it, the due date, when it was done and the proof
+      (files on it), with on-time and overdue counts.
+  WHO: only the logins it is given to ("only people that it is specifically given to. Like right now, Glen is the only person"), plus the
+  Architect, who gives and takes it (meta legal_users, access.ts canLegal). Not every full-access login. Every change is logged with the
+  value before and after (legal_changes); nothing is erased (removed_at).
+  The safety workbook (Bobcat_Executive_SRC_Dashboard...xlsx) loads its injury cases and corrective actions by an upload (facts only: the
+  analyst notes are left in the workbook).
+*/
+export const legalRouter = Router();
+db.exec(`
+  CREATE TABLE IF NOT EXISTS legal_injuries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, subsidiary_id INTEGER, case_date TEXT, user_id INTEGER, emp_name TEXT, emp_ext TEXT, job_title TEXT,
+    incident_id INTEGER, place TEXT, what TEXT, treatments TEXT NOT NULL DEFAULT '[]', died INTEGER NOT NULL DEFAULT 0,
+    days_away INTEGER NOT NULL DEFAULT 0, days_restricted INTEGER NOT NULL DEFAULT 0, classification TEXT, privacy INTEGER NOT NULL DEFAULT 0,
+    decided_by TEXT, decided_note TEXT, source_ref TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), created_by TEXT, updated_at TEXT, updated_by TEXT, removed_at TEXT, removed_by TEXT
+  );
+  CREATE TABLE IF NOT EXISTS legal_hours (
+    log TEXT NOT NULL, month TEXT NOT NULL, hours REAL NOT NULL, source TEXT, set_by TEXT, set_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (log, month)
+  );
+  CREATE TABLE IF NOT EXISTS legal_cas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, source_type TEXT, source_ref TEXT, event_date TEXT, subsidiary_id INTEGER, who TEXT, emp_ext TEXT,
+    action_type TEXT, action TEXT, owner TEXT, due_date TEXT, done_date TEXT, evidence TEXT, verified TEXT NOT NULL DEFAULT 'asserted', notes TEXT, wb_ref TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), created_by TEXT, updated_at TEXT, updated_by TEXT, removed_at TEXT, removed_by TEXT
+  );
+  CREATE TABLE IF NOT EXISTS legal_ca_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ca_id INTEGER NOT NULL REFERENCES legal_cas(id), name TEXT NOT NULL, stored TEXT NOT NULL, size INTEGER NOT NULL,
+    uploaded_by TEXT, uploaded_at TEXT NOT NULL DEFAULT (datetime('now')), removed_at TEXT, removed_by TEXT
+  );
+  CREATE TABLE IF NOT EXISTS legal_changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, rec_id INTEGER NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')), by_name TEXT, changes TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_legal_changes ON legal_changes(kind, rec_id);
+`);
+
+const handle = (fn: (req: Request, res: Response) => unknown) => (req: Request, res: Response) => {
+  try { const out = fn(req, res); if (!res.headersSent) res.json(out ?? { ok: true }); }
+  catch (e) {
+    const err = e as { status?: number; message?: string };
+    if (typeof err?.status === "number") return res.status(err.status).json({ error: err.message });
+    console.error(e); res.status(500).json({ error: "Server error" });
+  }
+};
+/** a login Legal was given to (or the Architect) */
+const who = (req: Request): Who => {
+  const w = whoIs(req.user!.id);
+  if (!w || !canLegal(w.id)) throw new HttpError(403, "Legal is only for the people the owner gives it to.");
+  return w;
+};
+const architect = (req: Request) => { const w = who(req); if (!isArchitect(w.id)) throw new HttpError(403, "Only the Architect can change who opens Legal."); return w; };
+const str = (v: unknown, n = 400) => { const s = String(v ?? "").trim(); return s ? s.slice(0, n) : null; };
+const ymd = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? "")) ? String(v) : null);
+const int = (v: unknown) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(n, 9999) : 0; };
+const today = () => new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10); // (Central, near enough for a date)
+
+/* ---- companies and OSHA logs: each legal entity keeps its own 300 log. Bobcat Contracting, LLC is Pipeline + Poly Distribution. ---- */
+const SPECIAL = /^(fleet|safety|oqs|legal)$/i;
+const LOG_OF: [RegExp, string, string][] = [
+  [/^(pipeline|poly distribution)$/i, "contracting", "Bobcat Contracting, LLC"], [/^crane$/i, "crane", "Bobcat Crane LLC"],
+  [/^us ?hydro ?x$/i, "hydrox", "US Hydro X LLC"], [/electrical/i, "ei", "Bobcat Electrical & Instrumentation LLC"],
+];
+type Co = { id: number; name: string; log: string; logName: string };
+const companies = (): Co[] => (db.prepare("SELECT id, name FROM subsidiaries WHERE active = 1 ORDER BY name").all() as { id: number; name: string }[])
+  .filter((c) => !SPECIAL.test(c.name)).map((c) => { const l = LOG_OF.find(([re]) => re.test(c.name)); return { ...c, log: l ? l[1] : `co${c.id}`, logName: l ? l[2] : c.name }; });
+const coOk = (v: unknown) => { const id = Number(v); return companies().some((c) => c.id === id) ? id : null; };
+
+/* ---- who can open Legal: the Architect gives it or takes it away; each change goes on the person's History ---- */
+const LOGINS = "active = 1 AND merged_into IS NULL AND COALESCE(login_off, 0) = 0 AND (COALESCE(mfa_on, 0) = 1 OR COALESCE(ms_email, '') <> '')";
+legalRouter.get("/people", handle((req) => {
+  architect(req);
+  const given = new Set(legalUsers());
+  const all = db.prepare(`SELECT id, name FROM users WHERE ${LOGINS} ORDER BY name`).all() as { id: number; name: string }[];
+  return { given: all.filter((u) => given.has(u.id)), logins: all.filter((u) => !given.has(u.id) && !isArchitect(u.id)) };
+}));
+legalRouter.put("/people", handle((req) => {
+  const w = architect(req), id = Number(req.body?.id), give = req.body?.give === true;
+  const u = db.prepare(`SELECT id, name FROM users WHERE id = ? AND ${LOGINS}`).get(id) as { id: number; name: string } | undefined;
+  if (!u) throw new HttpError(404, "That login isn't here (or is turned off).");
+  const now = legalUsers(), has = now.includes(u.id);
+  if (give === has) return { ok: true };
+  setLegalUsers(give ? [...now, u.id] : now.filter((x) => x !== u.id));
+  logAccess({ id: w.id, name: w.name }, u.id, "Legal", give ? "Can open Legal (given by the Architect)" : "Legal taken away (by the Architect)");
+  return { ok: true };
+}));
+
+/* ---- pickers: employees (every company) and the dashboard's incident reports ---- */
+legalRouter.get("/employees", handle((req) => {
+  who(req); const q = String(req.query.q ?? "").trim(); if (q.length < 2) return [];
+  return /^\d+$/.test(q)
+    ? db.prepare("SELECT u.id, u.name, u.external_id AS ext, u.subsidiary_id AS c, s.name AS comp, u.active FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL AND u.external_id LIKE ? ORDER BY u.external_id = ? DESC, u.active DESC LIMIT 12").all(q + "%", q)
+    : db.prepare("SELECT u.id, u.name, u.external_id AS ext, u.subsidiary_id AS c, s.name AS comp, u.active FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL AND u.name LIKE ? ORDER BY u.active DESC, u.name LIMIT 12").all(`%${q}%`);
+}));
+legalRouter.get("/incidents", handle((req) => {
+  who(req); const q = String(req.query.q ?? "").trim();
+  return db.prepare(`SELECT id, incident_date AS date, emp_name AS emp, substr(COALESCE(description, ''), 1, 140) AS what FROM incidents
+    WHERE (? = '' OR emp_name LIKE ? OR description LIKE ? OR incident_date LIKE ?) ORDER BY incident_date DESC, id DESC LIMIT 15`).all(q, `%${q}%`, `%${q}%`, `${q}%`);
+}));
+
+/* ---- the change log: [[field, before, after]] for every save ---- */
+const logChange = (kind: string, id: number, by: string, ch: [string, unknown, unknown][]) => {
+  if (ch.length) db.prepare("INSERT INTO legal_changes (kind, rec_id, by_name, changes) VALUES (?, ?, ?, ?)").run(kind, id, by, JSON.stringify(ch.map(([f, a, b]) => [f, a ?? "", b ?? ""])));
+};
+/** a saved value in words for the History (company names, the OSHA column, the treatment ticked, Yes/No) */
+const words = (k: string, v: unknown): unknown => {
+  if (v == null || v === "") return "";
+  if (k === "subsidiary_id") return (db.prepare("SELECT name FROM subsidiaries WHERE id = ?").get(Number(v)) as { name: string } | undefined)?.name ?? v;
+  if (k === "classification") return RULES.oshaClass(v)?.l ?? v;
+  if (k === "treatments") { let t: string[] = []; try { t = JSON.parse(String(v)); } catch { /* none */ } return t.map((x) => RULES.OSHA_TREATMENTS.find((o) => o.k === x)?.l ?? x).join("; "); }
+  if (k === "died" || k === "privacy") return Number(v) ? "Yes" : "No";
+  if (k === "incident_id") return `Incident report #${v}`;
+  if (k === "user_id") return (db.prepare("SELECT name FROM users WHERE id = ?").get(Number(v)) as { name: string } | undefined)?.name ?? v;
+  if (k === "verified") return ({ asserted: "Said to be done (no proof yet)", evidenced: "Proof on file", verified: "Checked that it worked" } as Record<string, string>)[String(v)] ?? v;
+  return v;
+};
+const diff = (labels: Record<string, string>, a: Record<string, unknown> | null, b: Record<string, unknown>) =>
+  Object.keys(labels).filter((k) => String(a?.[k] ?? "") !== String(b[k] ?? "") && !(a == null && (b[k] === 0 || b[k] === "[]")))
+    .map((k) => [labels[k], words(k, a?.[k]), words(k, b[k])] as [string, unknown, unknown]);
+const history = (kind: string, id: number) => (db.prepare("SELECT at, by_name AS by, changes FROM legal_changes WHERE kind = ? AND rec_id = ? ORDER BY id DESC").all(kind, id) as { at: string; by: string; changes: string }[])
+  .map((r) => ({ ...r, changes: JSON.parse(r.changes || "[]") }));
+
+/* ---- injury cases ---- */
+const TREAT = new Set(RULES.OSHA_TREATMENTS.map((t) => t.k)), CLASS = new Set(RULES.OSHA_CLASSES.map((c) => c.k));
+const INJ_LABEL: Record<string, string> = { subsidiary_id: "Company", case_date: "Date", user_id: "Employee (login)", emp_name: "Employee", emp_ext: "Employee #",
+  job_title: "Job title", incident_id: "Incident report", place: "Where", what: "What happened and the treatment", treatments: "Treatment ticked", died: "Died",
+  days_away: "Days away", days_restricted: "Days restricted or transferred", classification: "OSHA 300 column", privacy: "Privacy case", decided_by: "Decided by", decided_note: "Why" };
+const injFields = (b: Record<string, unknown>) => {
+  const t = Array.isArray(b.treatments) ? [...new Set((b.treatments as unknown[]).map(String).filter((k) => TREAT.has(k)))] : [];
+  const cls = String(b.classification ?? ""), uid = Number(b.user_id) || null;
+  const o = {
+    subsidiary_id: coOk(b.subsidiary_id), case_date: ymd(b.case_date), user_id: uid && db.prepare("SELECT 1 AS x FROM users WHERE id = ?").get(uid) ? uid : null,
+    emp_name: str(b.emp_name, 120), emp_ext: str(b.emp_ext, 20), job_title: str(b.job_title, 120),
+    incident_id: Number(b.incident_id) && db.prepare("SELECT 1 AS x FROM incidents WHERE id = ?").get(Number(b.incident_id)) ? Number(b.incident_id) : null,
+    place: str(b.place, 300), what: str(b.what, 4000), treatments: JSON.stringify(t), died: b.died === true || b.died === 1 ? 1 : 0,
+    days_away: Math.min(int(b.days_away), 180), days_restricted: Math.min(int(b.days_restricted), 180), // (OSHA caps the count at 180 days)
+    classification: CLASS.has(cls) ? cls : null, privacy: b.privacy === true || b.privacy === 1 ? 1 : 0, decided_by: str(b.decided_by, 120), decided_note: str(b.decided_note, 2000),
+  };
+  if (!o.case_date) throw new HttpError(400, "Enter the date of the injury");
+  if (!o.emp_name) throw new HttpError(400, "Enter the employee");
+  if (!o.subsidiary_id) throw new HttpError(400, "Pick the company (its OSHA log)");
+  return o;
+};
+const injRow = (r: Record<string, any>): Record<string, any> => ({ ...r, treatments: (() => { try { return JSON.parse(r.treatments || "[]"); } catch { return []; } })() });
+legalRouter.get("/injuries", handle((req) => {
+  who(req);
+  const rows = (db.prepare(`SELECT l.*, s.name AS company, i.incident_date AS inc_date FROM legal_injuries l LEFT JOIN subsidiaries s ON s.id = l.subsidiary_id
+    LEFT JOIN incidents i ON i.id = l.incident_id WHERE l.removed_at IS NULL ORDER BY l.case_date DESC, l.id DESC`).all() as Record<string, any>[]).map(injRow);
+  return { injuries: rows, companies: companies() };
+}));
+legalRouter.get("/injuries/:id(\\d+)/history", handle((req) => { who(req); return history("injury", Number(req.params.id)); }));
+legalRouter.post("/injuries", handle((req) => {
+  const w = who(req), o = injFields(req.body ?? {});
+  const id = Number(db.prepare(`INSERT INTO legal_injuries (${Object.keys(o).join(", ")}, created_by) VALUES (${Object.keys(o).map(() => "?").join(", ")}, ?)`).run(...Object.values(o), w.name).lastInsertRowid);
+  logChange("injury", id, w.name, diff(INJ_LABEL, null, o));
+  return { id };
+}));
+legalRouter.put("/injuries/:id(\\d+)", handle((req) => {
+  const w = who(req), id = Number(req.params.id);
+  const before = db.prepare("SELECT * FROM legal_injuries WHERE id = ? AND removed_at IS NULL").get(id) as Record<string, unknown> | undefined;
+  if (!before) throw new HttpError(404, "That injury case isn't here any more.");
+  const o = injFields(req.body ?? {}), ch = diff(INJ_LABEL, before, o);
+  if (!ch.length) return { ok: true };
+  db.prepare(`UPDATE legal_injuries SET ${Object.keys(o).map((k) => `${k} = ?`).join(", ")}, updated_at = datetime('now'), updated_by = ? WHERE id = ?`).run(...Object.values(o), w.name, id);
+  logChange("injury", id, w.name, ch);
+  return { ok: true };
+}));
+legalRouter.post("/injuries/:id(\\d+)/remove", handle((req) => {
+  const w = who(req), id = Number(req.params.id);
+  const r = db.prepare("UPDATE legal_injuries SET removed_at = datetime('now'), removed_by = ? WHERE id = ? AND removed_at IS NULL").run(w.name, id);
+  if (!r.changes) throw new HttpError(404, "That injury case isn't here any more.");
+  logChange("injury", id, w.name, [["Removed", "", "Removed (kept, can be put back)"]]);
+  return { ok: true };
+}));
+legalRouter.get("/injuries/removed", handle((req) => { who(req); return db.prepare("SELECT id, case_date, emp_name, removed_at, removed_by FROM legal_injuries WHERE removed_at IS NOT NULL ORDER BY removed_at DESC").all(); }));
+legalRouter.post("/injuries/:id(\\d+)/restore", handle((req) => {
+  const w = who(req), id = Number(req.params.id);
+  if (!db.prepare("UPDATE legal_injuries SET removed_at = NULL, removed_by = NULL WHERE id = ? AND removed_at IS NOT NULL").run(id).changes) throw new HttpError(404, "Nothing to put back.");
+  logChange("injury", id, w.name, [["Removed", "Removed", "Put back"]]);
+  return { ok: true };
+}));
+
+/* ---- hours (the owner, 2026-11-16: the dashboard doesn't have a full year of time for every company yet, "we should be updating that soon"):
+   each OSHA log's official hours for a month (the OSHA records: typed in, or loaded from the safety workbook's Input-Lagging tab) come
+   first; a month without them uses the time in the dashboard for that log's companies (by the employee's company); a month with
+   neither has no hours and is called out on the page. The Pipeline / Poly lines under Bobcat Contracting can only use dashboard time. ---- */
+const mAdd = (m: string, n: number) => { const d = new Date(m + "-01T00:00:00Z"); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
+const timeHours = (from: string, to: string) => {
+  const out = new Map<string, number>(); // "<company id>|<YYYY-MM>" -> hours
+  for (const r of db.prepare(`SELECT u.subsidiary_id AS c, substr(te.date, 1, 7) AS m, SUM(te.hours) AS h FROM time_entries te JOIN users u ON u.id = te.user_id
+      WHERE te.date BETWEEN ? AND ? GROUP BY 1, 2`).all(from + "-01", to + "-31") as { c: number; m: string; h: number }[]) out.set(`${r.c}|${r.m}`, r.h || 0);
+  return out;
+};
+const oshaHours = (from: string, to: string) => new Map((db.prepare("SELECT log, month AS m, hours AS h, source, set_by AS by FROM legal_hours WHERE month BETWEEN ? AND ?").all(from, to) as { log: string; m: string; h: number; source: string; by: string }[])
+  .map((r) => [`${r.log}|${r.m}`, r]));
+const LOG_ORDER = ["contracting", "crane", "hydrox", "ei"], logPos = (l: string) => (LOG_ORDER.indexOf(l) + 1 || 99);
+/** the OSHA logs, each with its dashboard companies */
+const logsOf = () => { const cos = companies(); return [...new Set(cos.map((c) => c.log))].sort((a, b) => logPos(a) - logPos(b)).map((log) => ({ log, name: cos.find((c) => c.log === log)!.logName, cos: cos.filter((c) => c.log === log) })); };
+const logTime = (t: Map<string, number>, cos: Co[], m: string) => cos.reduce((a, c) => a + (t.get(`${c.id}|${m}`) || 0), 0);
+legalRouter.get("/hours", handle((req) => {
+  who(req); const y = /^\d{4}$/.test(String(req.query.year)) ? String(req.query.year) : today().slice(0, 4);
+  const t = timeHours(`${y}-01`, `${y}-12`), o = oshaHours(`${y}-01`, `${y}-12`), months = Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, "0")}`);
+  return { year: y, months, logs: logsOf().map((l) => ({ log: l.log, name: l.name, cells: months.map((m) => { const x = o.get(`${l.log}|${m}`); return { m, time: Math.round(logTime(t, l.cos, m)), osha: x?.h ?? null, source: x?.source ?? "" }; }) })) };
+}));
+/** set (or clear) a log's OSHA hours for a month; logged. Returns whether it changed. */
+const setOsha = (log: string, m: string, h: number | null, by: string, source: string) => {
+  const before = db.prepare("SELECT hours FROM legal_hours WHERE log = ? AND month = ?").get(log, m) as { hours: number } | undefined;
+  if ((before?.hours ?? null) === h) return false;
+  if (h == null) db.prepare("DELETE FROM legal_hours WHERE log = ? AND month = ?").run(log, m); // (the dashboard's time is used again; the change is logged)
+  else db.prepare("INSERT OR REPLACE INTO legal_hours (log, month, hours, source, set_by) VALUES (?, ?, ?, ?, ?)").run(log, m, h, source, by);
+  const name = logsOf().find((l) => l.log === log)?.name ?? log;
+  logChange("hours", logPos(log), by, [[`OSHA hours, ${name}, ${m}`, before?.hours ?? "(none: dashboard time)", h ?? "(none: dashboard time)"]]);
+  return true;
+};
+legalRouter.put("/hours", handle((req) => {
+  const w = who(req), list = Array.isArray(req.body?.cells) ? req.body.cells : [], logs = new Set(logsOf().map((l) => l.log));
+  let n = 0;
+  for (const x of list.slice(0, 600)) {
+    const log = String(x?.log ?? ""), m = /^\d{4}-\d{2}$/.test(String(x?.m)) ? String(x.m) : null; if (!logs.has(log) || !m) continue;
+    const h = x.hours === null || x.hours === "" ? null : Number(x.hours);
+    if (h != null && (!Number.isFinite(h) || h < 0 || h > 5e6)) throw new HttpError(400, `${m}: hours must be a number`);
+    if (setOsha(log, m, h, w.name, "typed")) n++;
+  }
+  return { ok: true, changed: n };
+}));
+
+/* ---- rates per OSHA log, for the year to date and the 12 months ending with the month picked ---- */
+type Tot = { hours: number; osha: number; timeM: number; missing: string[]; rec: number; dart: number; lost: number; days: number; rule: number; deaths: number };
+const zero = (): Tot => ({ hours: 0, osha: 0, timeM: 0, missing: [], rec: 0, dart: 0, lost: 0, days: 0, rule: 0, deaths: 0 });
+const rate = (n: number, h: number) => (h > 0 ? Math.round((n * 200000 / h) * 100) / 100 : null);
+const rates = (t: Tot) => ({ ...t, hours: Math.round(t.hours), trir: rate(t.rec, t.hours), dartRate: rate(t.dart, t.hours), ltir: rate(t.lost, t.hours), severity: rate(t.days, t.hours), ruleTrir: rate(t.rule, t.hours), perOne: rate(1, t.hours) });
+legalRouter.get("/rates", handle((req) => {
+  who(req);
+  const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : today().slice(0, 7);
+  const win = { ytd: [month.slice(0, 4) + "-01", month], r12: [mAdd(month, -11), month] } as Record<string, [string, string]>;
+  const from = win.r12[0] < win.ytd[0] ? win.r12[0] : win.ytd[0], t = timeHours(from, month), o = oshaHours(from, month);
+  const cases = (db.prepare("SELECT subsidiary_id AS c, case_date AS d, treatments, died, days_away, days_restricted, classification FROM legal_injuries WHERE removed_at IS NULL AND case_date IS NOT NULL").all() as Record<string, any>[]).map(injRow);
+  const count = (x: Tot, ids: number[], f: string, to: string) => {
+    for (const r of cases.filter((r) => ids.includes(r.c) && r.d.slice(0, 7) >= f && r.d.slice(0, 7) <= to)) {
+      const cl = RULES.oshaClass(r.classification);
+      if (cl?.rec) { x.rec++; if (cl.dart) x.dart++; if (cl.k === "days_away" || cl.k === "death") x.lost++; if (cl.k === "death") x.deaths++; x.days += (r.days_away || 0) + (r.days_restricted || 0); }
+      if (cl?.rec || RULES.oshaGap(r)) x.rule++;
+    }
+    return x;
+  };
+  /** a log: OSHA hours where there are some, else its companies' dashboard time, else a missing month */
+  const logTot = (log: string, cos: Co[], f: string, to: string) => {
+    const x = zero();
+    for (let m = f; m <= to; m = mAdd(m, 1)) { const h = o.get(`${log}|${m}`); const tt = logTime(t, cos, m); if (h) { x.hours += h.h; x.osha++; } else if (tt > 0) { x.hours += tt; x.timeM++; } else x.missing.push(m); }
+    return count(x, cos.map((c) => c.id), f, to);
+  };
+  /** one dashboard company (the Pipeline / Poly lines): its dashboard time only */
+  const coTot = (c: Co, f: string, to: string) => { const x = zero(); for (let m = f; m <= to; m = mAdd(m, 1)) { const tt = t.get(`${c.id}|${m}`) || 0; if (tt > 0) { x.hours += tt; x.timeM++; } else x.missing.push(m); } return count(x, [c.id], f, to); };
+  const logs = logsOf().map((l) => ({ log: l.log, name: l.name,
+    ytd: rates(logTot(l.log, l.cos, ...win.ytd)), r12: rates(logTot(l.log, l.cos, ...win.r12)),
+    companies: l.cos.length > 1 ? l.cos.map((c) => ({ id: c.id, name: c.name, ytd: rates(coTot(c, ...win.ytd)), r12: rates(coTot(c, ...win.r12)) })) : [] }));
+  const all = (k: "ytd" | "r12") => logs.reduce((a, l) => { const x = l[k]; a.hours += x.hours; a.osha += x.osha; a.timeM += x.timeM; // (no missing months on the total: E&I stopping is not a gap)
+    for (const f of ["rec", "dart", "lost", "days", "rule", "deaths"] as const) a[f] += x[f]; return a; }, zero());
+  return { month, windows: win, logs, all: { ytd: rates(all("ytd")), r12: rates(all("r12")) } };
+}));
+
+/* ---- corrective actions ---- */
+const casRouter = Router();
+legalRouter.use("/cas", casRouter);
+const VERIFIED = new Set(["asserted", "evidenced", "verified"]);
+const CA_LABEL: Record<string, string> = { source_type: "From", source_ref: "Reference", event_date: "Event date", subsidiary_id: "Company", who: "Employee or crew",
+  emp_ext: "Employee #", action_type: "Kind of action", action: "Action", owner: "Owner", due_date: "Due", done_date: "Done", evidence: "Proof held", verified: "Checked", notes: "Notes" };
+const caFields = (b: Record<string, unknown>) => {
+  const o = {
+    source_type: str(b.source_type, 60), source_ref: str(b.source_ref, 120), event_date: ymd(b.event_date), subsidiary_id: coOk(b.subsidiary_id), who: str(b.who, 300),
+    emp_ext: str(b.emp_ext, 60), action_type: str(b.action_type, 60), action: str(b.action, 4000), owner: str(b.owner, 120), due_date: ymd(b.due_date), done_date: ymd(b.done_date),
+    evidence: str(b.evidence, 1000), verified: VERIFIED.has(String(b.verified)) ? String(b.verified) : "asserted", notes: str(b.notes, 4000),
+  };
+  if (!o.action) throw new HttpError(400, "Say what the corrective action is");
+  return o;
+};
+legalRouter.get("/cas", handle((req) => {
+  who(req);
+  const files = new Map((db.prepare("SELECT ca_id AS c, COUNT(*) AS n FROM legal_ca_files WHERE removed_at IS NULL GROUP BY ca_id").all() as { c: number; n: number }[]).map((r) => [r.c, r.n]));
+  const rows = (db.prepare("SELECT a.*, s.name AS company FROM legal_cas a LEFT JOIN subsidiaries s ON s.id = a.subsidiary_id WHERE a.removed_at IS NULL ORDER BY COALESCE(a.done_date, '9999') DESC, a.due_date, a.id DESC").all() as Record<string, any>[])
+    .map((r) => ({ ...r, files: files.get(r.id) || 0 }));
+  return { cas: rows, companies: companies(), today: today() };
+}));
+casRouter.get("/:id(\\d+)/history", handle((req) => { who(req); return history("ca", Number(req.params.id)); }));
+casRouter.get("/:id(\\d+)/files", handle((req) => { who(req); return db.prepare("SELECT id, name, size, uploaded_by AS by, uploaded_at AS at FROM legal_ca_files WHERE ca_id = ? AND removed_at IS NULL ORDER BY id").all(Number(req.params.id)); }));
+addDocRoutes(casRouter, { table: "legal_ca_files", fk: "ca_id", parent: "legal_cas", folder: "legal-ca-files",
+  who: (req, _edit, id, act) => {
+    const w = whoIs(req.user!.id); if (!w || !canLegal(w.id)) throw new DocError(403, "Legal is only for the people the owner gives it to.");
+    if (act && id) logChange("ca", id, w.name, [[act === "upload" ? "Proof added" : "Proof removed", "", String(req.query.name ?? "a file")]]);
+    return w;
+  } });
+legalRouter.post("/cas", handle((req) => {
+  const w = who(req), o = caFields(req.body ?? {});
+  const id = Number(db.prepare(`INSERT INTO legal_cas (${Object.keys(o).join(", ")}, created_by) VALUES (${Object.keys(o).map(() => "?").join(", ")}, ?)`).run(...Object.values(o), w.name).lastInsertRowid);
+  logChange("ca", id, w.name, diff(CA_LABEL, null, o));
+  return { id };
+}));
+legalRouter.put("/cas/:id(\\d+)", handle((req) => {
+  const w = who(req), id = Number(req.params.id);
+  const before = db.prepare("SELECT * FROM legal_cas WHERE id = ? AND removed_at IS NULL").get(id) as Record<string, unknown> | undefined;
+  if (!before) throw new HttpError(404, "That corrective action isn't here any more.");
+  const o = caFields(req.body ?? {}), ch = diff(CA_LABEL, before, o);
+  if (!ch.length) return { ok: true };
+  db.prepare(`UPDATE legal_cas SET ${Object.keys(o).map((k) => `${k} = ?`).join(", ")}, updated_at = datetime('now'), updated_by = ? WHERE id = ?`).run(...Object.values(o), w.name, id);
+  logChange("ca", id, w.name, ch);
+  return { ok: true };
+}));
+legalRouter.post("/cas/:id(\\d+)/remove", handle((req) => {
+  const w = who(req), id = Number(req.params.id);
+  if (!db.prepare("UPDATE legal_cas SET removed_at = datetime('now'), removed_by = ? WHERE id = ? AND removed_at IS NULL").run(w.name, id).changes) throw new HttpError(404, "That corrective action isn't here any more.");
+  logChange("ca", id, w.name, [["Removed", "", "Removed (kept, can be put back)"]]);
+  return { ok: true };
+}));
+legalRouter.get("/cas/removed", handle((req) => { who(req); return db.prepare("SELECT id, action, removed_at, removed_by FROM legal_cas WHERE removed_at IS NOT NULL ORDER BY removed_at DESC").all(); }));
+legalRouter.post("/cas/:id(\\d+)/restore", handle((req) => {
+  const w = who(req), id = Number(req.params.id);
+  if (!db.prepare("UPDATE legal_cas SET removed_at = NULL, removed_by = NULL WHERE id = ? AND removed_at IS NOT NULL").run(id).changes) throw new HttpError(404, "Nothing to put back.");
+  logChange("ca", id, w.name, [["Removed", "Removed", "Put back"]]);
+  return { ok: true };
+}));
+
+/* ---- the safety workbook: its injury cases ("Recordable vs Non-Recordable") and corrective actions ("Register Corrective Actions").
+   Upload = a preview (nothing saved); Load = add the ones not loaded before (matched by the workbook's Ref). Facts only. ---- */
+const rawBody = express.raw({ type: "application/octet-stream", limit: "30mb" });
+const cell = (v: unknown) => (v == null ? "" : String(v).trim());
+const dateOf = (v: unknown): string | null => {
+  if (typeof v === "number" && v > 20000 && v < 80000) { const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${String(d.m).padStart(2, "0")}-${String(d.d).padStart(2, "0")}` : null; }
+  const s = cell(v); if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(s); return m ? `${m[3].length === 2 ? "20" + m[3] : m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}` : null;
+};
+/** the workbook's entity / operating group -> a dashboard company (Bobcat Contracting: the employee's own company when it's Pipeline or Poly) */
+const coFor = (entity: string, group: string, empCo: number | null) => {
+  const cos = companies(), by = (re: RegExp) => cos.find((c) => re.test(c.name))?.id ?? null, e = `${entity} ${group}`.toLowerCase();
+  if (/crane/.test(e)) return by(/^crane$/i);
+  if (/hydro/.test(e)) return by(/hydro/i);
+  if (/electrical|e&i|oncor/.test(e)) return by(/electrical/i);
+  if (/\bpoly\b/.test(group.toLowerCase())) return cos.find((c) => c.name.toLowerCase() === "poly distribution")?.id ?? null;
+  const own = cos.find((c) => c.id === empCo && c.log === "contracting"); return own ? own.id : by(/^pipeline$/i);
+};
+const findEmp = (text: string) => {
+  const ext = /\b(\d{3,5})\b/.exec(text)?.[1], name = text.replace(/\(.*?\)/g, "").replace(/\b\d{3,5}\b.*$/, "").replace(/\s+/g, " ").trim();
+  type U = { id: number; name: string; ext: string | null; c: number | null };
+  const u = ((ext ? db.prepare("SELECT id, name, external_id AS ext, subsidiary_id AS c FROM users WHERE external_id = ? AND merged_into IS NULL").get(ext) : null)
+    ?? (name ? db.prepare("SELECT id, name, external_id AS ext, subsidiary_id AS c FROM users WHERE name = ? COLLATE NOCASE AND merged_into IS NULL").get(name) : null)) as U | null;
+  return { name: name || text, ext: ext ?? u?.ext ?? null, user: u ?? null };
+};
+const treatOf = (t: string) => {
+  const s = t.toLowerCase().replace(/\b(no|not a|without|negative for|ruled out|rule out)\s+(\w+\s+)?(fracture\w*|break\w*|broken)/g, " "), out: string[] = []; // ("X-ray no fracture" is not a fracture)
+  const add = (k: string, re: RegExp) => { if (re.test(s)) out.push(k); };
+  add("sutures", /sutur|stitch|staple|skin glue/); add("rx", /prescri/); add("tetanus", /tetanus/); add("tests", /x-?ray|\bct\b|imaging|mri/);
+  add("diagnosed", /fractur|broken|amputat|\bbka\b/); add("splint", /splint|\bcast\b/); add("therapy", /physical therapy|chiropract/); add("bandage", /bandage|steri/);
+  add("otherTreat", /surger|amputat|\bbka\b|admitted|in-patient|inpatient/);
+  return out;
+};
+const classOf = (t: string) => {
+  const s = t.toLowerCase();
+  if (/fatal|death|died/.test(s)) return "death";
+  if (/^recordable/.test(s) && /dafw|days away/.test(s)) return "days_away";
+  if (/^recordable/.test(s) && /restrict|transfer/.test(s)) return "restricted";
+  if (/^recordable/.test(s)) return "other";
+  if (/first aid|non-recordable/.test(s)) return "first_aid";
+  return "review";
+};
+const sheetRows = (wb: XLSX.WorkBook, name: string) => { const sn = wb.SheetNames.find((n) => n.trim().toLowerCase() === name.toLowerCase()); return sn ? XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[sn], { header: 1, blankrows: true, defval: null, raw: true }) : null; };
+legalRouter.post("/import", rawBody, handle((req) => {
+  who(req);
+  const buf = req.body as Buffer; if (!Buffer.isBuffer(buf) || !buf.length) throw new HttpError(400, "No file received");
+  let wb: XLSX.WorkBook; try { wb = XLSX.read(buf, { type: "buffer" }); } catch { throw new HttpError(400, "That file could not be read as Excel"); }
+  const ir = sheetRows(wb, "Recordable vs Non-Recordable"), cr = sheetRows(wb, "Register Corrective Actions"), hr = sheetRows(wb, "Input-Lagging");
+  if (!ir && !cr && !hr) throw new HttpError(400, "This doesn't look like the safety workbook: it has no \"Recordable vs Non-Recordable\" or \"Register Corrective Actions\" tab.");
+  const coName = new Map(companies().map((c) => [c.id, c.name]));
+  const injuries: Record<string, unknown>[] = [], cas: Record<string, unknown>[] = [];
+  if (ir) {
+    const h = ir.findIndex((r) => cell(r?.[0]) === "Ref" && /injury/i.test(cell(r?.[4])));
+    for (const r of h < 0 ? [] : ir.slice(h + 1)) {
+      const ref = cell(r?.[0]); if (!ref || /^totals?$/i.test(ref)) { if (!ref) continue; break; }
+      const d = dateOf(r[1]); if (!d) continue;
+      const e = findEmp(cell(r[3])), what = cell(r[4]), src = `Workbook Ref ${ref}`, c = coFor(cell(r[2]), "", e.user?.c ?? null);
+      injuries.push({ ref: src, case_date: d, subsidiary_id: c, company: c ? coName.get(c) : null, emp_name: e.user ? e.user.name : e.name, emp_ext: e.ext, user_id: e.user?.id ?? null,
+        what, treatments: treatOf(what), classification: classOf(cell(r[5])), reportedAs: cell(r[5]), decided_note: [cell(r[5]) && `Reported as: ${cell(r[5])}`, cell(r[7]) && `Rule basis (workbook): ${cell(r[7])}`].filter(Boolean).join("\n"),
+        loaded: !!db.prepare("SELECT 1 AS x FROM legal_injuries WHERE source_ref = ?").get(src) });
+    }
+  }
+  if (cr) {
+    const h = cr.findIndex((r) => cell(r?.[0]) === "CA Ref");
+    for (const r of h < 0 ? [] : cr.slice(h + 1)) {
+      const ref = cell(r?.[0]); if (!/^\d+$/.test(ref) || !cell(r[9])) continue;
+      const e = findEmp(cell(r[6])), src = `Workbook CA ${ref}`, c = coFor(cell(r[4]), cell(r[5]), e.user?.c ?? null), v = cell(r[14]).toLowerCase(), ev = cell(r[13]);
+      cas.push({ ref: src, source_type: cell(r[1]) || null, source_ref: cell(r[2]) || null, event_date: dateOf(r[3]), subsidiary_id: c, company: c ? coName.get(c) : null,
+        who: cell(r[6]) || null, emp_ext: cell(r[7]).split("/")[0].trim() || null, action_type: cell(r[8]) || null, action: cell(r[9]), owner: /not assigned/i.test(cell(r[10])) ? null : cell(r[10]) || null,
+        due_date: dateOf(r[11]), done_date: dateOf(r[12]), evidence: /^none/i.test(ev) ? null : ev || null, verified: /verified/.test(v) ? "verified" : /evidenced/.test(v) ? "evidenced" : "asserted",
+        loaded: !!db.prepare("SELECT 1 AS x FROM legal_cas WHERE wb_ref = ?").get(src) });
+    }
+  }
+  // the official monthly hours by OSHA log (Input-Lagging: Month Ending, Operating Group, Man-Hours Worked)
+  const hours: { log: string; name: string; m: string; hours: number; now: number | null }[] = [];
+  if (hr) {
+    const h = hr.findIndex((r) => /month ending/i.test(cell(r?.[0])) && /man-hours/i.test(cell(r?.[6]))), names = new Map(logsOf().map((l) => [l.log, l.name]));
+    const logOf = (g: string) => (/crane/i.test(g) ? "crane" : /hydro/i.test(g) ? "hydrox" : /electrical|e&i/i.test(g) ? "ei" : /bobcat contracting/i.test(g) ? "contracting" : "");
+    for (const r of h < 0 ? [] : hr.slice(h + 1)) {
+      const d = dateOf(r?.[0]), log = logOf(cell(r?.[2])), n = typeof r?.[6] === "number" ? r[6] : Number(cell(r?.[6]).replace(/,/g, ""));
+      if (!d || !log || !names.has(log) || !(n > 0)) continue;
+      const m = d.slice(0, 7), now = (db.prepare("SELECT hours FROM legal_hours WHERE log = ? AND month = ?").get(log, m) as { hours: number } | undefined)?.hours ?? null;
+      hours.push({ log, name: names.get(log)!, m, hours: Math.round(n), now });
+    }
+  }
+  return { injuries, cas, hours };
+}));
+legalRouter.post("/import/apply", handle((req) => {
+  const w = who(req);
+  const inj = Array.isArray(req.body?.injuries) ? req.body.injuries.slice(0, 500) : [], ca = Array.isArray(req.body?.cas) ? req.body.cas.slice(0, 2000) : [];
+  const hrs = Array.isArray(req.body?.hours) ? req.body.hours.slice(0, 2000) : [], logs = new Set(logsOf().map((l) => l.log));
+  let ni = 0, nc = 0, nh = 0, kept = 0;
+  db.exec("BEGIN");
+  try {
+    for (const x of inj) {
+      const src = str(x?.ref, 60); if (!src || !/^Workbook Ref /.test(src) || db.prepare("SELECT 1 AS x FROM legal_injuries WHERE source_ref = ?").get(src)) continue;
+      const o = injFields({ ...x, decided_by: null }), id = Number(db.prepare(`INSERT INTO legal_injuries (${Object.keys(o).join(", ")}, source_ref, created_by) VALUES (${Object.keys(o).map(() => "?").join(", ")}, ?, ?)`).run(...Object.values(o), src, w.name).lastInsertRowid);
+      logChange("injury", id, w.name, [["Loaded from the safety workbook", "", src]]); ni++;
+    }
+    for (const x of ca) {
+      const src = str(x?.ref, 60); if (!src || !/^Workbook CA /.test(src) || db.prepare("SELECT 1 AS x FROM legal_cas WHERE wb_ref = ?").get(src)) continue;
+      const o = caFields(x), id = Number(db.prepare(`INSERT INTO legal_cas (${Object.keys(o).join(", ")}, wb_ref, created_by) VALUES (${Object.keys(o).map(() => "?").join(", ")}, ?, ?)`).run(...Object.values(o), src, w.name).lastInsertRowid);
+      logChange("ca", id, w.name, [["Loaded from the safety workbook", "", src]]); nc++;
+    }
+    // hours: only months with no OSHA hours yet (a month already set, typed or loaded, is left as it is)
+    for (const x of hrs) {
+      const log = String(x?.log ?? ""), m = /^\d{4}-\d{2}$/.test(String(x?.m)) ? String(x.m) : "", n = Number(x?.hours);
+      if (!logs.has(log) || !m || !(n > 0) || n > 5e6) continue;
+      if (db.prepare("SELECT 1 AS x FROM legal_hours WHERE log = ? AND month = ?").get(log, m)) { kept++; continue; }
+      if (setOsha(log, m, Math.round(n), w.name, "workbook")) nh++;
+    }
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { injuries: ni, cas: nc, hours: nh, kept };
+}));

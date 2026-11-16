@@ -166,6 +166,14 @@ the technical background for working on the code.
   Time menu, full access): `src/entryChanges.ts`. Edits: `entrySnap(ids)` before the UPDATE, `logEntryChanges(snap, by, how)` after, one row per
   changed line in `time_entry_changes` (Time History edit, Payroll fix, payroll's Deny); a new way of changing time must call both. Deletes are
   read from `deleted_entries`, so every delete must keep its copy there (all do, including an employee's own).
+- Legal (owner, 2026-11-16: "a new subsidiary called legal that has all of the stuff that safety currently has plus this stuff ... only people that it is
+  specifically given to"): a company (db.ts) shown on Choose a company only to the Architect + meta `legal_users` (access.ts `canLegal`; given/taken on the
+  Injury rates page by the Architect, logged). Not every full-access login. Inside Legal a given login gets Safety's pages for every company (`LEGAL_REACH`:
+  Change where they already change them, else View). `routes/legal.ts`: injury cases (`legal_injuries`: OSHA 300 column, treatment ticked; the rule is the
+  rulebook's `oshaRule`/`oshaGap`, 29 CFR 1904.7), rates per OSHA log (Bobcat Contracting = Pipeline + Poly; hours = the log's official OSHA hours for the
+  month in `legal_hours` (typed, or loaded from the workbook's Input-Lagging tab), else dashboard time by the employee's company, else a month with no hours
+  shown as a warning; the time isn't loaded for every company for the whole year yet, owner 2026-11-16), corrective actions (`legal_cas`, proof files `legal_ca_files`). Every save logged before/after (`legal_changes`);
+  removes are soft. The safety workbook loads by upload (`/import` preview, `/import/apply`; facts only, never its analyst notes). Access test marker CANARY-LEGAL.
 - Time edits reviewed by payroll (owner, 2026-11-13: "the person doing payroll gets a tag that says edited and the ability to accept or deny"):
   `src/editReview.ts`. A time change by anyone but payroll (`reviewsPay`: Change on Payroll + every company) sets `edit_review='pending'` with
   `review_base` = the entry just before (`baseOf` before the UPDATE, then `markEdited`); call both on any new way of changing time. Payroll: the

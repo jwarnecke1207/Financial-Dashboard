@@ -7,7 +7,7 @@ import { hashPassword, verifyPassword } from "../auth";
 import { lockedFor, logAttempt } from "../mfa";
 import { uniqueUsername } from "../usernames";
 import { splitIntoBillingSegments } from "../hours";
-import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, employeePages, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, combine, seesMoney, moneyText, EMPLOYEE_NEVER, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf, reachKey } from "../access";
+import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, employeePages, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, combine, seesMoney, moneyText, EMPLOYEE_NEVER, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf, reachKey, canLegal } from "../access";
 import { accessSnap, accessDiff, logAccess, logAccessChange, Snap } from "../accessLog";
 import { toV2, checkSame, v2Words, roleStart } from "../access2";
 import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
@@ -169,8 +169,11 @@ dashRouter.get("/me", wrap((req) => {
   const opens = (x: { id: number; name: string }) => { if (granted.has(x.id)) return true; const need = OWN[x.name.toLowerCase()]; return need ? need.some((p) => can(cw, p)) : general; };
   let list = c.w.full ? comps : own.filter((x) => x.name.toLowerCase() !== "oqs" || can(cw, "oq"));
   if (!c.w.full) { const f = list.filter(opens); if (f.length) list = f; }
+  // Legal: only the logins it was given to and the Architect (access.ts canLegal), whatever else they can open
+  const legalCo = comps.find((x) => x.name.toLowerCase() === "legal"), legal = canLegal(c.id);
+  if (legalCo) list = comps.filter((x) => x.id === legalCo.id ? legal : list.includes(x));
   return {
-    user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, entryHeld: timeHeld(c.w), invoices: canInvoice(c.id), models: canModels(c.id), architect: isArchitect(c.id),
+    user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, entryHeld: timeHeld(c.w), invoices: canInvoice(c.id), models: canModels(c.id), architect: isArchitect(c.id), legal: canLegal(c.id),
       attOff: !!(db.prepare("SELECT home_att_off AS v FROM users WHERE id = ?").get(c.id) as { v: number | null } | undefined)?.v,
       theme: (db.prepare("SELECT theme AS v FROM users WHERE id = ?").get(c.id) as { v: string | null } | undefined)?.v || null,
       tilePrefs: ((r) => { try { const v = JSON.parse(r?.t || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })(db.prepare("SELECT tile_prefs AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined),

@@ -46,6 +46,7 @@ import { invoicesRouter } from "./routes/invoices";
 import { leaksRouter } from "./routes/leaks";
 import { oqRouter } from "./routes/oq";
 import { modelsRouter } from "./routes/models";
+import { legalRouter } from "./routes/legal";
 import { mapsRouter, startGeocoder } from "./maps";
 import { drawMajorAsBuilt, addMajorConstructionOrder, fileMajorDocs } from "./asbuiltMajor";
 import { db } from "./db";
@@ -133,6 +134,7 @@ app.use("/dash/invoices", requireAuth, requireMoney, invoicesRouter); // the own
 app.use("/dash/job-map", requireAuth, jobMapsRouter); // pipe routes and welds / tie-ins drawn on each job's map
 app.use("/dash/bore-logs", requireAuth, boreLogsRouter); // the drilling team's bore logs (Poly Distribution)
 app.use("/dash/leaks", requireAuth, leaksRouter); // Atmos leak sheets to jobs (office)
+app.use("/dash/legal", requireAuth, legalRouter); // Legal: injury rates (OSHA 300) and corrective actions (the Architect and the logins given it: access.ts canLegal)
 app.use("/dash/models", requireAuth, modelsRouter); // 3D job models (the Architect and the logins in meta model_users)
 app.use("/dash/oq", requireAuth, oqRouter); // the OQ tracker (admins only for now)
 app.use("/dash", requireAuth, dashRouter);

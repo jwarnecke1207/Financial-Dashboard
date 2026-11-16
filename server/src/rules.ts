@@ -36,6 +36,12 @@ export type Rules = {
   oqNoneFor: (rf: ReqFor, p: OqPerson) => boolean;
   oqNoneAtAll: (perCustomerNone: boolean[], p: OqPerson) => boolean;
   oqCounted: <X extends [string, string]>(req: string[], tasks: X[]) => X[];
+  OSHA_TREATMENTS: { k: string; l: string; rec: number }[];
+  OSHA_CLASSES: { k: string; l: string; rec: boolean; dart: boolean }[];
+  oshaClass: (k: unknown) => { k: string; l: string; rec: boolean; dart: boolean } | null;
+  oshaRule: (c: OshaCase) => { says: string; why: string[] };
+  oshaGap: (c: OshaCase) => boolean;
 };
+type OshaCase = { treatments?: string[]; died?: unknown; days_away?: unknown; days_restricted?: unknown; classification?: string | null };
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 export const RULES = require(path.join(__dirname, "..", "web", "rules.js")) as Rules;

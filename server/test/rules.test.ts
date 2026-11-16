@@ -28,6 +28,7 @@ const TELLTALE: [string, RegExp][] = [
   ["OQ name capitals (oqCap)", /\(de\|del\|la\|las\|los\|y\|van\|von\)/],
   ["foremen's time entry window (entryWindow)", /back\s*===\s*0\s*&&\s*hour\s*<\s*9/],
   ["the field ticket form (TICKET_FORM)", /k:\s*['"]calledOffTime['"]/],
+  ["OSHA recordable treatments (OSHA_TREATMENTS)", /k:\s*['"]sutures['"]/],
 ];
 const files: string[] = [path.join(root, "web", "index.html")];
 const walk = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (/\.(ts|js)$/.test(f.name)) files.push(p); } };
@@ -84,6 +85,15 @@ same(RULES.entryWindow("2026-11-16", 9), { from: "2026-11-16", to: "2026-11-22" 
 same(RULES.entryOpen("2026-11-08", RULES.entryWindow("2026-11-13", 10)), false, "the week before is closed");
 same(RULES.ticketLines({ workType: "regular", leakNo: "123", bore: "yes", boreSoil: "rock", foreman: "" }), [{ g: "Ticket", rows: [["Type of work", "Regular leak"], ["Leak #", "123"]] }, { g: "Bore", rows: [["Bore used?", "Yes"], ["Soil type", "Rock"]] }], "a field ticket's printed lines");
 same([RULES.ticketWhen("leak", { workType: "grade1" }, false), RULES.ticketWhen("reg", { workType: "grade1" }, false), RULES.ticketWhen("staff", {}, false), RULES.ticketWhen("yes:bore", { bore: "yes" }, false)], [true, false, false, true], "when field ticket questions show");
+// OSHA recordable or not, 29 CFR 1904.7 (Legal, the owner 2026-11-16): stitches and prescriptions are medical treatment; a tetanus shot,
+// bandages and X-rays alone are first aid; the most serious outcome wins
+same(RULES.oshaRule({ treatments: ["sutures", "tetanus"] }).says, "other", "stitches + tetanus: recordable (other)");
+same(RULES.oshaRule({ treatments: ["rx"] }).says, "other", "a prescription: recordable");
+same(RULES.oshaRule({ treatments: ["tetanus", "bandage", "tests"] }).says, "first_aid", "tetanus, bandage, X-ray: first aid");
+same(RULES.oshaRule({ treatments: ["sutures"], days_restricted: 3 }).says, "restricted", "restricted days beat treatment");
+same(RULES.oshaRule({ treatments: [], days_away: 2, days_restricted: 5 }).says, "days_away", "days away beat restricted");
+same(RULES.oshaRule({}).says, "", "nothing known: no answer");
+same([RULES.oshaGap({ treatments: ["sutures"], classification: "first_aid" }), RULES.oshaGap({ treatments: ["sutures"], classification: "other" }), RULES.oshaGap({ treatments: ["sutures"], classification: "not_work" }), RULES.oshaGap({ treatments: ["tetanus"], classification: "first_aid" })], [true, false, false, false], "the gap: rule says recordable, marked first aid");
 
 if (fails.length) { console.log(`The rulebook test found ${fails.length} problem${fails.length > 1 ? "s" : ""}:`); for (const f of fails) console.log("- " + f); process.exit(1); }
 console.log("Rulebook: every shared rule is written once (web/rules.js), the page loads it, and the rules give the decided answers.");

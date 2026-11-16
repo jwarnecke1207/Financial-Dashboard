@@ -26,6 +26,7 @@ const MARK: Record<string, RegExp> = {
   "OTHER PERSON'S TIME (A01)": /CANARY-OTHERTIME|(?<![\d.])7\.1[34](?!\d)/, "A02 TIME": /CANARY-A02-TIME|(?<![\d.])6\.(29|31)(?!\d)/,
   "BETA TIME": /CANARY-BETA-TIME|(?<![\d.])5\.4[79](?!\d)/, "ALPHA PERSON": /Canary Alphaworker|Canary Areatwo/, "BETA PERSON": /Canary Betaworker/,
   "3D MODEL": /CANARY-MODEL/, // a 3D job model: only the Architect and the logins in meta model_users
+  "LEGAL": /CANARY-LEGAL/, // Legal's injury cases and corrective actions (routes/legal.ts): only the Architect and the logins in meta legal_users
   "A02 CREW": /CANARY-A02-CREW/, "BETA CREW": /CANARY-BETA-CREW/, // crews on the crew board (routes/crewRoster.ts): a login held to areas sees only its own
 };
 const MONEY = ["JOB COSTS $", "PER DIEM $", "INVOICE $", "CONTRACT PRICE $"];
@@ -33,15 +34,15 @@ const ALPHA = ["3D MODEL", "A01 JOB", "A02 JOB", "A01 PERMIT", "A02 PERMIT", "OT
 const BETA = ["BETA JOB", "BETA PERMIT", "BETA TIME", "BETA PERSON", "BETA CREW"];
 type L = { key: string; label: string; forbid: string[]; mustSee?: string[]; cos: string[]; out?: boolean };
 const LOGINS: L[] = [
-  { key: "admin2", label: "Full access (not given 3D models)", forbid: ["3D MODEL"], mustSee: [...MONEY, ...ALPHA.filter((m) => m !== "3D MODEL"), ...BETA], cos: ["", "Alpha Co", "Beta Co"] },
-  { key: "estimator", label: "Estimator (Money tag)", forbid: ["3D MODEL"], mustSee: ["JOB COSTS $"], cos: ["", "Alpha Co"] },
-  { key: "permits", label: "Permits team (no Money)", forbid: [...MONEY, "3D MODEL"], cos: ["", "Alpha Co", "Beta Co"] }, // (their role sees every company, Crews included: every crew)
-  { key: "superA", label: "Superintendent, Alpha area A01", forbid: [...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW"], mustSee: ["OTHER PERSON'S TIME (A01)", "A01 JOB"], cos: ["", "Alpha Co", "Beta Co"] },
-  { key: "foremanA", label: "Foreman, Alpha area A01", forbid: [...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW"], cos: ["", "Alpha Co", "Beta Co"] },
-  { key: "betaOnly", label: "Beta company only (many pages, no Money)", forbid: [...MONEY, ...ALPHA], mustSee: ["BETA JOB", "BETA TIME"], cos: ["", "Alpha Co", "Beta Co", "OQs"] },
-  { key: "emp", label: "Employee (own time only)", forbid: [...MONEY, "3D MODEL", "OTHER PERSON'S TIME (A01)", "A02 TIME", "BETA TIME", "A01 PERMIT", "A02 PERMIT", "BETA PERMIT", "A02 CREW", "BETA CREW"], cos: ["", "Alpha Co", "Beta Co"] },
-  { key: "off", label: "Turned-off login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA], cos: [""], out: true },
-  { key: "gone", label: "Inactive login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA], cos: [""] },
+  { key: "admin2", label: "Full access (not given 3D models or Legal)", forbid: ["3D MODEL", "LEGAL"], mustSee: [...MONEY, ...ALPHA.filter((m) => m !== "3D MODEL"), ...BETA], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "estimator", label: "Estimator (Money tag)", forbid: ["3D MODEL", "LEGAL"], mustSee: ["JOB COSTS $"], cos: ["", "Alpha Co"] },
+  { key: "permits", label: "Permits team (no Money)", forbid: [...MONEY, "3D MODEL", "LEGAL"], cos: ["", "Alpha Co", "Beta Co", "Legal"] }, // (their role sees every company, Crews included: every crew)
+  { key: "superA", label: "Superintendent, Alpha area A01", forbid: [...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL"], mustSee: ["OTHER PERSON'S TIME (A01)", "A01 JOB"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "foremanA", label: "Foreman, Alpha area A01", forbid: [...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "betaOnly", label: "Beta company only (many pages, no Money)", forbid: [...MONEY, ...ALPHA, "LEGAL"], mustSee: ["BETA JOB", "BETA TIME"], cos: ["", "Alpha Co", "Beta Co", "OQs"] },
+  { key: "emp", label: "Employee (own time only)", forbid: [...MONEY, "3D MODEL", "OTHER PERSON'S TIME (A01)", "A02 TIME", "BETA TIME", "A01 PERMIT", "A02 PERMIT", "BETA PERMIT", "A02 CREW", "BETA CREW", "LEGAL"], cos: ["", "Alpha Co", "Beta Co", "Legal"] },
+  { key: "off", label: "Turned-off login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA, "LEGAL"], cos: [""], out: true },
+  { key: "gone", label: "Inactive login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA, "LEGAL"], cos: [""] },
 ];
 /* Answers that are right even though a marker shows (each with the reason). [login key, address start, marker] */
 const EXPECT: [string, string, string][] = [];
@@ -101,6 +102,9 @@ async function seed() {
   const crew = (area: string, label: string, uid: number) => { const c = ins("crew_roster_crews", { area, label }); ins("crew_roster_people", { user_id: uid, crew_id: c, area, position: "Labor", equip: label + " truck" }); };
   crew("A01", "Alpha crew one", w200); crew("A02", "CANARY-A02-CREW", w300); crew("B01", "CANARY-BETA-CREW", w400);
   ids.model = ins("models_3d", { title: "Test model", html: '<!doctype html><html lang="en"><head><title>Test model</title></head><body><script>/* CANARY-MODEL */</script></body></html>', size: 120 });
+  await import("../src/routes/legal"); // (makes Legal's tables)
+  ins("legal_injuries", { subsidiary_id: alpha, case_date: today, emp_name: "CANARY-LEGAL Hurtperson", what: "CANARY-LEGAL cut", treatments: '["sutures"]', classification: "first_aid" });
+  ins("legal_cas", { action: "CANARY-LEGAL retrain the crew", subsidiary_id: alpha });
   try { ins("invoices", { amount: 55555.55, customer: "Atmos", job_id: jA1 }); } catch { ins("invoices", { amount: 55555.55, customer: "Atmos" }); }
 }
 
@@ -228,6 +232,16 @@ const fail = (s: string) => { fails.push(s); };
   await mustRefuse("Full access (not the Architect) adding a 3D model", "POST", "/dash/models", "admin2", "", { html: "<html><script></script></html>" });
   await mustRefuse("Full access (not the Architect) giving RoboBid to someone", "PUT", "/dash/models/people", "admin2", "", { id: ids.emp, give: true });
   await mustRefuse("Full access (not given RoboBid) building a model", "POST", "/dash/models/build", "admin2", "", { spec: { title: "x", route: [[30, -97], [30.001, -97.001]] } });
+  // Legal: the Architect sees it; full access not given it can't open it, give it, or see the Legal company; a login given it can
+  for (const p of ["/dash/legal/injuries", "/dash/legal/cas"]) { const a = await ask("GET", p, "owner", "Legal"); if (a.status !== 200 || !/CANARY-LEGAL/.test(a.text)) fail(`The Architect couldn't open ${p} (${a.status}): the Legal checks prove nothing`); }
+  await mustRefuse("Full access (not given Legal) opening injury cases", "GET", "/dash/legal/injuries", "admin2", "Legal", undefined);
+  await mustRefuse("Full access (not given Legal) adding an injury case", "POST", "/dash/legal/injuries", "admin2", "Legal", { case_date: today, emp_name: "x", subsidiary_id: 1 });
+  await mustRefuse("Full access (not the Architect) giving Legal to someone", "PUT", "/dash/legal/people", "admin2", "", { id: ids.emp, give: true });
+  for (const [k, want] of [["admin2", false], ["owner", true]] as [string, boolean][]) { const m = await ask("GET", "/dash/me", k, ""); if ((JSON.parse(m.text).companies || []).includes("Legal") !== want) fail(`${k}: Legal ${want ? "missing from" : "shown on"} Choose a company`); }
+  { const { db } = await import("../src/db"); db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legal_users', ?)").run(JSON.stringify([ids.emp]));
+    const g = await ask("GET", "/dash/legal/injuries", "emp", "Legal"); if (g.status !== 200 || !/CANARY-LEGAL/.test(g.text)) fail(`A login given Legal couldn't open its injury cases (${g.status})`);
+    const m = await ask("GET", "/dash/me", "emp", ""); if (!(JSON.parse(m.text).companies || []).includes("Legal")) fail("A login given Legal doesn't see Legal on Choose a company");
+    db.prepare("DELETE FROM meta WHERE key = 'legal_users'").run(); }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);
   const jobAfter = (await import("../src/db")).db.prepare("SELECT description FROM jobs WHERE id = ?").get(ids.jA1) as { description: string };

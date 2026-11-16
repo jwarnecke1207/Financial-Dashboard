@@ -141,7 +141,8 @@ const defaultSubsidiaryId = (
 ).id;
 // companies added by name (no job-number code yet); never re-added under another spelling
 // OQs: the OQ Department's pages (routes/oq.ts), admins only for now
-for (const name of ["Fleet", "Safety", "OQs"])
+// Legal (the owner, 2026-11-16): Safety's pages + injury rates (OSHA 300) and corrective actions, only for the logins it's given to (routes/legal.ts)
+for (const name of ["Fleet", "Safety", "OQs", "Legal"])
   db.prepare("INSERT INTO subsidiaries (name) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM subsidiaries WHERE name = ? COLLATE NOCASE)").run(name, name);
 
 const usersColumnsForSubsidiary = db.prepare("PRAGMA table_info(users)").all() as { name: string }[];

@@ -186,5 +186,50 @@
   R.ticketLines = v => R.TICKET_FORM.map(g => ({ g: g.g.replace(/ \(.*\)/, ''), rows: g.f.filter(f => v[f.k] != null && v[f.k] !== '').map(f =>
     [f.l, f.t === 'yn' ? (v[f.k] === 'yes' ? 'Yes' : 'No') : f.t === 'radio' ? R.ticketOpt(f, v[f.k]) : f.t === 'check' ? 'Yes' : String(v[f.k])]) })).filter(x => x.rows.length);
 
+  /* ---- OSHA recordable injuries, 29 CFR 1904.7 (Legal, the owner 2026-11-16): which treatments make an injury recordable and which are
+     first aid. A case's OSHA 300 column is its most serious outcome: death, then days away, then restricted work / job transfer, then any
+     treatment beyond first aid (or losing consciousness, or a significant diagnosis). First aid alone is not recordable. ---- */
+  R.OSHA_TREATMENTS = [
+    { k: 'sutures', l: 'Stitches, staples or skin glue', rec: 1 },
+    { k: 'rx', l: 'Prescription medicine (or a prescription-strength dose)', rec: 1 },
+    { k: 'splint', l: 'Rigid splint, cast or brace to keep it from moving', rec: 1 },
+    { k: 'therapy', l: 'Physical therapy or chiropractic care', rec: 1 },
+    { k: 'eyeRemoved', l: 'Something removed from the eye other than by rinsing or a swab', rec: 1 },
+    { k: 'otherTreat', l: 'Other treatment beyond first aid (surgery, IV fluids...)', rec: 1 },
+    { k: 'unconscious', l: 'Lost consciousness', rec: 1 },
+    { k: 'diagnosed', l: 'Fracture, cracked rib, punctured eardrum or other significant diagnosis', rec: 1 },
+    { k: 'otc', l: 'Over-the-counter medicine at normal strength', rec: 0 },
+    { k: 'tetanus', l: 'Tetanus shot', rec: 0 },
+    { k: 'cleaned', l: 'Wound cleaned, flushed or soaked', rec: 0 },
+    { k: 'bandage', l: 'Bandages, butterfly strips or Steri-Strips', rec: 0 },
+    { k: 'hotCold', l: 'Hot or cold packs', rec: 0 },
+    { k: 'wrap', l: 'Elastic wrap or other non-rigid support', rec: 0 },
+    { k: 'eyeRinse', l: 'Eye rinsed or eye patch', rec: 0 },
+    { k: 'splinter', l: 'Splinter removed (tweezers or rinsing)', rec: 0 },
+    { k: 'tests', l: 'X-rays, CT or other tests only (a test is not treatment)', rec: 0 },
+    { k: 'observed', l: 'Seen by a doctor or ER for observation only', rec: 0 },
+  ];
+  /** the OSHA 300 columns a case can be put in (rec: counts as a recordable; dart: days away, restricted or transferred) */
+  R.OSHA_CLASSES = [
+    ['death', 'Death', 1, 1], ['days_away', 'Days away from work', 1, 1], ['restricted', 'Job transfer or restricted work', 1, 1],
+    ['other', 'Other recordable case', 1, 0], ['first_aid', 'First aid only (not recordable)', 0, 0], ['not_work', 'Not work-related (not recordable)', 0, 0],
+    ['review', 'Under review', 0, 0],
+  ].map(x => ({ k: x[0], l: x[1], rec: !!x[2], dart: !!x[3] }));
+  R.oshaClass = k => R.OSHA_CLASSES.find(c => c.k === k) || null;
+  /** what the rule says for a case: { says: a class key ('' = not enough facts), why: [reasons] }. A case marked not work-related is left
+      to the person who decided it (the rule here is about treatment, not whether it happened at work). */
+  R.oshaRule = c => {
+    const t = new Set(Array.isArray(c.treatments) ? c.treatments : []), why = [];
+    const has = k => t.has(k), recT = R.OSHA_TREATMENTS.filter(x => x.rec && has(x.k)), faT = R.OSHA_TREATMENTS.filter(x => !x.rec && has(x.k));
+    if (c.died) return { says: 'death', why: ['The employee died'] };
+    if (Number(c.days_away) > 0) return { says: 'days_away', why: [Number(c.days_away) + ' day(s) away from work'] };
+    if (Number(c.days_restricted) > 0) return { says: 'restricted', why: [Number(c.days_restricted) + ' day(s) of restricted work or job transfer'] };
+    if (recT.length) { for (const x of recT) why.push(x.l); return { says: 'other', why }; }
+    if (faT.length) { for (const x of faT) why.push(x.l); return { says: 'first_aid', why }; }
+    return { says: '', why: [] };
+  };
+  /** the rule says recordable but the case is marked as not recordable (first aid, under review or not chosen): the gap to settle */
+  R.oshaGap = c => { const r = R.oshaRule(c), cl = R.oshaClass(c.classification); return !!(r.says && R.oshaClass(r.says).rec && (!cl || (!cl.rec && cl.k !== 'not_work'))); };
+
   if (typeof module === 'object' && module.exports) module.exports = R; else root.RULES = R;
 })(typeof self !== 'undefined' ? self : this);

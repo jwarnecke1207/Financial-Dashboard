@@ -134,11 +134,26 @@ export const isArchitect = (uid: number): boolean => {
   return !db.prepare("SELECT 1 AS x FROM users WHERE architect = 1 AND active = 1 AND COALESCE(login_off, 0) = 0 AND merged_into IS NULL").get() && !!whoIs(uid)?.full;
 };
 
+/* Legal (the owner, 2026-11-16: "a new subsidiary called legal that has all of the stuff that safety currently has plus this stuff ...
+   only people that it is specifically given to"): the Architect and the logins in meta legal_users, given or taken by the Architect on the
+   Legal page (routes/legal.ts). Not every full-access login. Inside the Legal company (X-Bobcat-Company: Legal) they get Safety's pages for
+   every company (Change where their own access already changes them, View otherwise); everywhere else their own access holds. */
+export const LEGAL_REACH = ["incidents", "audits", "jsas"];
+export const legalUsers = (): number[] => {
+  try { const r = db.prepare("SELECT value FROM meta WHERE key = 'legal_users'").get() as { value: string } | undefined; const v = JSON.parse(r?.value || "[]"); return Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : []; } catch { return []; }
+};
+export const setLegalUsers = (ids: number[]) => db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legal_users', ?)").run(JSON.stringify([...new Set(ids)]));
+export const canLegal = (uid: number): boolean => legalUsers().includes(uid) || isArchitect(uid);
+
 export function whoIs(userId: number): Who | null {
   const w0 = whoIsSaved(userId), w = w0 && !w0.full ? withGrants(w0) : w0;
   if (w && !w.full && w.pages.entry) { const r = entryRollout(); if (r.paused && !r.keep.includes(w.id)) { const { entry: _e, ...rest } = w.pages; w.pages = rest; } }
   if (w && !w.full && w.pages.oq && /^oqs$/i.test(requestCo.getStore() || "")) {
     w.pages = Object.fromEntries(Object.entries(w.pages).filter(([k]) => OQ_REACH.includes(k)));
+    w.limit = "none"; w.company = null; w.codes = []; delete w.allowed; delete w.mvaOnly;
+  }
+  if (w && !w.full && /^legal$/i.test(requestCo.getStore() || "") && legalUsers().includes(w.id)) { // (the Architect is full access already)
+    w.pages = Object.fromEntries(LEGAL_REACH.map((p) => [p, w.pages[p] === "edit" ? "edit" : "view"])) as Record<string, Level>;
     w.limit = "none"; w.company = null; w.codes = []; delete w.allowed; delete w.mvaOnly;
   }
   return w;
