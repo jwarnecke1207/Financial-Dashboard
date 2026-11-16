@@ -97,7 +97,8 @@ crewRosterRouter.get("/", handle((req) => {
     recOf.set(r.c, { id: r.id, uid: r.uid, status: r.status, by: r.by });
   // the BC number each foreman runs on this week's Lineup (else last week's)
   const bc = new Map<number, string>(); for (const wk of [addDays(monday(), -7), monday()]) for (const c of weekLineupCrews(wk) ?? []) if (c.userId != null) bc.set(c.userId, c.code);
-  const out = (p: (typeof people)[number]) => ({ uid: p.user_id, name: p.name, ext: p.ext || "", rank: p.rank || "", position: p.position, equip: p.equip, notes: p.notes, off: !p.active });
+  const movedIn = new Map((db.prepare("SELECT user_id AS uid, rec_from_area AS area FROM crew_roster_moves WHERE rec = 'pending'").all() as { uid: number; area: string }[]).map((r) => [r.uid, r.area]));
+  const out = (p: (typeof people)[number]) => ({ uid: p.user_id, name: p.name, ext: p.ext || "", rank: p.rank || "", position: p.position, equip: p.equip, notes: p.notes, off: !p.active, ...(movedIn.has(p.user_id) ? { movedFrom: movedIn.get(p.user_id) } : {}) });
   const byCrew = new Map<number, (typeof people)[number][]>(); for (const p of people) if (p.crew_id != null) (byCrew.get(p.crew_id) ?? byCrew.set(p.crew_id, []).get(p.crew_id)!).push(p);
   const list = crews.sort((a, b) => AREA_ORDER(a.area).localeCompare(AREA_ORDER(b.area)) || a.sort - b.sort || a.id - b.id).map((c) => {
     const ps = (byCrew.get(c.id) ?? []).sort((a, b) => (a.user_id === c.foreman_id ? 0 : 1) - (b.user_id === c.foreman_id ? 0 : 1) || a.sort - b.sort || a.name.localeCompare(b.name));
@@ -116,7 +117,11 @@ function movePerson(w: Who, uid: number, to: CrewRow | undefined, what = "move")
   const A = areasOf(w), was = db.prepare("SELECT user_id, crew_id, area, position, equip, notes, sort FROM crew_roster_people WHERE user_id = ?").get(uid) as PersonRow | undefined;
   const from = was?.crew_id != null ? crewById(was.crew_id) : undefined;
   if (!inAreas(A, to?.area ?? was?.area ?? "")) throw new HttpError(403, "You can only move people into crews in your own areas");
-  if (from && !inAreas(A, from.area)) throw new HttpError(403, `${crewName(from)} isn't one of your areas`);
+  /* someone from another area's crew (or another area's "not on a crew") put on one of my crews (the owner, 2026-11-16: "If they are saying that a
+     guy is working on one of their crews, they are working on one of their crews ... don't hold them up because a guy has been working in a different
+     area"): the move happens, and a login without full access leaves a recommendation (crew_roster_moves.rec) for full access to accept or deny */
+  const fromArea = from?.area ?? was?.area ?? "", cross = !!was && !!fromArea && !inAreas(A, fromArea);
+  if (cross && !to) throw new HttpError(403, `${from ? crewName(from) : fromArea} isn't one of your areas`);
   if ((was?.crew_id ?? null) === (to?.id ?? null) && was) return null;
   const sort = to ? ((db.prepare("SELECT MAX(sort) AS m FROM crew_roster_people WHERE crew_id = ?").get(to.id) as { m: number | null }).m ?? 0) + 1 : 0;
   db.prepare(`INSERT INTO crew_roster_people (user_id, crew_id, area, sort, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
@@ -126,7 +131,12 @@ function movePerson(w: Who, uid: number, to: CrewRow | undefined, what = "move")
     db.prepare("UPDATE crew_roster_crews SET foreman_id = NULL WHERE id = ?").run(from.id);
     db.prepare("UPDATE crew_foreman_recs SET status = 'dropped', decided_by = ?, decided_at = datetime('now') WHERE crew_id = ? AND user_id = ? AND status = 'pending'").run(`${w.name} (moved them off the crew)`, from.id, uid);
   }
-  return Number(db.prepare("INSERT INTO crew_roster_moves (by_id, by_name, user_id, from_crew, to_crew, what) VALUES (?, ?, ?, ?, ?, ?)").run(w.id, w.name, uid, was ? was.crew_id : -1, to?.id ?? null, was ? what : "add").lastInsertRowid);
+  // a recommendation waiting for this person ends when full access moves them, or they go back to the area they came from
+  if (w.full || (to && db.prepare("SELECT 1 AS x FROM crew_roster_moves WHERE user_id = ? AND rec = 'pending' AND rec_from_area = ?").get(uid, to.area)))
+    db.prepare("UPDATE crew_roster_moves SET rec = 'dropped', rec_by = ?, rec_at = datetime('now') WHERE user_id = ? AND rec = 'pending'").run(`${w.name} (moved them again)`, uid);
+  const rec = cross && !w.full && !db.prepare("SELECT 1 AS x FROM crew_roster_moves WHERE user_id = ? AND rec = 'pending'").get(uid); // (one waiting at a time: Deny goes back to where they first were)
+  return Number(db.prepare("INSERT INTO crew_roster_moves (by_id, by_name, user_id, from_crew, to_crew, what, rec, rec_from_area) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(w.id, w.name, uid, was ? was.crew_id : -1, to?.id ?? null, was ? what : "add", rec ? "pending" : null, rec ? fromArea : null).lastInsertRowid);
 }
 crewRosterRouter.put("/move", express.json(), handle((req) => {
   const w = who(req, true), uid = Number(req.body?.userId), crewId = req.body?.crewId == null ? null : Number(req.body.crewId);
@@ -174,6 +184,7 @@ crewRosterRouter.post("/undo/:id(\\d+)", handle((req) => {
     db.prepare("DELETE FROM crew_roster_people WHERE user_id = ?").run(m.user_id);
   } else movePerson(w, m.user_id, back, "undo");
   db.prepare("UPDATE crew_roster_moves SET undone_at = datetime('now') WHERE id = ?").run(m.id);
+  db.prepare("UPDATE crew_roster_moves SET rec = 'dropped', rec_by = ?, rec_at = datetime('now') WHERE id = ? AND rec = 'pending'").run(`${w.name} (put the move back)`, m.id);
   return { ok: true };
 }));
 /** the last moves (the ones this login can see) */
@@ -433,4 +444,43 @@ crewRosterRouter.post("/foreman-recs/:id(\\d+)/:act(accept|deny)", handle((req) 
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { ok: true, text: req.params.act === "accept" ? `${name} is a Foreman now (rank on Employees)` : `Denied: ${name}'s crew has its old foreman back` };
+}));
+
+/* ---- Crew moves from another area (the owner, 2026-11-16): crew_roster_moves.rec = 'pending' for a move by a login without full access that
+   brought someone in from another area. Full access accepts (it stays) or denies (they go back to the crew they came from, or that area's
+   "not on a crew"; someone who wasn't on the board comes off it again). ---- */
+for (const c of ["rec TEXT", "rec_from_area TEXT", "rec_by TEXT", "rec_at TEXT"]) { try { db.exec(`ALTER TABLE crew_roster_moves ADD COLUMN ${c}`); } catch { /* there */ } }
+db.exec("CREATE INDEX IF NOT EXISTS idx_crew_roster_moves_rec ON crew_roster_moves(rec)");
+/** everything waiting on full access from the crew board: foreman picks and moves from another area (Needs your attention) */
+export const pendingCrewRecs = () => pendingForemanRecs() + (db.prepare("SELECT COUNT(*) AS n FROM crew_roster_moves WHERE rec = 'pending'").get() as { n: number }).n;
+crewRosterRouter.get("/move-recs", handle((req) => {
+  const w = who(req); if (!w.full) throw new HttpError(403, "Crew recommendations are for full-access logins");
+  return { recs: db.prepare(`SELECT m.id, m.rec AS status, m.at, m.by_name AS by, m.rec_by AS decidedBy, m.rec_at AS decidedAt, m.rec_from_area AS fromArea,
+      u.id AS uid, u.name, u.external_id AS ext, fc.area AS fa, fc.label AS fl, tc.area AS ta, tc.label AS tl
+    FROM crew_roster_moves m JOIN users u ON u.id = m.user_id LEFT JOIN crew_roster_crews fc ON fc.id = m.from_crew LEFT JOIN crew_roster_crews tc ON tc.id = m.to_crew
+    WHERE m.rec = 'pending' OR (m.rec IN ('accepted', 'denied') AND m.rec_at >= datetime('now', '-14 day'))
+    ORDER BY m.rec <> 'pending', m.id DESC LIMIT 300`).all() };
+}));
+crewRosterRouter.post("/move-recs/:id(\\d+)/:act(accept|deny)", handle((req) => {
+  const w = who(req); if (!w.full) throw new HttpError(403, "Only full access accepts or denies a crew recommendation");
+  const m = db.prepare("SELECT id, user_id, from_crew, to_crew, rec, rec_from_area FROM crew_roster_moves WHERE id = ?").get(Number(req.params.id)) as { id: number; user_id: number; from_crew: number | null; to_crew: number | null; rec: string | null; rec_from_area: string | null } | undefined;
+  if (!m || !m.rec) throw new HttpError(404, "That recommendation isn't there any more");
+  if (m.rec !== "pending") throw new HttpError(409, "That recommendation was already decided. Refresh the page.");
+  const name = (db.prepare("SELECT name FROM users WHERE id = ?").get(m.user_id) as { name: string } | undefined)?.name ?? "them";
+  let text = `${name} stays on the crew`;
+  db.exec("BEGIN");
+  try {
+    if (req.params.act === "deny") {
+      const back = m.from_crew != null && m.from_crew > 0 ? crewById(m.from_crew) : undefined;
+      if (back) { movePerson(w, m.user_id, back, "undo"); text = `${name} is back on ${crewName(back)}`; }
+      else if (m.from_crew === -1) { db.prepare("DELETE FROM crew_roster_people WHERE user_id = ?").run(m.user_id); text = `${name} is off the board again`; }
+      else { // from another area's "not on a crew" (or a crew that's gone): back there
+        movePerson(w, m.user_id, undefined, "undo"); db.prepare("UPDATE crew_roster_people SET area = ? WHERE user_id = ?").run(m.rec_from_area || "", m.user_id);
+        text = `${name} is back in ${m.rec_from_area || "their area"}, not on a crew`;
+      }
+    }
+    db.prepare("UPDATE crew_roster_moves SET rec = ?, rec_by = ?, rec_at = datetime('now') WHERE id = ?").run(req.params.act === "accept" ? "accepted" : "denied", w.name, m.id);
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { ok: true, text };
 }));

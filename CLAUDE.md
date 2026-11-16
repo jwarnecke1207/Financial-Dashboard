@@ -130,6 +130,9 @@ the technical background for working on the code.
   `setForeman` (every foreman pick goes through it): a pick by a login without full access, of someone whose rank isn't FOR, changes the board at
   once and adds a pending row in `crew_foreman_recs`. Full access: a box on the Crews board + attention key `frec`; Accept sets users.rank = 'FOR'
   (logAccess), Deny puts back the crew's foreman from before (`prev_foreman_id`). A newer pick or the person leaving the crew drops it.
+  Moves from another area (same day): `movePerson` lets a superintendent put anyone on their own crews, even from another area's crew or "not on a crew";
+  without full access that move is a recommendation (`crew_roster_moves.rec` = pending, `rec_from_area`), shown as "Moved in from D04" and in the same
+  box (`/move-recs`); Deny sends them back. Taking someone off another area's crew to nowhere is still refused. Attention counts both (`pendingCrewRecs`).
 - Field ticket on Time Entry (owner, 2026-11-13: "the full bore log style but no signature panel for the fcc"): `TK_GROUPS` is the form;
   `TK` keeps the answers (`TK.v`) and photos (`TK.files`) while the form shows a status card and opens the ticket in a side panel laid out
   like the bore log (plain headings, sized boxes, numbered Yes/No lines). They save with Save time; photos then go to `POST /dash/ticket-docs/

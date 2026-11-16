@@ -4511,20 +4511,30 @@ const RB = { d: null, err: '', q: '', last: null, pending: [], fore: new Map() }
 async function rbLoad() {
   try { RB.d = await api('/dash/crew-roster'); RB.err = ''; rbReplay(); } catch (e) { RB.err = e.message; }
   RB.recs = S.full && !S.previewing ? (await api('/dash/crew-roster/foreman-recs').catch(() => ({ recs: [] }))).recs : null; // foreman recommendations (full access)
+  RB.mrecs = S.full && !S.previewing ? (await api('/dash/crew-roster/move-recs').catch(() => ({ recs: [] }))).recs : null; // people moved in from another area (full access)
   rbDraw();
 }
 /* Foreman recommendations (the owner, 2026-11-16: "Let them see the change, but show it to the admin as a recommendation"): a superintendent's new
    foreman without the Foreman rank shows on the board at once; full access gets this box with small Accept (the Foreman rank on Employees) and
    Deny (the crew's old foreman back) buttons (routes/crewRoster.ts setForeman). */
 function rbRecsHtml() {
-  const R = RB.recs || [], wait = R.filter(r => r.status === 'pending'), done = R.filter(r => r.status !== 'pending'); if (!R.length) return '';
+  const R = RB.recs || [], M = RB.mrecs || [], wait = R.filter(r => r.status === 'pending'), done = R.filter(r => r.status !== 'pending'); if (!R.length && !M.length) return '';
+  const mwait = M.filter(r => r.status === 'pending'), mdone = M.filter(r => r.status !== 'pending'), all = wait.length + mwait.length;
+  const where = (a, l, fb) => a ? `${a} ${l || ''}`.trim() : fb;
+  const mline = r => `<tr><td><b>${esc(r.name)}</b>${r.ext ? ` <span class="mono small mute">#${esc(r.ext)}</span>` : ''}</td>
+    <td class="small">from <b>${esc(where(r.fa, r.fl, (r.fromArea || '') + ' (not on a crew)'))}</b><div>to <b>${esc(where(r.ta, r.tl, 'not on a crew'))}</b></div></td><td class="small">${esc(r.by || '')}<div class="mute">${utcWhen(r.at)}</div></td>
+    <td style="text-align:right;white-space:nowrap">${r.status === 'pending' ? `<button class="btn sm" data-mrec="${r.id}" data-mract="accept">Accept</button> <button class="btn sm" data-mrec="${r.id}" data-mract="deny">Deny</button>` : `<span class="pill ${r.status === 'accepted' ? 'on' : ''}">${r.status === 'accepted' ? 'Accepted' : 'Denied'}</span><div class="small mute">${esc(r.decidedBy || '')}</div>`}</td></tr>`;
   const line = r => `<tr><td><b>${esc(r.name)}</b>${r.ext ? ` <span class="mono small mute">#${esc(r.ext)}</span>` : ''}<div class="small mute">now ${esc(rankWord(r.rankBefore) || 'no rank')}</div></td>
     <td class="small">foreman of <b>${esc(r.area)} ${esc(r.label)}</b>${r.prev ? `<div class="mute">was ${esc(r.prev)}</div>` : ''}</td><td class="small">${esc(r.by || '')}<div class="mute">${utcWhen(r.at)}</div></td>
     <td style="text-align:right;white-space:nowrap">${r.status === 'pending' ? `<button class="btn sm" data-frec="${r.id}" data-fract="accept">Accept</button> <button class="btn sm" data-frec="${r.id}" data-fract="deny">Deny</button>` : `<span class="pill ${r.status === 'accepted' ? 'on' : ''}">${r.status === 'accepted' ? 'Accepted' : 'Denied'}</span><div class="small mute">${esc(r.decidedBy || '')}</div>`}</td></tr>`;
-  return `<div class="card" style="margin-bottom:12px${wait.length ? ';border:2px solid var(--warn)' : ''}"><h3 style="margin:0">Foreman recommendations ${wait.length ? `<span class="pill warn">${wait.length} waiting</span>` : ''}</h3>
-    <div class="small mute" style="margin:2px 0 8px">A superintendent made these people a crew's foreman. Accept gives them the Foreman rank on Employees (what Payroll goes by); Deny puts the crew's old foreman back.</div>
+  return `<div class="card" style="margin-bottom:12px${all ? ';border:2px solid var(--warn)' : ''}"><h3 style="margin:0">Recommendations from superintendents ${all ? `<span class="pill warn">${all} waiting</span>` : ''}</h3>
+    <div class="small mute" style="margin:2px 0 8px">The board already shows these changes. Accept keeps them; Deny undoes them.</div>
+    <h4 style="margin:10px 0 2px">New foremen</h4><div class="small mute" style="margin-bottom:6px">Accept gives them the Foreman rank on Employees (what Payroll goes by); Deny puts the crew's old foreman back.</div>
     ${wait.length ? `<div class="tablewrap"><table><tbody>${wait.map(line).join('')}</tbody></table></div>` : '<div class="small">Nothing waiting.</div>'}
-    ${done.length ? `<details style="margin-top:8px"><summary class="small" style="cursor:pointer">Decided in the last 14 days (${done.length})</summary><div class="tablewrap"><table><tbody>${done.map(line).join('')}</tbody></table></div></details>` : ''}</div>`;
+    ${done.length ? `<details style="margin-top:6px"><summary class="small" style="cursor:pointer">Decided in the last 14 days (${done.length})</summary><div class="tablewrap"><table><tbody>${done.map(line).join('')}</tbody></table></div></details>` : ''}
+    <h4 style="margin:14px 0 2px">People moved in from another area</h4><div class="small mute" style="margin-bottom:6px">A superintendent put them on one of their crews. Deny sends them back where they were.</div>
+    ${mwait.length ? `<div class="tablewrap"><table><tbody>${mwait.map(mline).join('')}</tbody></table></div>` : '<div class="small">Nothing waiting.</div>'}
+    ${mdone.length ? `<details style="margin-top:6px"><summary class="small" style="cursor:pointer">Decided in the last 14 days (${mdone.length})</summary><div class="tablewrap"><table><tbody>${mdone.map(mline).join('')}</tbody></table></div></details>` : ''}</div>`;
 }
 function rbLocalMove(uid, crewId, person) {
   const d = RB.d; let p = null, from = null;
@@ -4559,7 +4569,7 @@ function rbDraw() {
   const d = RB.d, q = RB.q.toLowerCase(), hit = p => q && (p.name.toLowerCase().includes(q) || String(p.ext).includes(q));
   const role = (p, c) => { const f = c && c.foremanId === p.uid; return [f && !/fore?m[ae]n/i.test(p.position) ? 'Foreman' : '', p.position, p.equip].filter(Boolean).join(' · '); };
   const bar = (p, c, ed) => `<div class="rb-bar${c && c.foremanId === p.uid ? ' rb-fore' : ''}${hit(p) ? ' rb-hit' : ''}" data-rbp="${p.uid}">${ed ? '<span class="rb-grip" title="Drag to another crew" aria-hidden="true">⠿</span>' : ''}
-    <div class="rb-who"><b>${esc(p.name)}${p.ext ? ` <span class="mono mute small" style="font-weight:400">#${esc(p.ext)}</span>` : ''}</b>${role(p, c) ? `<small>${esc(role(p, c))}</small>` : ''}${c && c.rec?.status === 'pending' && c.rec.uid === p.uid && c.foremanId === p.uid ? '<small style="color:var(--warn)">New foreman: waiting for the office to approve</small>' : ''}${p.notes ? `<small>${esc(p.notes)}</small>` : ''}${p.off ? '<small style="color:var(--bad)">Not active on the dashboard</small>' : ''}</div>
+    <div class="rb-who"><b>${esc(p.name)}${p.ext ? ` <span class="mono mute small" style="font-weight:400">#${esc(p.ext)}</span>` : ''}</b>${role(p, c) ? `<small>${esc(role(p, c))}</small>` : ''}${c && c.rec?.status === 'pending' && c.rec.uid === p.uid && c.foremanId === p.uid ? '<small style="color:var(--warn)">New foreman: waiting for the office to approve</small>' : ''}${p.movedFrom ? `<small style="color:var(--warn)">Moved in from ${esc(p.movedFrom)}: waiting for the office to approve</small>` : ''}${p.notes ? `<small>${esc(p.notes)}</small>` : ''}${p.off ? '<small style="color:var(--bad)">Not active on the dashboard</small>' : ''}</div>
     ${ed ? `<button class="btn sm" data-rbmenu="${p.uid}" data-crew="${c ? c.id : ''}" aria-label="Move ${esc(p.name)}">Move</button>` : ''}</div>`;
   const card = c => `<div class="rb-crew" data-rbc="${c.id}" data-rbedit="${c.edit ? 1 : 0}"><div class="rb-head"><b>${esc(c.label)}</b>${c.bc ? `<span class="pill" title="Their BC number on the Lineup">${esc(c.bc)}</span>` : ''}<span class="small mute">${c.people.length} ${c.people.length === 1 ? 'person' : 'people'}</span><span style="flex:1"></span>${c.edit ? `<button class="btn sm" data-rbcrew="${c.id}">Crew</button>` : ''}</div>
     ${c.rec?.status === 'denied' ? `<div class="small" style="color:var(--bad)">${esc((c.people.find(p => p.uid === c.rec.uid) || {}).name || 'The new')} as foreman was not approved by ${esc(c.rec.by || 'the office')}</div>` : ''}${c.foremanId == null && c.people.length ? '<div class="small" style="color:var(--warn)">No foreman picked: open Crew to pick one</div>' : ''}${c.people.map(p => bar(p, c, c.edit)).join('') || `<div class="small mute">Nobody on this crew${c.edit ? ': drag someone here' : ''}.</div>`}</div>`;
@@ -4576,7 +4586,12 @@ function rbDraw() {
       <div class="rb-crew rb-tray" data-rbc="none" data-rbedit="${d.edit ? 1 : 0}">${d.tray.map(p => bar(p, null, d.edit)).join('') || '<div class="small mute">Drag someone here to take them off their crew.</div>'}</div>` : ''}
     ${d.edit ? rbTodo(d) : ''}
     ${rbDirty() ? `<div class="rb-savebar"><b>${rbDirty()} change${rbDirty() === 1 ? '' : 's'} not saved yet</b><span style="flex:1"></span><button class="btn" data-rbcancel>Cancel</button><button class="btn pri" data-rbsave>Save</button></div>` : ''}`;
-  if (!d.own && RB.recs?.length) el.insertAdjacentHTML('afterbegin', rbRecsHtml());
+  if (!d.own && (RB.recs?.length || RB.mrecs?.length)) el.insertAdjacentHTML('afterbegin', rbRecsHtml());
+  el.querySelectorAll('[data-mrec]').forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    try { const r = await api(`/dash/crew-roster/move-recs/${b.dataset.mrec}/${b.dataset.mract}`, { method: 'POST' }); toast(r.text); } catch (e) { toast(e.message); b.disabled = false; return; }
+    rbLoad();
+  });
   el.querySelectorAll('[data-frec]').forEach(b => b.onclick = async () => {
     b.disabled = true;
     try { const r = await api(`/dash/crew-roster/foreman-recs/${b.dataset.frec}/${b.dataset.fract}`, { method: 'POST' }); toast(r.text); if (b.dataset.fract === 'accept') reloadLists().catch(() => {}); } catch (e) { toast(e.message); b.disabled = false; return; }
@@ -4630,7 +4645,7 @@ function rbCrewDrawer(id) {
   const dr = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(c.area)} · ${esc(c.label)}</h3><div class="small mute">${c.people.length} ${c.people.length === 1 ? 'person' : 'people'}${c.bc ? ' · ' + esc(c.bc) + ' on the Lineup' : ''}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
     <label class="f" style="margin-top:12px">Crew name<input id="rb-cname" value="${esc(c.label)}" maxlength="60"></label><button class="btn sm" id="rb-cname-save" style="margin-top:6px">Save the name</button>
     <label class="f" style="margin-top:14px">Foreman <span class="small mute">(press Save on the board after)</span><select id="rb-cfore"><option value="">No foreman</option>${c.people.map(p => `<option value="${p.uid}"${p.uid === c.foremanId ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
-    <label class="f" style="margin-top:14px">Add someone to this crew<input id="rb-cadd" list="rb-emps" placeholder="Type a name or employee #"></label>${rbEmpList()}<button class="btn sm" id="rb-cadd-go" style="margin-top:6px">Add</button>
+    <label class="f" style="margin-top:14px">Add someone to this crew <span class="small mute">(anyone, even from another area's crew: the office sees that as a recommendation)</span><input id="rb-cadd" list="rb-emps" placeholder="Type a name or employee #"></label>${rbEmpList()}<button class="btn sm" id="rb-cadd-go" style="margin-top:6px">Add</button>
     <div class="small mute" style="margin-top:4px">Someone already on another crew moves here.</div>
     ${c.people.length ? '' : '<div style="margin-top:16px"><button class="btn danger" id="rb-cdel">Take this crew off the board</button></div>'}`);
   bindDrawer(dr);

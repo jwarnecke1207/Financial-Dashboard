@@ -1,6 +1,6 @@
 import express, { Router } from "express";
 import { reviewsPay, pendingEditCount } from "../editReview";
-import { pendingForemanRecs } from "./crewRoster";
+import { pendingCrewRecs } from "./crewRoster";
 import { db, jobArea } from "../db";
 import { whoIs, can, unlimited, seesMoney, Who, requestCompanyName } from "../access";
 import { logAccess } from "../accessLog";
@@ -43,7 +43,7 @@ export const ATT_CATS: { id: string; label: string; keys: string[] }[] = [
   { id: "permits", label: "Permits: expedite, new requests, expiring, assigned to me", keys: ["rush", "newreq", "expiring", "mine"] },
   { id: "preq", label: "Updates on permits I asked for", keys: ["preq"] },
   { id: "jobreq", label: "Job requests", keys: ["jrmiss", "jrnew", "jrback"] },
-  { id: "frec", label: "Foreman recommendations from the crew board", keys: ["frec"] },
+  { id: "frec", label: "Crew board recommendations (foremen, people from another area)", keys: ["frec"] },
   { id: "inbox", label: "Document Inbox and emailed reports", keys: ["rep", "repf", "inbox"] },
   { id: "bore", label: "Bore logs to approve or fix", keys: ["boreok", "boreback"] },
   { id: "bids", label: "Bids due this week", keys: ["bids"] },
@@ -133,7 +133,7 @@ function itemsFor(w: Who): Item[] {
 
   // Foreman recommendations from the crew board (crewRoster.ts; the owner, 2026-11-16): full access accepts or denies them
   if (w.full) add(() => {
-    const n = pendingForemanRecs(); if (n) out.push({ key: "frec", n, go: "crews", tone: "warn", text: `${plural(n, "foreman recommendation")} from the crew board waiting for you to accept or deny.` });
+    const n = pendingCrewRecs(); if (n) out.push({ key: "frec", n, go: "crews", tone: "warn", text: `${plural(n, "recommendation")} from the crew board (foremen, people moved in from another area) waiting for you to accept or deny.` });
   });
 
   // Permits: expedites, new requests to look at, permits about to expire, the ones assigned to you (their areas)
