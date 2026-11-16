@@ -206,7 +206,7 @@ the technical background for working on the code.
   set/lock/reset logged with logAccess. Typing it gives a pass (auth.ts `signPinPass`, 4 h, stops on reset/lock) sent as X-Bobcat-Pin by the page's fetch
   wrapper (`PIN.pass`), dropped when they leave (go/showLanding/signOut). Server: `needPin(area)` on the area's router (index.ts) + `pinUnlocked(uid)`
   (Legal's reach in access.ts needs it too). Pages with a PIN: `PIN_AREAS` = Legal (the whole company: `chooseCompany` asks; the incident panel's Legal
-  box has Type your PIN; Legal's Home tiles show only inside Legal). A new PIN page: a PIN_AREAS entry, needPin on its router, the page asks with
+  box has Type your PIN; Legal's Home tiles show only inside Legal) and Bids (owner 2026-11-16; MODULES `pin: 'bids'`, go() asks; Home's Upcoming bids tile shows a lock). One PIN per login opens them all. A new PIN page: a PIN_AREAS entry, needPin on its router, the page asks with
   `pinAsk(area)`, and anything else that calls its router must handle `e.pin`. Access test checks no PIN = 423, someone else's pass, the lock, the reset.
 - Buttons (owner, 2026-11-12): anything that does something is a button (`btn sm`, or `<a href="#" class="btn sm">`), never an
   underlined text link; plain links are only for names and numbers you open (a job number, a person). Side by side, no dots between.

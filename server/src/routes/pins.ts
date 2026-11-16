@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from "express";
 import { db } from "../db";
 import { HttpError } from "../shared";
 import { hashPassword, verifyPassword, signPinPass, pinUnlocked } from "../auth";
-import { isArchitect, canLegal } from "../access";
+import { isArchitect, canLegal, whoIs, can, seesMoney } from "../access";
 import { logAccess } from "../accessLog";
 
 /*
@@ -15,11 +15,13 @@ import { logAccess } from "../accessLog";
       as they leave; the server answers a PIN page only with the pass (needPin), so it can't be skipped by going round the screen;
     - 5 wrong tries in a row locks it; only the Architect resets it (Logins, the person's panel), and they choose a new one next time;
     - every set, lock and reset goes on the person's History (logAccess). The PIN itself is never shown or logged.
-  The pages with a PIN: PIN_AREAS (Legal: its own pages, and Safety's pages inside Legal, access.ts LEGAL_REACH).
+  The pages with a PIN: PIN_AREAS (Legal: its own pages, and Safety's pages inside Legal, access.ts LEGAL_REACH; Bids: the owner, 2026-11-16
+  "add the PIN to the Bid page"). The same PIN opens each of them.
 */
 export const PIN_TRIES = 5;
 export const PIN_AREAS: Record<string, { label: string; who: (uid: number) => boolean }> = {
   legal: { label: "Legal", who: canLegal },
+  bids: { label: "Bids", who: (uid) => { const w = whoIs(uid); return !!w && can(w, "bids") && seesMoney(w); } },
 };
 db.exec(`CREATE TABLE IF NOT EXISTS user_pins (
   user_id INTEGER PRIMARY KEY, pin_hash TEXT, fails INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0, set_at TEXT, locked_at TEXT

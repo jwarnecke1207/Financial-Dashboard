@@ -131,8 +131,9 @@ function routesOf(app: any): R[] {
 /* ---- sign-ins and asking ---- */
 const jwt = require("jsonwebtoken");
 const tok = (key: string) => jwt.sign({ id: ids[key], name: key, username: key, role: ["owner", "admin2", "off", "gone"].includes(key) ? "admin" : "employee", amr: "mfa" }, "dev-only-secret-change-me");
+const PASS: Record<string, string> = {}; // each login's page PIN pass (routes/pins.ts: Bids, Legal), sent with every question unless the check says otherwise
 async function ask(method: string, p: string, key: string | null, co = "", body?: unknown, extra: Record<string, string> = {}) {
-  const h: Record<string, string> = { ...extra }; if (key) h.Authorization = "Bearer " + tok(key); if (co) h["X-Bobcat-Company"] = encodeURIComponent(co);
+  const h: Record<string, string> = { ...(key && PASS[key] ? { "X-Bobcat-Pin": PASS[key] } : {}), ...extra }; if (key) h.Authorization = "Bearer " + tok(key); if (co) h["X-Bobcat-Company"] = encodeURIComponent(co);
   if (body !== undefined) h["Content-Type"] = "application/json";
   try {
     const r = await fetch(BASE + p, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30000) });
@@ -162,6 +163,15 @@ const fail = (s: string) => { fails.push(s); };
     const a = await ask(r.method, p, null, "", r.method === "GET" ? undefined : {});
     if (a.status !== 401) fail(`No sign-in: ${r.method} ${r.path} answered ${a.status} instead of 401`);
   }
+
+  // page PINs (Bids, Legal): Bids refuses without one; then each login that opens Bids chooses one, and its pass goes with every question below
+  { const a = await ask("GET", "/dash/bids", "estimator", ""); if (a.status !== 423) fail(`Bids opened without a PIN (${a.status})`); }
+  for (const L of LOGINS) { const r = await ask("POST", "/dash/pin/set", L.key, "", { area: "bids", pin: "4321" }); try { PASS[L.key] = String(JSON.parse(r.text).pass || ""); } catch { /* no Bids for them */ } }
+  { const r = await ask("POST", "/dash/pin/set", "owner", "", { area: "bids", pin: "4321" }); try { PASS.owner = String(JSON.parse(r.text).pass || ""); } catch { /* checked below */ } }
+  if (!PASS.estimator || !PASS.admin2) fail("Logins with Bids couldn't choose a PIN");
+  if (PASS.permits) fail("A login without Bids (or Money) chose a Bids PIN");
+  { const a = await ask("GET", "/dash/bids", "estimator", ""); if (a.status !== 200) fail(`Bids didn't open with the PIN (${a.status})`); }
+  { const a = await ask("GET", "/dash/bids", "admin2", "", undefined, { "X-Bobcat-Pin": PASS.estimator }); if (a.status !== 423) fail(`Someone else's PIN pass opened Bids (${a.status})`); }
 
   // 2. every login, every page, every company it could pick: no markers it shouldn't see, no server errors
   const seen: Record<string, Set<string>> = {};
@@ -234,12 +244,13 @@ const fail = (s: string) => { fails.push(s); };
   await mustRefuse("Full access (not given RoboBid) building a model", "POST", "/dash/models/build", "admin2", "", { spec: { title: "x", route: [[30, -97], [30.001, -97.001]] } });
   // Legal: the Architect sees it; full access not given it can't open it, give it, or see the Legal company; a login given it can
   // ... and only with a PIN typed (routes/pins.ts, the owner 2026-11-16): none = refused; 5 wrong = locked, its pass stops; the Architect resets it
-  const pinOf = async (key: string) => { const r = await ask("POST", "/dash/pin/set", key, "", { area: "legal", pin: "4321" }); try { return String(JSON.parse(r.text).pass || ""); } catch { return ""; } };
-  { const a = await ask("GET", "/dash/legal/injuries", "owner", "Legal"); if (a.status !== 423 || /CANARY-LEGAL/.test(a.text)) fail(`Legal opened without a PIN (${a.status})`); }
+  const pinOf = async (key: string) => { let r = await ask("POST", "/dash/pin/set", key, "", { area: "legal", pin: "4321" }); if (r.status === 409) r = await ask("POST", "/dash/pin/check", key, "", { area: "legal", pin: "4321" }); try { return String(JSON.parse(r.text).pass || ""); } catch { return ""; } };
+  const NOPIN = { "X-Bobcat-Pin": "" };
+  { const a = await ask("GET", "/dash/legal/injuries", "owner", "Legal", undefined, NOPIN); if (a.status !== 423 || /CANARY-LEGAL/.test(a.text)) fail(`Legal opened without a PIN (${a.status})`); }
   const ownerPass = await pinOf("owner"); if (!ownerPass) fail("The Architect couldn't choose a PIN");
   for (const p of ["/dash/legal/injuries", "/dash/legal/cas"]) { const a = await ask("GET", p, "owner", "Legal", undefined, { "X-Bobcat-Pin": ownerPass }); if (a.status !== 200 || !/CANARY-LEGAL/.test(a.text)) fail(`The Architect couldn't open ${p} with their PIN (${a.status}): the Legal checks prove nothing`); }
   { const a = await ask("GET", "/dash/legal/injuries", "admin2", "Legal", undefined, { "X-Bobcat-Pin": ownerPass }); if (a.status === 200 || /CANARY-LEGAL/.test(a.text)) fail("Someone else's PIN pass opened Legal"); }
-  { const a = await ask("POST", "/dash/pin/set", "owner", "", { area: "legal", pin: "1111" }); if (a.status !== 409) fail(`A PIN could be chosen again without a reset (${a.status})`); }
+  { const a = await ask("POST", "/dash/pin/set", "owner", "", { area: "legal", pin: "1111" }, NOPIN); if (a.status !== 409) fail(`A PIN could be chosen again without a reset (${a.status})`); }
   for (let i = 0; i < 5; i++) await ask("POST", "/dash/pin/check", "owner", "", { area: "legal", pin: "0000" });
   { const a = await ask("POST", "/dash/pin/check", "owner", "", { area: "legal", pin: "4321" }); if (a.status !== 423) fail(`5 wrong PINs didn't lock it (${a.status})`); }
   { const a = await ask("GET", "/dash/legal/cas", "owner", "Legal", undefined, { "X-Bobcat-Pin": ownerPass }); if (a.status !== 423) fail(`A locked PIN's pass still opened Legal (${a.status})`); }
@@ -252,7 +263,7 @@ const fail = (s: string) => { fails.push(s); };
   await mustRefuse("Full access (not the Architect) giving Legal to someone", "PUT", "/dash/legal/people", "admin2", "", { id: ids.emp, give: true });
   for (const [k, want] of [["admin2", false], ["owner", true]] as [string, boolean][]) { const m = await ask("GET", "/dash/me", k, ""); if ((JSON.parse(m.text).companies || []).includes("Legal") !== want) fail(`${k}: Legal ${want ? "missing from" : "shown on"} Choose a company`); }
   { const { db } = await import("../src/db"); db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legal_users', ?)").run(JSON.stringify([ids.emp]));
-    const g0 = await ask("GET", "/dash/legal/injuries", "emp", "Legal"); if (g0.status !== 423) fail(`A login given Legal opened it without a PIN (${g0.status})`);
+    const g0 = await ask("GET", "/dash/legal/injuries", "emp", "Legal", undefined, { "X-Bobcat-Pin": "" }); if (g0.status !== 423) fail(`A login given Legal opened it without a PIN (${g0.status})`);
     const g = await ask("GET", "/dash/legal/injuries", "emp", "Legal", undefined, { "X-Bobcat-Pin": await pinOf("emp") }); if (g.status !== 200 || !/CANARY-LEGAL/.test(g.text)) fail(`A login given Legal couldn't open its injury cases with their PIN (${g.status})`);
     const m = await ask("GET", "/dash/me", "emp", ""); if (!(JSON.parse(m.text).companies || []).includes("Legal")) fail("A login given Legal doesn't see Legal on Choose a company");
     db.prepare("DELETE FROM meta WHERE key = 'legal_users'").run(); }

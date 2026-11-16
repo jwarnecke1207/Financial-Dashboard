@@ -565,7 +565,7 @@ async function pinAsk(area) {
     const keys = e => { if (e.key === 'Escape') { e.stopPropagation(); close(false); } };
     const close = ok => { lay.remove(); document.removeEventListener('keydown', keys, true); done(ok); };
     const draw = () => {
-      const t = { choose: [`Choose a PIN for ${st.label}`, `Pick 4 numbers. You'll type them every time you open ${st.label}.`], again: ['Type it again', 'The same 4 numbers, to be sure.'],
+      const t = { choose: [`Choose a PIN for ${st.label}`, `Pick 4 numbers. You'll type them every time you open ${st.label}, and every page that asks for a PIN.`], again: ['Type it again', 'The same 4 numbers, to be sure.'],
         type: [`${st.label} needs your PIN`, 'Type your 4 numbers.'], locked: ['Your PIN is locked', 'It was typed wrong 5 times. Ask the owner to reset it, then choose a new one.'] }[mode];
       lay.innerHTML = `<div class="pin-card"><div style="font-size:26px" aria-hidden="true">&#128274;</div><h2>${esc(t[0])}</h2><p class="small mute" style="margin:0">${esc(t[1])}</p>
         ${mode === 'locked' ? '' : '<input class="pin-in" id="pin-in" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="PIN, 4 numbers">'}
@@ -1363,8 +1363,10 @@ function go(id, back) {
   if ((S.view?.unsaved?.() || fieldsWaiting()) && id !== S.view?.id) { if (!S.leaveArmed) { S.leaveArmed = true; toast('Some changes aren\'t saved yet. Press Save (or Cancel), or go again to leave without saving.'); return; } S.view.discard?.(); } S.leaveArmed = false;
   S.navBack = !!back || !!S.keepFilters; S.keepFilters = false; // going back to a page keeps the filters it had (the owner, 2026-11-11); opening it fresh sets them as usual; a Needs-your-attention line sets them (keepFilters)
   if (id === 'access') id = 'logins'; // the Access page was folded into Logins (2026-11-10): old links and bookmarks
-  if (PIN.area === 'legal' && S.company !== LEGAL_CO) pinDrop(); // (a PIN typed in an incident's Legal box: gone once they move on)
   const ok = allowedModules(); if (!ok.includes(id)) id = ok[0];
+  { const pa = MODULES.find(m => m.id === id)?.pin || (S.company === LEGAL_CO ? 'legal' : ''); // the page's PIN (pins.ts PIN_AREAS); Legal: the whole company (chooseCompany)
+    if (PIN.area && PIN.area !== pa) pinDrop(); // (left the page: the next visit asks again; a PIN typed in an incident's Legal box goes once they move on)
+    if (pa && pa !== 'legal' && !PIN.pass) { pinAsk(pa).then(y => y ? go(id, back) : !$('#body') && go(ok.find(x => !MODULES.find(m => m.id === x)?.pin) || 'overview')); return; } }
   // remember where you were before going somewhere else (the same page, job or person again isn't a new place)
   let moved = false;
   if (!back && NAV.cur && id && !(NAV.cur.id === id && (id !== 'job' || NAV.cur.job === S.jobPage) && (id !== 'employee' || NAV.cur.emp === S.empPage) && (id !== 'customer' || NAV.cur.cust === S.custPage))) {
@@ -1610,7 +1612,7 @@ const HT_SRC = {
   oq: () => oqData(),
   pmlist: () => api('/dash/permits'),
   lk: () => api('/dash/leaks/timing'),
-  bid: () => api('/dash/bids'),
+  bid: () => api('/dash/bids').catch(e => e.pin ? { locked: true, rows: [] } : Promise.reject(e)), // (Bids has a PIN: the tile shows a lock)
   tcp: () => fetch('/dash/tcp', { headers: { Authorization: 'Bearer ' + S.token, 'X-Bobcat-Company': encodeURIComponent('Poly Distribution') } }).then(r => r.ok ? r.json() : Promise.reject(new Error('Traffic control'))),
   bore: () => fetch('/dash/bore-logs?lite=1', { headers: { Authorization: 'Bearer ' + S.token, 'X-Bobcat-Company': encodeURIComponent('Poly Distribution') } }).then(r => r.ok ? r.json() : Promise.reject(new Error('Bore logs'))), // (just what the tiles need: no rods; the owner, 2026-11-13: faster Home)
 };
@@ -1709,7 +1711,7 @@ const HT = [
      last day worked, for leaks last worked in the 90 days; the rest is behind it (leakTiming) */
   { id: 'lk_days', g: 'Jobs', label: 'Days to finish a leak', ok: () => may('jobs'), src: 'lk', get: d => { const r = lkRecent(d); const a = lkAvg(r.map(x => x.ours)); return { v: a == null ? '—' : a.toFixed(1), sub: r.length ? `average, leak sheet to last day worked · ${r.length} leak${r.length === 1 ? '' : 's'}, last 90 days` : 'no leaks finished in the last 90 days' }; }, open: () => leakTiming() },
   /* upcoming bids (the owner, 2026-11-10): open bids due from today on, soonest first; tap one to open it on Bids */
-  { id: 'bid_up', g: 'Jobs', label: 'Upcoming bids', ok: () => may('bids') && seesMoney(), src: 'bid', get: d => { const L = bidUpcoming(d), late = d.rows.filter(b => b.status === 'open' && b.bid_date && b.bid_date < TODAY).length, n = L[0];
+  { id: 'bid_up', g: 'Jobs', label: 'Upcoming bids', ok: () => may('bids') && seesMoney(), src: 'bid', get: d => { if (d.locked) return { v: '🔒', sub: 'open Bids and type your PIN' }; const L = bidUpcoming(d), late = d.rows.filter(b => b.status === 'open' && b.bid_date && b.bid_date < TODAY).length, n = L[0];
       return { v: L.length, sub: (n ? `next: ${n.name}, ${bidDay(n.bid_date)}${n.bid_time ? ' ' + n.bid_time : ''}` : 'none due') + (late ? ` · ${late} past due` : ''), tone: L.some(b => b.bid_date === TODAY) ? 'var(--warn)' : '' }; }, open: () => { bdq.view = 'board'; go('bids'); } }, // amber: one is due today
   { id: 'bl_week', g: 'Bore Logs', label: 'Bores this week', ok: () => may('borelogs'), src: 'bore', get: d => { const wk = blWeek(), l = d.logs.filter(b => b.status !== 'void' && (b.log_date || '') >= wk); return { v: l.length, sub: `${l.reduce((t, b) => t + boreFt(b), 0).toLocaleString()} ft` }; }, open: () => htIn('Poly Distribution', 'borelogs', () => Object.assign(bq, { when: 'week', status: '', q: '', foreman: '' })) },
   ...[['week', 'this week'], ['month', 'this month'], ['year', 'this year']].map(([p, l]) => ({ id: 'bl_ft_' + p, g: 'Bore Logs', label: `Bore footage ${l}`, ok: () => may('borelogs'), src: 'bore',
@@ -1821,7 +1823,7 @@ async function leakTiming() {
 const lkRecent = d => (d?.rows || []).filter(x => x.ours != null && x.last >= addDays(TODAY, -90));
 const lkAvg = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((t, x) => t + x, 0) / v.length : null; };
 const HT_LIST = {
-  bid_up: { src: 'bid', head: ['Bid', 'Due', 'Have'], rows: d => bidUpcoming(d).map(b => ({ c: [htLink(b.name, [b.location, b.work].filter(Boolean).join(' · ').slice(0, 90)), `${bidDay(b.bid_date)}${b.bid_time ? ' ' + esc(b.bid_time) : ''}`, `${b.has_scope ? '✓' : '·'} Scope ${b.has_prints ? '✓' : '·'} Prints`], go: () => { bdq.view = 'board'; bdq.open = b.id; go('bids'); } })) },
+  bid_up: { src: 'bid', head: ['Bid', 'Due', 'Have'], rows: d => d.locked ? [] : bidUpcoming(d).map(b => ({ c: [htLink(b.name, [b.location, b.work].filter(Boolean).join(' · ').slice(0, 90)), `${bidDay(b.bid_date)}${b.bid_time ? ' ' + esc(b.bid_time) : ''}`, `${b.has_scope ? '✓' : '·'} Scope ${b.has_prints ? '✓' : '·'} Prints`], go: () => { bdq.view = 'board'; bdq.open = b.id; go('bids'); } })) },
   lk_days: { src: 'lk', head: ['Leak', 'Received', 'Days'], rows: d => lkRecent(d).sort((a, b) => b.ours - a.ours).map(x => ({ c: [htLink(x.descr || x.job, `${x.job}${x.leakNo ? ' · leak ' + x.leakNo : ''}`), fmtD(x.received), `${x.ours}`], go: () => openJob(x.job) })) },
   hrs_wk: { head: ['Person', 'Hours'], rows: () => htPeople(htWeek().wk) }, hrs_lw: { head: ['Person', 'Hours'], rows: () => htPeople(htWeek().pw) },
   crew_wk: { head: ['Person', 'Hours'], rows: () => htPeople(htWeek().wk) }, jobs_wk: { head: ['Job', 'Hours'], rows: () => htPeople(htWeek().wk, 'job') },
@@ -6867,7 +6869,7 @@ async function bidUpload(id, f) {
   const j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || 'Upload failed'); return j.id;
 }
 MODULES.push({
-  id: 'bids', label: 'Bids', title: 'Bids', sub: 'The bid schedule: what is due and when, each job packet, and how the bids came out.',
+  id: 'bids', pin: 'bids', label: 'Bids', title: 'Bids', sub: 'The bid schedule: what is due and when, each job packet, and how the bids came out.',
   mount(root) {
     $('#head-actions').innerHTML = '<button class="btn" id="bd-pdf" title="One page of the open bids due from today on, to print or send">🖨 Print upcoming bids</button> ' + (may('bids', 'edit') ? '<button class="btn" id="bd-imp" title="The Bid Schedule workbook (Active, Submitted Jobs). Rows already here, and anything before 7/4/2025, are skipped.">Upload</button><input type="file" id="bd-impf" accept=".xlsx,.xls" hidden> <button class="btn pri" id="bd-new">+ New bid</button>' : '');
     root.innerHTML = `<div class="kpis" id="bd-k"></div>

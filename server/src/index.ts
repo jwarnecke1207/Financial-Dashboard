@@ -119,7 +119,7 @@ app.use("/dash/report-export", reportExportRouter); // Download reports (full ac
 app.use("/dash/job-requests", requireAuth, permitCoScope, jobRequestsRouter); // new jobs sent in by supers, entered by the office (2026-11-10)
 app.use("/dash/email-reports", requireAuth, reportsRouter); // reports emailed to the Document Inbox (its Reports tab, 2026-11-11)
 app.use("/dash/attention", requireAuth, permitCoScope, attentionRouter); // "Needs your attention" on Home (2026-11-11); in the page's company like permits
-app.use("/dash/bids", requireAuth, requireMoney, bidsRouter); // the bid schedule and job packets (2026-11-10)
+app.use("/dash/bids", requireAuth, requireMoney, needPin("bids"), bidsRouter); // the bid schedule and job packets (2026-11-10)
 app.use("/dash/inbox", requireAuth, requireMoney, inboxRouter);
 app.use("/dash/ask", requireAuth, askRouter); // Ask the dashboard (agent/ask.ts): each look-up checks the asker's own access
 app.use("/dash/approval", requireAuth, approvalRouter);
