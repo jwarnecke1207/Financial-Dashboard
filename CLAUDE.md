@@ -197,8 +197,9 @@ the technical background for working on the code.
   (by page id: tile labels / Home `.ht-l` / column titles -> a short note; "re:" keys are patterns), applied by `helpScan` with the tiles/columns
   watch: a CSS-only "i" (`.hlp`, no text, so saved tile and column layouts keep their keys), hover to read, tap the i on a phone. A new tile or
   column that's calculated or from an upload gets a HELP note. Never on the OQ pages (`HELP_NO`: no data sources on OQ screens).
-- Legal Home (owner, 2026-11-16): `legalhome`, Legal's first page: tiles to act on + charts (chCols/chRank) from `GET /dash/legal/home` (legal.ts,
-  `ratesFor` shared with Injury rates).
+- Legal's Home (owner, 2026-11-16: called "Home", arrangeable like the others): `legalhome`, Legal's first page = a Home grid (`homeTileRow(el, 'legal')`)
+  of HT tiles lg_* and charts ch_lg_* (group Legal, ok = S.canLegal, src `legal` = `GET /dash/legal/home`; `ratesFor` shared with Injury rates). Its
+  layout is saved apart from the main Home: `PUT /dash/me/tiles {home:'legal'}` -> users.tile_prefs['home:legal'] (`htSave`); standard = HT_STD.legal.
 - Buttons (owner, 2026-11-12): anything that does something is a button (`btn sm`, or `<a href="#" class="btn sm">`), never an
   underlined text link; plain links are only for names and numbers you open (a job number, a person). Side by side, no dots between.
 - Colors are CSS variables in three theme blocks (light, dark media query, `[data-theme=dark]`); add new ones to all three.

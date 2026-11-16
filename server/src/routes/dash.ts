@@ -1539,8 +1539,10 @@ dashRouter.put("/me/nav", wrap((req) => {
 
 /** The tiles a person picked for their Home, in order (the user asked 2026-11-06: each person customizes their own); null = the standard ones. */
 dashRouter.put("/me/tiles", wrap((req) => {
-  const c = ctxOf(req), t = req.body?.tiles;
-  if (t === null) { db.prepare("UPDATE users SET home_tiles = NULL WHERE id = ?").run(c.id); return { ok: true, tiles: null }; }
+  const c = ctxOf(req), t = req.body?.tiles, legal = req.body?.home === "legal"; // Legal's Home keeps its own layout (users.tile_prefs["home:legal"])
+  const prefs = () => ((r) => { try { const v = JSON.parse(r?.t || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })(db.prepare("SELECT tile_prefs AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined);
+  const putLegal = (v: unknown) => { const p = prefs(); if (v == null) delete p["home:legal"]; else p["home:legal"] = v; db.prepare("UPDATE users SET tile_prefs = ? WHERE id = ?").run(Object.keys(p).length ? JSON.stringify(p) : null, c.id); };
+  if (t === null) { if (legal) putLegal(null); else db.prepare("UPDATE users SET home_tiles = NULL WHERE id = ?").run(c.id); return { ok: true, tiles: null }; }
   if (!Array.isArray(t)) throw new HttpError(400, "Pick the tiles");
   // a tile is { i: id, x, y, w, h } on Home's 12-column grid (x/y left out: placed at the bottom); older saves are "id" or "id.size"
   const n = (v: unknown, lo: number, hi: number) => (Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi ? (v as number) : undefined);
@@ -1552,7 +1554,7 @@ dashRouter.put("/me/tiles", wrap((req) => {
     const it: Record<string, unknown> = { i, w: n(o.w, 1, 12) ?? 3, h: n(o.h, 1, 12) ?? 1 }, X = n(o.x, 0, 11), Y = n(o.y, 0, 400); if (X !== undefined && Y !== undefined) { it.x = X; it.y = Y; }
     out.push(it);
   }
-  db.prepare("UPDATE users SET home_tiles = ? WHERE id = ?").run(JSON.stringify(out), c.id);
+  if (legal) putLegal(out); else db.prepare("UPDATE users SET home_tiles = ? WHERE id = ?").run(JSON.stringify(out), c.id);
   return { ok: true, tiles: out };
 }));
 
