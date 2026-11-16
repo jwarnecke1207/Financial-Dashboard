@@ -7470,7 +7470,14 @@ MODULES.push({
   },
   csv() {
     const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = [['When (UTC)', 'Changed by', 'Person', 'Date', 'Job', 'What changed', 'How'], ...this.shown().map(r => [r.at, r.by, r.emp, r.date, r.job, tcWhat(r), r.how])];
+    // one row per change, with From and To side by side, the time in Central (the owner, 2026-11-16: "is it easy to read?")
+    const when = at => { const d = new Date(String(at).replace(' ', 'T') + 'Z'); return isNaN(d) ? String(at || '') : d.toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(',', ''); };
+    const rows = [['When (Central time)', 'Changed by', 'Person', 'Date of the line', 'Job', 'What changed', 'From', 'To', 'How']];
+    for (const r of this.shown()) {
+      const line = [when(r.at), r.by, r.emp, r.date ? fmtD(r.date) : '', r.job];
+      if (r.kind === 'delete') rows.push([...line, 'Deleted the line', r.changes.filter(c => c[1] !== '' && c[1] != null).map(c => `${c[0]} ${tcVal(c[0], c[1])}`).join(', '), '', r.how]);
+      else for (const c of r.changes) rows.push([...line, c[0], tcVal(c[0], c[1]), tcVal(c[0], c[2]), r.how]);
+    }
     saveBlob(new Blob(['﻿' + rows.map(x => x.map(q).join(',')).join('\r\n')], { type: 'text/csv' }), `time-changes-${tcq.from}-to-${tcq.to}.csv`);
   },
 });
