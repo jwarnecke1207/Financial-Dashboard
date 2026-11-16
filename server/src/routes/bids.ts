@@ -54,6 +54,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_bid_files ON bid_files(bid_id);
 `);
 
+/* Work up complete (the owner, 2026-11-16: "a status update that says Work Up Complete and designates it somehow on the page"): a step on an
+   open bid (still on the board, so Due this week, Home and the reminders count it as before): the estimate is worked up, ready to turn in.
+   workup_at / workup_by; set and taken off from the bid's panel, each in its history. */
+try { db.exec("ALTER TABLE bids ADD COLUMN workup_at TEXT"); } catch { /* there already */ }
+try { db.exec("ALTER TABLE bids ADD COLUMN workup_by TEXT"); } catch { /* there already */ }
+
 /* Nothing from before 7/4/2025 (the owner, 2026-11-10: "anything before 7/4/2025 deleted. I dont need it and dont need a record of it. It was an
    accident"): the bids due before then, and the Old tab's rows with no date (all 2022-23), are erased for good once (their packet files, history
    and all), and the Bid Schedule import skips them. A bid that became a job is kept. */
@@ -93,7 +99,7 @@ const touch = (id: number, by: string) => db.prepare("UPDATE bids SET updated_by
 
 const COLS = `b.id, b.customer, b.name, b.work, b.location, b.analyst, b.estimator, b.project_no, b.bid_date, b.bid_time, b.bid_when, b.prebid_date, b.prebid_time,
   b.prebid_place, b.prebid_by, b.has_scope, b.has_prints, b.dates, b.drill_bid, b.notes, b.highlights, b.status, b.amount, b.low_bidder, b.low_amount, b.result_note,
-  b.submitted_at, b.result_at, b.job_id, b.job_number, b.src, b.created_by, b.created_at, b.updated_by, b.updated_at,
+  b.submitted_at, b.result_at, b.job_id, b.job_number, b.src, b.workup_at, b.workup_by, b.created_by, b.created_at, b.updated_by, b.updated_at,
   (SELECT COUNT(*) FROM bid_files f WHERE f.bid_id = b.id AND f.removed_at IS NULL) AS nfiles`;
 type Bid = { id: number; name: string; status: string; job_id: number | null; customer: string; location: string; work: string; project_no: string; analyst: string; amount: number | null };
 function getBid(id: number) {
@@ -181,6 +187,15 @@ bidsRouter.post("/:id(\\d+)/status", express.json(), handle((req) => {
   const word: Record<string, string> = { open: "Back on the board", submitted: "Turned in", won: "Won", lost: "Lost", nobid: "No bid" };
   touch(b.id, w.name);
   event(b.id, w.name, word[st], [amount != null && st !== "open" && st !== "nobid" ? `Our price $${amount.toLocaleString("en-US")}` : "", st === "lost" && str(x.low_bidder) ? `Low: ${str(x.low_bidder)}${money(x.low_amount) != null ? ` $${money(x.low_amount)!.toLocaleString("en-US")}` : ""}` : "", text(x.note, 500)].filter(Boolean).join(" · "));
+  return { ok: true };
+}));
+
+/** Work up complete on a bid on the board (done: true), or taken off (done: false) */
+bidsRouter.post("/:id(\\d+)/workup", express.json(), handle((req) => {
+  const w = who(req, true), b = getBid(Number(req.params.id)), done = req.body?.done === true;
+  if (b.status !== "open") throw new HttpError(400, "Only a bid on the board can be marked work up complete");
+  db.prepare("UPDATE bids SET workup_at = ?, workup_by = ? WHERE id = ?").run(done ? new Date().toISOString().slice(0, 19).replace("T", " ") : null, done ? w.name : null, b.id);
+  touch(b.id, w.name); event(b.id, w.name, done ? "Work up complete" : "Work up not complete (taken off)");
   return { ok: true };
 }));
 
