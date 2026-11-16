@@ -36,6 +36,9 @@ the technical background for working on the code.
   and `/wdr/draw` match and draw them (`wdrPlan`, `wdrMatches`); front end `wdrDrawer()`.
 - `server/src/permitCo.ts` — permits per company: SQL functions `in_co(subsidiary_id)` / `cur_co()`; every permits query
   must use `in_co(subsidiary_id)` and inserts set `subsidiary_id`.
+  Compare with the workbook (owner, 2026-11-16): `POST /dash/permits/compare`, any login with the Permits page, read only, held to its areas
+  (`areasOf`): jobs that disagree field by field, workbook-only jobs, open dashboard jobs not in the workbook; matched like Load (`cluster`).
+  Loading the workbook stays Change + every company.
   `permits.no_permit` = locates only (no city permit; the leak sheet load's Locates box): the step skips the permit stages. The step rule
   is the rulebook's `permitStage` (web/rules.js); the page (`pmStage`), permits.ts, permitAlerts.ts and Ask all use it.
 - `server/src/oqIsn.ts` — ISN exports, rank tasks (`meta oq_rank_tasks`), re-prints (`oq_reprints`).

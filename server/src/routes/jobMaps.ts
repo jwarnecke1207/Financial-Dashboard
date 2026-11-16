@@ -79,11 +79,12 @@ const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
     console.error(e); res.status(500).json({ error: "Server error" });
   }
 };
-/** the login, checked against the job: seeing it needs the Jobs page; changing it needs Change on Job maps; both inside their company and codes */
-const who = (req: Request, jobId: number, edit = false): Who => {
+/** the login, checked against the job: seeing it needs the Jobs page; changing it needs Change on Job maps (drawing a WDR report: that or the
+    "Load as-built reports" tag, wdr); both inside their company and codes */
+const who = (req: Request, jobId: number, edit = false, wdr = false): Who => {
   const w = whoIs(req.user!.id); if (!w) throw new DocError(401, "Account is inactive");
   if (!can(w, "jobs", "view")) throw new DocError(403, deniedMessage("jobs", "view"));
-  if (edit && !can(w, "jobmap", "edit")) throw new DocError(403, deniedMessage("jobmap", "edit"));
+  if (edit && !can(w, "jobmap", "edit") && !(wdr && can(w, "asbuilt"))) throw new DocError(403, deniedMessage("jobmap", "edit"));
   if (!jobAllowed(w, jobId)) throw new DocError(403, "That job is outside your company or job codes");
   return w;
 };
@@ -297,7 +298,7 @@ function wdrMatches(w: Wdr, who: Who) {
 }
 const wdrWho = (req: Request) => {
   const w = whoIs(req.user!.id); if (!w) throw new DocError(401, "Account is inactive");
-  if (!can(w, "jobmap", "edit")) throw new DocError(403, deniedMessage("jobmap", "edit")); return w;
+  if (!can(w, "jobmap", "edit") && !can(w, "asbuilt")) throw new DocError(403, "Loading as-built reports needs Change on Job maps or the Load as-built reports tag"); return w;
 };
 const asyncHandle = (fn: (req: Request) => Promise<unknown>) => (req: Request, res: any) => {
   fn(req).then((r) => res.json(r)).catch((e) => {
@@ -324,7 +325,7 @@ jobMapsRouter.post("/wdr/read", express.raw({ type: () => true, limit: "60mb" })
 /** draw a report on a job (?job=<job id>&name=<file name>); an earlier drawing of the same report on that job is replaced */
 jobMapsRouter.post("/wdr/draw", express.raw({ type: () => true, limit: "60mb" }), asyncHandle(async (req) => {
   const jobId = Number(req.query.job); if (!Number.isInteger(jobId) || jobId <= 0) throw new DocError(400, "Pick the job");
-  const w0 = who(req, jobId, true), buf = pdfBody(req), w = await readWdr(buf), p = wdrPlan(w);
+  const w0 = who(req, jobId, true, true), buf = pdfBody(req), w = await readWdr(buf), p = wdrPlan(w);
   if (!db.prepare("SELECT 1 AS x FROM jobs WHERE id = ?").get(jobId)) throw new DocError(404, "Job not found");
   if (!p.items.length) throw new DocError(400, "Nothing in that report has GPS to draw");
   const by = `${w0.name} (WDR)`, ids = new Map<string, number>();

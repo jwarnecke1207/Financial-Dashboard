@@ -1099,7 +1099,7 @@ async function accessCleanupDrawer() {
   };
   try { await loadAll(); } catch (e) { d.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const n = v => Number(v || 0).toLocaleString(), L = MODULES.find(m => m.id === 'logins');
-  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id)), EMP_NEVER = ['money', 'costing', 'inbox', 'import', 'payroll', 'bids', 'oq', 'boreapprove', 'jobenter']; // (server: access.ts EMPLOYEE_NEVER)
+  const PG = ACCESS_PAGES.filter(p => !NOT_ROLLED_OUT.has(p.id)), EMP_NEVER = ['money', 'costing', 'inbox', 'import', 'payroll', 'bids', 'oq', 'boreapprove', 'jobenter', 'asbuilt']; // (server: access.ts EMPLOYEE_NEVER)
   const chip = pg => `<span class="pill" style="margin:2px 3px 2px 0;${pg.edit ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : ''}">${esc(pg.label)}${pg.edit ? ' ✎' : ''}</span>`;
   const tag = (id, pg, lv) => `<button type="button" class="pill" data-acupg="${esc(pg.id)}" data-pos="${esc(id)}" title="${lv === 'edit' ? 'Opens and changes it: tap to take it off' : lv === 'view' ? (pg.edit ? 'Opens it: tap so they can change it too' : 'Opens it: tap to take it off') : 'Not in this role: tap to add it'}"
       style="cursor:pointer;margin:2px 3px 2px 0;font:inherit;font-size:12px;${lv === 'edit' ? 'background:var(--accent);color:var(--accent-ink);border-color:transparent' : lv === 'view' ? '' : 'opacity:.5;border-style:dashed'}">${esc(pg.label)}${lv === 'edit' ? ' ✎' : ''}</button>`;
@@ -2306,7 +2306,7 @@ MODULES.push({
       if ($('#leakb')) { $('#leakb').onclick = () => $('#leakf').click(); $('#leakf').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) leakSheets(f); }; }
       if ($('#leakb')) pageDrop(root, { input: '#leakf', text: 'Drag Atmos leak sheets (a PDF) here to make jobs from them, or click to pick it', busy: 'Drop the leak sheets to read them' });
     }
-    if (may('jobmap', 'edit')) { $('#head-actions').insertAdjacentHTML('afterbegin', '<button class="btn" id="wdrb" title="Draw jobs on their maps from exported WDR as-built reports (PDFs)">Load as-built reports</button> '); $('#wdrb').onclick = () => wdrDrawer(null); }
+    if (may('jobmap', 'edit') || may('asbuilt')) { $('#head-actions').insertAdjacentHTML('afterbegin', '<button class="btn" id="wdrb" title="Draw jobs on their maps from exported WDR as-built reports (PDFs)">Load as-built reports</button> '); $('#wdrb').onclick = () => wdrDrawer(null); }
     root.innerHTML = `<div class="bar"><label class="f" style="flex:3 1 240px">Search<input id="jq" type="search" placeholder="Job #, description, contact, AFE" value="${esc(S.jobQ.q)}"></label>
       <label class="f">Show<select id="js"><option value="open">All open jobs</option><option value="recent">Open, worked in last 90 days</option><option value="stale">Open, not worked in 90 days</option><option value="closed">Closed (archived)</option><option value="all">Everything, open and closed</option><option value="orphan">Not in your Jobs list</option></select></label>
       ${dataCo() ? '' : `<label class="f"><span>Company</span><select id="jc"><option value="">All companies</option>${[...new Set([...S.JOBS.values()].map(j => j.comp).filter(Boolean))].sort().map(c => `<option>${esc(c)}</option>`).join('')}</select></label>`}
@@ -5364,7 +5364,7 @@ MODULES.push({
   id: 'permits', label: 'Permits', title: 'Permits', sub: 'Every Atmos permit job, from the request to the cut sheet. Superintendents see and update the jobs in their own areas.',
   mount(root) {
     const edit = may('permits', 'edit'), imp = edit && S.unlimited;
-    $('#head-actions').innerHTML = `<button class="btn" id="pm-xl">Download Excel</button>${imp ? ' <input type="file" id="pm-file" accept=".xlsx,.xls" hidden><button class="btn" id="pm-imp" title="The Poly Permits workbook">Upload</button>' : ''}${imp ? ' <button class="btn" id="pm-deleted">Deleted permits</button>' : ''}${edit ? ' <button class="btn pri" id="pm-new">+ New permit</button>' : ''}`;
+    $('#head-actions').innerHTML = `<button class="btn" id="pm-xl">Download Excel</button>${imp ? ' <input type="file" id="pm-file" accept=".xlsx,.xls" hidden><button class="btn" id="pm-imp" title="The Poly Permits workbook">Upload</button>' : ''} <input type="file" id="pm-cmpf" accept=".xlsx,.xls" hidden><button class="btn" id="pm-cmp" title="See where the permit workbook and the dashboard don't agree (nothing is saved)">Compare with the workbook</button>${imp ? ' <button class="btn" id="pm-deleted">Deleted permits</button>' : ''}${edit ? ' <button class="btn pri" id="pm-new">+ New permit</button>' : ''}`;
     root.innerHTML = `${pmTabs('permits')}<div id="pm-rush"></div><div id="pm-newreq"></div><div class="bar">${[['open', 'Open'], ['attn', 'Needs attention'], ['done', 'Done'], ['all', 'All']].map(([v, l]) => `<button class="btn" data-pv="${v}">${l}</button>`).join('')}<span style="flex:1"></span><span class="small mute" id="pm-count"></span><span style="display:inline-flex;gap:4px;margin-left:8px">${[['list', 'List'], ['map', 'Map']].map(([v, l]) => `<button class="btn sm" data-pmode="${v}">${l}</button>`).join('')}</span></div>
       <div id="pm-mine"></div><div class="bar" id="pm-filters"></div><div id="pm-stages" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"></div><div id="pm-bulk"></div><div class="tablewrap" id="pm-t"><div class="empty small">Loading…</div></div><div id="pm-more"></div>
       <div id="pm-mapwrap" hidden><div id="pm-map" style="height:min(640px,72vh);border-radius:var(--r-sm);border:1px solid var(--line);position:relative;z-index:0;background:#e9eef2"></div><div id="pm-mapnote" class="small mute" style="margin-top:8px"></div></div>`;
@@ -5377,6 +5377,9 @@ MODULES.push({
     };
     if (imp) { $('#pm-imp').onclick = () => $('#pm-file').click(); $('#pm-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) this.importFile(f); }; }
     if (imp) pageDrop(root, { input: '#pm-file', text: 'Drag the permit workbook here, or click to pick it', busy: 'Drop the workbook to load it' });
+    // Compare (the owner, 2026-11-16): everyone with the Permits page; nothing is saved. Their drop box compares (the office's loads).
+    $('#pm-cmp').onclick = () => $('#pm-cmpf').click(); $('#pm-cmpf').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) this.compareFile(f); };
+    if (!imp) pageDrop(root, { input: '#pm-cmpf', text: 'Drag the permit workbook here (or click) to compare it with the dashboard. Nothing is changed.', busy: 'Drop the workbook to compare it' });
     if (edit) $('#pm-new').onclick = () => this.open(null);
     if (imp) $('#pm-deleted').onclick = () => this.deletedList();
     $('#pm-rush').onclick = e => { const tr = e.target.closest('[data-pid]'); if (tr) this.open(+tr.dataset.pid); };
@@ -5635,6 +5638,33 @@ MODULES.push({
         if (id == null) this.d.permits.unshift(np); else this.d.permits[this.d.permits.findIndex(x => x.id === id)] = np;
         this.byId.set(np.id, np); closeDrawer(); toast(id == null ? 'Permit added' : 'Saved'); this.update();
       } catch (er) { $('#pm-msg', d).innerHTML = `<span style="color:var(--bad)">${esc(er.message)}</span>`; }
+    };
+  },
+  /* compare the permit workbook with the dashboard (read only): where they disagree, the workbook's jobs not here, the open jobs not in it */
+  async compareFile(file) {
+    const d = openDrawer(`<h3>Comparing ${esc(file.name)}</h3><div class="empty small">Reading the workbook… (a few seconds)</div>`);
+    let r; try { const res = await fetch('/dash/permits/compare', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'X-Bobcat-Company': S.company || '', 'Content-Type': 'application/octet-stream' }, body: await file.arrayBuffer() }); r = await res.json(); if (!res.ok) throw new Error(r.error || 'Compare failed'); }
+    catch (e) { d.innerHTML = `<h3>Compare with the workbook</h3><div class="notice">${esc(e.message)}</div><button class="btn" data-close>Close</button>`; $('[data-close]', d).onclick = () => closeDrawer(); return; }
+    const n = v => Number(v || 0).toLocaleString(), where = x => `<b>${esc(x.address || '')}</b>${x.city ? `, ${esc(x.city)}` : ''}<div class="small mute">${[x.area, x.permit_no && 'Permit ' + x.permit_no, x.job_no].filter(Boolean).map(esc).join(' · ')}</div>`;
+    const open = x => x.id ? `<button class="btn sm" data-pmcmp="${x.id}">Open</button>` : '';
+    const sec = (title, list, body, note) => `<details${list.length ? ' open' : ''} style="margin-top:12px"><summary><b>${title}: ${n(list.length)}</b>${note ? ` <span class="small mute">${note}</span>` : ''}</summary>${list.length ? `<div class="tablewrap" style="margin-top:6px"><table><tbody>${list.map(body).join('')}</tbody></table></div>` : '<div class="small mute" style="margin:6px 0">None.</div>'}</details>`;
+    d.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Compare with the workbook</h3><div class="mute small">${esc(file.name)} · ${n(r.rows)} rows, ${n(r.jobs)} jobs · nothing was changed</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+      ${r.mineOnly ? `<div class="small mute" style="margin-top:6px">Only your areas: ${esc(r.areas.join(', ') || 'none')}.</div>` : ''}
+      ${sec("Don't agree", r.differ, x => `<tr><td style="min-width:180px">${where(x)}</td><td class="small" style="min-width:220px">${x.diffs.map(f => `<div><span class="mute">${esc(f[0])}:</span> dashboard <b>${esc(f[1]) || '(blank)'}</b>, workbook <b>${esc(f[2]) || '(blank)'}</b></div>`).join('')}</td><td style="text-align:right">${open(x)}</td></tr>`, 'the same job, different details')}
+      ${sec('In the workbook, not on the dashboard', r.newer, x => `<tr><td>${where(x)}</td><td class="small">${esc(x.status)}${x.req_date ? `<div class="mute">came in ${fmtD(x.req_date)}</div>` : ''}</td><td class="small mute">${esc(x.tabs)}</td></tr>`)}
+      ${sec('Open on the dashboard, not in the workbook', r.missing, x => `<tr><td>${where(x)}</td><td class="small">${x.req_date ? `came in ${fmtD(x.req_date)}` : ''}</td><td style="text-align:right">${open(x)}</td></tr>`)}
+      <div class="bar" style="margin-top:14px"><button class="btn" id="pm-cmpcsv">Download the comparison (Excel CSV)</button>${S.unlimited && may('permits', 'edit') ? '<span class="small mute">To bring the workbook in, use Upload.</span>' : ''}</div>`;
+    d.onclick = e => {
+      if (e.target.closest('[data-close]')) return closeDrawer();
+      const o = e.target.closest('[data-pmcmp]'); if (o) { closeDrawer(); return this.open(+o.dataset.pmcmp); }
+      if (e.target.closest('#pm-cmpcsv')) {
+        const q = v => { const t = String(v ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+        const rows = [['Which', 'Address', 'City', 'Area', 'Permit #', 'Job #', 'What', 'Dashboard', 'Workbook'],
+          ...r.differ.flatMap(x => x.diffs.map(f => ["Don't agree", x.address, x.city, x.area, x.permit_no, x.job_no, f[0], f[1], f[2]])),
+          ...r.newer.map(x => ['Workbook only', x.address, x.city, x.area, x.permit_no, x.job_no, 'Status', '', x.status]),
+          ...r.missing.map(x => ['Dashboard only (open)', x.address, x.city, x.area, x.permit_no, x.job_no, 'Status', 'Open', ''])];
+        saveBlob(new Blob(['﻿' + rows.map(x => x.map(q).join(',')).join('\r\n')], { type: 'text/csv' }), `permit-compare-${TODAY}.csv`);
+      }
     };
   },
   /* load the permit workbook: every tab, the same job on several tabs merged into one */
@@ -7369,6 +7399,7 @@ const ACCESS_PAGES = [
   { id: 'ask', g: 'Time', label: 'Ask the dashboard', edit: '', note: 'questions in plain words, answered from the data this login already sees (no Money tag: no dollars); uses the AI key, a small cost per question' },
   { id: 'tcpask', g: 'Jobs', label: 'Ask for traffic control', edit: '', note: 'a tag: ask Jared for a TCP setup or removal from a job page (foremen and superintendents)' },
   { id: 'announce', g: 'Time', label: 'Send announcements', edit: '', note: 'a tag: write announcements to everyone, or to companies, areas or roles (they also go to phones with notifications on), and see who has read them' },
+  { id: 'asbuilt', g: 'Jobs', label: 'Load as-built reports', edit: '', note: 'a tag: the Load as-built reports button on Jobs (read WDR reports and draw them on the jobs this login sees), without Change on Job maps (everyone above a foreman)' },
   { id: 'jsanew', g: 'Safety', label: 'New JSA button', edit: '', note: 'a tag: the + New JSA button on Choose a company and in the sidebar (foremen and superintendents)' },
   { id: 'jobenter', g: 'Jobs', label: 'Enter job requests', edit: '', note: 'a tag (with Change on Job Requests): see every job request in the company, enter them as jobs (their files go to the job\'s Files), mark Missing Info and send them to Permits' },
   { id: 'borelogs', g: 'Jobs', label: 'Bore Logs', edit: 'fill in, save and submit bore logs', note: 'Poly Distribution' },

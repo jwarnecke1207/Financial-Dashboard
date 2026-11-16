@@ -19,16 +19,16 @@ import { RULES } from "./rules";
 */
 export type Level = "view" | "edit";
 export type Limit = "none" | "company" | "own" | "companies";
-export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "permits", "requests", "customers", "costing", "jobfiles", "employees", "import", "inbox", "fleet", "incidents", "audits", "jsas", "oq", "borelogs", "jobmap", "jobrequests", "bids", "money", "boreapprove", "jobenter", "ask", "jsanew", "tcpask", "announce"] as const;
+export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "permits", "requests", "customers", "costing", "jobfiles", "employees", "import", "inbox", "fleet", "incidents", "audits", "jsas", "oq", "borelogs", "jobmap", "jobrequests", "bids", "money", "boreapprove", "jobenter", "ask", "jsanew", "tcpask", "announce", "asbuilt"] as const;
 export const PAGE_LABEL: Record<string, string> = {
   overview: "Home", entry: "Time Entry", history: "Time History", approval: "Payroll Approval", crews: "Crews", lineup: "Lineup", permits: "Permits", requests: "Permit Requests", jobrequests: "Job Requests", bids: "Bids", payroll: "Payroll", jobs: "Jobs", customers: "Customers",
   costing: "Job Costing", jobfiles: "Job files", employees: "Employees", import: "Import", inbox: "Document Inbox", fleet: "Fleet Assets", incidents: "Incident Reports", audits: "Daily Safety Audits", jsas: "JSAs", oq: "OQs", borelogs: "Bore Logs", jobmap: "Job maps",
-  money: "Money", boreapprove: "Approve bore logs", jobenter: "Enter job requests", ask: "Ask the dashboard", jsanew: "New JSA button", tcpask: "Ask for traffic control", announce: "Send announcements",
+  money: "Money", boreapprove: "Approve bore logs", jobenter: "Enter job requests", ask: "Ask the dashboard", jsanew: "New JSA button", tcpask: "Ask for traffic control", announce: "Send announcements", asbuilt: "Load as-built reports",
 };
 export const EMPLOYEE_DEFAULT: Record<string, Level> = { entry: "edit", history: "edit" };
 /** Pages the Employee card (everyone with no role) can never give: money, the every-company office pages, and OQs (OQ records for
     every company and every person, whatever a login's limit). */
-export const EMPLOYEE_NEVER = ["money", "costing", "inbox", "import", "payroll", "bids", "oq", "boreapprove", "jobenter"];
+export const EMPLOYEE_NEVER = ["money", "costing", "inbox", "import", "payroll", "bids", "oq", "boreapprove", "jobenter", "asbuilt"];
 /** What everyone with no role opens: their own time only (the Employee card on Logins' access clean-up, 2026-11-11; meta employee_pages).
     Never set: Time Entry and Time History, as it always was. Their data is always their own time, whatever pages. */
 export function employeePages(): Record<string, Level> {
@@ -94,7 +94,7 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'entry_rollout'").get()) se
 /* OQs reach (the user asked 2026-11-05: "I want the reach to only be jobs and employees"): a login with the OQs page, while in the OQs
    company (X-Bobcat-Company: OQs), sees every company's Jobs and Employees, and there only the OQ pages, Jobs and Employees. Everywhere
    else their own data limit holds, so the OQs page never widens their other pages. */
-export const OQ_REACH = ["oq", "jobs", "employees"];
+export const OQ_REACH = ["oq", "jobs", "employees", "asbuilt"]; // (asbuilt: the OQ Team loads as-built reports from Jobs too, owner 2026-11-16)
 /* ---- access in other companies (the owner, 2026-11-09: "give someone full access to one company but limited access to another... give them
    access to the jobs list on pipeline"): users.co_grants [{c, pages}]. In a granted company they get those pages (on top of their own when
    it is one of their own companies), its whole company's data; the Choose a company screen lists their own companies and the granted ones. ---- */
@@ -395,6 +395,20 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'bore_approve_tag'").get())
     db.prepare("INSERT INTO access_log (by_name, user_name, what, detail) VALUES ('Dashboard update', '', ?, ?)").run(`Role changed: ${p.name}`, "Approve bore logs: added (it went by the role's name before; now it's a tag on the role)");
   }
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('bore_approve_tag', datetime('now'))").run();
+}
+/* 2026-11-16 (the owner: "the load as built reports button to be given to everyone above a foreman, including OQ and Safety guys ... drilling
+   can keep it"): "Load as-built reports" is a tag on the role (jobMaps.ts: reading and drawing WDR reports on the jobs a login sees, without
+   Change on Job maps). Every role but Foreman gets it once; tick or untick it on any role in Logins. */
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'asbuilt_tag'").get()) {
+  const rows = db.prepare("SELECT id, name, access FROM access_positions WHERE lower(trim(name)) <> 'foreman'").all() as { id: number; name: string; access: string }[];
+  for (const p of rows) {
+    let a: { pages?: Record<string, string> }; try { a = JSON.parse(p.access); } catch { continue; }
+    if (a.pages?.asbuilt) continue;
+    a.pages = { ...(a.pages ?? {}), asbuilt: "edit" };
+    db.prepare("UPDATE access_positions SET access = ? WHERE id = ?").run(JSON.stringify(a), p.id);
+    db.prepare("INSERT INTO access_log (by_name, user_name, what, detail) VALUES ('Dashboard update', '', ?, ?)").run(`Role changed: ${p.name}`, "Load as-built reports: added (everyone above a foreman, the owner 2026-11-16)");
+  }
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('asbuilt_tag', datetime('now'))").run();
 }
 /* 2026-11-12 (the owner: "the only people that need a +New JSA button are foremen and superintendents"): the + New JSA button on Choose a
    company and in the sidebar is a tag on the role, "New JSA button". The foreman and superintendent roles get it once; tick it on any other

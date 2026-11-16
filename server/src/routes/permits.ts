@@ -513,6 +513,37 @@ permitsRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), 
   return { ok: true, ...summary };
 }));
 
+/* Compare the permit workbook with the dashboard (the owner, 2026-11-16: "a button for everyone with access to the permits page to upload
+   the permit workbook and compare"): read only, nothing is saved. Any login with the Permits page, held to the areas it sees: the jobs where the
+   workbook and the dashboard disagree (field by field), the workbook's jobs not on the dashboard, and the dashboard's open jobs not in the
+   workbook. The jobs are matched exactly as Load matches them (cluster: same street address and permit #). */
+const CMP: [string, string][] = [["status", "Status"], ["permit_no", "Permit #"], ["submitted", "Submitted"], ["issued", "Issued"], ["issued_date", "Issued on"], ["expires", "Expires"],
+  ["no_permit", "Locates only"], ["locate_no", "Locate #"], ["locate_date", "Locate date"], ["cut_sheet", "Cut sheet"], ["cut_sheet_date", "Cut sheet date"], ["job_no", "Job #"], ["fcc", "FCC"], ["area", "Area"], ["kind", "Kind"]];
+permitsRouter.post("/compare", express.raw({ type: () => true, limit: "30mb" }), handle((req) => {
+  const w = who(req), A = areasOf(w);
+  let wb: XLSX.WorkBook; try { wb = XLSX.read(req.body as Buffer, { type: "buffer", cellDates: true }); } catch { throw new HttpError(400, "That file could not be read as Excel"); }
+  const { raws, fccInfo } = readWorkbook(wb);
+  if (!raws.length) throw new HttpError(400, "No tabs with an Address column in that file: is it the permit workbook?");
+  const fcc = fccNames(raws, fccInfo), seen = lineupSeen(), cityArea = lineupCityAreas(), existing = all(), jobs = cluster(raws, existing);
+  const mine = (area: unknown) => !A || A.has(String(area || "").toUpperCase());
+  const show = (k: string, v: unknown) => (FLAGS.includes(k as any) ? (Number(v) ? "Yes" : "No") : k === "status" ? ({ open: "Open", done: "Done", cancelled: "Cancelled" } as Record<string, string>)[String(v)] ?? String(v ?? "") : String(v ?? ""));
+  const same = (k: string, a: unknown, b: unknown) => k === "permit_no" ? permitKey(String(a || "")) === permitKey(String(b || "")) : String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
+  const job = (o: Record<string, any>) => ({ address: o.address, city: o.city, area: o.area, permit_no: o.permit_no, job_no: o.job_no, status: show("status", o.status) });
+  const differ: Record<string, unknown>[] = [], newer: Record<string, unknown>[] = [], matched = new Set<number>();
+  for (const c of jobs) {
+    const m = merge(c.rows, fcc, seen.get(c.key)?.area.toUpperCase() ?? "", cityArea).o as Record<string, any>;
+    if (c.db) {
+      matched.add(c.db.id); if (!mine(c.db.area)) continue;
+      const d = c.db as Record<string, any>, diffs = CMP.filter(([k]) => { const v = m[k]; const has = FLAGS.includes(k as any) ? true : v !== undefined && v !== ""; return has && !same(k, d[k], v); })
+        .filter(([k]) => !(FLAGS.includes(k as any) && !Number(m[k]))) // (a box the workbook doesn't tick isn't a difference: the workbook just doesn't say)
+        .map(([k, l]) => [l, show(k, d[k]), show(k, m[k])]);
+      if (diffs.length) differ.push({ id: d.id, ...job(d), tabs: [...new Set(c.rows.map((r) => r.tab))].join(", "), diffs });
+    } else if (mine(m.area)) newer.push({ ...job(m), tabs: [...new Set(c.rows.map((r) => r.tab))].join(", "), req_date: m.req_date });
+  }
+  const missing = existing.filter((r) => r.status === "open" && !matched.has(r.id) && mine(r.area)).map((r) => ({ id: r.id, ...job(r as Record<string, any>), req_date: r.req_date }));
+  return { rows: raws.length, jobs: jobs.length, mineOnly: !!A, areas: A ? [...A].sort() : [], differ, newer, missing };
+}));
+
 /** The search bar: permits by address, city, permit #, locate #, job # or FCC, fuzzy (only the areas this login sees). */
 permitsRouter.get("/search", handle((req) => {
   const w = who(req), A = areasOf(w), q = String(req.query.q ?? "").trim(); if (q.length < 2) return [];
