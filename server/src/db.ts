@@ -759,6 +759,8 @@ db.exec(`
 // Product release (incident reports): "Was there a product release?" yes / no. Reports saved before the question count as yes when their
 // release details are filled in (pipe size, depth or how long the release was).
 addColumn("incidents", "product_release", "TEXT");
+addColumn("incidents", "line_marked", "TEXT"); // Product release: "Line marked?" yes / no, and the depth of cover in feet (the owner, 2026-11-16)
+addColumn("incidents", "cover_depth", "TEXT");
 db.prepare(`UPDATE incidents SET product_release = 'yes' WHERE product_release IS NULL AND (
   (COALESCE(pipe_diameter, '') <> '' AND lower(pipe_diameter) NOT IN ('n/a', 'na', 'none', 'no', '0')) OR (COALESCE(pipe_depth, '') <> '' AND lower(pipe_depth) NOT IN ('n/a', 'na', 'none', 'no', '0'))
   OR (COALESCE(release_duration, '') <> '' AND lower(release_duration) NOT IN ('n/a', 'na', 'none', 'no', '0')))`).run();

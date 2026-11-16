@@ -105,7 +105,7 @@ export function incidentPdf(r: R, files: PdfFile[], by: string): InstanceType<ty
   line("Has Sample for UA Been Collected", tri(r.ua_collected)); line("If No, Why Not (UA)", r.ua_why_not);
 
   h("Product release information");
-  line("Was There a Product Release", tri(r.product_release, false));
+  line("Was There a Product Release", tri(r.product_release, false)); line("Line Marked", tri(r.line_marked, false)); line("Depth of Cover", r.cover_depth ? `${r.cover_depth} ft` : "");
   line("Diameter of Pipe", r.pipe_diameter); line("Depth of Pipe", r.pipe_depth); line("Was it Located and Marked", tri(r.located_marked, false));
   line("How Long was the Release", r.release_duration); line("Dig Method", `${box(r.dig_method === "soft")} Soft Dig   ${box(r.dig_method === "mechanical")} Mechanical`);
 
