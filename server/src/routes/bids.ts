@@ -1,3 +1,4 @@
+import { unzipSync } from "fflate";
 import express, { Router, Request } from "express";
 import crypto from "crypto";
 import fs from "fs";
@@ -399,11 +400,49 @@ bidsRouter.post("/import", express.raw({ type: "*/*", limit: "25mb" }), handle((
   return { added: add.length, counts };
 }));
 
+/* A .zip dropped on a bid is unpacked (the owner, 2026-11-16: "he uploaded a zip file instead. Is there anyway it can unzip it before it puts
+   them into the folder with the file labels that are in the zip file"): every file in it becomes a packet file named as in the zip (a file in
+   a folder inside it: "Folder › name.pdf"); the .zip itself is taken off the packet (kept on disk, restorable). Folders, Mac/Windows leftovers
+   and empty files are skipped; at most 1,000 files and 1.5 GB unpacked. A zip that can't be read stays as it is. */
+const ZIP_JUNK = /(^|\/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini)(\/|$)/i;
+function unpackZips(bidId: number, by: string) {
+  const zips = db.prepare("SELECT id, name, stored FROM bid_files WHERE bid_id = ? AND removed_at IS NULL AND lower(name) LIKE '%.zip'").all(bidId) as { id: number; name: string; stored: string }[];
+  for (const z of zips) {
+    const dir = path.join(dataDir, "bid-files", String(bidId)), src = path.join(dir, z.stored);
+    let entries: Record<string, Uint8Array>;
+    try {
+      let total = 0, count = 0;
+      entries = unzipSync(new Uint8Array(fs.readFileSync(src)), { filter: (f) => { if (f.name.endsWith("/") || ZIP_JUNK.test(f.name) || !f.originalSize) return false; total += f.originalSize; count++; return count <= 1000 && total <= 1.5e9; } });
+    } catch (e) { console.log(`Bids: couldn't unpack ${z.name} on bid ${bidId}: ${(e as Error).message}`); continue; }
+    const names = Object.keys(entries); if (!names.length) continue;
+    const ins = db.prepare("INSERT INTO bid_files (bid_id, name, stored, size, uploaded_by) VALUES (?, ?, ?, ?, ?)");
+    db.exec("BEGIN");
+    try {
+      for (const n of names.sort()) {
+        const parts = n.split("/").filter(Boolean), label = parts.join(" › ").replace(/[\\\u0000-\u001f]/g, " ").trim().slice(-150) || "file";
+        const stored = crypto.randomUUID(); fs.writeFileSync(path.join(dir, stored), entries[n]);
+        ins.run(bidId, label, stored, entries[n].length, `${by} (from ${z.name.slice(0, 80)})`);
+      }
+      db.prepare("UPDATE bid_files SET removed_at = datetime('now'), removed_by = ? WHERE id = ?").run(`Unpacked into ${names.length} files`, z.id);
+      db.exec("COMMIT");
+      event(bidId, by, "Zip unpacked", `${z.name}: ${names.length} file${names.length === 1 ? "" : "s"}`);
+    } catch (e) { db.exec("ROLLBACK"); console.error("Bids: unpacking", z.name, e); }
+  }
+}
+/* once: the zips already on bids (meta bid_zips_unpacked) */
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'bid_zips_unpacked'").get()) {
+  const ids = (db.prepare("SELECT DISTINCT bid_id AS b FROM bid_files WHERE removed_at IS NULL AND lower(name) LIKE '%.zip'").all() as { b: number }[]).map((r) => r.b);
+  for (const id of ids) unpackZips(id, "Dashboard");
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('bid_zips_unpacked', ?)").run(JSON.stringify({ at: new Date().toISOString(), bids: ids }));
+  if (ids.length) console.log(`Bids: zip files unpacked on ${ids.length} bid(s)`);
+}
+
 /* the packet on each bid */
 addDocRoutes(bidsRouter, {
   table: "bid_files", fk: "bid_id", parent: "bids", folder: "bid-files",
   who: (req, edit) => { const w = who(req, !!edit); return { name: w.name }; },
   after: (id, by) => {
+    try { unpackZips(id, by); } catch (e) { console.error("Bids: unpacking a zip", e); } // (a .zip: its files instead)
     touch(id, by);
     const b = db.prepare("SELECT id, name, job_id FROM bids WHERE id = ?").get(id) as { id: number; name: string; job_id: number | null } | undefined;
     if (b?.job_id) { try { copyFiles(b, b.job_id, by); } catch (e) { console.error("bid file to job", e); } } // a won bid: new packet files go to the job too
