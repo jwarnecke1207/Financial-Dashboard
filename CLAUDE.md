@@ -193,6 +193,12 @@ the technical background for working on the code.
   8 pages the most-opened (up to 6) (`navTop`, `navCount` in go(), `PUT /dash/me/nav`, users.tile_prefs.nav); `navRibbon()` is drawn by go() above the
   page heading, worked out when the menu is built (S.navTop) so it doesn't shuffle; it stops before the round buttons (`--tbw`, set in tbSync); not in
   pop-out windows. The menu keeps every page in its group. Pins: the ribbon's ✎ or the pencil menu's Your pages.
+- What a number means (owner, 2026-11-16: "little tags when you hover ... what its calculating or where the info is from"): `HELP` in index.html
+  (by page id: tile labels / Home `.ht-l` / column titles -> a short note; "re:" keys are patterns), applied by `helpScan` with the tiles/columns
+  watch: a CSS-only "i" (`.hlp`, no text, so saved tile and column layouts keep their keys), hover to read, tap the i on a phone. A new tile or
+  column that's calculated or from an upload gets a HELP note. Never on the OQ pages (`HELP_NO`: no data sources on OQ screens).
+- Legal Home (owner, 2026-11-16): `legalhome`, Legal's first page: tiles to act on + charts (chCols/chRank) from `GET /dash/legal/home` (legal.ts,
+  `ratesFor` shared with Injury rates).
 - Buttons (owner, 2026-11-12): anything that does something is a button (`btn sm`, or `<a href="#" class="btn sm">`), never an
   underlined text link; plain links are only for names and numbers you open (a job number, a person). Side by side, no dots between.
 - Colors are CSS variables in three theme blocks (light, dark media query, `[data-theme=dark]`); add new ones to all three.

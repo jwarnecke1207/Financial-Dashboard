@@ -296,9 +296,8 @@ type Tot = { hours: number; osha: number; timeM: number; missing: string[]; rec:
 const zero = (): Tot => ({ hours: 0, osha: 0, timeM: 0, missing: [], rec: 0, dart: 0, lost: 0, days: 0, rule: 0, deaths: 0 });
 const rate = (n: number, h: number) => (h > 0 ? Math.round((n * 200000 / h) * 100) / 100 : null);
 const rates = (t: Tot) => ({ ...t, hours: Math.round(t.hours), trir: rate(t.rec, t.hours), dartRate: rate(t.dart, t.hours), ltir: rate(t.lost, t.hours), severity: rate(t.days, t.hours), ruleTrir: rate(t.rule, t.hours), perOne: rate(1, t.hours) });
-legalRouter.get("/rates", handle((req) => {
-  who(req);
-  const month = /^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : today().slice(0, 7);
+legalRouter.get("/rates", handle((req) => { who(req); return ratesFor(/^\d{4}-\d{2}$/.test(String(req.query.month)) ? String(req.query.month) : today().slice(0, 7)); }));
+function ratesFor(month: string) {
   const win = { ytd: [month.slice(0, 4) + "-01", month], r12: [mAdd(month, -11), month] } as Record<string, [string, string]>;
   const from = win.r12[0] < win.ytd[0] ? win.r12[0] : win.ytd[0], t = timeHours(from, month), o = oshaHours(from, month);
   const cases = (db.prepare("SELECT subsidiary_id AS c, case_date AS d, treatments, died, days_away, days_restricted, classification FROM legal_injuries WHERE removed_at IS NULL AND case_date IS NOT NULL").all() as Record<string, any>[]).map(injRow);
@@ -324,6 +323,30 @@ legalRouter.get("/rates", handle((req) => {
   const all = (k: "ytd" | "r12") => logs.reduce((a, l) => { const x = l[k]; a.hours += x.hours; a.osha += x.osha; a.timeM += x.timeM; // (no missing months on the total: E&I stopping is not a gap)
     for (const f of ["rec", "dart", "lost", "days", "rule", "deaths"] as const) a[f] += x[f]; return a; }, zero());
   return { month, windows: win, logs, all: { ytd: rates(all("ytd")), r12: rates(all("r12")) } };
+}
+
+/* ---- Legal Home (the owner, 2026-11-16: "add some charts and graphs and make a Legal Home page"): the counts to act on, the rates, and
+   the incident reports' last 12 months by month, cause, division and fault (the Safety review), injury cases by month, corrective
+   actions by status. Counts only. ---- */
+legalRouter.get("/home", handle((req) => {
+  who(req);
+  const t = today(), from = mAdd(t.slice(0, 7), -11) + "-01", year = t.slice(0, 4);
+  const inc = db.prepare("SELECT incident_date AS d, status, classes, division, cause, fault FROM incidents WHERE status <> 'void' AND incident_date >= ?").all(from) as Record<string, any>[];
+  const tally = (rows: Record<string, any>[], k: string, blank: string) => { const m = new Map<string, number>(); for (const r of rows) { const v = String(r[k] || "").trim() || blank; m.set(v, (m.get(v) || 0) + 1); } return [...m].map(([l, v]) => ({ l, v })); };
+  const ytd = inc.filter((r) => String(r.d).startsWith(year)), byMonth = (rows: Record<string, any>[]) => { const m: Record<string, number> = {}; for (const r of rows) { const k = String(r.d).slice(0, 7); m[k] = (m[k] || 0) + 1; } return m; };
+  const kindOf = (c: string) => { let x: string[] = []; try { x = JSON.parse(c || "[]"); } catch { /* none */ } return x.includes("MVA") ? "Vehicle accidents" : x.some((k) => ["FA Only by Physician", "Beyond FA Only", "NMT"].includes(k)) ? "Injuries" : x.some((k) => ["PD", "3rd Party", "ED"].includes(k)) ? "Property / utility damage" : "Other"; };
+  const cases = (db.prepare("SELECT case_date AS d, classification, treatments, died, days_away, days_restricted FROM legal_injuries WHERE removed_at IS NULL AND case_date >= ?").all(from) as Record<string, any>[]).map(injRow);
+  const cas = db.prepare(`SELECT due_date, done_date, verified, evidence, (SELECT COUNT(*) FROM legal_ca_files f WHERE f.ca_id = a.id AND f.removed_at IS NULL) AS files FROM legal_cas a WHERE removed_at IS NULL`).all() as Record<string, any>[];
+  const caStat = (a: Record<string, any>) => a.done_date ? (a.verified === "verified" ? "Checked: it worked" : a.files || a.evidence || a.verified === "evidenced" ? "Done, proof on file" : "Done, no proof") : a.due_date && a.due_date < t ? "Overdue" : "Not done yet";
+  const r = ratesFor(t.slice(0, 7));
+  return {
+    today: t, att: legalAttention(),
+    incidents: { year: ytd.length, open: inc.filter((x) => x.status === "open").length, byMonth: byMonth(inc), kinds: tally(ytd.map((x) => ({ k: kindOf(x.classes) })), "k", "Other"),
+      cause: tally(ytd, "cause", "Not filled in yet"), division: tally(ytd, "division", "Not filled in yet"), fault: tally(ytd, "fault", "Not filled in yet") },
+    injuries: { byMonth: byMonth(cases), recordableByMonth: byMonth(cases.filter((c) => RULES.oshaClass(c.classification)?.rec)) },
+    cas: { total: cas.length, status: tally(cas.map((a) => ({ s: caStat(a) })), "s", "") },
+    rates: { r12: r.all.r12, logs: r.logs.map((l) => ({ name: l.name, trir: l.r12.trir, rec: l.r12.rec, hours: l.r12.hours, shaky: !!(l.r12.timeM || l.r12.missing.length) })) },
+  };
 }));
 
 /* ---- corrective actions ---- */
