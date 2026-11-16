@@ -6829,7 +6829,7 @@ MODULES.push({
     const drawFiles = () => {
       const el = $('#bd-files', dr), files = b.files;
       el.innerHTML = (files.length ? `<div class="tablewrap"><table><tbody>${files.map(x => `<tr><td>${esc(x.name)}<div class="small mute">${fileSize(x.size)} · ${esc(x.uploaded_by || '')}${x.job_file_id ? ' · in the job\'s Files' : ''}</div></td>
-          <td style="text-align:right;white-space:nowrap"><button class="btn sm" type="button" data-bdf="${x.id}" data-act="view">View</button> <button class="btn sm" type="button" data-bdf="${x.id}" data-act="dl">Download</button>${ed ? ` <button class="btn sm" type="button" data-bdf="${x.id}" data-act="rm">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '')
+          <td style="text-align:right;white-space:nowrap"><button class="btn sm" type="button" data-bdf="${x.id}" data-act="view">View</button> <button class="btn sm" type="button" data-bdf="${x.id}" data-act="dl">Download</button>${ed ? ` <button class="btn sm" type="button" data-bdf="${x.id}" data-act="ren">Rename</button> <button class="btn sm" type="button" data-bdf="${x.id}" data-act="rm">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '')
         + (pending.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${pending.map((x, i) => `<span class="pill" style="font-size:12px;padding:4px 10px">${esc(x.name)} <span class="mute">${fileSize(x.size)}</span> <a href="#" class="btn sm" data-bdrm="${i}" style="color:var(--bad);text-decoration:none;margin-left:4px">✕</a></span>`).join('')}</div>` : '')
         + (ed ? `<label style="display:block;border:2px dashed var(--line);border-radius:10px;padding:16px 12px;text-align:center;cursor:pointer;background:var(--panel2);margin-top:6px">
             <input type="file" id="bd-fin" multiple hidden><div style="font-size:15px;font-weight:700">📎 Drag the job packet here <span class="mute" style="font-weight:500">or tap to pick it</span></div>
@@ -6840,9 +6840,40 @@ MODULES.push({
       if (fin) fin.onchange = async e => {
         const fs = [...e.target.files]; e.target.value = ''; if (!fs.length) return;
         if (!b.id) { pending.push(...fs); drawFiles(); return; }
+        const had = new Set(b.files.map(y => y.id));
         let ok = 0; for (const x of fs) { msg.textContent = `Uploading ${x.name}…`; try { await bidUpload(b.id, x); ok++; } catch (er) { toast(`${x.name}: ${er.message}`); } }
         msg.textContent = ''; if (ok) toast(`${ok} file${ok === 1 ? '' : 's'} added`);
         try { const nb = await api('/dash/bids/' + b.id); b.files = nb.files; } catch { /* keep */ } drawFiles();
+        const fresh = b.files.filter(y => !had.has(y.id)); if (fresh.length) renameBox(fresh); // (the names to check, a zip's files included)
+      };
+    };
+    /* rename what was just loaded (the owner, 2026-11-16: "give the person loading them the option to rename them"), or one file (Rename):
+       a box above the list with each name ready to change; the extension stays; Save renames the changed ones, Keep the names closes it */
+    const renameBox = list => {
+      const el = $('#bd-files', dr); el.querySelector('#bd-ren')?.remove();
+      const stem = n => n.replace(/\.[a-z0-9]{1,6}$/i, ''), ext = n => /\.[a-z0-9]{1,6}$/i.exec(n)?.[0] || '';
+      const isPic = n => /\.(jpe?g|png|gif|webp|heic|heif|tiff?|bmp)$/i.test(n), pics = list.filter(y => isPic(y.name)); // ("#1-#X": the pictures numbered in the order they came in)
+      el.insertAdjacentHTML('afterbegin', `<div id="bd-ren" class="card" style="margin-bottom:10px;background:var(--panel2);border-color:var(--accent)">
+        <b>${list.length === 1 ? 'Rename this file' : `Name the ${list.length} files you just loaded`}</b> <span class="small mute">(optional: the ending like .pdf stays)</span>
+        ${pics.length ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:8px;border:1px dashed var(--line);border-radius:8px"><span class="small"><b>${pics.length} picture${pics.length === 1 ? '' : 's'}:</b></span><input id="bd-renpre" placeholder="Starts with (optional), e.g. Site photo" style="flex:1 1 180px;min-width:0"><button class="btn sm" type="button" data-rennum>Number them #1–#${pics.length}</button></div>` : ''}
+        ${list.map(y => `<div style="display:flex;gap:6px;align-items:center;margin-top:6px"><input data-renid="${y.id}" data-was="${esc(stem(y.name))}" value="${esc(stem(y.name))}" style="flex:1;min-width:0"><span class="small mute">${esc(ext(y.name))}</span></div>`).join('')}
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn sm pri" type="button" data-rensave>Save the names</button><button class="btn sm" type="button" data-renx>Keep the names</button></div></div>`);
+      const box = el.querySelector('#bd-ren'); box.querySelector('input')?.focus();
+      box.onclick = async e => {
+        e.stopPropagation();
+        if (e.target.closest('[data-renx]')) return box.remove();
+        if (e.target.closest('[data-rennum]')) { // fill the pictures' boxes: "#1", "#2"... (or "Site photo #1"...), after any # already on the bid's other pictures with the same start
+          const pre = box.querySelector('#bd-renpre').value.trim(), head = pre ? pre + ' ' : '', mine = new Set(pics.map(y => y.id));
+          const re = new RegExp('^' + head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '#(\\d+)$', 'i');
+          let k = Math.max(0, ...b.files.filter(y => !mine.has(y.id) && isPic(y.name)).map(y => +(re.exec(stem(y.name))?.[1] || 0)));
+          for (const y of pics) { const i = box.querySelector(`[data-renid="${y.id}"]`); if (i) i.value = `${head}#${++k}`; }
+          return;
+        }
+        if (!e.target.closest('[data-rensave]')) return;
+        const ch = [...box.querySelectorAll('[data-renid]')].filter(i => i.value.trim() && i.value.trim() !== i.dataset.was);
+        if (!ch.length) return box.remove();
+        let n = 0; for (const i of ch) { try { await api('/dash/bids/files/' + i.dataset.renid, { method: 'PUT', body: { name: i.value.trim() } }); n++; } catch (er) { toast(er.message); } }
+        try { const nb = await api('/dash/bids/' + b.id); b.files = nb.files; } catch { /* keep */ } drawFiles(); if (n) toast(`${n} file${n === 1 ? '' : 's'} renamed`);
       };
     };
     drawFiles();
@@ -6869,6 +6900,7 @@ MODULES.push({
         btn.disabled = false; btn.textContent = '✨ Read the packet'; return;
       }
       const x = e.target.closest('[data-bdf]'); if (!x) return; const fid = x.dataset.bdf, act = x.dataset.act, file = b.files.find(y => String(y.id) === fid);
+      if (act === 'ren') return file && renameBox([file]);
       if (act === 'rm') {
         if (x.dataset.armed !== '1') { x.dataset.armed = '1'; x.textContent = 'Click again to remove'; return; }
         try { await api('/dash/bids/files/' + fid, { method: 'DELETE' }); b.files = b.files.filter(y => String(y.id) !== fid); drawFiles(); toast('Removed'); } catch (er) { toast(er.message); }

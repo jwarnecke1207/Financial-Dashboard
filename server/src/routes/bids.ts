@@ -437,6 +437,22 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'bid_zips_unpacked'").get()
   if (ids.length) console.log(`Bids: zip files unpacked on ${ids.length} bid(s)`);
 }
 
+/** Rename a packet file (the owner, 2026-11-16: "Once loaded and unzipped, give the person loading them the option to rename them"): the
+    file's own extension stays (typed without it, it's put back); its copy in the job's Files (a won bid) is renamed too; logged on the bid. */
+bidsRouter.put("/files/:fid(\\d+)", express.json(), handle((req) => {
+  const w = who(req, true), f = db.prepare("SELECT id, bid_id, name, job_file_id FROM bid_files WHERE id = ? AND removed_at IS NULL").get(Number(req.params.fid)) as { id: number; bid_id: number; name: string; job_file_id: number | null } | undefined;
+  if (!f) throw new HttpError(404, "That file isn't on the bid any more");
+  let name = String(req.body?.name ?? "").replace(/[\\/\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
+  if (!name) throw new HttpError(400, "Type a name");
+  const ext = /\.[a-z0-9]{1,6}$/i.exec(f.name)?.[0] ?? "";
+  if (ext && !name.toLowerCase().endsWith(ext.toLowerCase())) name = (name + ext).slice(-150);
+  if (name === f.name) return { ok: true, name };
+  db.prepare("UPDATE bid_files SET name = ? WHERE id = ?").run(name, f.id);
+  if (f.job_file_id) db.prepare("UPDATE job_files SET name = ? WHERE id = ?").run(name, f.job_file_id);
+  touch(f.bid_id, w.name); event(f.bid_id, w.name, "File renamed", `${f.name} → ${name}`);
+  return { ok: true, name };
+}));
+
 /* the packet on each bid */
 addDocRoutes(bidsRouter, {
   table: "bid_files", fk: "bid_id", parent: "bids", folder: "bid-files",
