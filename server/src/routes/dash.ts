@@ -15,6 +15,7 @@ import { canInvoice, invoiceUsers } from "./invoices";
 import { canModels } from "./models";
 import { roleNotify, setRoleNotify } from "./attention";
 import { HttpError } from "../shared";
+import { ticketPdf } from "../ticketPdf";
 import { addDocRoutes } from "../docFiles";
 import { syncIsnQuiet } from "../isnSync";
 import { checkEntryDays, timeHeld } from "../entryWindow";
@@ -457,7 +458,7 @@ dashRouter.get("/tickets/:id", wrap((req) => {
 /* Photos and files on a field ticket (Time Entry uploads them right after Save time): POST /dash/ticket-docs/:ticket/files?name=,
    GET /dash/ticket-docs/files/:id (?view=1); taking one off is full access only (kept in _removed). */
 const ticketDocs = Router();
-addDocRoutes(ticketDocs, { table: "ticket_files", fk: "ticket_id", parent: "tickets", folder: "ticket-files", who: (req, edit, parentId, act) => {
+const ticketDocsOf = addDocRoutes(ticketDocs, { table: "ticket_files", fk: "ticket_id", parent: "tickets", folder: "ticket-files", who: (req, edit, parentId, act) => {
   const c = ctxOf(req);
   if (act === "remove" && !c.w.full) throw new HttpError(403, "Only full access takes a photo off a field ticket");
   if (parentId != null) ticketAccess(c, parentId, !!edit && act === "upload");
@@ -485,6 +486,13 @@ function ticketFilesToJob(tid: number, by: string) {
 // the photos put on field tickets before they went to the job's Files too
 for (const r of db.prepare("SELECT DISTINCT ticket_id AS t FROM ticket_files WHERE removed_at IS NULL").all() as { t: number }[]) { try { ticketFilesToJob(r.t, "Dashboard update"); } catch (e) { console.error(e); } }
 dashRouter.use("/ticket-docs", ticketDocs);
+/** Download reports (reportExport.ts, the owner 2026-11-16): this field ticket's PDF (ticketPdf.ts) and its files, for a folder of its own */
+export function ticketReport(id: number, by: string) {
+  const t = db.prepare("SELECT t.id, t.date, t.start_min, t.end_min, t.crew, t.data, j.job_number, j.description FROM tickets t LEFT JOIN jobs j ON j.id = t.job_id WHERE t.id = ?").get(id) as Parameters<typeof ticketPdf>[0] | undefined;
+  if (!t) return null;
+  const files = ticketDocsOf(id);
+  return { doc: ticketPdf(t, files, by), pdfName: `Field ticket ${t.date || ""} ${t.job_number || ""}`.trim() + ".pdf", files }; // (the name is made safe in reportExport.ts)
+}
 
 // ---------- jobs, customers, employees ----------
 dashRouter.put("/jobs/:jobNumber", wrap((req) => {

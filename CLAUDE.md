@@ -50,7 +50,8 @@ the technical background for working on the code.
 ## Conventions
 - **The rulebook** (owner, 2026-11-12): business rules the page AND the server both need live once, in `server/web/rules.js` (plain JS,
   no imports; the page loads it as `window.RULES` before its own script, the server through `src/rules.ts`, which only adds types).
-  Today: permit steps, positions together, who needs which OQ tasks, foremen's time entry window (`entryWindow`: this week + last week until
+  Today: permit steps, positions together, who needs which OQ tasks, the field ticket form (`TICKET_FORM`, `ticketWhen`, `ticketLines`: Time Entry,
+  the ticket's panel and its PDF), foremen's time entry window (`entryWindow`: this week + last week until
   9 AM Central Monday; who it holds and the server checks = `src/entryWindow.ts` `timeHeld` / `checkEntryDays`, on new, changed, deleted time and 0s). Never copy a rule out of it; put a new shared rule in it.
   `test/rules.test.ts` (first part of `npm run test:access`, so every deploy) fails on a copy (telltale pieces of each rule), on the page
   not loading it, and on a rule giving a different answer than the owner decided (its examples: change them with a rule on purpose).
@@ -133,7 +134,8 @@ the technical background for working on the code.
 - Download reports (owner, 2026-11-16; Admin, full access only, page `reportdl`): `routes/reportExport.ts` lists bore logs, incident reports,
   Daily Safety Audits and JSAs by date added or report date; the ticked ones come down as one .zip (one-use ticket, like Backups): a folder
   per kind, a folder per report with its PDF and every file on it, plus Contents.txt. Each kind's PDF + files come from its own route
-  (`boreReport`, `incidentReport`, `auditReport`, `jsaReport`); a new kind of report gets one of those and a `KINDS` entry.
+  (`boreReport`, `incidentReport`, `auditReport`, `jsaReport`, field tickets `ticketReport` in dash.ts + `src/ticketPdf.ts`); a new kind of report
+  gets one of those and a `KINDS` entry.
 - Leak sheets on Job Requests (owner, 2026-11-16): a PDF added to a request is read with the Jobs page's leak sheet reader (leaks.ts
   `readLeakSheets`, shared): leak # (`job_requests.leak_no`), details (`leak_info`, the job's notes on Enter job; the leak # goes to Permits too),
   address, city, FCC, area. Several leaks = one request per leak (`POST /dash/job-requests/:id/leaks`; extra requests keep the requester, company,

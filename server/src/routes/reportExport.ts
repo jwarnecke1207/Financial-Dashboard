@@ -8,6 +8,7 @@ import { boreReport } from "./boreLogs";
 import { incidentReport } from "./incidents";
 import { auditReport } from "./audits";
 import { jsaReport } from "./jsas";
+import { ticketReport } from "./dash";
 
 /*
   Download reports (the owner, 2026-11-16: "an admin function that pulls all of the reports added in a certain time frame ... it downloads
@@ -18,7 +19,7 @@ import { jsaReport } from "./jsas";
 */
 export const reportExportRouter = express.Router();
 
-type Kind = "bore" | "incident" | "audit" | "jsa";
+type Kind = "bore" | "incident" | "audit" | "jsa" | "ticket";
 type Made = { doc: PDFKit.PDFDocument; pdfName: string; files: { name: string; path: string }[] } | null;
 const KINDS: Record<Kind, { folder: string; sql: string; make: (id: number, by: string) => Made }> = {
   bore: {
@@ -35,6 +36,12 @@ const KINDS: Record<Kind, { folder: string; sql: string; make: (id: number, by: 
     folder: "Daily safety audits", make: auditReport as never,
     sql: `SELECT 'audit' AS k, id, audit_date AS date, created_at AS added, COALESCE(NULLIF(crew_foreman, ''), location, '') AS title, inspector AS who, job_no AS job, status,
       (SELECT COUNT(*) FROM audit_files f WHERE f.audit_id = x.id AND f.removed_at IS NULL) AS files FROM safety_audits x WHERE status <> 'void'`,
+  },
+  ticket: { // (the owner, 2026-11-16: "add the field tickets to the download reports too"); a ticket whose time was all deleted is left out
+    folder: "Field tickets", make: ticketReport as never,
+    sql: `SELECT 'ticket' AS k, x.id, x.date AS date, x.created_at AS added, TRIM(COALESCE(json_extract(x.data, '$.address'), '') || CASE WHEN COALESCE(json_extract(x.data, '$.leakNo'), '') <> '' THEN ' leak ' || json_extract(x.data, '$.leakNo') ELSE '' END) AS title,
+      COALESCE(NULLIF(json_extract(x.data, '$.foreman'), ''), u.name) AS who, j.job_number AS job, '' AS status, (SELECT COUNT(*) FROM ticket_files f WHERE f.ticket_id = x.id AND f.removed_at IS NULL) AS files
+      FROM tickets x LEFT JOIN jobs j ON j.id = x.job_id LEFT JOIN users u ON u.id = x.created_by WHERE EXISTS (SELECT 1 FROM time_entries te WHERE te.ticket_id = x.id)`,
   },
   jsa: {
     folder: "JSAs", make: jsaReport as never,
@@ -57,7 +64,7 @@ reportExportRouter.get("/list", requireAuth, (req, res) => {
   if (!full(req, res)) return;
   const from = ymd(req.query.from), to = ymd(req.query.to); if (!from || !to) return res.status(400).json({ error: "Pick the from and to dates" });
   const by = req.query.by === "date" ? "date" : "added";
-  const kinds = String(req.query.kinds || "bore,incident,audit,jsa").split(",").filter(isKind);
+  const kinds = String(req.query.kinds || "bore,ticket,incident,audit,jsa").split(",").filter(isKind);
   const col = by === "date" ? "date" : "substr(datetime(added, '-6 hours'), 1, 10)"; // (Central standard time; close enough for a day)
   const rows = kinds.flatMap((k) => db.prepare(`SELECT * FROM (${KINDS[k].sql}) WHERE ${col} BETWEEN ? AND ? ORDER BY ${by === "date" ? "date" : "added"}, id LIMIT 3000`).all(from, to));
   res.json({ rows, by, from, to });

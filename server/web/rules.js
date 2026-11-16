@@ -110,5 +110,80 @@
   };
   R.entryOpen = (date, win) => date >= win.from && date <= win.to;
 
+
+  /* ---- Field ticket (Time Entry; the owner, 2026-11-13; printed for Download reports, 2026-11-16): the form, written once for the page
+     (TK_GROUPS), the ticket's panel and its PDF (src/ticketPdf.ts). Edit this list to change the form. Each field: k = saved name, l = label,
+     t = text|num|time|yn|radio|check, req = must be answered, o = the choices, w = box width; when (a group or a field) = show only when:
+     'leak' (a regular leak or Grade 1), 'reg' (a regular leak), 'staff' (not an employee login), 'yes:<k>' (that question answered Yes). ---- */
+  R.TICKET_FORM = [
+    { g: 'Ticket', f: [
+      { k: 'workType', l: 'Type of work', t: 'radio', req: 1, wide: 1, o: [['regular', 'Regular leak'], ['grade1', 'Grade 1'], ['other', 'Laying sod / cleanup / other work']] },
+      { k: 'foreman', l: 'Foreman', t: 'text', req: 1 },
+      { k: 'supervisor', l: 'Supervisor', t: 'text', req: 1 },
+      { k: 'address', l: 'Address', t: 'text', req: 1, wide: 1 },
+      { k: 'leakNo', l: 'Leak #', t: 'text', req: 1, when: 'leak', w: '0 1 160px' },
+      { k: 'projectNo', l: 'Project #', t: 'text', req: 1, w: '0 1 160px' }] },
+    { g: 'Grade 1', when: 'reg', f: [
+      { k: 'calledOff', l: 'Crew called off the leak to go to Grade 1?', t: 'yn', req: 1 },
+      { k: 'calledOffTime', l: 'Time crew was called off', t: 'time', req: 1, when: 'yes:calledOff' },
+      { k: 'turnedG1', l: 'Leak turned into Grade 1?', t: 'yn', req: 1 },
+      { k: 'turnedG1Time', l: 'Time leak turned into Grade 1', t: 'time', req: 1, when: 'yes:turnedG1' }] },
+    { g: 'Regular leak', when: 'reg', f: [
+      { k: 'leakLocated', l: 'Leak located?', t: 'yn', req: 1 },
+      { k: 'locateTime', l: 'Time to locate (hours)', t: 'num', req: 1, when: 'yes:leakLocated' },
+      { k: 'locateMH', l: 'Man-hours (MH)', t: 'num', req: 1, when: 'yes:leakLocated' },
+      { k: 'leakType', l: 'Type of leak', t: 'radio', req: 1, o: [['main', 'Main'], ['service', 'Service']] },
+      { k: 'pipeType', l: 'Pipe type', t: 'radio', req: 1, o: [['steel', 'Steel'], ['poly', 'Poly']] }] },
+    { g: 'Type of replacement (quantities, leave blank if none)', when: 'reg', f: [
+      { k: 'shortSide', l: 'Short side', t: 'num' }, { k: 'longSide', l: 'Long side', t: 'num' },
+      { k: 'insert', l: 'Insert', t: 'num' }, { k: 'retirement', l: 'Retirement', t: 'num' }] },
+    { g: 'Job conditions', when: 'reg', f: [
+      { k: 'sectionOut', l: 'Section out main or any other means of repair?', t: 'yn', req: 1 },
+      { k: 'haulOff', l: 'Excessive haul off?', t: 'yn', req: 1 },
+      { k: 'restoration', l: 'Excessive restoration?', t: 'yn', req: 1 },
+      { k: 'restorationMH', l: 'Restoration time (MH)', t: 'num', req: 1, when: 'yes:restoration' },
+      { k: 'paving', l: 'Downtown area with extensive paving?', t: 'yn', req: 1 },
+      { k: 'traffic', l: 'Increased traffic control?', t: 'yn', req: 1 },
+      { k: 'vac', l: 'Vac truck used?', t: 'yn', req: 1 },
+      { k: 'rock', l: 'Rock found in bellhole?', t: 'yn', req: 1 },
+      { k: 'plates', l: 'Street plates used?', t: 'yn', req: 1 },
+      { k: 'platesQty', l: 'Street plates quantity', t: 'num', req: 1, when: 'yes:plates' },
+      { k: 'bellholes', l: 'Number of bellholes', t: 'num', req: 1 },
+      { k: 'repairDone', l: 'Leak repair completed?', t: 'yn', req: 1 }] },
+    { g: 'Downtime due to Atmos (optional)', when: 'leak', f: [
+      { k: 'dt1s', l: 'Downtime 1 start', t: 'time' }, { k: 'dt1e', l: 'Downtime 1 end', t: 'time' },
+      { k: 'dt2s', l: 'Downtime 2 start', t: 'time' }, { k: 'dt2e', l: 'Downtime 2 end', t: 'time' },
+      { k: 'dt3s', l: 'Downtime 3 start', t: 'time' }, { k: 'dt3e', l: 'Downtime 3 end', t: 'time' }] },
+    { g: 'Adders used (quantities, leave blank if none)', when: 'reg', f: [
+      { k: 'noBlow', l: 'NoBlowKit', t: 'num' }, { k: 'stop24', l: '2"-4" short stop', t: 'num' }, { k: 'stop6', l: '6"+ short stop', t: 'num' }] },
+    { g: 'Welder', when: 'reg', f: [
+      { k: 'welder', l: 'Welder used?', t: 'yn', req: 1 },
+      { k: 'welderWho', l: 'Welder was', t: 'radio', req: 1, when: 'yes:welder', o: [['bobcat', 'Bobcat welder'], ['subbed', 'Subbed out welder']] },
+      { k: 'welderMH', l: 'Welder time (MH, hourly rate)', t: 'num', req: 1, when: 'yes:welder' },
+      { k: 'welderCount', l: 'How many welders', t: 'num', when: 'yes:welder' }] },
+    { g: 'Bore', when: 'reg', f: [
+      { k: 'bore', l: 'Bore used?', t: 'yn', req: 1 },
+      { k: 'boreSoil', l: 'Soil type', t: 'radio', req: 1, when: 'yes:bore', o: [['dirt', 'Dirt'], ['rock', 'Rock']] },
+      { k: 'boreSize', l: 'Bore size (inches)', t: 'num', req: 1, when: 'yes:bore' },
+      { k: 'boreFt', l: 'Bore footage (ft)', t: 'num', req: 1, when: 'yes:bore' },
+      { k: 'boreUnder50', l: 'Bore footage less than 50 ft?', t: 'yn', req: 1, when: 'yes:bore' }] },
+    { g: '3rd party support', f: [
+      { k: 'third', l: '3rd party support used?', t: 'yn', req: 1 },
+      { k: 'thirdWho', l: 'Who', t: 'text', req: 1, when: 'yes:third' },
+      { k: 'thirdTypes', l: 'Support types', t: 'text', req: 1, when: 'yes:third' }] },
+    { g: 'Superintendent use only', when: 'staff', f: [
+      { k: 'unitRates', l: 'Unit rates', t: 'check' }, { k: 'superMH', l: 'Man-hours (MH)', t: 'num' }] },
+    { g: 'Sign-off', f: [
+      { k: 'fccName', l: 'FCC name', t: 'text', req: 1 }] },
+  ];
+  /** is a group or field with this `when` shown, for these answers (staff: not an employee login) */
+  R.ticketWhen = (when, v, staff) => !when || (when === 'leak' ? v.workType === 'regular' || v.workType === 'grade1' : when === 'reg' ? v.workType === 'regular'
+    : when === 'staff' ? !!staff : String(when).indexOf('yes:') === 0 ? v[String(when).slice(4)] === 'yes' : true);
+  /** a choice's words (radio) */
+  R.ticketOpt = (f, val) => ((f.o || []).find(o => o[0] === val) || [0, val])[1];
+  /** a saved ticket's answered lines, by group: what its panel and its PDF show ([{ g: heading, rows: [[label, answer]] }]) */
+  R.ticketLines = v => R.TICKET_FORM.map(g => ({ g: g.g.replace(/ \(.*\)/, ''), rows: g.f.filter(f => v[f.k] != null && v[f.k] !== '').map(f =>
+    [f.l, f.t === 'yn' ? (v[f.k] === 'yes' ? 'Yes' : 'No') : f.t === 'radio' ? R.ticketOpt(f, v[f.k]) : f.t === 'check' ? 'Yes' : String(v[f.k])]) })).filter(x => x.rows.length);
+
   if (typeof module === 'object' && module.exports) module.exports = R; else root.RULES = R;
 })(typeof self !== 'undefined' ? self : this);
