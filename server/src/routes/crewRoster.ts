@@ -88,13 +88,21 @@ crewRosterRouter.get("/", handle((req) => {
   const crews = (db.prepare("SELECT id, area, label, foreman_id, sort FROM crew_roster_crews WHERE removed_at IS NULL").all() as unknown as CrewRow[]).filter((c) => (own ? own.has(c.id) : inAreas(A, c.area)));
   const people = db.prepare(`SELECT p.user_id, p.crew_id, p.area, p.position, p.equip, p.notes, p.sort, u.name, u.external_id AS ext, u.rank, u.active
     FROM crew_roster_people p JOIN users u ON u.id = p.user_id WHERE u.merged_into IS NULL AND u.active = 1`).all() as unknown as (PersonRow & { name: string; ext: string | null; rank: string | null; active: number })[];
+  const recOf = new Map<number, { id: number; uid: number; status: string; by: string }>();
+  // each crew's latest one: waiting, or denied in the last 7 days while the crew still has the foreman Deny put back
+  for (const r of db.prepare(`SELECT r.id, r.crew_id AS c, r.user_id AS uid, r.status, CASE WHEN r.status = 'pending' THEN r.by_name ELSE r.decided_by END AS by
+      FROM crew_foreman_recs r JOIN crew_roster_crews k ON k.id = r.crew_id
+      WHERE r.id = (SELECT MAX(id) FROM crew_foreman_recs x WHERE x.crew_id = r.crew_id)
+        AND (r.status = 'pending' OR (r.status = 'denied' AND r.decided_at >= datetime('now', '-7 day') AND k.foreman_id IS r.prev_foreman_id))`).all() as { id: number; c: number; uid: number; status: string; by: string }[])
+    recOf.set(r.c, { id: r.id, uid: r.uid, status: r.status, by: r.by });
   // the BC number each foreman runs on this week's Lineup (else last week's)
   const bc = new Map<number, string>(); for (const wk of [addDays(monday(), -7), monday()]) for (const c of weekLineupCrews(wk) ?? []) if (c.userId != null) bc.set(c.userId, c.code);
   const out = (p: (typeof people)[number]) => ({ uid: p.user_id, name: p.name, ext: p.ext || "", rank: p.rank || "", position: p.position, equip: p.equip, notes: p.notes, off: !p.active });
   const byCrew = new Map<number, (typeof people)[number][]>(); for (const p of people) if (p.crew_id != null) (byCrew.get(p.crew_id) ?? byCrew.set(p.crew_id, []).get(p.crew_id)!).push(p);
   const list = crews.sort((a, b) => AREA_ORDER(a.area).localeCompare(AREA_ORDER(b.area)) || a.sort - b.sort || a.id - b.id).map((c) => {
     const ps = (byCrew.get(c.id) ?? []).sort((a, b) => (a.user_id === c.foreman_id ? 0 : 1) - (b.user_id === c.foreman_id ? 0 : 1) || a.sort - b.sort || a.name.localeCompare(b.name));
-    return { id: c.id, area: c.area, label: c.label, foremanId: c.foreman_id, bc: c.foreman_id != null ? bc.get(c.foreman_id) ?? "" : "", edit: edit && inAreas(A, c.area), people: ps.map(out) };
+    const rec = recOf.get(c.id); // the foreman recommendation waiting (or denied in the last 7 days) for this crew
+    return { id: c.id, area: c.area, label: c.label, foremanId: c.foreman_id, bc: c.foreman_id != null ? bc.get(c.foreman_id) ?? "" : "", edit: edit && inAreas(A, c.area), people: ps.map(out), ...(rec ? { rec } : {}) };
   });
   const live = new Set((db.prepare("SELECT id FROM crew_roster_crews WHERE removed_at IS NULL").all() as { id: number }[]).map((r) => r.id));
   const tray = own ? [] : people.filter((p) => (p.crew_id == null || !live.has(p.crew_id)) && inAreas(A, p.area)).sort((a, b) => a.name.localeCompare(b.name)).map(out);
@@ -114,7 +122,10 @@ function movePerson(w: Who, uid: number, to: CrewRow | undefined, what = "move")
   db.prepare(`INSERT INTO crew_roster_people (user_id, crew_id, area, sort, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(user_id) DO UPDATE SET crew_id = excluded.crew_id, area = CASE WHEN excluded.crew_id IS NULL THEN crew_roster_people.area ELSE excluded.area END,
     sort = excluded.sort, updated_by = excluded.updated_by, updated_at = excluded.updated_at`).run(uid, to?.id ?? null, to?.area ?? was?.area ?? "", sort, w.name);
-  if (from && from.foreman_id === uid) db.prepare("UPDATE crew_roster_crews SET foreman_id = NULL WHERE id = ?").run(from.id); // the foreman left: no foreman until one is picked
+  if (from && from.foreman_id === uid) { // the foreman left: no foreman until one is picked (and a recommendation for them there is dropped)
+    db.prepare("UPDATE crew_roster_crews SET foreman_id = NULL WHERE id = ?").run(from.id);
+    db.prepare("UPDATE crew_foreman_recs SET status = 'dropped', decided_by = ?, decided_at = datetime('now') WHERE crew_id = ? AND user_id = ? AND status = 'pending'").run(`${w.name} (moved them off the crew)`, from.id, uid);
+  }
   return Number(db.prepare("INSERT INTO crew_roster_moves (by_id, by_name, user_id, from_crew, to_crew, what) VALUES (?, ?, ?, ?, ?, ?)").run(w.id, w.name, uid, was ? was.crew_id : -1, to?.id ?? null, was ? what : "add").lastInsertRowid);
 }
 crewRosterRouter.put("/move", express.json(), handle((req) => {
@@ -144,8 +155,7 @@ crewRosterRouter.put("/save", express.json(), handle((req) => {
       const c = crewById(Number(f.crewId)), uid = f.userId == null ? null : Number(f.userId); if (!c) throw new HttpError(404, "A crew in the changes isn't there any more. Press Cancel and try again.");
       if (!inAreas(areasOf(w), c.area)) throw new HttpError(403, `${crewName(c)} isn't one of your areas`);
       if (uid != null && !db.prepare("SELECT 1 AS x FROM crew_roster_people WHERE user_id = ? AND crew_id = ?").get(uid, c.id)) throw new HttpError(400, `The foreman of ${crewName(c)} has to be on the crew`);
-      db.prepare("UPDATE crew_roster_crews SET foreman_id = ? WHERE id = ?").run(uid, c.id);
-      if (uid != null) db.prepare("INSERT INTO crew_roster_moves (by_id, by_name, user_id, from_crew, to_crew, what, undone_at) VALUES (?, ?, ?, ?, ?, 'foreman', datetime('now'))").run(w.id, w.name, uid, c.id, c.id);
+      setForeman(w, c, uid); // (a superintendent's new foreman without the rank: a recommendation for full access)
     }
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
@@ -186,8 +196,7 @@ crewRosterRouter.put("/crew/:id(\\d+)", express.json(), handle((req) => {
   if (req.body && "foremanId" in req.body) {
     const f = req.body.foremanId == null ? null : Number(req.body.foremanId);
     if (f != null && !db.prepare("SELECT 1 AS x FROM crew_roster_people WHERE user_id = ? AND crew_id = ?").get(f, c.id)) throw new HttpError(400, "The foreman has to be on the crew");
-    db.prepare("UPDATE crew_roster_crews SET foreman_id = ? WHERE id = ?").run(f, c.id);
-    if (f != null) db.prepare("INSERT INTO crew_roster_moves (by_id, by_name, user_id, from_crew, to_crew, what, undone_at) VALUES (?, ?, ?, ?, ?, 'foreman', datetime('now'))").run(w.id, w.name, f, c.id, c.id);
+    setForeman(w, c, f); // (a superintendent's new foreman without the rank: a recommendation for full access)
   }
   return { ok: true };
 }));
@@ -361,3 +370,67 @@ export function rosterCrewOf(uid: number): number[] | null {
   const c = db.prepare("SELECT id FROM crew_roster_crews WHERE foreman_id = ? AND removed_at IS NULL LIMIT 1").get(uid) as { id: number } | undefined; if (!c) return null;
   return (db.prepare("SELECT user_id AS u FROM crew_roster_people WHERE crew_id = ? AND user_id <> ?").all(c.id, uid) as { u: number }[]).map((r) => r.u);
 }
+
+/* ---- Foreman recommendations (the owner, 2026-11-16: "i need the superintendents to be able to make a guy a foreman ... just like the
+   recommendation thing for the payroll. Let them see the change, but show it to the admin as a recommendation"). A superintendent (not full
+   access) who makes someone a crew's foreman, when that person's rank isn't Foreman yet, changes the board at once and leaves a recommendation
+   (crew_foreman_recs, pending). Full access sees them on the Crews board and in Needs your attention: Accept gives the person the Foreman rank
+   on Employees (FOR, the code Payroll goes by; logged on their History); Deny puts the crew's foreman back to who it was (if they're still on
+   the crew). A newer pick for that crew, or the person leaving it, drops the recommendation. ---- */
+db.exec(`CREATE TABLE IF NOT EXISTS crew_foreman_recs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, crew_id INTEGER NOT NULL, prev_foreman_id INTEGER, rank_before TEXT,
+  by_id INTEGER, by_name TEXT, at TEXT NOT NULL DEFAULT (datetime('now')),
+  status TEXT NOT NULL DEFAULT 'pending',          -- pending, accepted, denied, dropped (a newer pick, or they left the crew)
+  decided_by TEXT, decided_at TEXT
+)`);
+db.exec("CREATE INDEX IF NOT EXISTS idx_crew_foreman_recs ON crew_foreman_recs(status, crew_id)");
+const isForemanRank = (rank: string | null | undefined) => String(rank || "").toUpperCase() === "FOR";
+/** set a crew's foreman (the board's Save and the Crew panel): a superintendent's new foreman without the rank becomes a recommendation */
+function setForeman(w: Who, c: CrewRow, uid: number | null) {
+  if ((c.foreman_id ?? null) === uid) return;
+  db.prepare("UPDATE crew_roster_crews SET foreman_id = ? WHERE id = ?").run(uid, c.id);
+  if (uid != null) db.prepare("INSERT INTO crew_roster_moves (by_id, by_name, user_id, from_crew, to_crew, what, undone_at) VALUES (?, ?, ?, ?, ?, 'foreman', datetime('now'))").run(w.id, w.name, uid, c.id, c.id);
+  // a recommendation still waiting for this crew is replaced; the foreman before it stays the one Deny goes back to
+  const pend = db.prepare("SELECT prev_foreman_id AS p FROM crew_foreman_recs WHERE crew_id = ? AND status = 'pending' ORDER BY id LIMIT 1").get(c.id) as { p: number | null } | undefined;
+  db.prepare("UPDATE crew_foreman_recs SET status = 'dropped', decided_by = ?, decided_at = datetime('now') WHERE crew_id = ? AND status = 'pending'").run(`${w.name} (picked another foreman)`, c.id);
+  if (uid == null || w.full) return;
+  const rank = (db.prepare("SELECT rank FROM users WHERE id = ?").get(uid) as { rank: string | null } | undefined)?.rank ?? null;
+  if (isForemanRank(rank)) return;
+  db.prepare("INSERT INTO crew_foreman_recs (user_id, crew_id, prev_foreman_id, rank_before, by_id, by_name) VALUES (?, ?, ?, ?, ?, ?)").run(uid, c.id, pend ? pend.p : c.foreman_id, rank, w.id, w.name);
+}
+/** the pending recommendations' count (Needs your attention) */
+export const pendingForemanRecs = () => (db.prepare("SELECT COUNT(*) AS n FROM crew_foreman_recs r JOIN crew_roster_crews c ON c.id = r.crew_id WHERE r.status = 'pending' AND c.removed_at IS NULL").get() as { n: number }).n;
+/** the recommendations: pending, and the last 14 days' decisions (full access) */
+crewRosterRouter.get("/foreman-recs", handle((req) => {
+  const w = who(req); if (!w.full) throw new HttpError(403, "Foreman recommendations are for full-access logins");
+  return { recs: db.prepare(`SELECT r.id, r.status, r.at, r.by_name AS by, r.decided_by AS decidedBy, r.decided_at AS decidedAt, r.rank_before AS rankBefore,
+      u.id AS uid, u.name, u.external_id AS ext, c.area, c.label, pf.name AS prev
+    FROM crew_foreman_recs r JOIN users u ON u.id = r.user_id JOIN crew_roster_crews c ON c.id = r.crew_id LEFT JOIN users pf ON pf.id = r.prev_foreman_id
+    WHERE c.removed_at IS NULL AND (r.status = 'pending' OR (r.status IN ('accepted', 'denied') AND r.decided_at >= datetime('now', '-14 day')))
+    ORDER BY r.status <> 'pending', r.id DESC LIMIT 200`).all() };
+}));
+/** Accept (the Foreman rank on Employees) or Deny (the crew's foreman goes back) */
+crewRosterRouter.post("/foreman-recs/:id(\\d+)/:act(accept|deny)", handle((req) => {
+  const w = who(req); if (!w.full) throw new HttpError(403, "Only full access accepts or denies a foreman recommendation");
+  const r = db.prepare("SELECT * FROM crew_foreman_recs WHERE id = ?").get(Number(req.params.id)) as { id: number; user_id: number; crew_id: number; prev_foreman_id: number | null; status: string; by_name: string } | undefined;
+  if (!r) throw new HttpError(404, "That recommendation isn't there any more");
+  if (r.status !== "pending") throw new HttpError(409, "That recommendation was already decided. Refresh the page.");
+  const name = (db.prepare("SELECT name FROM users WHERE id = ?").get(r.user_id) as { name: string } | undefined)?.name ?? "them";
+  db.exec("BEGIN");
+  try {
+    if (req.params.act === "accept") {
+      const before = (db.prepare("SELECT rank FROM users WHERE id = ?").get(r.user_id) as { rank: string | null } | undefined)?.rank ?? null;
+      db.prepare("UPDATE users SET rank = 'FOR' WHERE id = ?").run(r.user_id);
+      logAccess(w, r.user_id, "Rank", `Foreman (was ${before || "no rank"}): ${r.by_name}'s recommendation from the crew board, accepted`);
+    } else {
+      const c = crewById(r.crew_id);
+      if (c && c.foreman_id === r.user_id) {
+        const back = r.prev_foreman_id != null && db.prepare("SELECT 1 AS x FROM crew_roster_people WHERE user_id = ? AND crew_id = ?").get(r.prev_foreman_id, c.id) ? r.prev_foreman_id : null;
+        db.prepare("UPDATE crew_roster_crews SET foreman_id = ? WHERE id = ?").run(back, c.id);
+      }
+    }
+    db.prepare("UPDATE crew_foreman_recs SET status = ?, decided_by = ?, decided_at = datetime('now') WHERE id = ?").run(req.params.act === "accept" ? "accepted" : "denied", w.name, r.id);
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { ok: true, text: req.params.act === "accept" ? `${name} is a Foreman now (rank on Employees)` : `Denied: ${name}'s crew has its old foreman back` };
+}));

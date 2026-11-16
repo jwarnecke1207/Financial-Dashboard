@@ -126,6 +126,10 @@ the technical background for working on the code.
   field employees with time in a board area in the last 30 days into that area's "Extras (not on the crew sheet)" crew, after a ticked list.
   Workbook preview (owner, 2026-11-13): a name matching someone dismissed on Employees gets Extras for now / Terminated; Extras for now puts them on
   the area's Extras crew and brings them back on Employees (`bringBack` in /import/apply, logged with logAccess); Terminated leaves them off.
+- Foreman recommendations (owner, 2026-11-16: superintendents "make a guy a foreman ... show it to the admin as a recommendation"): crewRoster.ts
+  `setForeman` (every foreman pick goes through it): a pick by a login without full access, of someone whose rank isn't FOR, changes the board at
+  once and adds a pending row in `crew_foreman_recs`. Full access: a box on the Crews board + attention key `frec`; Accept sets users.rank = 'FOR'
+  (logAccess), Deny puts back the crew's foreman from before (`prev_foreman_id`). A newer pick or the person leaving the crew drops it.
 - Field ticket on Time Entry (owner, 2026-11-13: "the full bore log style but no signature panel for the fcc"): `TK_GROUPS` is the form;
   `TK` keeps the answers (`TK.v`) and photos (`TK.files`) while the form shows a status card and opens the ticket in a side panel laid out
   like the bore log (plain headings, sized boxes, numbered Yes/No lines). They save with Save time; photos then go to `POST /dash/ticket-docs/
