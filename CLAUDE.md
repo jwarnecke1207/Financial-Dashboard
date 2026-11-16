@@ -200,6 +200,14 @@ the technical background for working on the code.
 - Legal's Home (owner, 2026-11-16: called "Home", arrangeable like the others): `legalhome`, Legal's first page = a Home grid (`homeTileRow(el, 'legal')`)
   of HT tiles lg_* and charts ch_lg_* (group Legal, ok = S.canLegal, src `legal` = `GET /dash/legal/home`; `ratesFor` shared with Injury rates). Its
   layout is saved apart from the main Home: `PUT /dash/me/tiles {home:'legal'}` -> users.tile_prefs['home:legal'] (`htSave`); standard = HT_STD.legal.
+- Page PINs (owner, 2026-11-16: "PIN numbers tied to logins for certain pages ... everytime he goes to that page, he should have to type it in. 4 numbers
+  ... I can reset their PINs ... lock after 5 wrong attempts"): `routes/pins.ts`. One PIN per login (`user_pins`, hashed), chosen the first time a PIN page
+  opens, typed on every visit; 5 wrong in a row locks it; only the Architect resets it (Logins, the person's panel: `pinLine`, `POST /dash/pin/reset/:uid`);
+  set/lock/reset logged with logAccess. Typing it gives a pass (auth.ts `signPinPass`, 4 h, stops on reset/lock) sent as X-Bobcat-Pin by the page's fetch
+  wrapper (`PIN.pass`), dropped when they leave (go/showLanding/signOut). Server: `needPin(area)` on the area's router (index.ts) + `pinUnlocked(uid)`
+  (Legal's reach in access.ts needs it too). Pages with a PIN: `PIN_AREAS` = Legal (the whole company: `chooseCompany` asks; the incident panel's Legal
+  box has Type your PIN; Legal's Home tiles show only inside Legal). A new PIN page: a PIN_AREAS entry, needPin on its router, the page asks with
+  `pinAsk(area)`, and anything else that calls its router must handle `e.pin`. Access test checks no PIN = 423, someone else's pass, the lock, the reset.
 - Buttons (owner, 2026-11-12): anything that does something is a button (`btn sm`, or `<a href="#" class="btn sm">`), never an
   underlined text link; plain links are only for names and numbers you open (a job number, a person). Side by side, no dots between.
 - Colors are CSS variables in three theme blocks (light, dark media query, `[data-theme=dark]`); add new ones to all three.

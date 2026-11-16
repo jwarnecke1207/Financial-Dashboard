@@ -171,6 +171,11 @@ details.appr>summary{cursor:pointer;list-style:none}details.appr>summary::-webki
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(580px,100%);background:var(--panel);border-left:1px solid var(--line);box-shadow:-16px 0 48px rgba(20,23,43,.22);overflow:auto;padding:24px 26px 44px;z-index:40}
 .drawer h3{font:800 22px/1.15 var(--f-display);letter-spacing:-.02em;margin:0 0 4px;overflow-wrap:anywhere}
 .scrim{position:fixed;inset:0;background:rgba(14,17,32,.4);backdrop-filter:blur(2px);z-index:30}
+.pin-lay{position:fixed;inset:0;z-index:90;background:rgba(14,17,32,.55);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;padding:16px}
+.pin-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.3);padding:24px 22px 18px;width:min(340px,100%);text-align:center}
+.pin-card h2{margin:6px 0 4px}
+.pin-in{font-size:30px;letter-spacing:.5em;text-align:center;width:9ch;padding:8px 0 8px .5em;margin:14px auto 4px;display:block;-webkit-text-security:disc;text-security:disc;font-variant-numeric:tabular-nums}
+.pin-msg{min-height:1.4em;color:var(--bad);margin:4px 0 8px}
 /* the slide-out panel (the owner, 2026-11-10: "full screen? or at least half the screen so it isnt jammed in the side wall"): at least half the
    screen (wider ones keep their width), and a Full screen button beside it (remembered on this computer) */
 .drawer{min-width:min(100%,50vw)}
@@ -532,17 +537,58 @@ const S = {
 };
 
 /* ============ server calls ============ */
+/* Page PINs (the owner, 2026-11-16: "PIN numbers tied to logins for certain pages ... everytime he goes to that page, he should have to type
+   it in"): PIN.pass is the server's pass after the PIN was typed (routes/pins.ts); it goes with every call and is dropped as soon as they
+   leave the page (go, showLanding, signOut), so the next visit asks again. Legal: the whole company (chooseCompany). */
+const PIN = { pass: '', area: '' };
+const pinDrop = () => { PIN.pass = ''; PIN.area = ''; };
 { const f0 = window.fetch.bind(window); window.fetch = (u, o = {}) => {
   if (typeof u !== 'string' || !u.startsWith('/')) return f0(u, o);
-  const P = S.previewing && S.previewing.uid ? { 'X-Bobcat-Preview': String(S.previewing.uid), ...(S.previewing.acc ? { 'X-Bobcat-Preview-Access': S.previewing.acc } : {}) } : {}; // previewing someone: the server answers as them
+  if (PIN.pass) o = { ...o, headers: { ...(o.headers || {}), 'X-Bobcat-Pin': PIN.pass } };
+  const P = !u.startsWith('/dash/pin/') && S.previewing && S.previewing.uid ? { 'X-Bobcat-Preview': String(S.previewing.uid), ...(S.previewing.acc ? { 'X-Bobcat-Preview-Access': S.previewing.acc } : {}) } : {}; // previewing someone: the server answers as them
   return f0(u, { ...o, headers: { ...(o.headers || {}), ...(S.company ? { 'X-Bobcat-Company': encodeURIComponent(S.company) } : {}), ...P } });
 }; }
 async function api(path, { method = 'GET', body } = {}) {
   const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json', 'X-Bobcat-MFA': '1', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) }, body: body ? JSON.stringify(body) : undefined });
   if (r.status === 401 && S.token) { signOut(); throw new Error('Please sign in again'); }
   const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) { const er = new Error(j.error || r.statusText); er.status = r.status; er.pin = j.pin || ''; throw er; } // (pin: a page that needs the PIN: pinAsk)
   return j;
+}
+/** the PIN box: choose one the first time (twice, to be sure), else type it; 5 wrong tries locks it (the Architect resets it on Logins).
+    Resolves true when the server gave the pass (PIN.pass). */
+async function pinAsk(area) {
+  let st; try { st = await api('/dash/pin/state?area=' + encodeURIComponent(area)); } catch (e) { toast(e.message); return false; }
+  return new Promise(done => {
+    const lay = document.createElement('div'); lay.className = 'pin-lay'; lay.setAttribute('role', 'dialog'); lay.setAttribute('aria-modal', 'true');
+    let mode = st.locked ? 'locked' : st.set ? 'type' : 'choose', first = '', msg = '';
+    const keys = e => { if (e.key === 'Escape') { e.stopPropagation(); close(false); } };
+    const close = ok => { lay.remove(); document.removeEventListener('keydown', keys, true); done(ok); };
+    const draw = () => {
+      const t = { choose: [`Choose a PIN for ${st.label}`, `Pick 4 numbers. You'll type them every time you open ${st.label}.`], again: ['Type it again', 'The same 4 numbers, to be sure.'],
+        type: [`${st.label} needs your PIN`, 'Type your 4 numbers.'], locked: ['Your PIN is locked', 'It was typed wrong 5 times. Ask the owner to reset it, then choose a new one.'] }[mode];
+      lay.innerHTML = `<div class="pin-card"><div style="font-size:26px" aria-hidden="true">&#128274;</div><h2>${esc(t[0])}</h2><p class="small mute" style="margin:0">${esc(t[1])}</p>
+        ${mode === 'locked' ? '' : '<input class="pin-in" id="pin-in" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="PIN, 4 numbers">'}
+        <div class="pin-msg small" role="alert">${esc(msg)}</div><button class="btn" type="button" data-pinx>${mode === 'locked' ? 'Close' : 'Cancel'}</button></div>`;
+      lay.querySelector('[data-pinx]').onclick = () => close(false);
+      const inp = lay.querySelector('#pin-in'); if (!inp) return;
+      setTimeout(() => inp.focus(), 30);
+      inp.oninput = async () => {
+        inp.value = inp.value.replace(/\D/g, '').slice(0, 4); if (inp.value.length < 4) return;
+        const v = inp.value; inp.disabled = true;
+        if (mode === 'choose') { first = v; mode = 'again'; msg = ''; return draw(); }
+        try {
+          if (mode === 'again') {
+            if (v !== first) { mode = 'choose'; first = ''; msg = "Those didn't match. Choose again."; return draw(); }
+            const r = await api('/dash/pin/set', { method: 'POST', body: { area, pin: v } }); PIN.pass = r.pass; PIN.area = area;
+            toast(`PIN saved. You'll type it each time you open ${st.label}.`); return close(true);
+          }
+          const r = await api('/dash/pin/check', { method: 'POST', body: { area, pin: v } }); PIN.pass = r.pass; PIN.area = area; close(true);
+        } catch (e) { if (e.status === 423) { mode = 'locked'; msg = ''; } else msg = e.message; draw(); }
+      };
+    };
+    draw(); document.body.append(lay); document.addEventListener('keydown', keys, true);
+  });
 }
 /* The time history kept on this device (the owner, 2026-11-13: faster on phones; measured: the time was ~60% of what picking a company
    downloaded). One copy per login, company and archive in IndexedDB; /dash/data ?tv= says whether it's still right (keep), else sends it
@@ -865,7 +911,7 @@ function renderLanding() {
 /** the + New JSA button (Choose a company, the sidebar): foremen and superintendents, by the "New JSA button" tag on their role (the owner,
     2026-11-12); full access doesn't get it (the JSAs page has its own) */
 const jsaBtn = () => (S.previewing || !S.full) && may('jsanew');
-function showLanding() { if (!drawerMayClose()) return; S.chosen = false; S.company = null; S.crew = []; S.view = null; S.hist = null; navReset(); closeDrawer(); renderLanding(); tbSync(); }
+function showLanding() { if (!drawerMayClose()) return; pinDrop(); S.chosen = false; S.company = null; S.crew = []; S.view = null; S.hist = null; navReset(); closeDrawer(); renderLanding(); tbSync(); }
 /* The drop box (the owner, 2026-11-12: "I like the drag and drop box on the bore logs so if we can put that wherever possible"): a dashed
    box at the top of a page; dragging files anywhere on the page grows it, and dropping them hands them to the page's own upload (its file
    input, so each page keeps its own checks and preview); a click picks them. o: { input, text, busy, html, onFolders } (onFolders: a folder
@@ -1074,6 +1120,8 @@ function popOut() {
   if (!win) toast('The browser blocked the new window: allow pop-ups for this site, then try again.');
 }
 async function chooseCompany(name) {
+  if (name === LEGAL_CO) { if (PIN.area !== 'legal' || !PIN.pass) { pinDrop(); if (!await pinAsk('legal')) { if (!S.chosen) showLanding(); return false; } } } // (the PIN every time: pins.ts)
+  else pinDrop();
   S.company = name; S.chosen = true; S.crew = []; S.jobQ.page = 0; S.hf = { from: '', to: '', emp: '', job: '', rank: '', fresh: 1 }; S.sel.clear();
   $('#main').onclick = null; $('.app').classList.remove('landing'); $('#rail').hidden = true;
   $('#main').innerHTML = '<div class="empty">Loading…</div>';
@@ -1315,6 +1363,7 @@ function go(id, back) {
   if ((S.view?.unsaved?.() || fieldsWaiting()) && id !== S.view?.id) { if (!S.leaveArmed) { S.leaveArmed = true; toast('Some changes aren\'t saved yet. Press Save (or Cancel), or go again to leave without saving.'); return; } S.view.discard?.(); } S.leaveArmed = false;
   S.navBack = !!back || !!S.keepFilters; S.keepFilters = false; // going back to a page keeps the filters it had (the owner, 2026-11-11); opening it fresh sets them as usual; a Needs-your-attention line sets them (keepFilters)
   if (id === 'access') id = 'logins'; // the Access page was folded into Logins (2026-11-10): old links and bookmarks
+  if (PIN.area === 'legal' && S.company !== LEGAL_CO) pinDrop(); // (a PIN typed in an incident's Legal box: gone once they move on)
   const ok = allowedModules(); if (!ok.includes(id)) id = ok[0];
   // remember where you were before going somewhere else (the same page, job or person again isn't a new place)
   let moved = false;
@@ -1574,7 +1623,7 @@ const htWeek = () => { const ws = weekStart(TODAY), lw = addDays(ws, -7);
   if (!htW || htW.ent !== S.ENT || htW.t !== TODAY) htW = { ent: S.ENT, t: TODAY, wk: S.ENT.filter(x => x.d >= ws && x.d <= TODAY), pw: S.ENT.filter(x => x.d >= lw && x.d < ws) };
   return { ws, lw, wk: htW.wk.slice(), pw: htW.pw.slice() }; };
 const htPermits = (stage, view) => { pq.view = view || 'open'; pq.stage = stage || ''; pq.q = ''; go('permits'); };
-const htIn = (co, page, before) => { if (before) before(); if (S.company !== co && COMPANIES.includes(co)) chooseCompany(co).then(() => go(page)); else go(page); };
+const htIn = (co, page, before) => { if (before) before(); if (S.company !== co && COMPANIES.includes(co)) chooseCompany(co).then(r => r !== false && go(page)); else go(page); };
 const htStage = (rows, k) => (rows || []).filter(p => p.status === 'open' && pmStage(p) === k).length;
 /* Chart tiles (the owner, 2026-11-12: "can we get some graph tiles... or give the option to make it a chart"): one hue, the hours
    chart's; the latest period in full color, the rest lighter; hover a bar for its number. Columns for a count over time, ranked bars for
@@ -1677,12 +1726,12 @@ const lgGoTo = (page, before) => () => htIn(LEGAL_CO, page, before);
 const lgMon = (by, unit, tip) => { const M = chMonths(12, -11); return chCols(M.map(m => ({ l: chMon(m), v: by[m] || 0, t: `${chMon(m)} ${m.slice(0, 4)}${tip ? tip(m) : ''}` })), unit); };
 const lgRank = rows => rows.some(r => r.v > 0) ? chRank(rows) : '<div class="small mute" style="margin:auto">Nothing yet.</div>';
 HT.push(
-  { id: 'lg_classify', g: 'Legal', label: 'Injury cases to classify', ok: () => !!S.canLegal, src: 'legal', get: d => ({ v: d.att.toClassify, sub: 'OSHA 300 column not picked yet', tone: d.att.toClassify ? 'var(--warn)' : '' }), open: lgGoTo('legalinj', () => Object.assign(LG.f, { year: '', co: '', settle: true })) },
-  { id: 'lg_settle', g: 'Legal', label: 'Cases to settle', ok: () => !!S.canLegal, src: 'legal', get: d => ({ v: d.att.gaps, sub: 'the OSHA rule says recordable', tone: d.att.gaps ? 'var(--warn)' : '' }), open: lgGoTo('legalinj', () => Object.assign(LG.f, { year: '', co: '', settle: true })) },
-  { id: 'lg_trir', g: 'Legal', label: 'Injury rate (TRIR)', ok: () => !!S.canLegal, src: 'legal', get: d => { const R = d.rates.r12; return { v: R.trir == null ? '—' : R.trir.toFixed(2), sub: `last 12 months · ${R.rec} recordable${R.rec === 1 ? '' : 's'}${d.rates.logs.some(l => l.shaky) ? ' · some months on dashboard time' : ''}` }; }, open: lgGoTo('legalinj') },
-  { id: 'lg_overdue', g: 'Legal', label: 'Corrective actions overdue', ok: () => !!S.canLegal, src: 'legal', get: d => ({ v: d.att.overdue, sub: `of ${d.cas.total} on file`, tone: d.att.overdue ? 'var(--bad)' : '' }), open: lgGoTo('legalca', () => Object.assign(LG.cf, { st: 'overdue', co: '', q: '' })) },
-  { id: 'lg_noproof', g: 'Legal', label: 'Done with no proof', ok: () => !!S.canLegal, src: 'legal', get: d => ({ v: d.att.noProof, sub: 'corrective actions', tone: d.att.noProof ? 'var(--warn)' : '' }), open: lgGoTo('legalca', () => Object.assign(LG.cf, { st: 'noproof', co: '', q: '' })) },
-  { id: 'lg_incyear', g: 'Legal', label: 'Incidents this year', ok: () => !!S.canLegal, src: 'legal', get: d => ({ v: d.incidents.year, sub: `${d.incidents.open} report${d.incidents.open === 1 ? '' : 's'} still open` }), open: lgGoTo('incidents', () => { Object.assign(inq, { status: '', year: TODAY.slice(0, 4), q: '', cls: '', flag: '', shown: 200 }); S.keepFilters = true; }) },
+  { id: 'lg_classify', g: 'Legal', label: 'Injury cases to classify', ok: () => !!S.canLegal && S.company === LEGAL_CO, src: 'legal', get: d => ({ v: d.att.toClassify, sub: 'OSHA 300 column not picked yet', tone: d.att.toClassify ? 'var(--warn)' : '' }), open: lgGoTo('legalinj', () => Object.assign(LG.f, { year: '', co: '', settle: true })) },
+  { id: 'lg_settle', g: 'Legal', label: 'Cases to settle', ok: () => !!S.canLegal && S.company === LEGAL_CO, src: 'legal', get: d => ({ v: d.att.gaps, sub: 'the OSHA rule says recordable', tone: d.att.gaps ? 'var(--warn)' : '' }), open: lgGoTo('legalinj', () => Object.assign(LG.f, { year: '', co: '', settle: true })) },
+  { id: 'lg_trir', g: 'Legal', label: 'Injury rate (TRIR)', ok: () => !!S.canLegal && S.company === LEGAL_CO, src: 'legal', get: d => { const R = d.rates.r12; return { v: R.trir == null ? '—' : R.trir.toFixed(2), sub: `last 12 months · ${R.rec} recordable${R.rec === 1 ? '' : 's'}${d.rates.logs.some(l => l.shaky) ? ' · some months on dashboard time' : ''}` }; }, open: lgGoTo('legalinj') },
+  { id: 'lg_overdue', g: 'Legal', label: 'Corrective actions overdue', ok: () => !!S.canLegal && S.company === LEGAL_CO, src: 'legal', get: d => ({ v: d.att.overdue, sub: `of ${d.cas.total} on file`, tone: d.att.overdue ? 'var(--bad)' : '' }), open: lgGoTo('legalca', () => Object.assign(LG.cf, { st: 'overdue', co: '', q: '' })) },
+  { id: 'lg_noproof', g: 'Legal', label: 'Done with no proof', ok: () => !!S.canLegal && S.company === LEGAL_CO, src: 'legal', get: d => ({ v: d.att.noProof, sub: 'corrective actions', tone: d.att.noProof ? 'var(--warn)' : '' }), open: lgGoTo('legalca', () => Object.assign(LG.cf, { st: 'noproof', co: '', q: '' })) },
+  { id: 'lg_incyear', g: 'Legal', label: 'Incidents this year', ok: () => !!S.canLegal && S.company === LEGAL_CO, src: 'legal', get: d => ({ v: d.incidents.year, sub: `${d.incidents.open} report${d.incidents.open === 1 ? '' : 's'} still open` }), open: lgGoTo('incidents', () => { Object.assign(inq, { status: '', year: TODAY.slice(0, 4), q: '', cls: '', flag: '', shown: 200 }); S.keepFilters = true; }) },
   ...[
     { id: 'ch_lg_incmon', label: 'Incidents by month (12 months)', sub: () => 'by the incident date, voided ones left out', chart: d => lgMon(d.incidents.byMonth, ' reports'), open: lgGoTo('incidents') },
     { id: 'ch_lg_injmon', label: 'Injury cases by month', sub: () => 'Legal\'s cases, the last 12 months (hover: how many recordable)', chart: d => lgMon(d.injuries.byMonth, ' cases', m => ` (${d.injuries.recordableByMonth[m] || 0} recordable)`), open: lgGoTo('legalinj') },
@@ -1692,7 +1741,7 @@ HT.push(
     { id: 'ch_lg_fault', label: 'Incidents this year by fault', sub: () => 'from the Safety review on each report', chart: d => lgRank(d.incidents.fault), open: lgGoTo('incidents') },
     { id: 'ch_lg_div', label: 'Incidents this year by division', sub: () => 'from the Safety review on each report', chart: d => lgRank(d.incidents.division), open: lgGoTo('incidents') },
     { id: 'ch_lg_ca', label: 'Corrective actions by status', sub: () => 'every corrective action on file', chart: d => lgRank(d.cas.status), open: lgGoTo('legalca') },
-  ].map(t => ({ ...t, g: 'Legal', ok: () => !!S.canLegal, src: 'legal', def: CHART_DEF, get: () => ({ v: '', sub: t.sub() }) })),
+  ].map(t => ({ ...t, g: 'Legal', ok: () => !!S.canLegal && S.company === LEGAL_CO, src: 'legal', def: CHART_DEF, get: () => ({ v: '', sub: t.sub() }) })),
 );
 const HT_BY = new Map(HT.map(t => [t.id, t]));
 for (const c of HT_CHARTS) if (c.alt && HT_BY.get(c.alt)) HT_BY.get(c.alt).alt = c.id; // a number tile and its chart: each flips to the other (📊 / #)
@@ -2761,10 +2810,17 @@ MODULES.push({
         } catch (er) { toast(`${f.name}: ${er.message}`); }
       }
       btn.textContent = 'Upload'; this.pending = []; $('#jf-file').value = ''; $('#jf-desc').value = ''; pend();
-      if (ok) toast(`${ok} file${ok === 1 ? '' : 's'} uploaded`); this.loadFiles(j);
+      const had = new Set((this.files || []).map(y => y.id));
+      if (ok) toast(`${ok} file${ok === 1 ? '' : 's'} uploaded`); await this.loadFiles(j);
+      const fresh = (this.files || []).filter(y => !had.has(y.id)); if (fresh.length && may('jobfiles', 'edit')) this.renameFiles(j, fresh); // (the names to check, like a bid's packet)
     };
+    this.sel = new Set();
     $('#jf-list').onclick = async e => {
-      const b = e.target.closest('[data-fid]'); if (!b) return; const id = b.dataset.fid, act = b.dataset.act, f = (this.files || []).find(x => String(x.id) === id);
+      const files = this.files || [], edit = may('jobfiles', 'edit');
+      if (fileSelClick(e, files, this.sel, { redraw: () => this.drawFiles(j), rename: l => this.renameFiles(j, l, true), view: start => fileViewer({ files, start, url: id => `/dash/job-files/file/${id}?view=1`,
+        rename: edit ? async (id, name) => (await api('/dash/job-files/file/' + id, { method: 'PUT', body: { name } })).name : null, onClose: ch => ch && this.loadFiles(j) }) })) return;
+      const b = e.target.closest('[data-fid]'); if (!b) return;
+      if (b.dataset.act === 'ren') { const f = files.find(x => String(x.id) === b.dataset.fid); if (f) this.renameFiles(j, [f]); return; } const id = b.dataset.fid, act = b.dataset.act, f = (this.files || []).find(x => String(x.id) === id);
       if (act === 'rm') {
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to remove'; return; }
         try { const r = await fetch('/dash/job-files/file/' + id, { method: 'DELETE', headers: { Authorization: 'Bearer ' + S.token } }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not remove'); toast('File removed'); this.loadFiles(j); } catch (er) { toast(er.message); }
@@ -2784,9 +2840,19 @@ MODULES.push({
   async loadFiles(j) {
     const el = $('#jf-list'); if (!el) return;
     try { this.files = (await api('/dash/job-files/' + j.dbId)).files; } catch { el.innerHTML = '<div class="empty">Could not load the files.</div>'; return; }
-    const viewable = n => /\.(pdf|png|jpe?g|gif|webp)$/i.test(n);
-    el.innerHTML = this.files.length ? `<table><thead><tr><th>File</th><th>Type</th><th>Description</th><th class="num">Size</th><th>Added</th><th></th></tr></thead><tbody>${this.files.map(f => `<tr><td>${esc(f.name)}</td><td class="small">${esc(f.category)}</td><td class="small">${esc(f.description || '')}</td><td class="num small">${fileSize(f.size)}</td><td class="small">${fmtD((f.at || '').slice(0, 10))}<div class="mute">${esc(f.by || '')}</div></td>
-      <td class="num" style="white-space:nowrap">${viewable(f.name) ? `<button class="btn sm" data-fid="${f.id}" data-act="view">View</button> ` : ''}<button class="btn sm" data-fid="${f.id}" data-act="dl">Download</button> <button class="btn sm danger" data-fid="${f.id}" data-act="rm">Remove</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No files yet.</div>';
+    this.drawFiles(j);
+  },
+  /* rename (the box above the list, shared with bids' packets): the files just uploaded, one file, or the ticked ones (sel) */
+  renameFiles(j, list, sel = false) {
+    renameFilesBox($('#jf-list'), list, { sel, all: this.files || [], save: (id, name) => api('/dash/job-files/file/' + id, { method: 'PUT', body: { name } }), after: async () => { this.sel?.clear(); await this.loadFiles(j); } });
+  },
+  /* the list: View all, the tick boxes (Change on Job files), each name opening the viewer */
+  drawFiles(j) {
+    const el = $('#jf-list'); if (!el) return; const edit = may('jobfiles', 'edit'), sel = this.sel || (this.sel = new Set());
+    for (const id of [...sel]) if (!this.files.some(y => y.id === id)) sel.delete(id);
+    const viewable = n => /\.(pdf|png|jpe?g|gif|webp)$/i.test(n), ticks = edit && this.files.length > 1;
+    el.innerHTML = this.files.length ? `${fileSelBar(this.files, sel, edit)}<table><thead><tr>${ticks ? '<th></th>' : ''}<th>File</th><th>Type</th><th>Description</th><th class="num">Size</th><th>Added</th><th></th></tr></thead><tbody>${this.files.map(f => `<tr>${ticks ? fileSelCell(f, sel) : ''}<td>${fileViewLink(f)}</td><td class="small">${esc(f.category)}</td><td class="small">${esc(f.description || '')}</td><td class="num small">${fileSize(f.size)}</td><td class="small">${fmtD((f.at || '').slice(0, 10))}<div class="mute">${esc(f.by || '')}</div></td>
+      <td class="num" style="white-space:nowrap">${viewable(f.name) ? `<button class="btn sm" data-fid="${f.id}" data-act="view">View</button> ` : ''}<button class="btn sm" data-fid="${f.id}" data-act="dl">Download</button>${may('jobfiles', 'edit') ? ` <button class="btn sm" data-fid="${f.id}" data-act="ren">Rename</button>` : ''} <button class="btn sm danger" data-fid="${f.id}" data-act="rm">Remove</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No files yet.</div>';
   }
 });
 
@@ -5804,6 +5870,55 @@ function docsPend(el, files) {
   el.onclick = e => { if (e.target.closest('[data-dpadd]')) return el.querySelector('[data-dpin]').click(); const x = e.target.closest('[data-dprm]'); if (x) { files.splice(+x.dataset.dprm, 1); draw(); } };
   draw();
 }
+/* Several files at once (the owner, 2026-11-16: bids' packets, then job files "the same view all and select"): tick boxes, Select all / the
+   pictures, Rename or number the ticked ones, View all. A page keeps its own Set of ticked ids and calls these three. */
+const isPicName = n => /\.(jpe?g|png|gif|webp|heic|heif|tiff?|bmp)$/i.test(n);
+/** the bar above a file list: View all, and (edit) the selection buttons */
+const fileSelBar = (files, sel, edit) => files.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 6px"><button class="btn sm pri" type="button" data-fsviewall>▶ View all ${files.length}</button>${edit && files.length > 1 ? `<button class="btn sm" type="button" data-fsall>Select all</button>${files.some(y => isPicName(y.name)) ? '<button class="btn sm" type="button" data-fspic>Select the pictures</button>' : ''}${sel.size ? `<b class="small">${sel.size} selected</b><button class="btn sm pri" type="button" data-fsren>Rename or number the ${sel.size}</button><button class="btn sm" type="button" data-fsx>Clear</button>` : '<span class="small mute">Tick files to rename or number several at once</span>'}` : ''}</div>` : '';
+/** a row's tick box, and its name opening the viewer there */
+const fileSelCell = (x, sel) => `<td style="width:28px"><input type="checkbox" data-fssel="${x.id}"${sel.has(x.id) ? ' checked' : ''} aria-label="Select ${esc(x.name)}"></td>`;
+const fileViewLink = x => `<a href="#" data-fsview="${x.id}" title="Open it in the viewer (then Next / Back through the rest)">${esc(x.name)}</a>`;
+/** a click in the list: the tick boxes and buttons above (true when it was one of them). h = { redraw(), rename(list), view(start index) } */
+function fileSelClick(e, files, sel, h) {
+  const tk = e.target.closest('[data-fssel]'); if (tk) { if (tk.checked) sel.add(+tk.dataset.fssel); else sel.delete(+tk.dataset.fssel); h.redraw(); return true; }
+  if (e.target.closest('[data-fsall]')) { files.forEach(y => sel.add(y.id)); h.redraw(); return true; }
+  if (e.target.closest('[data-fspic]')) { sel.clear(); files.filter(y => isPicName(y.name)).forEach(y => sel.add(y.id)); h.redraw(); return true; }
+  if (e.target.closest('[data-fsx]')) { sel.clear(); h.redraw(); return true; }
+  if (e.target.closest('[data-fsren]')) { h.rename(files.filter(y => sel.has(y.id))); return true; }
+  const vw = e.target.closest('[data-fsviewall],[data-fsview]');
+  if (vw) { e.preventDefault(); h.view(vw.dataset.fsview ? Math.max(0, files.findIndex(y => String(y.id) === vw.dataset.fsview)) : 0); return true; }
+  return false;
+}
+/** the rename box above a file list: each name ready to change (the ending stays), Number them #1-#N (with an optional start word, carrying on after
+    the numbers already used), Save the names. o = { sel: the ticked files (number all of them) else the pictures of a fresh load, all: every file
+    in the list, save: async (id, name), after: async () once saved } */
+function renameFilesBox(el, list, o) {
+  el.querySelector('.fr-box')?.remove();
+  const stem = n => n.replace(/\.[a-z0-9]{1,6}$/i, ''), ext = n => /\.[a-z0-9]{1,6}$/i.exec(n)?.[0] || '';
+  const pics = o.sel ? list : list.filter(y => isPicName(y.name));
+  el.insertAdjacentHTML('afterbegin', `<div class="card fr-box" style="margin-bottom:10px;background:var(--panel2);border-color:var(--accent)">
+    <b>${o.sel ? `Rename the ${list.length} selected file${list.length === 1 ? '' : 's'}` : list.length === 1 ? 'Rename this file' : `Name the ${list.length} files you just loaded`}</b> <span class="small mute">(optional: the ending like .pdf stays)</span>
+    ${pics.length ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:8px;border:1px dashed var(--line);border-radius:8px"><span class="small"><b>${pics.length} ${o.sel ? 'file' : 'picture'}${pics.length === 1 ? '' : 's'}:</b></span><input data-frpre placeholder="Starts with (optional), e.g. Site photo" style="flex:1 1 180px;min-width:0"><button class="btn sm" type="button" data-rennum>Number them #1–#${pics.length}</button></div>` : ''}
+    ${list.map(y => `<div style="display:flex;gap:6px;align-items:center;margin-top:6px"><input data-renid="${y.id}" data-was="${esc(stem(y.name))}" value="${esc(stem(y.name))}" style="flex:1;min-width:0"><span class="small mute">${esc(ext(y.name))}</span></div>`).join('')}
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn sm pri" type="button" data-rensave>Save the names</button><button class="btn sm" type="button" data-renx>Keep the names</button></div></div>`);
+  const box = el.querySelector('.fr-box'); box.querySelector('input')?.focus();
+  box.onclick = async e => {
+    e.stopPropagation();
+    if (e.target.closest('[data-renx]')) return box.remove();
+    if (e.target.closest('[data-rennum]')) { // "#1", "#2"... (or "Site photo #1"...), after any number already on the list's other files with the same start
+      const pre = box.querySelector('[data-frpre]').value.trim(), head = pre ? pre + ' ' : '', mine = new Set(pics.map(y => y.id));
+      const re = new RegExp('^' + head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '#(\\d+)$', 'i');
+      let k = Math.max(0, ...(o.all || []).filter(y => !mine.has(y.id) && (o.sel || isPicName(y.name))).map(y => +(re.exec(stem(y.name))?.[1] || 0)));
+      for (const y of [...pics].sort((p, q) => p.id - q.id)) { const i = box.querySelector(`[data-renid="${y.id}"]`); if (i) i.value = `${head}#${++k}`; } // (in the order they were loaded, whatever order the list shows)
+      return;
+    }
+    if (!e.target.closest('[data-rensave]')) return;
+    const ch = [...box.querySelectorAll('[data-renid]')].filter(i => i.value.trim() && i.value.trim() !== i.dataset.was);
+    if (!ch.length) return box.remove();
+    let n = 0; for (const i of ch) { try { await o.save(+i.dataset.renid, i.value.trim()); n++; } catch (er) { toast(er.message); } }
+    await o.after(); if (n) toast(`${n} file${n === 1 ? '' : 's'} renamed`);
+  };
+}
 /* Click through files on one screen (the owner, 2026-11-16: "a way to just be able to click through all of these files on one screen without
    having to individually click view or download"): o = { files: [{ id, name }], url: id => the file's address (?view=1), start, rename:
    async (id, name) => saved name (or none: view only), onClose }. Pictures, PDFs and videos show in place; anything else says to download it.
@@ -6887,12 +7002,11 @@ MODULES.push({
     const reopen = async (nid) => { await me.load(); me.openBid(nid || b.id); };
     /* the packet: files on the bid (or waiting to go with a new one), drop more, read it */
     const sel = new Set(); // (the packet files ticked: renamed or numbered together; the owner, 2026-11-16)
-    const isPicName = n => /\.(jpe?g|png|gif|webp|heic|heif|tiff?|bmp)$/i.test(n);
     const drawFiles = () => {
       const el = $('#bd-files', dr), files = b.files;
       for (const id of [...sel]) if (!files.some(y => y.id === id)) sel.delete(id);
-      const selBar = files.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 6px"><button class="btn sm pri" type="button" data-bdviewall>▶ View all ${files.length}</button>${ed && files.length > 1 ? `<button class="btn sm" type="button" data-bdselall>Select all</button>${files.some(y => isPicName(y.name)) ? '<button class="btn sm" type="button" data-bdselpic>Select the pictures</button>' : ''}${sel.size ? `<b class="small">${sel.size} selected</b><button class="btn sm pri" type="button" data-bdselren>Rename or number the ${sel.size}</button><button class="btn sm" type="button" data-bdselx>Clear</button>` : '<span class="small mute">Tick files to rename or number several at once</span>'}` : ''}</div>` : '';
-      el.innerHTML = (files.length ? `${selBar}<div class="tablewrap"><table><tbody>${files.map(x => `<tr>${ed && files.length > 1 ? `<td style="width:28px"><input type="checkbox" data-bdsel="${x.id}"${sel.has(x.id) ? ' checked' : ''} aria-label="Select ${esc(x.name)}"></td>` : ''}<td><a href="#" data-bdview="${x.id}" title="Open it in the viewer (then Next / Back through the rest)">${esc(x.name)}</a><div class="small mute">${fileSize(x.size)} · ${esc(x.uploaded_by || '')}${x.job_file_id ? ' · in the job\'s Files' : ''}</div></td>
+      const selBar = fileSelBar(files, sel, ed);
+      el.innerHTML = (files.length ? `${selBar}<div class="tablewrap"><table><tbody>${files.map(x => `<tr>${ed && files.length > 1 ? fileSelCell(x, sel) : ''}<td>${fileViewLink(x)}<div class="small mute">${fileSize(x.size)} · ${esc(x.uploaded_by || '')}${x.job_file_id ? ' · in the job\'s Files' : ''}</div></td>
           <td style="text-align:right;white-space:nowrap"><button class="btn sm" type="button" data-bdf="${x.id}" data-act="view">View</button> <button class="btn sm" type="button" data-bdf="${x.id}" data-act="dl">Download</button>${ed ? ` <button class="btn sm" type="button" data-bdf="${x.id}" data-act="ren">Rename</button> <button class="btn sm" type="button" data-bdf="${x.id}" data-act="rm">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '')
         + (pending.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${pending.map((x, i) => `<span class="pill" style="font-size:12px;padding:4px 10px">${esc(x.name)} <span class="mute">${fileSize(x.size)}</span> <a href="#" class="btn sm" data-bdrm="${i}" style="color:var(--bad);text-decoration:none;margin-left:4px">✕</a></span>`).join('')}</div>` : '')
         + (ed ? `<label style="display:block;border:2px dashed var(--line);border-radius:10px;padding:16px 12px;text-align:center;cursor:pointer;background:var(--panel2);margin-top:6px">
@@ -6913,33 +7027,8 @@ MODULES.push({
     };
     /* rename what was just loaded (the owner, 2026-11-16: "give the person loading them the option to rename them"), or one file (Rename):
        a box above the list with each name ready to change; the extension stays; Save renames the changed ones, Keep the names closes it */
-    const renameBox = (list, o = {}) => {
-      const el = $('#bd-files', dr); el.querySelector('#bd-ren')?.remove();
-      const stem = n => n.replace(/\.[a-z0-9]{1,6}$/i, ''), ext = n => /\.[a-z0-9]{1,6}$/i.exec(n)?.[0] || '';
-      const isPic = isPicName, pics = o.sel ? list : list.filter(y => isPic(y.name)); // ("#1-#X": the pictures numbered in the order they came in; ticked files: all of them, in the packet's order)
-      el.insertAdjacentHTML('afterbegin', `<div id="bd-ren" class="card" style="margin-bottom:10px;background:var(--panel2);border-color:var(--accent)">
-        <b>${o.sel ? `Rename the ${list.length} selected file${list.length === 1 ? '' : 's'}` : list.length === 1 ? 'Rename this file' : `Name the ${list.length} files you just loaded`}</b> <span class="small mute">(optional: the ending like .pdf stays)</span>
-        ${pics.length ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:8px;border:1px dashed var(--line);border-radius:8px"><span class="small"><b>${pics.length} ${o.sel ? 'file' : 'picture'}${pics.length === 1 ? '' : 's'}:</b></span><input id="bd-renpre" placeholder="Starts with (optional), e.g. Site photo" style="flex:1 1 180px;min-width:0"><button class="btn sm" type="button" data-rennum>Number them #1–#${pics.length}</button></div>` : ''}
-        ${list.map(y => `<div style="display:flex;gap:6px;align-items:center;margin-top:6px"><input data-renid="${y.id}" data-was="${esc(stem(y.name))}" value="${esc(stem(y.name))}" style="flex:1;min-width:0"><span class="small mute">${esc(ext(y.name))}</span></div>`).join('')}
-        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn sm pri" type="button" data-rensave>Save the names</button><button class="btn sm" type="button" data-renx>Keep the names</button></div></div>`);
-      const box = el.querySelector('#bd-ren'); box.querySelector('input')?.focus();
-      box.onclick = async e => {
-        e.stopPropagation();
-        if (e.target.closest('[data-renx]')) return box.remove();
-        if (e.target.closest('[data-rennum]')) { // fill the pictures' boxes: "#1", "#2"... (or "Site photo #1"...), after any # already on the bid's other pictures with the same start
-          const pre = box.querySelector('#bd-renpre').value.trim(), head = pre ? pre + ' ' : '', mine = new Set(pics.map(y => y.id));
-          const re = new RegExp('^' + head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '#(\\d+)$', 'i');
-          let k = Math.max(0, ...b.files.filter(y => !mine.has(y.id) && (o.sel || isPic(y.name))).map(y => +(re.exec(stem(y.name))?.[1] || 0)));
-          for (const y of pics) { const i = box.querySelector(`[data-renid="${y.id}"]`); if (i) i.value = `${head}#${++k}`; }
-          return;
-        }
-        if (!e.target.closest('[data-rensave]')) return;
-        const ch = [...box.querySelectorAll('[data-renid]')].filter(i => i.value.trim() && i.value.trim() !== i.dataset.was);
-        if (!ch.length) return box.remove();
-        let n = 0; for (const i of ch) { try { await api('/dash/bids/files/' + i.dataset.renid, { method: 'PUT', body: { name: i.value.trim() } }); n++; } catch (er) { toast(er.message); } }
-        sel.clear(); try { const nb = await api('/dash/bids/' + b.id); b.files = nb.files; } catch { /* keep */ } drawFiles(); if (n) toast(`${n} file${n === 1 ? '' : 's'} renamed`);
-      };
-    };
+    const reloadFiles = async () => { sel.clear(); try { const nb = await api('/dash/bids/' + b.id); b.files = nb.files; } catch { /* keep */ } drawFiles(); };
+    const renameBox = (list, o = {}) => renameFilesBox($('#bd-files', dr), list, { ...o, all: b.files, save: (id, name) => api('/dash/bids/files/' + id, { method: 'PUT', body: { name } }), after: reloadFiles });
     drawFiles();
     const fill = (r) => {
       let n = 0;
@@ -6953,15 +7042,8 @@ MODULES.push({
       return n;
     };
     $('#bd-files', dr).onclick = async e => {
-      const tk = e.target.closest('[data-bdsel]'); if (tk) { if (tk.checked) sel.add(+tk.dataset.bdsel); else sel.delete(+tk.dataset.bdsel); return drawFiles(); }
-      if (e.target.closest('[data-bdselall]')) { b.files.forEach(y => sel.add(y.id)); return drawFiles(); }
-      if (e.target.closest('[data-bdselpic]')) { sel.clear(); b.files.filter(y => isPicName(y.name)).forEach(y => sel.add(y.id)); return drawFiles(); }
-      if (e.target.closest('[data-bdselx]')) { sel.clear(); return drawFiles(); }
-      if (e.target.closest('[data-bdselren]')) return renameBox(b.files.filter(y => sel.has(y.id)), { sel: true });
-      const vw = e.target.closest('[data-bdviewall],[data-bdview]');
-      if (vw) { e.preventDefault(); return fileViewer({ files: b.files, start: vw.dataset.bdview ? b.files.findIndex(y => String(y.id) === vw.dataset.bdview) : 0, url: id => `/dash/bids/files/${id}?view=1`,
-        rename: ed ? async (id, name) => (await api('/dash/bids/files/' + id, { method: 'PUT', body: { name } })).name : null,
-        onClose: async ch => { if (!ch) return; try { const nb = await api('/dash/bids/' + b.id); b.files = nb.files; } catch { /* keep */ } drawFiles(); } }); }
+      if (fileSelClick(e, b.files, sel, { redraw: drawFiles, rename: l => renameBox(l, { sel: true }), view: start => fileViewer({ files: b.files, start, url: id => `/dash/bids/files/${id}?view=1`,
+        rename: ed ? async (id, name) => (await api('/dash/bids/files/' + id, { method: 'PUT', body: { name } })).name : null, onClose: ch => ch && reloadFiles() }) })) return;
       const rm = e.target.closest('[data-bdrm]'); if (rm) { e.preventDefault(); pending.splice(+rm.dataset.bdrm, 1); return drawFiles(); }
       if (e.target.closest('[data-bdread]')) {
         const btn = e.target.closest('[data-bdread]'); btn.disabled = true; btn.textContent = '✨ Reading… (up to a minute)';
@@ -8203,6 +8285,16 @@ MODULES.push({
       <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-lsave>Save access</button><button class="btn" data-lprev title="Open the dashboard with the boxes ticked here, saved or not">Preview what they see</button>
         ${r.active ? `<button class="btn${r.loginOff ? '' : ' danger'}" data-lactive${r.self ? ' disabled title="You cannot turn off your own login"' : ''}>${r.loginOff ? 'Turn login on' : 'Turn login off'}</button>` : ''}
         <button class="btn" data-lhist title="Every change to this login's access: who made it and when">History</button><button class="btn" data-lclose>Close</button></div></div>`;
+    this.pinLine(r);
+  },
+  /** their page PIN (routes/pins.ts): shown for anyone with a page that needs one, or who has one; Reset = they choose a new one next time */
+  async pinLine(r) {
+    const at = $('#l-msmail')?.closest('.row'); if (!at) return;
+    let p; try { p = await api(`/dash/pin/of/${r.id}`); } catch { return; }
+    if (!p.pages.length && !p.set) return;
+    $('#l-pin')?.remove();
+    at.insertAdjacentHTML('beforebegin', `<div class="small" id="l-pin" style="margin:-2px 0 10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">Page PIN${p.pages.length ? ` (${esc(p.pages.join(', '))})` : ''}: ${p.locked ? `<b style="color:var(--bad)">locked</b> after 5 wrong tries${p.lockedAt ? ' ' + esc(utcWhen(p.lockedAt)) : ''}` : p.set ? `<b>set</b>${p.setAt ? ' ' + esc(utcWhen(p.setAt)) : ''}` : '<b>not chosen yet</b> (they choose it the first time they open the page)'}
+      ${p.set ? `<button class="btn sm" type="button" data-lpinreset title="They choose a new PIN the next time they open the page">${p.locked ? 'Unlock: reset PIN' : 'Reset PIN'}</button>` : ''}</div>`);
   },
   async editClick(e) {
     const r = this.edit; if (!r) return;
@@ -8245,6 +8337,11 @@ MODULES.push({
       return guard(async () => { await api(`/dash/logins/${r.id}/access`, { method: 'PUT', body }); toast(body.keep ? `Saved for ${r.name}. Their pages stay as they are.` : body.positions ? `${r.name}: ${body.positions.map(id => posById(id)?.name).filter(Boolean).join(' + ')}.` : `Access saved for ${r.name}.`); await this.update(); });
     }
     if (!e.target.closest('[data-lpw]') && this.pwArmed) { this.pwArmed = null; const pb = $('#l-edit [data-lpw]'); if (pb) pb.textContent = 'Reset password'; }
+    const pr = e.target.closest('[data-lpinreset]');
+    if (pr) {
+      if (pr.dataset.armed !== '1') { pr.dataset.armed = '1'; pr.textContent = 'Click again to reset it'; return; }
+      return guard(async () => { await api(`/dash/pin/reset/${r.id}`, { method: 'POST', body: {} }); toast(`${r.name} chooses a new PIN the next time they open the page.`); this.pinLine(r); });
+    }
     const mb = e.target.closest('[data-lmfa]');
     if (mb) {
       if (mb.dataset.armed !== '1') { mb.dataset.armed = '1'; mb.textContent = 'Click again to reset it'; return; }
@@ -14068,10 +14165,14 @@ function lgIncPick(el, inc, onChange) {
   draw();
 }
 /** open a Legal page and one of its records (from an incident report) */
-const lgGo = (page, id) => { S.lgOpen = { page, id }; return (S.company === LEGAL_CO ? Promise.resolve() : chooseCompany(LEGAL_CO)).then(() => go(page)); };
+const lgGo = (page, id) => { S.lgOpen = { page, id }; return (S.company === LEGAL_CO ? Promise.resolve() : chooseCompany(LEGAL_CO)).then(r => r !== false && go(page)); };
 /** the Legal side of an incident report (only for Legal's people): its injury case, its corrective actions, + Add a corrective action */
 async function lgIncBox(el, inc, reopen) {
-  let r; try { r = await api(`/dash/legal/for-incident/${inc.id}`); } catch (e) { el.innerHTML = `<h4>Legal</h4><div class="small mute">${esc(e.message)}</div>`; return; }
+  let r; try { r = await api(`/dash/legal/for-incident/${inc.id}`); } catch (e) {
+    el.innerHTML = `<h4>Legal</h4><div class="small mute">${esc(e.message)}${e.pin && e.status !== 403 ? ' <button class="btn sm" type="button" data-lgpin>Type your PIN</button>' : ''}</div>`;
+    const b = el.querySelector('[data-lgpin]'); if (b) b.onclick = async () => { if (await pinAsk('legal')) lgIncBox(el, inc, reopen); };
+    return;
+  }
   LG.today = r.today;
   const j = r.injury, rule = j ? RULES.oshaRule(j) : null, cl = j ? RULES.oshaClass(j.classification) : null;
   el.innerHTML = `<h4 style="margin:0 0 6px">Legal <span class="small mute" style="font-weight:400">(only you and the people given Legal see this)</span></h4>
@@ -14538,7 +14639,7 @@ function buildRail() {
 /* ---- sign in ---- */
 function signOut() {
   askFabSync(true); tbSync(true); // (the Ask and top-right buttons go with the sign-in)
-  S.token = ''; try { localStorage.removeItem('bobcat-token'); sessionStorage.removeItem('bobcat-tab'); } catch {}
+  S.token = ''; pinDrop(); try { localStorage.removeItem('bobcat-token'); sessionStorage.removeItem('bobcat-tab'); } catch {}
   HC.wipe(); // the time kept on this device goes with the sign-in
   S.chosen = false; S.hist = null; S.view = null; $('#rail').hidden = true; $('.app').classList.add('landing'); showLogin();
 }

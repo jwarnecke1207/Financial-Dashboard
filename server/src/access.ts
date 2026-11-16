@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "async_hooks";
+import { pinUnlocked } from "./auth";
 import { db } from "./db";
 import { RULES } from "./rules";
 
@@ -152,7 +153,7 @@ export function whoIs(userId: number): Who | null {
     w.pages = Object.fromEntries(Object.entries(w.pages).filter(([k]) => OQ_REACH.includes(k)));
     w.limit = "none"; w.company = null; w.codes = []; delete w.allowed; delete w.mvaOnly;
   }
-  if (w && !w.full && /^legal$/i.test(requestCo.getStore() || "") && legalUsers().includes(w.id)) { // (the Architect is full access already)
+  if (w && !w.full && /^legal$/i.test(requestCo.getStore() || "") && legalUsers().includes(w.id) && pinUnlocked(w.id)) { // (the Architect is full access already; only with their PIN typed: routes/pins.ts)
     w.pages = Object.fromEntries(LEGAL_REACH.map((p) => [p, w.pages[p] === "edit" ? "edit" : "view"])) as Record<string, Level>;
     w.limit = "none"; w.company = null; w.codes = []; delete w.allowed; delete w.mvaOnly;
   }

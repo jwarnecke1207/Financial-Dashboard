@@ -4,7 +4,8 @@ import compression from "compression";
 import path from "path";
 import fs from "fs";
 import "./db";
-import { requireAuth } from "./auth";
+import { requireAuth, withPinPass } from "./auth";
+import { pinsRouter, needPin } from "./routes/pins";
 import { withRequestCompany, whoIs, seesMoney } from "./access";
 import { authRouter } from "./routes/auth";
 import { favoritesRouter } from "./routes/favorites";
@@ -84,7 +85,7 @@ app.use((req, _res, next) => { if (req.method !== "GET" && req.method !== "HEAD"
 app.get("/health", (_req, res) => res.json({ ok: true }));
 addSelfCheck(app); // "am I the real server?" (primary.ts)
 // the company the page is showing, for logins held to some companies (access.ts)
-app.use((req, _res, next) => { let n = ""; try { n = decodeURIComponent(String(req.headers["x-bobcat-company"] || "")); } catch { /* none */ } withRequestCompany(n.slice(0, 80), next); });
+app.use((req, _res, next) => { let n = ""; try { n = decodeURIComponent(String(req.headers["x-bobcat-company"] || "")); } catch { /* none */ } withRequestCompany(n.slice(0, 80), () => withPinPass(String(req.headers["x-bobcat-pin"] || ""), next)); }); // (and the page PIN pass: auth.ts, routes/pins.ts)
 
 // READ_ONLY=1 while the data is being copied to a new server: pages and reports still open and sign-in and backups work,
 // but nothing can be saved, so nothing entered during the copy is lost.
@@ -134,7 +135,8 @@ app.use("/dash/invoices", requireAuth, requireMoney, invoicesRouter); // the own
 app.use("/dash/job-map", requireAuth, jobMapsRouter); // pipe routes and welds / tie-ins drawn on each job's map
 app.use("/dash/bore-logs", requireAuth, boreLogsRouter); // the drilling team's bore logs (Poly Distribution)
 app.use("/dash/leaks", requireAuth, leaksRouter); // Atmos leak sheets to jobs (office)
-app.use("/dash/legal", requireAuth, legalRouter); // Legal: injury rates (OSHA 300) and corrective actions (the Architect and the logins given it: access.ts canLegal)
+app.use("/dash/pin", requireAuth, pinsRouter); // page PINs: choose, type, the Architect resets (routes/pins.ts)
+app.use("/dash/legal", requireAuth, needPin("legal"), legalRouter); // Legal: injury rates (OSHA 300) and corrective actions (the Architect and the logins given it: access.ts canLegal)
 app.use("/dash/models", requireAuth, modelsRouter); // 3D job models (the Architect and the logins in meta model_users)
 app.use("/dash/oq", requireAuth, oqRouter); // the OQ tracker (admins only for now)
 app.use("/dash", requireAuth, dashRouter);

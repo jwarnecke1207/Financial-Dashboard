@@ -95,6 +95,26 @@ jobFilesRouter.get("/file/:id", (req, res) => {
   } catch (e) { fail(res, e); }
 });
 
+/** Rename a job file (the owner, 2026-11-16: the same rename and number as a bid's packet): Change on Job files; its ending stays; a bid's
+    packet copy of it is renamed too */
+jobFilesRouter.put("/file/:id", express.json(), (req, res) => {
+  try {
+    const w = needAdmin(req, jobOfFile(Number(req.params.id)), "edit");
+    const f = db.prepare("SELECT * FROM job_files WHERE id = ? AND removed_at IS NULL").get(Number(req.params.id)) as (FileRow & { bore_log_id: number | null; invoice_id: number | null }) | undefined;
+    if (!f || !fileOk(w, f)) throw new HttpError(404, "File not found");
+    let name = String(req.body?.name ?? "").replace(/[\\/\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
+    if (!name) throw new HttpError(400, "Type a name");
+    const ext = /\.[a-z0-9]{1,6}$/i.exec(f.name)?.[0] ?? "";
+    if (ext && !name.toLowerCase().endsWith(ext.toLowerCase())) name = (name + ext).slice(-150);
+    if (name !== f.name) {
+      db.prepare("UPDATE job_files SET name = ? WHERE id = ?").run(name, f.id);
+      try { db.prepare("UPDATE bid_files SET name = ? WHERE job_file_id = ?").run(name, f.id); } catch { /* no bids table yet */ }
+      console.log(`Job files: ${w.name} renamed file ${f.id} on job ${f.job_id}`);
+    }
+    res.json({ ok: true, name });
+  } catch (e) { fail(res, e); }
+});
+
 jobFilesRouter.delete("/file/:id", (req, res) => {
   try {
     const w = needAdmin(req, jobOfFile(Number(req.params.id)), "edit");

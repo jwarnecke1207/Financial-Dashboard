@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "crypto";
+import { AsyncLocalStorage } from "async_hooks";
 import { NextFunction, Request, Response } from "express";
 import { AuthedUser } from "./types";
 
@@ -39,6 +40,24 @@ export function readTicket(token: string, purpose: string): { uid: number; id: s
   try { const t = jwt.verify(token, JWT_SECRET) as { p?: string; uid?: number; jti?: string }; return t.p === purpose && t.uid && t.jti ? { uid: t.uid, id: t.jti } : null; } catch { return null; }
 }
 
+/* Page PINs (the owner, 2026-11-16: "PIN numbers tied to logins for certain pages ... everytime he goes to that page, he should have to type
+   it in"): a page with a PIN (routes/pins.ts PIN_AREAS: Legal) answers only a request carrying a PIN pass (X-Bobcat-Pin), made when the
+   person types their PIN and good for 4 hours (the page forgets it as soon as they leave). The pass is theirs only (the login that signed
+   in), and stops working when their PIN is reset or locked (v = when it was set). requireAuth notes who signed in for pinUnlocked. */
+const pinCtx = new AsyncLocalStorage<{ pass: string; real: number; as: number }>();
+export const withPinPass = (pass: string, next: () => void) => pinCtx.run({ pass: pass.slice(0, 1000), real: 0, as: 0 }, next);
+export const signPinPass = (uid: number, v: string) => jwt.sign({ p: "pin", uid, v }, JWT_SECRET, { expiresIn: 4 * 3600 });
+/** did this request bring a good PIN pass for `uid` (the login that signed in, or the person the Architect is previewing)? */
+export function pinUnlocked(uid: number): boolean {
+  const c = pinCtx.getStore(); if (!c?.pass || !c.real || c.as !== uid) return false;
+  let t: { p?: string; uid?: number; v?: string };
+  try { t = jwt.verify(c.pass, JWT_SECRET) as typeof t; } catch { return false; }
+  if (t.p !== "pin" || t.uid !== c.real) return false;
+  const r = require("./db").db.prepare("SELECT set_at AS v, locked FROM user_pins WHERE user_id = ? AND pin_hash IS NOT NULL").get(c.real) as { v: string; locked: number } | undefined;
+  return !!r && !r.locked && r.v === t.v;
+}
+const pinNote = (real: number, as: number) => { const c = pinCtx.getStore(); if (c) { c.real = real; c.as = as; } };
+
 export function requireAuth(req: Request, res: Response, next: NextFunction) {
   const header = req.headers.authorization;
   if (!header || !header.startsWith("Bearer ")) {
@@ -63,8 +82,10 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
       if (!t) return res.status(404).json({ error: "That person's login is no longer here" });
       let access; try { const raw = req.headers["x-bobcat-preview-access"]; access = raw ? JSON.parse(decodeURIComponent(String(raw))) : undefined; } catch { access = undefined; }
       req.user = { ...t, role: access ? (access.full ? "admin" : "employee") : t.role } as AuthedUser;
+      pinNote(decoded.id, t.id); // (previewing: the Architect's own PIN pass)
       return withPreview({ uid: t.id, access }, next);
     }
+    pinNote(decoded.id, decoded.id);
     next();
   } catch {
     return res.status(401).json({ error: "Invalid or expired token" });
