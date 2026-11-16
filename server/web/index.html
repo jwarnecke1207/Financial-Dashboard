@@ -275,6 +275,12 @@ body:has(.map-full) .scrim{z-index:57}body:has(.map-full) .drawer{z-index:58}
 .hlp{display:inline-block;position:relative;width:14px;height:14px;margin-left:5px;border-radius:50%;border:1px solid currentColor;opacity:.5;vertical-align:-1px;cursor:help;font-style:normal;flex:none}.hlp::before{content:'i';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:700 9px/1 system-ui,sans-serif}[data-help]:hover>.hlp{opacity:.9}@media (pointer:coarse){.hlp{width:17px;height:17px}.hlp::before{font-size:11px}}
 #hlp-tip{position:fixed;z-index:10000;background:var(--ink);color:var(--bg);padding:8px 11px;border-radius:8px;font:500 12.5px/1.45 system-ui,sans-serif;text-transform:none;letter-spacing:0;box-shadow:var(--shadow);pointer-events:none}
 .lh-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-top:14px}.lh-ch{height:190px;display:flex;flex-direction:column;margin-top:10px;overflow:auto}
+#fv{position:fixed;inset:0;z-index:9000;background:#121212;color:#f4f3ef;display:flex;flex-direction:column}#fv .btn{background:#2a2a2a;color:#f4f3ef;border-color:#555}
+.fv-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px}.fv-name{display:flex;gap:6px;align-items:center;flex:1 1 260px;min-width:0}.fv-name input{flex:1;min-width:0;background:#1d1d1d;color:#fff;border:1px solid #555;border-radius:6px;padding:6px 8px}.fv-title{flex:1 1 200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fv-main{flex:1;min-height:0;display:flex;align-items:stretch;gap:6px;padding:0 6px}#fv-body{flex:1;min-width:0;display:flex;align-items:center;justify-content:center}#fv-body img,#fv-body video{max-width:100%;max-height:100%;object-fit:contain}#fv-body iframe{width:100%;height:100%;border:0;background:#fff;border-radius:6px}
+.fv-msg{text-align:center;line-height:1.8}.fv-nav{all:unset;cursor:pointer;width:44px;font-size:40px;display:flex;align-items:center;justify-content:center;color:#ddd;border-radius:8px}.fv-nav:hover{background:#2a2a2a}
+.fv-strip{display:flex;gap:6px;overflow-x:auto;padding:10px 14px}.fv-strip button{all:unset;cursor:pointer;flex:none;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;padding:6px 10px;border:1px solid #444;border-radius:999px;color:#ccc}.fv-strip button.on{background:#b6934a;color:#17120a;border-color:#b6934a}
+@media (max-width:640px){.fv-nav{width:30px;font-size:30px}}
 .kpi-tap{all:unset;cursor:pointer;display:block}.kpi-tap:hover .kpi,.kpi-tap:focus-visible .kpi{border-color:var(--accent)}.kpi-tap .kpi>span::after{content:" ›";color:var(--accent-text,var(--accent))}
 .pl-sub{background:var(--panel)}.pl-sub th{position:static}
 #tb-btns{position:fixed;top:14px;right:18px;z-index:46;display:flex;gap:8px}#tb-btns[hidden],#tb-ann[hidden]{display:none}
@@ -5798,6 +5804,60 @@ function docsPend(el, files) {
   el.onclick = e => { if (e.target.closest('[data-dpadd]')) return el.querySelector('[data-dpin]').click(); const x = e.target.closest('[data-dprm]'); if (x) { files.splice(+x.dataset.dprm, 1); draw(); } };
   draw();
 }
+/* Click through files on one screen (the owner, 2026-11-16: "a way to just be able to click through all of these files on one screen without
+   having to individually click view or download"): o = { files: [{ id, name }], url: id => the file's address (?view=1), start, rename:
+   async (id, name) => saved name (or none: view only), onClose }. Pictures, PDFs and videos show in place; anything else says to download it.
+   Back / Next (arrow keys, a swipe on a phone), the list of names along the bottom to jump, Download, and the name to change while looking. */
+function fileViewer(o) {
+  const files = o.files.map(f => ({ ...f })); if (!files.length) return;
+  let i = Math.max(0, Math.min(files.length - 1, o.start || 0)), changed = false;
+  const urls = new Map(), kind = n => /\.(jpe?g|png|gif|webp|bmp|heic|heif)$/i.test(n) ? 'img' : /\.pdf$/i.test(n) ? 'pdf' : /\.(mp4|mov|m4v|webm)$/i.test(n) ? 'vid' : '';
+  const stem = n => n.replace(/\.[a-z0-9]{1,6}$/i, ''), ext = n => /\.[a-z0-9]{1,6}$/i.exec(n)?.[0] || '';
+  const blobOf = async f => { if (urls.has(f.id)) return urls.get(f.id); const r = await fetch(o.url(f.id), { headers: { Authorization: 'Bearer ' + S.token } }); if (!r.ok) throw new Error('That file could not be opened'); const u = URL.createObjectURL(await r.blob()); urls.set(f.id, u); return u; };
+  const w = document.createElement('div'); w.id = 'fv'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Files');
+  w.innerHTML = `<div class="fv-top"><b id="fv-n"></b>${o.rename ? '<span class="fv-name"><input id="fv-name" aria-label="File name"><span id="fv-ext"></span><button class="btn sm" type="button" data-fv="save">Save name</button></span>' : '<span id="fv-title" class="fv-title"></span>'}
+      <span style="flex:1"></span><button class="btn sm" type="button" data-fv="dl">Download</button><button class="btn sm" type="button" data-fv="x">Close ✕</button></div>
+    <div class="fv-main"><button class="fv-nav" type="button" data-fv="prev" aria-label="Back">‹</button><div id="fv-body"></div><button class="fv-nav" type="button" data-fv="next" aria-label="Next">›</button></div>
+    <div class="fv-strip" id="fv-strip">${files.map((f, k) => `<button type="button" data-fvi="${k}" title="${esc(f.name)}">${k + 1}. ${esc(f.name)}</button>`).join('')}</div>`;
+  document.body.append(w);
+  const body = w.querySelector('#fv-body');
+  const show = async () => {
+    const f = files[i], at = i;
+    w.querySelector('#fv-n').textContent = `${i + 1} of ${files.length}`;
+    if (o.rename) { w.querySelector('#fv-name').value = stem(f.name); w.querySelector('#fv-ext').textContent = ext(f.name); } else w.querySelector('#fv-title').textContent = f.name;
+    w.querySelectorAll('[data-fvi]').forEach(b => { const on = +b.dataset.fvi === i; b.classList.toggle('on', on); if (on) b.scrollIntoView({ block: 'nearest', inline: 'center' }); });
+    const k = kind(f.name);
+    if (!k) { body.innerHTML = `<div class="fv-msg">No preview for this kind of file (${esc(ext(f.name) || 'no ending')}).<br><button class="btn" type="button" data-fv="dl">Download it</button></div>`; return; }
+    body.innerHTML = '<div class="fv-msg">Loading…</div>';
+    let u; try { u = await blobOf(f); } catch (e) { if (at === i) body.innerHTML = `<div class="fv-msg">${esc(e.message)}</div>`; return; }
+    if (at !== i) return; // (moved on while it loaded)
+    body.innerHTML = k === 'img' ? `<img src="${u}" alt="${esc(f.name)}">` : k === 'vid' ? `<video src="${u}" controls playsinline></video>` : `<iframe src="${u}" title="${esc(f.name)}"></iframe>`;
+    const img = body.querySelector('img'); if (img) img.onerror = () => { body.innerHTML = '<div class="fv-msg">This browser can\'t show this picture (iPhone photos open on an iPhone or Mac).<br><button class="btn" type="button" data-fv="dl">Download it</button></div>'; };
+    const nx = files[i + 1]; if (nx && kind(nx.name)) blobOf(nx).catch(() => {}); // (the next one ready)
+  };
+  const go = d => { const j = i + d; if (j < 0 || j >= files.length) return; i = j; show(); };
+  const save = async () => {
+    const inp = w.querySelector('#fv-name'), v = inp.value.trim(), f = files[i]; if (!v || v === stem(f.name)) return;
+    try { const name = await o.rename(f.id, v); f.name = name || v + ext(f.name); changed = true; w.querySelector(`[data-fvi="${i}"]`).textContent = `${i + 1}. ${f.name}`; toast('Renamed'); } catch (e) { toast(e.message); }
+  };
+  const close = () => { document.removeEventListener('keydown', key, true); w.remove(); setTimeout(() => urls.forEach(u => URL.revokeObjectURL(u)), 1000); o.onClose?.(changed); };
+  const key = e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return close(); }
+    if (e.target.id === 'fv-name') { if (e.key === 'Enter') { e.preventDefault(); save().then(() => go(1)); } return; } // (Enter saves the name and goes to the next)
+    if (e.key === 'ArrowRight') { e.preventDefault(); go(1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
+  };
+  document.addEventListener('keydown', key, true);
+  w.onclick = async e => {
+    const b = e.target.closest('[data-fv],[data-fvi]'); if (!b) return;
+    if (b.dataset.fvi) { i = +b.dataset.fvi; return show(); }
+    const a = b.dataset.fv;
+    if (a === 'x') return close(); if (a === 'prev') return go(-1); if (a === 'next') return go(1); if (a === 'save') return save();
+    if (a === 'dl') { const f = files[i]; try { const r = await fetch(o.url(f.id).replace(/[?&]view=1/, ''), { headers: { Authorization: 'Bearer ' + S.token } }); if (!r.ok) throw new Error('Download failed'); saveBlob(await r.blob(), f.name); } catch (er) { toast(er.message); } }
+  };
+  let x0 = null; body.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
+  body.addEventListener('touchend', e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 60) go(dx < 0 ? 1 : -1); });
+  show();
+}
 /** a saved record's photos and files into el; o = { base, id, canAdd, canRm, onCount(n) } */
 async function docsBox(el, o) {
   let files; try { files = await api(`${o.base}/${o.id}/files`); } catch (e) { el.innerHTML = `<div class="small mute">${esc(e.message)}</div>`; return; }
@@ -6826,9 +6886,13 @@ MODULES.push({
     const read = () => { const o = {}; f.querySelectorAll('[data-bf]').forEach(i => { o[i.dataset.bf] = i.type === 'checkbox' ? i.checked : i.value; }); return o; };
     const reopen = async (nid) => { await me.load(); me.openBid(nid || b.id); };
     /* the packet: files on the bid (or waiting to go with a new one), drop more, read it */
+    const sel = new Set(); // (the packet files ticked: renamed or numbered together; the owner, 2026-11-16)
+    const isPicName = n => /\.(jpe?g|png|gif|webp|heic|heif|tiff?|bmp)$/i.test(n);
     const drawFiles = () => {
       const el = $('#bd-files', dr), files = b.files;
-      el.innerHTML = (files.length ? `<div class="tablewrap"><table><tbody>${files.map(x => `<tr><td>${esc(x.name)}<div class="small mute">${fileSize(x.size)} · ${esc(x.uploaded_by || '')}${x.job_file_id ? ' · in the job\'s Files' : ''}</div></td>
+      for (const id of [...sel]) if (!files.some(y => y.id === id)) sel.delete(id);
+      const selBar = files.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 6px"><button class="btn sm pri" type="button" data-bdviewall>▶ View all ${files.length}</button>${ed && files.length > 1 ? `<button class="btn sm" type="button" data-bdselall>Select all</button>${files.some(y => isPicName(y.name)) ? '<button class="btn sm" type="button" data-bdselpic>Select the pictures</button>' : ''}${sel.size ? `<b class="small">${sel.size} selected</b><button class="btn sm pri" type="button" data-bdselren>Rename or number the ${sel.size}</button><button class="btn sm" type="button" data-bdselx>Clear</button>` : '<span class="small mute">Tick files to rename or number several at once</span>'}` : ''}</div>` : '';
+      el.innerHTML = (files.length ? `${selBar}<div class="tablewrap"><table><tbody>${files.map(x => `<tr>${ed && files.length > 1 ? `<td style="width:28px"><input type="checkbox" data-bdsel="${x.id}"${sel.has(x.id) ? ' checked' : ''} aria-label="Select ${esc(x.name)}"></td>` : ''}<td><a href="#" data-bdview="${x.id}" title="Open it in the viewer (then Next / Back through the rest)">${esc(x.name)}</a><div class="small mute">${fileSize(x.size)} · ${esc(x.uploaded_by || '')}${x.job_file_id ? ' · in the job\'s Files' : ''}</div></td>
           <td style="text-align:right;white-space:nowrap"><button class="btn sm" type="button" data-bdf="${x.id}" data-act="view">View</button> <button class="btn sm" type="button" data-bdf="${x.id}" data-act="dl">Download</button>${ed ? ` <button class="btn sm" type="button" data-bdf="${x.id}" data-act="ren">Rename</button> <button class="btn sm" type="button" data-bdf="${x.id}" data-act="rm">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '')
         + (pending.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">${pending.map((x, i) => `<span class="pill" style="font-size:12px;padding:4px 10px">${esc(x.name)} <span class="mute">${fileSize(x.size)}</span> <a href="#" class="btn sm" data-bdrm="${i}" style="color:var(--bad);text-decoration:none;margin-left:4px">✕</a></span>`).join('')}</div>` : '')
         + (ed ? `<label style="display:block;border:2px dashed var(--line);border-radius:10px;padding:16px 12px;text-align:center;cursor:pointer;background:var(--panel2);margin-top:6px">
@@ -6849,13 +6913,13 @@ MODULES.push({
     };
     /* rename what was just loaded (the owner, 2026-11-16: "give the person loading them the option to rename them"), or one file (Rename):
        a box above the list with each name ready to change; the extension stays; Save renames the changed ones, Keep the names closes it */
-    const renameBox = list => {
+    const renameBox = (list, o = {}) => {
       const el = $('#bd-files', dr); el.querySelector('#bd-ren')?.remove();
       const stem = n => n.replace(/\.[a-z0-9]{1,6}$/i, ''), ext = n => /\.[a-z0-9]{1,6}$/i.exec(n)?.[0] || '';
-      const isPic = n => /\.(jpe?g|png|gif|webp|heic|heif|tiff?|bmp)$/i.test(n), pics = list.filter(y => isPic(y.name)); // ("#1-#X": the pictures numbered in the order they came in)
+      const isPic = isPicName, pics = o.sel ? list : list.filter(y => isPic(y.name)); // ("#1-#X": the pictures numbered in the order they came in; ticked files: all of them, in the packet's order)
       el.insertAdjacentHTML('afterbegin', `<div id="bd-ren" class="card" style="margin-bottom:10px;background:var(--panel2);border-color:var(--accent)">
-        <b>${list.length === 1 ? 'Rename this file' : `Name the ${list.length} files you just loaded`}</b> <span class="small mute">(optional: the ending like .pdf stays)</span>
-        ${pics.length ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:8px;border:1px dashed var(--line);border-radius:8px"><span class="small"><b>${pics.length} picture${pics.length === 1 ? '' : 's'}:</b></span><input id="bd-renpre" placeholder="Starts with (optional), e.g. Site photo" style="flex:1 1 180px;min-width:0"><button class="btn sm" type="button" data-rennum>Number them #1–#${pics.length}</button></div>` : ''}
+        <b>${o.sel ? `Rename the ${list.length} selected file${list.length === 1 ? '' : 's'}` : list.length === 1 ? 'Rename this file' : `Name the ${list.length} files you just loaded`}</b> <span class="small mute">(optional: the ending like .pdf stays)</span>
+        ${pics.length ? `<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:8px;border:1px dashed var(--line);border-radius:8px"><span class="small"><b>${pics.length} ${o.sel ? 'file' : 'picture'}${pics.length === 1 ? '' : 's'}:</b></span><input id="bd-renpre" placeholder="Starts with (optional), e.g. Site photo" style="flex:1 1 180px;min-width:0"><button class="btn sm" type="button" data-rennum>Number them #1–#${pics.length}</button></div>` : ''}
         ${list.map(y => `<div style="display:flex;gap:6px;align-items:center;margin-top:6px"><input data-renid="${y.id}" data-was="${esc(stem(y.name))}" value="${esc(stem(y.name))}" style="flex:1;min-width:0"><span class="small mute">${esc(ext(y.name))}</span></div>`).join('')}
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn sm pri" type="button" data-rensave>Save the names</button><button class="btn sm" type="button" data-renx>Keep the names</button></div></div>`);
       const box = el.querySelector('#bd-ren'); box.querySelector('input')?.focus();
@@ -6865,7 +6929,7 @@ MODULES.push({
         if (e.target.closest('[data-rennum]')) { // fill the pictures' boxes: "#1", "#2"... (or "Site photo #1"...), after any # already on the bid's other pictures with the same start
           const pre = box.querySelector('#bd-renpre').value.trim(), head = pre ? pre + ' ' : '', mine = new Set(pics.map(y => y.id));
           const re = new RegExp('^' + head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '#(\\d+)$', 'i');
-          let k = Math.max(0, ...b.files.filter(y => !mine.has(y.id) && isPic(y.name)).map(y => +(re.exec(stem(y.name))?.[1] || 0)));
+          let k = Math.max(0, ...b.files.filter(y => !mine.has(y.id) && (o.sel || isPic(y.name))).map(y => +(re.exec(stem(y.name))?.[1] || 0)));
           for (const y of pics) { const i = box.querySelector(`[data-renid="${y.id}"]`); if (i) i.value = `${head}#${++k}`; }
           return;
         }
@@ -6873,7 +6937,7 @@ MODULES.push({
         const ch = [...box.querySelectorAll('[data-renid]')].filter(i => i.value.trim() && i.value.trim() !== i.dataset.was);
         if (!ch.length) return box.remove();
         let n = 0; for (const i of ch) { try { await api('/dash/bids/files/' + i.dataset.renid, { method: 'PUT', body: { name: i.value.trim() } }); n++; } catch (er) { toast(er.message); } }
-        try { const nb = await api('/dash/bids/' + b.id); b.files = nb.files; } catch { /* keep */ } drawFiles(); if (n) toast(`${n} file${n === 1 ? '' : 's'} renamed`);
+        sel.clear(); try { const nb = await api('/dash/bids/' + b.id); b.files = nb.files; } catch { /* keep */ } drawFiles(); if (n) toast(`${n} file${n === 1 ? '' : 's'} renamed`);
       };
     };
     drawFiles();
@@ -6889,6 +6953,15 @@ MODULES.push({
       return n;
     };
     $('#bd-files', dr).onclick = async e => {
+      const tk = e.target.closest('[data-bdsel]'); if (tk) { if (tk.checked) sel.add(+tk.dataset.bdsel); else sel.delete(+tk.dataset.bdsel); return drawFiles(); }
+      if (e.target.closest('[data-bdselall]')) { b.files.forEach(y => sel.add(y.id)); return drawFiles(); }
+      if (e.target.closest('[data-bdselpic]')) { sel.clear(); b.files.filter(y => isPicName(y.name)).forEach(y => sel.add(y.id)); return drawFiles(); }
+      if (e.target.closest('[data-bdselx]')) { sel.clear(); return drawFiles(); }
+      if (e.target.closest('[data-bdselren]')) return renameBox(b.files.filter(y => sel.has(y.id)), { sel: true });
+      const vw = e.target.closest('[data-bdviewall],[data-bdview]');
+      if (vw) { e.preventDefault(); return fileViewer({ files: b.files, start: vw.dataset.bdview ? b.files.findIndex(y => String(y.id) === vw.dataset.bdview) : 0, url: id => `/dash/bids/files/${id}?view=1`,
+        rename: ed ? async (id, name) => (await api('/dash/bids/files/' + id, { method: 'PUT', body: { name } })).name : null,
+        onClose: async ch => { if (!ch) return; try { const nb = await api('/dash/bids/' + b.id); b.files = nb.files; } catch { /* keep */ } drawFiles(); } }); }
       const rm = e.target.closest('[data-bdrm]'); if (rm) { e.preventDefault(); pending.splice(+rm.dataset.bdrm, 1); return drawFiles(); }
       if (e.target.closest('[data-bdread]')) {
         const btn = e.target.closest('[data-bdread]'); btn.disabled = true; btn.textContent = '✨ Reading… (up to a minute)';
