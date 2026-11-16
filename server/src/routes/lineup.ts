@@ -116,6 +116,19 @@ const sectionsOf = (date: string, P?: People) => {
     .map((r) => ({ id: r.id, area: r.area, sort: r.sort, supers: JSON.parse(r.supers) as Super[], crews: JSON.parse(r.crews) as Crew[], by: r.updated_by, at: r.updated_at }));
   return P ? freshNames(secs, P) : secs;
 };
+/** Each area as it was on the latest day before `date` that had it (last 21 days), every section of it that day. A day with only some
+    areas (a Saturday) no longer hides the others: the owner, 2026-11-16, D01's superintendents couldn't start Monday's lineup because Saturday
+    had only D03 and D06 ("Francisco Garcia and Antonio Tapia Rios both couldnt see D01 in the lineup this morning"). */
+function latestByArea(date: string, P?: People) {
+  const days = (db.prepare("SELECT DISTINCT date FROM lineup_sections WHERE date < ? AND date >= ? ORDER BY date DESC").all(date, addDays(date, -21)) as unknown as { date: string }[]).map((r) => r.date);
+  const seen = new Set<string>(), out: (ReturnType<typeof sectionsOf>[number] & { from: string })[] = [];
+  for (const d of days) {
+    const secs = sectionsOf(d, P);
+    for (const x of secs) if (!seen.has(String(x.area).toUpperCase())) out.push({ ...x, from: d });
+    for (const x of secs) seen.add(String(x.area).toUpperCase());
+  }
+  return out;
+}
 /** The key a crew is followed by from day to day: its LV #, or with no LV # its foreman's employee # (or name). */
 const crewKey = (c: Crew) => (c.lv ? lvKey(c.lv) : c.emp ? "e:" + c.emp : c.foreman ? "f:" + c.foreman.toLowerCase() : "");
 
@@ -127,7 +140,7 @@ lineupRouter.get("/day/:date", handle((req) => {
   for (const v of Object.values(prior)) freshNames([{ supers: [], crews: [v.crew] }], P);
   if (!unlimited(w)) { const keys = new Set(sections.flatMap((s) => s.crews.map(crewKey))); for (const k of Object.keys(prior)) if (!keys.has(k)) delete prior[k]; }
   // the login's areas on the last lineup that this day doesn't have yet (someone else started first: Start the other areas)
-  const have = new Set(day.map((s) => String(s.area).toUpperCase())), lastDay = prev[0] ? sectionsOf(prev[0], P) : [], LA = areasOf(w, lastDay);
+  const have = new Set(day.map((s) => String(s.area).toUpperCase())), lastDay = latestByArea(date, P), LA = areasOf(w, lastDay); // (each area's own latest day)
   const missing = day.length ? [...new Set(lastDay.filter((s) => mine(w, s, LA) && !have.has(String(s.area).toUpperCase())).map((s) => s.area))] : [];
   return { date, sections, prev, prior, codes: unlimited(w) ? null : w.codes, me: w.name, all: unlimited(w), missing, phones: phonesAll() };
 }));
@@ -178,13 +191,13 @@ lineupRouter.post("/day/:date/start", handle((req) => {
   const w = who(req, true); const date = String(req.params.date);
   if (!isDate(date)) throw new HttpError(400, "Pick a day");
   const today = sectionsOf(date), have = new Set(today.map((s) => String(s.area).toUpperCase()));
-  const last = db.prepare("SELECT MAX(date) AS d FROM lineup_sections WHERE date < ?").get(date) as { d: string | null };
-  let src: { area: string; supers: Super[]; crews: Crew[] }[];
+  const prevSecs = latestByArea(date); // each area from the latest day that had it (not just the latest day: a Saturday with fewer areas)
+  let src: { area: string; supers: Super[]; crews: Crew[]; from?: string }[];
   /* only the crews come over, never their jobs (the user asked 2026-11-09: "i dont want the info to flow over day to day, unless they hit
      that button... The foreman info can flow over but i want them to be forced to bring in the info from the day before"): each crew's
      LV #, foreman and phone; ↺ on a row (or "Fill empty rows from the day before") brings its job, address, leak and project */
-  if (last.d) {
-    src = sectionsOf(last.d).map((s) => ({ area: s.area, supers: s.supers, crews: (s.crews as Crew[]).map((c) => cleanCrew({ lv: c.lv, foreman: c.foreman, emp: c.emp, cell: c.cell })) }));
+  if (prevSecs.length) {
+    src = prevSecs.map((s) => ({ area: s.area, supers: s.supers, from: s.from, crews: (s.crews as Crew[]).map((c) => cleanCrew({ lv: c.lv, foreman: c.foreman, emp: c.emp, cell: c.cell })) }));
   }
   else {
     const defs = db.prepare("SELECT d.code, d.area, d.foreman_name AS f, u.name AS m, u.external_id AS ext FROM crew_defs d LEFT JOIN users u ON u.id = d.user_id ORDER BY d.sort").all() as unknown as { code: string; area: string | null; f: string; m: string | null; ext: string | null }[];
@@ -197,7 +210,7 @@ lineupRouter.post("/day/:date/start", handle((req) => {
   const ins = db.prepare("INSERT INTO lineup_sections (date, area, sort, supers, crews, updated_by) VALUES (?, ?, ?, ?, ?, ?)");
   const base = today.length ? ((db.prepare("SELECT MAX(sort) AS m FROM lineup_sections WHERE date = ?").get(date) as { m: number | null }).m ?? -1) + 1 : 0;
   db.exec("BEGIN"); try { src.forEach((s, i) => ins.run(date, s.area, base + i, JSON.stringify(s.supers), JSON.stringify(s.crews), w.name)); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
-  return { ok: true, areas: src.length, crews: src.reduce((t, s) => t + s.crews.length, 0), from: last.d };
+  return { ok: true, areas: src.length, crews: src.reduce((t, s) => t + s.crews.length, 0), from: src.map((s) => s.from || "").sort().pop() || null };
 }));
 
 lineupRouter.put("/day/:date/section/:sid", express.json({ limit: "1mb" }), handle((req) => {
