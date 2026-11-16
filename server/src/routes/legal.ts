@@ -513,3 +513,19 @@ legalRouter.post("/import/apply", handle((req) => {
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { injuries: ni, cas: nc, hours: nh, kept };
 }));
+
+/* ---- Needs your attention (the owner, 2026-11-16, step 2: reminders for Glen): what Legal's people should look at. attention.ts shows
+   these lines only to canLegal logins (never given or ticked for a role: Legal is given on its own page). ---- */
+export function legalAttention() {
+  const t = today();
+  const cases = (db.prepare("SELECT id, classification, treatments, died, days_away, days_restricted FROM legal_injuries WHERE removed_at IS NULL").all() as Record<string, any>[]).map(injRow);
+  const toClassify = cases.filter((c) => !c.classification || c.classification === "review").length, gaps = cases.filter((c) => c.classification && c.classification !== "review" && RULES.oshaGap(c)).length; // (one not classified yet counts once, as to classify)
+  const cas = db.prepare(`SELECT due_date, done_date, verified, evidence, (SELECT COUNT(*) FROM legal_ca_files f WHERE f.ca_id = a.id AND f.removed_at IS NULL) AS files
+    FROM legal_cas a WHERE removed_at IS NULL`).all() as { due_date: string | null; done_date: string | null; verified: string; evidence: string | null; files: number }[];
+  const overdue = cas.filter((a) => !a.done_date && a.due_date && a.due_date < t).length;
+  const noProof = cas.filter((a) => a.done_date && !a.files && !a.evidence && a.verified === "asserted").length;
+  // last month's official hours, from the 5th of the month on, for each log whose hours came in the month before (the series goes on)
+  const last = mAdd(t.slice(0, 7), -1), before = mAdd(last, -1), o = oshaHours(before, last);
+  const hoursMissing = t.slice(8, 10) >= "05" ? logsOf().filter((l) => o.has(`${l.log}|${before}`) && !o.has(`${l.log}|${last}`)).map((l) => l.name) : [];
+  return { toClassify, gaps, overdue, noProof, hoursMonth: last, hoursMissing };
+}

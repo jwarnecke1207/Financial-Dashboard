@@ -5918,6 +5918,8 @@ const ATT_OPEN = {
   oq: () => Object.assign(oqq, { due: '30', q: '', list: 'all', cust: '', co: '', pos: '', rank: '', st: '', shown: 200 }),
   inc: () => Object.assign(inq, { status: 'open', year: '', q: '', cls: '', flag: '', shown: 200 }),
   aud: () => Object.assign(auq, { status: 'open', year: '', q: '', flag: '', entity: '', shown: 200 }),
+  lginj: () => Object.assign(LG.f, { year: '', co: '', settle: true }), lgca: () => Object.assign(LG.cf, { st: 'overdue', co: '', q: '' }), lgproof: () => Object.assign(LG.cf, { st: 'noproof', co: '', q: '' }), // (Legal)
+  lghrs: () => { S.lgOpen = { page: 'legalinj', hours: true }; },
 };
 /* Announcements (routes/notify.ts; the owner, 2026-11-12: "send out one message to the whole company"): the ones not read yet show at the
    top of Choose a company and Home until Got it; Important ones in red. Senders (full access, the Send announcements tag) write them from the
@@ -13863,7 +13865,7 @@ MODULES.push({
     if ($('#lg-people')) lgPeople($('#lg-people'));
     this.load();
   },
-  async load() { await Promise.all([this.rates(), this.cases()]); const o = S.lgOpen; if (o?.page === 'legalinj') { S.lgOpen = null; this.open(o.id); } },
+  async load() { await Promise.all([this.rates(), this.cases()]); const o = S.lgOpen; if (o?.page === 'legalinj') { S.lgOpen = null; if (o.hours) this.hours(); else this.open(o.id); } },
   async rates() {
     try { LG.rates = await api(`/dash/legal/rates?month=${LG.month}`); } catch (e) { const b = $('#lg-rates'); if (b) b.innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
     this.drawRates();

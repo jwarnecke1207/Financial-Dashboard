@@ -1,6 +1,8 @@
 import express, { Router } from "express";
 import { reviewsPay, pendingEditCount } from "../editReview";
 import { pendingCrewRecs } from "./crewRoster";
+import { legalAttention } from "./legal";
+import { canLegal } from "../access";
 import { db, jobArea } from "../db";
 import { whoIs, can, unlimited, seesMoney, Who, requestCompanyName } from "../access";
 import { logAccess } from "../accessLog";
@@ -52,6 +54,7 @@ export const ATT_CATS: { id: string; label: string; keys: string[] }[] = [
   { id: "safety", label: "Safety: open incident reports and audits", keys: ["inc", "aud"] },
   { id: "newjobs", label: "New job numbers in my areas", keys: ["newjobs"] },
   { id: "oqdue", label: "OQs running out for my people (this week, or already out)", keys: ["oqdue"] },
+  { id: "legal", label: "Legal: injury cases to classify or settle, corrective actions overdue or without proof, OSHA hours not in", keys: ["lginj", "lgca", "lgproof", "lghrs"] },
 ];
 const catOf = (key: string) => ATT_CATS.find((c) => c.keys.includes(key))?.id ?? "";
 /* Lines given to a person (the owner, 2026-11-12: "I want to be able to assign notifications to people ... the ones that are automatically
@@ -227,6 +230,16 @@ function itemsFor(w: Who): Item[] {
     const today = iso(), gone = r.people.filter((p) => p.tasks.some((t) => t.expires < today)).length, n = r.people.length;
     const whose = r.who === "crew" ? (n === 1 ? "person on your crew has" : "people on your crew have") : r.who === "areas" ? (n === 1 ? "person in your areas has" : "people in your areas have") : (n === 1 ? "of your people has" : "of your people have");
     out.push({ key: "oqdue", n, go: "", tone: gone ? "bad" : "warn", text: `${n} ${whose} OQs running out this week${gone ? ` (${gone} already out)` : ""}.` });
+  });
+
+  // Legal (routes/legal.ts; the owner, 2026-11-16): only the logins Legal was given to and the Architect; never given or ticked for a role
+  if (canLegal(w.id)) add(() => {
+    const L = legalAttention(), M = ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    const nInj = L.toClassify + L.gaps;
+    if (nInj) out.push({ key: "lginj", n: nInj, go: "legalinj", tone: L.gaps ? "warn" : "info", text: [L.toClassify ? `${plural(L.toClassify, "injury case")} to classify (OSHA 300 column)` : "", L.gaps ? `${plural(L.gaps, "case")} the OSHA rule says ${L.gaps === 1 ? "is" : "are"} recordable but ${L.gaps === 1 ? "is" : "are"} marked otherwise` : ""].filter(Boolean).join("; ") + "." });
+    if (L.overdue) out.push({ key: "lgca", n: L.overdue, go: "legalca", tone: "bad", text: `${plural(L.overdue, "corrective action")} past ${L.overdue === 1 ? "its" : "their"} due date.` });
+    if (L.noProof) out.push({ key: "lgproof", n: L.noProof, go: "legalca", tone: "warn", text: `${plural(L.noProof, "corrective action")} marked done with no proof on file.` });
+    if (L.hoursMissing.length) out.push({ key: "lghrs", n: L.hoursMissing.length, sig: L.hoursMonth, go: "legalinj", tone: "info", text: `${M[+L.hoursMonth.slice(5)]}'s OSHA hours aren't in yet for ${L.hoursMissing.join(", ")}.` });
   });
 
   // New job numbers in their areas since they last pressed "Got it" (superintendents; anyone it's given to)
