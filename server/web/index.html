@@ -176,6 +176,31 @@ details.appr>summary{cursor:pointer;list-style:none}details.appr>summary::-webki
 .pin-card h2{margin:6px 0 4px}
 .pin-in{font-size:30px;letter-spacing:.5em;text-align:center;width:9ch;padding:8px 0 8px .5em;margin:14px auto 4px;display:block;-webkit-text-security:disc;text-security:disc;font-variant-numeric:tabular-nums}
 .pin-msg{min-height:1.4em;color:var(--bad);margin:4px 0 8px}
+.oc-wrap{overflow:auto;padding:4px 2px 24px;-webkit-overflow-scrolling:touch}
+.oc-tree{display:inline-block;min-width:100%}
+.oc-tree ul{display:flex;justify-content:center;padding:18px 0 0;margin:0;position:relative}
+.oc-tree li{list-style:none;position:relative;padding:18px 5px 0;display:flex;flex-direction:column;align-items:center}
+.oc-tree li::before,.oc-tree li::after{content:'';position:absolute;top:0;right:50%;width:50%;height:18px;border-top:1.5px solid var(--line)}
+.oc-tree li::after{right:auto;left:50%;border-left:1.5px solid var(--line)}
+.oc-tree li:only-child::before,.oc-tree li:only-child::after{display:none}
+.oc-tree li:only-child{padding-top:0}
+.oc-tree li:first-child::before,.oc-tree li:last-child::after{border:0 none}
+.oc-tree li:last-child::before{border-right:1.5px solid var(--line);border-radius:0 6px 0 0}
+.oc-tree li:first-child::after{border-radius:6px 0 0 0}
+.oc-tree ul ul::before{content:'';position:absolute;top:0;left:50%;border-left:1.5px solid var(--line);height:18px}
+.oc-tree>ul{padding-top:0}
+.oc-card{display:flex;flex-direction:column;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;width:190px;text-align:left;cursor:grab;user-select:none;-webkit-user-select:none;font-size:13px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.oc-card .t{color:var(--accent-text);font-weight:600;font-size:12px}
+.oc-card.pend{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.oc-card.off{opacity:.6}
+.oc-card.hit{outline:3px solid var(--warn);outline-offset:1px}
+.oc-card.over,.oc-drop.over{outline:2px dashed var(--accent);outline-offset:3px}
+.oc-trayrow{display:flex;flex-wrap:wrap;gap:8px}
+.oc-row{display:flex;gap:6px;align-items:flex-start;margin-bottom:6px}
+.oc-list .oc-card{width:auto;max-width:420px;flex:1}
+.oc-save{position:sticky;top:6px;z-index:5;border-color:var(--accent);margin-bottom:12px}
+.oc-chg{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:4px 16px;max-height:40vh;overflow:auto}
+.oc-chg ul{margin:2px 0 6px;padding-left:18px}
 /* the slide-out panel (the owner, 2026-11-10: "full screen? or at least half the screen so it isnt jammed in the side wall"): at least half the
    screen (wider ones keep their width), and a Full screen button beside it (remembered on this computer) */
 .drawer{min-width:min(100%,50vw)}
@@ -1150,7 +1175,7 @@ const mvaLogin = () => S.previewing ? !!S.previewing.mva : !S.full && !!S.access
 const cosOf = id => MODULES.find(m => m.id === id)?.cos, ownsPage = id => !!cosOf(id)?.includes(S.company);
 const OQ_SHARED = ['jobs', 'job', 'employees', 'employee', 'dupes']; // Jobs and Employees in OQs, every company's (the user asked 2026-11-05)
 const MONEY_MODS = new Set(['costing', 'inbox', 'invoices', 'payroll', 'bids']); // money pages: full access or the Money tag (the owner, 2026-11-11)
-const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'overview' ? true : m.id === 'invoices' ? !!S.canInvoice : m.id === 'models' ? !!S.canModels : m.id === 'logins' ? !!S.architect && !S.previewing : m.legal ? !!S.canLegal : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id) || (S.company === LEGAL_CO && !!S.canLegal && LEGAL_SAFETY.includes(m.id))).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
+const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'overview' ? true : m.id === 'invoices' ? !!S.canInvoice : m.id === 'models' ? !!S.canModels : m.id === 'logins' || m.arch ? !!S.architect && !S.previewing : m.legal ? !!S.canLegal : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id) || (S.company === LEGAL_CO && !!S.canLegal && LEGAL_SAFETY.includes(m.id))).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
   .filter(id => !NOT_ROLLED_OUT.has(id))
   .filter(id => OWN_PAGES_CO.includes(S.company) ? ownsPage(id) || id === 'logins' || id === 'backup' || (S.company === OQ_CO && OQ_SHARED.includes(id)) : !(S.company && cosOf(id) && !cosOf(id).includes(S.company)))
   .sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b) - ownsPage(a) || (S.company === LEGAL_CO ? !!MODULES.find(m => m.id === b)?.legal - !!MODULES.find(m => m.id === a)?.legal : 0) : 0); // Fleet and Safety open on their own first page (Legal: on Injury rates)
@@ -7661,6 +7686,160 @@ MODULES.push({
   },
 });
 
+/* ============ MODULE: Org chart (the Architect; the owner, 2026-11-16: "provide like an org chart that I can move people around and give them
+   the right access ... This is getting to be a problem"): who reports to whom (dash.ts /org, access.ts org_reports). Their title (role) sets
+   the pages they open; their spot sets whose stuff they see: a boss also sees the areas of everyone under them. A move or a new title waits on
+   the page with who gains or loses what (/org/check) until Save (/org/save: logged on each person's History, a copy kept for a title). ============ */
+const OC = { d: null, moves: new Map(), titles: new Map(), q: '', list: null, drag: null, chk: null, chkN: 0 };
+const ocP = id => OC.d?.people.find(p => p.id === id);
+const ocBoss = id => OC.moves.has(id) ? OC.moves.get(id) : ocP(id)?.boss ?? null;
+const ocKids = id => OC.d.people.filter(p => ocBoss(p.id) === id && p.id !== id).sort((a, b) => ocTitle(a).localeCompare(ocTitle(b)) || a.name.localeCompare(b.name));
+const ocUnder = id => { const out = new Set(), walk = x => ocKids(x).forEach(k => { if (!out.has(k.id)) { out.add(k.id); walk(k.id); } }); walk(id); return out; };
+const ocRoot = () => OC.d.people.find(p => p.id === OC.d.me) || OC.d.people.find(p => p.architect);
+const ocTitle = p => { const t = OC.titles.get(p.id); return t == null ? p.title : t === 'employee' ? 'Employee' : OC.d.roles.find(r => r.id === t)?.name || p.title; };
+const ocPend = id => OC.moves.has(id) || OC.titles.has(id);
+const ocOnChart = p => { const r = ocRoot(); if (!r) return false; for (let x = p.id, n = 0; x != null && n < 60; x = ocBoss(x), n++) if (x === r.id) return true; return false; };
+function ocCard(p) {
+  const fr = p.fromReports?.length ? `<span class="pill" title="Seen because of the people under them on the chart">+ ${esc(p.fromReports.slice(0, 4).join(', '))}${p.fromReports.length > 4 ? '…' : ''}</span>` : '';
+  return `<div class="oc-card${ocPend(p.id) ? ' pend' : ''}${p.off ? ' off' : ''}" draggable="${p.id === ocRoot()?.id ? 'false' : 'true'}" data-oc="${p.id}" tabindex="0" title="Tap to change their title or who they report to">
+    <b>${esc(p.name)}</b><span class="t">${esc(ocTitle(p))}${OC.titles.has(p.id) ? ' <span class="small" style="color:var(--accent-text)">(new)</span>' : ''}</span>
+    <span class="small mute">${esc([p.company, p.areas.join(', ')].filter(Boolean).join(' · ') || ' ')}</span>
+    <span class="small">Sees: ${esc(p.sees)} ${fr}</span>${p.off ? '<span class="small" style="color:var(--bad)">Login off</span>' : ''}</div>`;
+}
+function ocTree(p, depth = 0, seen = new Set()) {
+  if (seen.has(p.id)) return ''; seen.add(p.id);
+  const kids = ocKids(p.id);
+  if (OC.list) return `<div class="oc-row" style="padding-left:${depth * 18}px">${depth ? '<span class="mute" aria-hidden="true">└</span>' : ''}${ocCard(p)}</div>${kids.map(k => ocTree(k, depth + 1, seen)).join('')}`;
+  return `<li>${ocCard(p)}${kids.length ? `<ul>${kids.map(k => ocTree(k, depth + 1, seen)).join('')}</ul>` : ''}</li>`;
+}
+MODULES.push({
+  id: 'orgchart', arch: 1, label: 'Org chart', title: 'Org chart',
+  sub: 'Who reports to whom. Their title sets the pages they open; a boss also sees the areas of everyone under them. Changes wait for Save.',
+  unsaved() { return OC.moves.size + OC.titles.size > 0; },
+  discard() { OC.moves.clear(); OC.titles.clear(); OC.chk = null; },
+  mount(root) {
+    if (OC.list == null) OC.list = window.innerWidth < 760;
+    root.innerHTML = `<div class="card" style="margin-bottom:12px"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end">
+        <label class="f" style="flex:1;min-width:170px">Find a person<input id="oc-q" placeholder="Name" autocomplete="off" value="${esc(OC.q)}"></label>
+        <button class="btn sm" type="button" data-ocview="chart" aria-pressed="${!OC.list}">Chart</button><button class="btn sm" type="button" data-ocview="list" aria-pressed="${!!OC.list}">List</button>
+        <button class="btn sm" type="button" data-ocadd>+ Put someone on the chart</button><button class="btn sm" type="button" data-oclogins>Roles and their pages</button></div>
+        <div class="small mute" style="margin-top:6px">Drag a person onto their boss, or tap a person to change their title or who they report to. Nothing changes until you press Save.</div></div>
+      <div id="oc-bar"></div><div id="oc-tray"></div><div id="oc-chart" class="oc-wrap"><div class="empty">Loading…</div></div>`;
+    root.onclick = e => this.click(e);
+    $('#oc-q').oninput = e => { OC.q = e.target.value; this.find(); };
+    root.addEventListener('dragstart', e => { const c = (e.target.nodeType === 3 ? e.target.parentElement : e.target)?.closest?.('[data-oc]'); if (!c) return; OC.drag = +c.dataset.oc; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', c.dataset.oc); } catch { /* fine */ } });
+    root.addEventListener('dragend', () => { OC.drag = null; root.querySelectorAll('.over').forEach(x => x.classList.remove('over')); });
+    root.addEventListener('dragover', e => { const t = this.dropAt(e.target); if (t === undefined) return; e.preventDefault(); root.querySelectorAll('.over').forEach(x => x.classList.remove('over')); (t === null ? $('#oc-tray .oc-drop') : root.querySelector(`#oc-chart [data-oc="${t}"]`))?.classList.add('over'); });
+    root.addEventListener('drop', e => { const t = this.dropAt(e.target); if (t === undefined || OC.drag == null) return; e.preventDefault(); this.move(OC.drag, t); OC.drag = null; });
+    this.update();
+  },
+  /** where a drop lands: a person's id, null for "off the chart", undefined for nowhere (themselves, someone under them) */
+  dropAt(el) {
+    if (OC.drag == null || !el?.closest) return undefined;
+    if (el.closest('#oc-tray')) return OC.drag === ocRoot()?.id ? undefined : null;
+    const c = el.closest('#oc-chart [data-oc]'); if (!c) return undefined;
+    const t = +c.dataset.oc; return t === OC.drag || ocUnder(OC.drag).has(t) ? undefined : t;
+  },
+  move(id, boss) {
+    const p = ocP(id); if (!p || id === ocRoot()?.id) return;
+    if ((p.boss ?? null) === boss) OC.moves.delete(id); else OC.moves.set(id, boss);
+    this.draw(); this.check();
+  },
+  async update() {
+    try { OC.d = await api('/dash/org'); } catch (e) { $('#oc-chart').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    for (const [id] of OC.moves) if (!ocP(id)) { const o = OC.d.others.find(x => x.id === id); if (o) OC.d.people.push(this.stub(o)); }
+    this.draw(); this.check();
+  },
+  stub(o) { return { id: o.id, name: o.name, ext: '', architect: false, off: false, company: '', areas: [], boss: null, title: 'Employee', pos: null, full: false, sees: 'Only their own time', pages: 0, fromReports: [], stub: true }; },
+  draw() {
+    if (!OC.d || !$('#oc-chart')) return;
+    const r = ocRoot(), off = OC.d.people.filter(p => p.id !== r?.id && !ocOnChart(p)).sort((a, b) => a.name.localeCompare(b.name));
+    $('#oc-tray').innerHTML = `<div class="card oc-drop" style="margin-bottom:12px"><h3 style="margin:0 0 4px">Not on the chart yet <span class="mute small" style="font-weight:400">${off.length}</span></h3>
+      <div class="small mute" style="margin-bottom:8px">${off.length ? 'People with more than their own time. Drag each onto their boss (or tap them). Drag someone here to take them off the chart.' : 'Everyone is on the chart. Drag someone here to take them off it.'}</div>
+      <div class="oc-trayrow">${off.map(ocCard).join('')}</div></div>`;
+    $('#oc-chart').innerHTML = !r ? '<div class="empty">No Architect login found.</div>' : OC.list ? `<div class="oc-list">${ocTree(r)}</div>` : `<div class="oc-tree"><ul>${ocTree(r)}</ul></div>`;
+    document.querySelectorAll('[data-ocview]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.ocview === 'list') === !!OC.list)));
+    this.find(); this.bar();
+  },
+  find() {
+    const q = OC.q.trim().toLowerCase(); document.querySelectorAll('#body .oc-card').forEach(c => c.classList.toggle('hit', !!q && ocP(+c.dataset.oc)?.name.toLowerCase().includes(q)));
+    if (q) document.querySelector('#body .oc-card.hit')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+  },
+  check() {
+    const n = ++OC.chkN; if (!this.unsaved()) { OC.chk = null; return this.bar(); }
+    OC.chk = { busy: true }; this.bar();
+    setTimeout(async () => {
+      if (n !== OC.chkN) return;
+      try { const r = await api('/dash/org/check', { method: 'POST', body: this.body() }); if (n === OC.chkN) OC.chk = r; }
+      catch (e) { if (n === OC.chkN) OC.chk = { error: e.message, changes: [] }; }
+      if (n === OC.chkN) this.bar();
+    }, 350);
+  },
+  body() { return { moves: [...OC.moves].map(([id, boss]) => ({ id, boss })), titles: [...OC.titles].map(([id, pos]) => ({ id, pos })) }; },
+  bar() {
+    const el = $('#oc-bar'); if (!el) return;
+    const n = OC.moves.size + OC.titles.size; if (!n) { el.innerHTML = ''; return; }
+    const c = OC.chk, list = c?.busy ? '<div class="small mute">Working out who gains or loses what…</div>' : c?.error ? `<div class="small" style="color:var(--bad)">${esc(c.error)}</div>`
+      : c?.changes?.length ? `<div class="oc-chg">${c.changes.map(x => `<div><b>${esc(x.name)}</b><ul>${x.lines.map(l => `<li class="small">${esc(l)}</li>`).join('')}</ul></div>`).join('')}</div>`
+      : '<div class="small mute">Nobody gains or loses anything they open or see (only who reports to whom changes).</div>';
+    el.innerHTML = `<div class="card oc-save"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"><b>${n} change${n === 1 ? '' : 's'} waiting</b><span class="small mute">What happens when you press Save:</span>
+      <span style="flex:1"></span><button class="btn pri sm" type="button" data-ocsave ${c?.busy || c?.error ? 'disabled' : ''}>Save</button><button class="btn sm" type="button" data-occancel>Cancel</button></div>${list}</div>`;
+  },
+  async click(e) {
+    const v = e.target.closest('[data-ocview]'); if (v) { OC.list = v.dataset.ocview === 'list'; return this.draw(); }
+    if (e.target.closest('[data-oclogins]')) return go('logins');
+    if (e.target.closest('[data-ocadd]')) return this.addBox();
+    if (e.target.closest('[data-occancel]')) { this.discard(); return this.draw(); }
+    const sv = e.target.closest('[data-ocsave]');
+    if (sv) {
+      sv.disabled = true; sv.textContent = 'Saving…';
+      try { const r = await api('/dash/org/save', { method: 'POST', body: this.body() }); this.discard(); toast(`Saved.${r.changes?.length ? ` ${r.changes.length} ${r.changes.length === 1 ? 'person' : 'people'} changed.` : ''}`); await this.update(); }
+      catch (er) { toast(er.message); sv.disabled = false; sv.textContent = 'Save'; }
+      return;
+    }
+    const c = e.target.closest('[data-oc]'); if (c) this.person(+c.dataset.oc);
+  },
+  /** one person: their title and who they report to (both wait for Save) */
+  person(id) {
+    const p = ocP(id); if (!p) return;
+    const root = ocRoot(), isRoot = id === root?.id, under = ocUnder(id), curT = OC.titles.has(id) ? OC.titles.get(id) : p.pos ?? (p.title === 'Employee' ? 'employee' : 'keep');
+    const bosses = OC.d.people.filter(x => x.id !== id && !under.has(x.id) && (ocOnChart(x) || x.id === root?.id)).sort((a, b) => a.name.localeCompare(b.name));
+    const roleBox = t => { const r = OC.d.roles.find(x => x.id === +t); return r ? `<div class="small" style="margin-top:6px"><b>${esc(r.name)}</b> opens: ${esc(r.pages.join(', ') || 'nothing')}. Sees: ${esc(r.sees)}${/company and areas/.test(r.sees) ? ' (plus the areas of everyone under them on this chart)' : ''}.</div>` : t === 'employee' ? '<div class="small" style="margin-top:6px">Employee: their own time only.</div>' : ''; };
+    const self = id === OC.d.me;
+    const d = openDrawer(`<button class="btn sm" data-close>Close</button><h2 style="margin:10px 0 2px">${esc(p.name)}</h2>
+      <div class="small mute">${esc([p.company, p.areas.join(', ')].filter(Boolean).join(' · '))}${p.ext ? ' · #' + esc(p.ext) : ''}</div>
+      <div class="small" style="margin:8px 0">Now: <b>${esc(p.title)}</b> · sees ${esc(p.sees)}${p.fromReports?.length ? ` (including ${esc(p.fromReports.join(', '))} from the people under them)` : ''}</div>
+      <label class="f">Title (sets the pages they open)<select id="oc-t" ${self ? 'disabled title="You can\'t change your own title here"' : ''}>
+        ${p.full || !(p.pos || p.title === 'Employee') ? `<option value="keep" ${curT === 'keep' ? 'selected' : ''}>${esc(p.title)} (as it is)</option>` : ''}
+        ${OC.d.roles.map(r => `<option value="${r.id}" ${+curT === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
+        <option value="employee" ${curT === 'employee' ? 'selected' : ''}>Employee (their own time only)</option></select></label>
+      <div id="oc-tr">${roleBox(curT)}</div>
+      ${isRoot ? '<div class="small mute" style="margin-top:12px">The top of the chart.</div>' : `<label class="f" style="margin-top:12px">Reports to<select id="oc-b">
+        <option value="">Nobody (not on the chart)</option>${bosses.map(x => `<option value="${x.id}" ${ocBoss(id) === x.id ? 'selected' : ''}>${esc(x.name)} · ${esc(ocTitle(x))}</option>`).join('')}</select></label>`}
+      <div class="small mute" style="margin-top:10px">Their company and areas stay as they are (set on Employees and Logins). Full access, extra pages and Legal stay on Logins.</div>
+      <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap"><button class="btn pri" type="button" data-ocset>Done</button><button class="btn" type="button" data-close>Cancel</button>
+        <button class="btn" type="button" data-ocopen title="Everything about their login">Open on Logins</button></div>`);
+    $('#oc-t', d).onchange = e => { $('#oc-tr', d).innerHTML = roleBox(e.target.value); };
+    $('[data-ocopen]', d).onclick = () => { closeDrawer(); go('logins'); };
+    $('[data-ocset]', d).onclick = () => {
+      const t = $('#oc-t', d).value, orig = p.pos ?? (p.title === 'Employee' ? 'employee' : 'keep'), tv = t === 'employee' ? 'employee' : t === 'keep' ? 'keep' : +t;
+      if (!self) { if (tv === orig || tv === 'keep') OC.titles.delete(id); else OC.titles.set(id, tv); }
+      const b = $('#oc-b', d); if (b) { const nb = b.value ? +b.value : null; if ((p.boss ?? null) === nb) OC.moves.delete(id); else OC.moves.set(id, nb); }
+      closeDrawer(); this.draw(); this.check();
+    };
+  },
+  /** someone not shown yet (only their own time today): put them on the chart */
+  addBox() {
+    const d = openDrawer(`<button class="btn sm" data-close>Close</button><h2 style="margin:10px 0 4px">Put someone on the chart</h2>
+      <div class="small mute" style="margin-bottom:8px">Everyone with more than their own time is already here (under Not on the chart yet). Pick anyone else, then drag them onto their boss.</div>
+      <label class="f">Name<input id="oc-aq" placeholder="Start typing a name" autocomplete="off"></label><div id="oc-al" style="margin-top:8px"></div>`);
+    const draw = () => { const q = $('#oc-aq', d).value.trim().toLowerCase(), l = q.length < 2 ? [] : OC.d.others.filter(o => o.name.toLowerCase().includes(q) && !ocP(o.id)).slice(0, 30);
+      $('#oc-al', d).innerHTML = q.length < 2 ? '<div class="small mute">Type 2 letters or more.</div>' : l.length ? l.map(o => `<button class="btn sm" type="button" data-ocpick="${o.id}" style="margin:0 6px 6px 0">${esc(o.name)}</button>`).join('') : '<div class="small mute">Nobody by that name.</div>'; };
+    $('#oc-aq', d).oninput = draw; draw(); setTimeout(() => $('#oc-aq', d)?.focus(), 50);
+    d.addEventListener('click', e => { const b = e.target.closest('[data-ocpick]'); if (!b) return; const o = OC.d.others.find(x => x.id === +b.dataset.ocpick); if (!o) return;
+      OC.d.people.push(this.stub(o)); closeDrawer(); this.draw(); toast(`${o.name} is under Not on the chart yet: drag them onto their boss, or tap them.`); this.person(o.id); });
+  },
+});
 /* ============ MODULE: Logins (full access only): what each login can open and change, usernames and passwords ============ */
 /* The pages that can be given to a login. View = open and look; Change = also add, edit or delete there. Logins is for full access only (the Access page was folded into it, 2026-11-10). */
 const ACCESS_PAGES = [
@@ -14530,7 +14709,7 @@ const RAIL_GROUPS = [
   { label: 'Time', ids: ['entry', 'history', 'approval', 'crews', 'lineup', 'payroll', 'timechanges'] },
   { label: 'Jobs', ids: ['jobs', 'bids', 'models', 'jobrequests', 'customers', 'costing'] },
   { label: 'Permits', ids: ['permits', 'tcp', 'requests'] }, // its own folder (the owner, 2026-11-12: "roll permit requests under the permit thing... its own little folder")
-  { label: 'Admin', ids: ['employees', 'logins', 'import', 'inbox', 'backup', 'reportdl'] },
+  { label: 'Admin', ids: ['employees', 'logins', 'orgchart', 'import', 'inbox', 'backup', 'reportdl'] },
   { label: 'Fleet', ids: ['fleethome', 'fleet', 'fleetsvc', 'fleetreg'], fleet: 1 }, // in All companies
   { label: 'Safety', ids: ['incidents', 'audits', 'jsas'], fleet: 1 },
   { label: 'OQs', ids: ['oq', 'oqc-atmos', 'oqc-enterprise', 'oqc-etc', 'oqc-oneok', 'oqc-explorer', 'oqevals', 'oqorient', 'oqhires', 'oqsched', 'oqmatrix'], fleet: 1 },

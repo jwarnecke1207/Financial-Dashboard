@@ -267,6 +267,26 @@ const fail = (s: string) => { fails.push(s); };
     const g = await ask("GET", "/dash/legal/injuries", "emp", "Legal", undefined, { "X-Bobcat-Pin": await pinOf("emp") }); if (g.status !== 200 || !/CANARY-LEGAL/.test(g.text)) fail(`A login given Legal couldn't open its injury cases with their PIN (${g.status})`);
     const m = await ask("GET", "/dash/me", "emp", ""); if (!(JSON.parse(m.text).companies || []).includes("Legal")) fail("A login given Legal doesn't see Legal on Choose a company");
     db.prepare("DELETE FROM meta WHERE key = 'legal_users'").run(); }
+
+  // the org chart (dash.ts /org, access.ts reportsReach; the owner 2026-11-16): the Architect's only; a boss sees the areas of the people under
+  // them (shown first by /org/check, then saved); nobody else gains anything; a loop (a boss under their own people) is refused
+  await mustRefuse("Full access (not the Architect) opening the org chart", "GET", "/dash/org", "admin2", "", undefined);
+  await mustRefuse("Full access (not the Architect) moving someone on the org chart", "POST", "/dash/org/save", "admin2", "", { moves: [{ id: ids.w300, boss: ids.superA }] });
+  { const { db } = await import("../src/db"); db.prepare("UPDATE users SET areas = 'A02' WHERE id = ?").run(ids.w300);
+    const sees = async (k: string) => /CANARY-A02-JOB/.test((await ask("GET", "/dash/data", k, "Alpha Co")).text);
+    if (await sees("superA")) fail("Org chart check: the A01 superintendent sees A02 before anyone is under them (the check proves nothing)");
+    const mv = { moves: [{ id: ids.w300, boss: ids.superA }] };
+    const ck = JSON.parse((await ask("POST", "/dash/org/check", "owner", "", mv)).text);
+    if (!(ck.changes || []).some((x: { id: number; lines: string[] }) => x.id === ids.superA && x.lines.some((l) => /A02/.test(l)))) fail(`Org chart: the check didn't say the boss now sees A02: ${JSON.stringify(ck).slice(0, 200)}`);
+    if (await sees("superA")) fail("Org chart: the check changed what someone sees (it must change nothing)");
+    const sv = await ask("POST", "/dash/org/save", "owner", "", mv); if (sv.status !== 200) fail(`Org chart: saving a move failed (${sv.status}): ${sv.text.slice(0, 120)}`);
+    if (!(await sees("superA"))) fail("Org chart: a boss doesn't see the area of someone under them");
+    if (await sees("foremanA")) fail("Org chart: someone who isn't the boss sees the area too");
+    const loop = JSON.parse((await ask("POST", "/dash/org/check", "owner", "", { moves: [{ id: ids.superA, boss: ids.w300 }] })).text);
+    if (!loop.error) fail("Org chart: a boss could be put under their own people");
+    await ask("POST", "/dash/org/save", "owner", "", { moves: [{ id: ids.w300, boss: null }] });
+    if (await sees("superA")) fail("Org chart: taking someone off the chart didn't take their area away from the boss");
+    db.prepare("UPDATE users SET areas = '' WHERE id = ?").run(ids.w300); }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);
   const jobAfter = (await import("../src/db")).db.prepare("SELECT description FROM jobs WHERE id = ?").get(ids.jA1) as { description: string };

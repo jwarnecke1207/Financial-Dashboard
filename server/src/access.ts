@@ -146,8 +146,37 @@ export const legalUsers = (): number[] => {
 export const setLegalUsers = (ids: number[]) => db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legal_users', ?)").run(JSON.stringify([...new Set(ids)]));
 export const canLegal = (uid: number): boolean => legalUsers().includes(uid) || isArchitect(uid);
 
+/* The org chart (the owner, 2026-11-16: "provide like an org chart that I can move people around and give them the right access"; a box is
+   who reports to whom: "Their title = their pages. Their spot = whose stuff they see"). org_reports: each person's boss (Logins > Org chart,
+   dash.ts /org). A boss held to a company also sees the areas of everyone under them there (all levels): their job codes and assigned areas
+   are added to the boss's own (someone under them who sees the whole company: the boss does too). It only ever adds; a boss who sees only their
+   own time (their title) or every company is left as their title says. Everyone under someone in another company adds nothing (not yet). */
+db.exec(`CREATE TABLE IF NOT EXISTS org_reports (user_id INTEGER PRIMARY KEY, boss_id INTEGER NOT NULL, set_by TEXT, set_at TEXT NOT NULL DEFAULT (datetime('now')));
+  CREATE TABLE IF NOT EXISTS org_moves (id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT (datetime('now')), by_name TEXT, user_id INTEGER NOT NULL, from_boss INTEGER, to_boss INTEGER);`);
+/** everyone under someone on the org chart, every level down (active logins only) */
+export const reportsUnder = (uid: number): number[] => (db.prepare(`WITH RECURSIVE sub(id) AS (SELECT user_id FROM org_reports WHERE boss_id = ?
+    UNION SELECT o.user_id FROM org_reports o JOIN sub ON o.boss_id = sub.id)
+  SELECT sub.id FROM sub JOIN users u ON u.id = sub.id WHERE u.active = 1 AND u.merged_into IS NULL`).all(uid) as { id: number }[]).map((r) => r.id).filter((id) => id !== uid);
+/** what the people under a boss add to what the boss sees (null: nothing, or the boss isn't held to a company) */
+export function reportsReach(w: Who): { areas: string[]; wholeCo: boolean } | null {
+  if (w.full || w.limit !== "company" || w.company == null) return null;
+  const ids = reportsUnder(w.id); if (!ids.length) return null;
+  const areas = new Set<string>(); let wholeCo = false;
+  for (const id of ids) {
+    const r = whoIsSaved(id); if (!r || r.full || r.limit === "none") continue;
+    if ((r.company ?? r.subsidiaryId) !== w.company) continue;
+    if (r.limit === "company" && !r.codes.length) wholeCo = true;
+    for (const a of [...r.codes, ...r.areas]) if (a) areas.add(a.toUpperCase());
+  }
+  return areas.size || wholeCo ? { areas: [...areas], wholeCo } : null;
+}
+function withReports(w: Who): Who {
+  const R = reportsReach(w); if (!R) return w;
+  return { ...w, areas: [...new Set([...w.areas, ...R.areas])], codes: !w.codes.length || R.wholeCo ? [] : [...new Set([...w.codes, ...R.areas])] };
+}
+
 export function whoIs(userId: number): Who | null {
-  const w0 = whoIsSaved(userId), w = w0 && !w0.full ? withGrants(w0) : w0;
+  const w0 = whoIsSaved(userId), w = w0 && !w0.full ? withGrants(withReports(w0)) : w0;
   if (w && !w.full && w.pages.entry) { const r = entryRollout(); if (r.paused && !r.keep.includes(w.id)) { const { entry: _e, ...rest } = w.pages; w.pages = rest; } }
   if (w && !w.full && w.pages.oq && /^oqs$/i.test(requestCo.getStore() || "")) {
     w.pages = Object.fromEntries(Object.entries(w.pages).filter(([k]) => OQ_REACH.includes(k)));

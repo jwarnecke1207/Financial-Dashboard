@@ -184,6 +184,13 @@ the technical background for working on the code.
   reports have a Safety review (division, event type, cause, fault + note, DOT, police #, evidence; choices = rulebook `INC_REVIEW`); the workbook's
   Incident Register loads by the same upload (`regRows`/`regMatch`/`regFill`/`regNew` in legal.ts: matched within a day by employee #, last name, job #; fills
   blank boxes only; unmatched = a closed report "from the register"; `incidents.register_ref`, set by the loader only; analyst notes never loaded). The safety workbook loads by upload (`/import` preview, `/import/apply`; facts only, never its analyst notes). Access test marker CANARY-LEGAL.
+- Org chart (owner, 2026-11-16: "provide like an org chart that I can move people around and give them the right access"; problems: people can't see
+  enough, too many clicks; a box = who reports to whom, "Their title = their pages. Their spot = whose stuff they see"; moves shown first, then Save): page
+  `orgchart` (Admin, the Architect only, `m.arch`; `OC` in index.html: Chart / List, drag onto a boss or tap -> title + Reports to). Server dash.ts `/org`,
+  `/org/check` (runs the changes in a transaction it rolls back: who gains/loses what), `/org/save` (title = applyAccess with that role, a copy kept;
+  moves in `org_reports` + `org_moves`; logged on each History, including a boss's changed reach). access.ts `reportsReach`/`withReports` (in whoIs):
+  a boss held to a company also sees the job codes and areas of everyone under them in that company (all levels; someone whole-company under them =
+  whole company); only adds; own-time-only and every-company bosses unchanged; reports in other companies add nothing yet. Access test checks it.
 - Time edits reviewed by payroll (owner, 2026-11-13: "the person doing payroll gets a tag that says edited and the ability to accept or deny"):
   `src/editReview.ts`. A time change by anyone but payroll (`reviewsPay`: Change on Payroll + every company) sets `edit_review='pending'` with
   `review_base` = the entry just before (`baseOf` before the UPDATE, then `markEdited`); call both on any new way of changing time. Payroll: the

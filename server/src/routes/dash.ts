@@ -7,7 +7,7 @@ import { hashPassword, verifyPassword } from "../auth";
 import { lockedFor, logAttempt } from "../mfa";
 import { uniqueUsername } from "../usernames";
 import { splitIntoBillingSegments } from "../hours";
-import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, employeePages, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, combine, seesMoney, moneyText, EMPLOYEE_NEVER, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf, reachKey, canLegal } from "../access";
+import { isArchitect, allAreas, whoIs, can, cleanAccess, deniedMessage, Who, Level, employeePages, SUPER_DEFAULT, splitAreas, savedAccess, positions, positionOf, positionsOf, Position, entryRollout, setEntryRollout, oqOnly, grantsOf, combine, seesMoney, moneyText, EMPLOYEE_NEVER, PAGE_IDS, PAGE_LABEL, withRequestCompany, fullCosOf, reachKey, canLegal, reportsUnder, reportsReach } from "../access";
 import { accessSnap, accessDiff, logAccess, logAccessChange, Snap } from "../accessLog";
 import { toV2, checkSame, v2Words, roleStart } from "../access2";
 import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
@@ -1483,6 +1483,132 @@ dashRouter.post("/logins-access", wrap((req) => {
   db.exec("BEGIN");
   try { for (const id of todo) if (db.prepare("SELECT 1 AS x FROM users WHERE id = ?").get(id)) { const before = accessSnap(id), copy = accessCopy(id); if (v) applyAccess(id, v); else toEmployee(id); keepCopy(c, id, copy, "Before access was set for several at once"); logAccessChange(c, id, before, "Access changed (several at once)"); } db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { ok: true, changed: todo.length, skippedSelf };
+}));
+
+/* ---------- The org chart (the owner, 2026-11-16: "I need to fix the access and who can see what. can you provide like an org chart that I
+   can move people around and give them the right access? ... People can't see enough, Too many clicks to set up"; a box = who reports to
+   whom; "Their title = their pages. Their spot = whose stuff they see"; a move is shown first, then Save). The Architect only.
+   - title = their role (positions), or Full access / Employee as they are; changing it is the same as on Logins (applyAccess, a copy kept).
+   - spot = org_reports (access.ts): a boss held to a company also sees the areas of everyone under them there (reportsReach).
+   - /org/check runs the changes inside a transaction it rolls back and answers who gains or loses what; /org/save does it for real and logs
+     each move and each change in what someone sees (their History). ---------- */
+/** run with no company picked (whoIs as the person themselves, not held to the page's company) */
+const noCo = <T>(fn: () => T): T => { let out!: T; withRequestCompany("", () => { out = fn(); }); return out; };
+const orgPeopleIds = () => (db.prepare(`SELECT u.id FROM users u WHERE u.active = 1 AND u.merged_into IS NULL AND (u.role = 'admin' OR u.architect = 1 OR u.access IS NOT NULL
+  OR u.id IN (SELECT user_id FROM user_positions) OR u.id IN (SELECT user_id FROM org_reports) OR u.id IN (SELECT boss_id FROM org_reports) OR u.id IN (SELECT user_id FROM scopes))`).all() as { id: number }[]).map((r) => r.id);
+const coName = (id: number | null | undefined) => id == null ? "" : (db.prepare("SELECT name FROM subsidiaries WHERE id = ?").get(id) as { name: string } | undefined)?.name ?? "";
+function orgTitle(uid: number): { title: string; pos: number | null; full: boolean } {
+  const u = db.prepare("SELECT role, access, full_cos, own_co, subsidiary_id FROM users WHERE id = ?").get(uid) as { role: string; access: string | null; full_cos: string | null; own_co: number | null; subsidiary_id: number | null } | undefined;
+  if (!u) return { title: "", pos: null, full: false };
+  if (u.role === "admin") { const fc = fullCosOf(u); return { title: fc.length ? `Full access in ${fc.map(coName).join(", ")}` : "Full access", pos: null, full: true }; }
+  const ps = positionsOf(uid);
+  if (ps.length) return { title: ps.map((p) => p.name).join(" + "), pos: ps[0].id, full: false };
+  return { title: u.access ? "Pages ticked by hand" : db.prepare("SELECT 1 AS x FROM scopes WHERE user_id = ?").get(uid) ? "Superintendent (old setup)" : "Employee", pos: null, full: false };
+}
+/** what someone opens and whose stuff they see, as the server works it out (no company picked) */
+function orgSnap(uid: number) {
+  return noCo(() => {
+    const w = whoIs(uid);
+    if (!w) return { pages: {} as Record<string, Level>, sees: "Nothing (login off)", areas: [] as string[], full: false };
+    if (w.full) return { pages: {} as Record<string, Level>, sees: "Everything, every company", areas: [], full: true };
+    const sees = w.limit === "none" ? "Every company" : w.limit === "own" ? "Only their own time"
+      : `${coName(w.company) || "Their company"}${w.codes.length ? ": " + w.codes.join(", ") : " (whole company)"}${(w.allowed?.length ?? 0) > 1 ? ` (+${w.allowed!.length - 1} more ${w.allowed!.length === 2 ? "company" : "companies"})` : ""}`;
+    return { pages: w.pages, sees, areas: w.areas, full: false };
+  });
+}
+type OrgChange = { moves: { id: number; boss: number | null }[]; titles: { id: number; pos: number | "employee" }[] };
+function orgBody(b: any): OrgChange {
+  const moves = (Array.isArray(b?.moves) ? b.moves : []).map((m: any) => ({ id: Number(m?.id), boss: m?.boss == null ? null : Number(m.boss) }));
+  const titles = (Array.isArray(b?.titles) ? b.titles : []).map((t: any) => ({ id: Number(t?.id), pos: t?.pos === "employee" ? "employee" as const : Number(t?.pos) }));
+  if (moves.length + titles.length > 500) throw new HttpError(400, "Too many changes at once");
+  for (const m of moves) {
+    if (!Number.isInteger(m.id) || !db.prepare("SELECT 1 AS x FROM users WHERE id = ?").get(m.id)) throw new HttpError(400, "One of those people isn't here any more. Refresh the page.");
+    if (m.boss != null && (!Number.isInteger(m.boss) || m.boss === m.id || !db.prepare("SELECT 1 AS x FROM users WHERE id = ? AND active = 1").get(m.boss))) throw new HttpError(400, "Pick someone else for them to report to.");
+  }
+  for (const t of titles) {
+    if (!Number.isInteger(t.id) || !db.prepare("SELECT 1 AS x FROM users WHERE id = ?").get(t.id)) throw new HttpError(400, "One of those people isn't here any more. Refresh the page.");
+    if (t.pos !== "employee" && !positionOf(t.pos)) throw new HttpError(400, "One of those titles (roles) is no longer there. Refresh the page.");
+  }
+  return { moves, titles };
+}
+/** make the changes (inside the caller's transaction); refuses a loop (someone under themselves) and changing your own title */
+function orgApply(c: Ctx, ch: OrgChange, log: boolean) {
+  for (const t of ch.titles) {
+    if (t.id === c.id) throw new HttpError(400, "You can't change your own title here.");
+    const before = log ? accessSnap(t.id) : null, copy = log ? accessCopy(t.id) : null;
+    if (t.pos === "employee") toEmployee(t.id); else applyAccess(t.id, accessBody({ positions: [t.pos] }));
+    if (log) { keepCopy(c, t.id, copy, "Before their title was changed on the org chart"); logAccessChange(c, t.id, before, "Title changed on the org chart"); }
+  }
+  const name = (id: number | null) => id == null ? "nobody (off the chart)" : (db.prepare("SELECT name FROM users WHERE id = ?").get(id) as { name: string } | undefined)?.name ?? `#${id}`;
+  for (const m of ch.moves) {
+    const was = (db.prepare("SELECT boss_id AS b FROM org_reports WHERE user_id = ?").get(m.id) as { b: number } | undefined)?.b ?? null;
+    if (was === m.boss) continue;
+    if (m.boss == null) db.prepare("DELETE FROM org_reports WHERE user_id = ?").run(m.id);
+    else db.prepare("INSERT INTO org_reports (user_id, boss_id, set_by, set_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT(user_id) DO UPDATE SET boss_id = excluded.boss_id, set_by = excluded.set_by, set_at = excluded.set_at").run(m.id, m.boss, c.name);
+    if (log) { db.prepare("INSERT INTO org_moves (by_name, user_id, from_boss, to_boss) VALUES (?, ?, ?, ?)").run(c.name, m.id, was, m.boss); logAccess(c, m.id, "Org chart", `Reports to ${name(m.boss)} (was ${name(was)})`); }
+  }
+  for (const m of ch.moves) if (m.boss != null && reportsUnder(m.id).includes(m.boss)) throw new HttpError(400, `${name(m.id)} can't report to ${name(m.boss)}: ${name(m.boss)} is under them on the chart.`);
+}
+/** who gains or loses what between two snapshots, in plain words */
+function orgDiff(before: Map<number, ReturnType<typeof orgSnap> & { title: string }>, after: Map<number, ReturnType<typeof orgSnap> & { title: string }>) {
+  const out: { id: number; name: string; lines: string[] }[] = [];
+  const lab = (p: string) => PAGE_LABEL[p] || p;
+  for (const [id, a] of after) {
+    const b = before.get(id); if (!b) continue;
+    const lines: string[] = [];
+    if (a.title !== b.title) lines.push(`Title: ${b.title} → ${a.title}`);
+    if (!a.full && !b.full) {
+      const gain = PAGE_IDS.filter((p) => a.pages[p] && !b.pages[p]), lose = PAGE_IDS.filter((p) => b.pages[p] && !a.pages[p]);
+      const canCh = PAGE_IDS.filter((p) => a.pages[p] === "edit" && b.pages[p] === "view"), noCh = PAGE_IDS.filter((p) => b.pages[p] === "edit" && a.pages[p] === "view");
+      if (gain.length) lines.push(`Can now open: ${gain.map(lab).join(", ")}`);
+      if (lose.length) lines.push(`Can no longer open: ${lose.map(lab).join(", ")}`);
+      if (canCh.length) lines.push(`Can now change: ${canCh.map(lab).join(", ")}`);
+      if (noCh.length) lines.push(`Can only look at (no longer change): ${noCh.map(lab).join(", ")}`);
+    }
+    if (a.sees !== b.sees) lines.push(`Sees: ${b.sees} → ${a.sees}`);
+    if (lines.length) out.push({ id, name: (db.prepare("SELECT name FROM users WHERE id = ?").get(id) as { name: string } | undefined)?.name ?? `#${id}`, lines });
+  }
+  return out;
+}
+const orgSnapAll = (ids: number[]) => new Map(ids.map((id) => [id, { ...orgSnap(id), title: orgTitle(id).title }]));
+dashRouter.get("/org", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  const ids = orgPeopleIds(), boss = new Map((db.prepare("SELECT user_id AS u, boss_id AS b FROM org_reports").all() as { u: number; b: number }[]).map((r) => [r.u, r.b]));
+  const people = ids.map((id) => {
+    const u = db.prepare("SELECT id, name, external_id AS ext, architect, login_off AS off, subsidiary_id AS co, areas FROM users WHERE id = ?").get(id) as { id: number; name: string; ext: string | null; architect: number; off: number | null; co: number | null; areas: string | null };
+    const t = orgTitle(id), sn = orgSnap(id), w0 = noCo(() => whoIs(id)), R = w0 ? noCo(() => reportsReach(w0)) : null;
+    const own = new Set(splitAreas(u.areas));
+    return { id, name: u.name, ext: u.ext || "", architect: !!u.architect, off: !!u.off, company: coName(u.co), areas: [...own], boss: boss.get(id) ?? null,
+      title: t.title, pos: t.pos, full: t.full, sees: sn.sees, pages: sn.full ? -1 : Object.keys(sn.pages).length,
+      fromReports: R ? (R.wholeCo ? ["the whole company"] : R.areas.filter((a) => !own.has(a))) : [], held: !sn.full && /^Only their own time|^Every company/.test(sn.sees) };
+  });
+  const on = new Set(ids);
+  const others = (db.prepare("SELECT id, name FROM users WHERE active = 1 AND merged_into IS NULL ORDER BY name").all() as { id: number; name: string }[]).filter((u) => !on.has(u.id));
+  const roles = positions().map((p) => ({ id: p.id, name: p.name, pages: PAGE_IDS.filter((k) => p.pages[k]).map((k) => `${PAGE_LABEL[k] || k}${p.pages[k] === "edit" ? "" : " (look)"}`),
+    sees: p.limit === "none" ? "every company" : p.limit === "own" ? "only their own time" : p.limit === "companies" ? "some companies" : p.ownCo ? "their whole company" : "their company and areas" }));
+  return { people, others, roles, me: c.id };
+}));
+dashRouter.post("/org/check", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  const ch = orgBody(req.body), ids = [...new Set([...orgPeopleIds(), ...ch.moves.map((m) => m.id), ...ch.titles.map((t) => t.id)])];
+  const before = orgSnapAll(ids);
+  db.exec("BEGIN");
+  try { orgApply(c, ch, false); return { changes: orgDiff(before, orgSnapAll(ids)) }; }
+  catch (e) { if (e instanceof HttpError) return { changes: [], error: e.message }; throw e; }
+  finally { db.exec("ROLLBACK"); }
+}));
+dashRouter.post("/org/save", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  const ch = orgBody(req.body), ids = [...new Set([...orgPeopleIds(), ...ch.moves.map((m) => m.id), ...ch.titles.map((t) => t.id)])];
+  const before = orgSnapAll(ids);
+  db.exec("BEGIN");
+  try {
+    orgApply(c, ch, true);
+    const changes = orgDiff(before, orgSnapAll(ids)), titled = new Set(ch.titles.map((t) => t.id));
+    for (const x of changes) { const sees = x.lines.find((l) => l.startsWith("Sees: ")); if (sees && !titled.has(x.id)) logAccess(c, x.id, "Org chart", `${sees} (from the people under them on the org chart)`); }
+    db.exec("COMMIT");
+    return { ok: true, changes };
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
 }));
 
 /** Pick your own Home screen. */
