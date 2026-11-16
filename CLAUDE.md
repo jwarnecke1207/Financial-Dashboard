@@ -130,6 +130,10 @@ the technical background for working on the code.
   like the bore log (plain headings, sized boxes, numbered Yes/No lines). They save with Save time; photos then go to `POST /dash/ticket-docs/
   :ticket/files` (table `ticket_files`, `ticketAccess` in dash.ts: whoever saved it the same day, or full access; taking one off = full access).
   Each one is also copied into the job's Files as "Field ticket" (`ticketFilesToJob`, job_files.ticket_file_id; owner 2026-11-13).
+- Download reports (owner, 2026-11-16; Admin, full access only, page `reportdl`): `routes/reportExport.ts` lists bore logs, incident reports,
+  Daily Safety Audits and JSAs by date added or report date; the ticked ones come down as one .zip (one-use ticket, like Backups): a folder
+  per kind, a folder per report with its PDF and every file on it, plus Contents.txt. Each kind's PDF + files come from its own route
+  (`boreReport`, `incidentReport`, `auditReport`, `jsaReport`); a new kind of report gets one of those and a `KINDS` entry.
 - Leak sheets on Job Requests (owner, 2026-11-16): a PDF added to a request is read with the Jobs page's leak sheet reader (leaks.ts
   `readLeakSheets`, shared): leak # (`job_requests.leak_no`), details (`leak_info`, the job's notes on Enter job; the leak # goes to Permits too),
   address, city, FCC, area. Several leaks = one request per leak (`POST /dash/job-requests/:id/leaks`; extra requests keep the requester, company,

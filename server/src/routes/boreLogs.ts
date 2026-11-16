@@ -535,3 +535,10 @@ setTimeout(async () => {
   for (const id of ids) await fileBoreLog(id, "Bore Logs");
   if (ids.length) console.log(`Bore logs: ${ids.length} put into their jobs' Files`);
 }, 5000);
+
+/** Download reports (reportExport.ts, the owner 2026-11-16): this bore log's PDF and its files, for a folder of its own */
+export function boreReport(id: number, by: string) {
+  const r = db.prepare("SELECT * FROM bore_logs WHERE id = ?").get(id) as Record<string, any> | undefined; if (!r) return null;
+  const b = parse(r), files = docsOf(id);
+  return { doc: borePdf(b, files, by), pdfName: `Bore Log ${b.address || ""} ${b.bore_no ? `bore ${b.bore_no} ` : ""}${b.log_date || ""}`.trim() + ".pdf", files }; // (the name is made safe in reportExport.ts)
+}

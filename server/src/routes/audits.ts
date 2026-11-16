@@ -243,3 +243,12 @@ auditsRouter.delete("/files/:id(\\d+)", handle((req) => {
   db.prepare("UPDATE audit_files SET removed_at = datetime('now'), removed_by = ? WHERE id = ?").run(w.name, f.id);
   return { ok: true };
 }));
+
+/** Download reports (reportExport.ts, the owner 2026-11-16): this audit's PDF and its files, for a folder of its own */
+export function auditReport(id: number, by: string) {
+  const a = db.prepare("SELECT * FROM safety_audits WHERE id = ?").get(id) as Record<string, any> | undefined; if (!a) return null;
+  a.items = JSON.parse(String(a.items || "{}"));
+  const files = (db.prepare("SELECT name, stored, size, uploaded_at AS at FROM audit_files WHERE audit_id = ? AND removed_at IS NULL ORDER BY id").all(id) as { name: string; stored: string; size: number; at: string }[])
+    .map((f) => ({ ...f, path: path.join(FILE_ROOT, String(id), f.stored) }));
+  return { doc: auditPdf(a as never, files, by), pdfName: `Daily safety audit ${a.audit_date || ""} ${a.crew_foreman || a.job_no || ""}`.trim() + ".pdf", files }; // (the name is made safe in reportExport.ts)
+}

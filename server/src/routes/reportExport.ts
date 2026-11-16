@@ -1,0 +1,132 @@
+import express, { Request, Response } from "express";
+import fs from "fs";
+import archiver from "archiver";
+import { db } from "../db";
+import { whoIs, Who } from "../access";
+import { requireAuth, signTicket, readTicket } from "../auth";
+import { boreReport } from "./boreLogs";
+import { incidentReport } from "./incidents";
+import { auditReport } from "./audits";
+import { jsaReport } from "./jsas";
+
+/*
+  Download reports (the owner, 2026-11-16: "an admin function that pulls all of the reports added in a certain time frame ... it downloads
+  all of the PDF files attached to the bore logs i selected ... every bore, or incident report, or daily safety audit that i select as a
+  separate folder"). Full access only. Pick the dates (added, or the report's own date) and the kinds, tick the reports, and one .zip comes
+  down: a folder per kind, in it a folder per report holding the report's PDF (the same one its page prints) and every file on it, as uploaded.
+  The download goes through a short one-use ticket (like Backups), so the browser saves it straight to disk.
+*/
+export const reportExportRouter = express.Router();
+
+type Kind = "bore" | "incident" | "audit" | "jsa";
+type Made = { doc: PDFKit.PDFDocument; pdfName: string; files: { name: string; path: string }[] } | null;
+const KINDS: Record<Kind, { folder: string; sql: string; make: (id: number, by: string) => Made }> = {
+  bore: {
+    folder: "Bore logs", make: boreReport as never,
+    sql: `SELECT 'bore' AS k, id, log_date AS date, created_at AS added, TRIM(COALESCE(address, '') || CASE WHEN COALESCE(bore_no, '') <> '' THEN ' bore ' || bore_no ELSE '' END) AS title,
+      foreman AS who, job_no AS job, status, (SELECT COUNT(*) FROM bore_log_files f WHERE f.bore_log_id = x.id AND f.removed_at IS NULL) AS files FROM bore_logs x WHERE status <> 'void'`,
+  },
+  incident: {
+    folder: "Incident reports", make: incidentReport as never,
+    sql: `SELECT 'incident' AS k, id, incident_date AS date, created_at AS added, COALESCE(emp_name, '') AS title, created_by AS who, job_no AS job, status,
+      (SELECT COUNT(*) FROM incident_files f WHERE f.incident_id = x.id AND f.removed_at IS NULL) AS files FROM incidents x WHERE status <> 'void'`,
+  },
+  audit: {
+    folder: "Daily safety audits", make: auditReport as never,
+    sql: `SELECT 'audit' AS k, id, audit_date AS date, created_at AS added, COALESCE(NULLIF(crew_foreman, ''), location, '') AS title, inspector AS who, job_no AS job, status,
+      (SELECT COUNT(*) FROM audit_files f WHERE f.audit_id = x.id AND f.removed_at IS NULL) AS files FROM safety_audits x WHERE status <> 'void'`,
+  },
+  jsa: {
+    folder: "JSAs", make: jsaReport as never,
+    sql: `SELECT 'jsa' AS k, id, jsa_date AS date, created_at AS added, COALESCE(NULLIF(description, ''), job, '') AS title, created_by AS who, job, status,
+      (SELECT COUNT(*) FROM jsa_files f WHERE f.jsa_id = x.id AND f.removed_at IS NULL) AS files FROM jsas x WHERE status <> 'void'`,
+  },
+};
+const isKind = (k: unknown): k is Kind => typeof k === "string" && Object.prototype.hasOwnProperty.call(KINDS, k);
+const ymd = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? "")) ? String(v) : "");
+
+/** full access only (an "admin function") */
+function full(req: Request, res: Response): Who | null {
+  const w = req.user ? whoIs(req.user.id) : null;
+  if (!w?.full) { res.status(403).json({ error: "Download reports is for full-access logins" }); return null; }
+  return w;
+}
+
+/** The reports in the dates. by=added: the day it was put on the dashboard (Central time); by=date: the report's own date. */
+reportExportRouter.get("/list", requireAuth, (req, res) => {
+  if (!full(req, res)) return;
+  const from = ymd(req.query.from), to = ymd(req.query.to); if (!from || !to) return res.status(400).json({ error: "Pick the from and to dates" });
+  const by = req.query.by === "date" ? "date" : "added";
+  const kinds = String(req.query.kinds || "bore,incident,audit,jsa").split(",").filter(isKind);
+  const col = by === "date" ? "date" : "substr(datetime(added, '-6 hours'), 1, 10)"; // (Central standard time; close enough for a day)
+  const rows = kinds.flatMap((k) => db.prepare(`SELECT * FROM (${KINDS[k].sql}) WHERE ${col} BETWEEN ? AND ? ORDER BY ${by === "date" ? "date" : "added"}, id LIMIT 3000`).all(from, to));
+  res.json({ rows, by, from, to });
+});
+
+/* the picks waiting for their download (by ticket id), a few minutes at most */
+const waiting = new Map<string, { uid: number; items: { k: Kind; id: number }[]; name: string; at: number }>();
+reportExportRouter.post("/ticket", requireAuth, express.json({ limit: "1mb" }), (req, res) => {
+  const w = full(req, res); if (!w) return;
+  const items = (Array.isArray(req.body?.items) ? req.body.items : []).filter((x: any) => isKind(x?.k) && Number.isInteger(Number(x?.id))).map((x: any) => ({ k: x.k as Kind, id: Number(x.id) }));
+  if (!items.length) return res.status(400).json({ error: "Tick at least one report" });
+  if (items.length > 2000) return res.status(400).json({ error: "That's more than 2,000 reports. Pick fewer, or shorter dates." });
+  const from = ymd(req.body?.from), to = ymd(req.body?.to);
+  for (const [id, x] of waiting) if (Date.now() - x.at > 10 * 60e3) waiting.delete(id);
+  const t = signTicket("reports", w.id, 5);
+  waiting.set(t.id, { uid: w.id, items, name: `Bobcat reports ${from && to ? (from === to ? from : `${from} to ${to}`) : new Date().toISOString().slice(0, 10)}`, at: Date.now() });
+  res.json({ url: "/dash/report-export/zip?t=" + encodeURIComponent(t.token) });
+});
+
+/** a name Windows and the zip both take */
+const safe = (s: string, n = 100) => s.replace(/[\u0000-\u001f<>:"/\\|?*]+/g, " ").replace(/\s+/g, " ").replace(/[. ]+$/, "").trim().slice(0, n) || "file";
+const toBuffer = (doc: PDFKit.PDFDocument) => new Promise<Buffer>((ok, bad) => {
+  const parts: Buffer[] = []; doc.on("data", (c: Buffer) => parts.push(c)); doc.on("end", () => ok(Buffer.concat(parts))); doc.on("error", bad); doc.end();
+});
+
+/** The .zip: <kind>/<date> <report> #id/ with the report's PDF and its files */
+reportExportRouter.get("/zip", async (req, res) => {
+  const t = readTicket(String(req.query.t || ""), "reports"), job = t ? waiting.get(t.id) : undefined, w = t && job ? whoIs(t.uid) : null;
+  if (!t || !job || !w?.full) return res.status(401).type("text").send("This download link has expired or was already used. Go back and press Download again.");
+  waiting.delete(t.id);
+  res.setHeader("Content-Type", "application/zip");
+  res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(safe(job.name) + ".zip")}`);
+  res.setHeader("Cache-Control", "no-store");
+  const zip = archiver("zip", { zlib: { level: 6 } });
+  let gone = false;
+  res.on("close", () => { if (!res.writableFinished) { gone = true; zip.abort(); } });
+  zip.on("warning", (e) => console.warn("Download reports: skipped a file:", e.message));
+  zip.on("error", (e) => { console.error("Download reports failed:", e); gone = true; res.destroy(e); });
+  zip.pipe(res);
+  // one entry at a time, so a big pick never sits in memory all at once
+  const add = (src: Buffer | fs.ReadStream, name: string) => new Promise<void>((ok) => {
+    const done = () => { zip.off("entry", done); zip.off("error", done); ok(); };
+    zip.on("entry", done); zip.on("error", done); zip.append(src, { name });
+  });
+  const list: string[] = [], missing: string[] = [];
+  for (const it of job.items) {
+    if (gone) break;
+    const kind = KINDS[it.k];
+    const row = db.prepare(`SELECT * FROM (${kind.sql}) WHERE id = ?`).get(it.id) as { date: string | null; added: string; title: string | null } | undefined;
+    let made: Made = null;
+    try { made = row ? kind.make(it.id, w.name) : null; } catch (e) { console.error(`Download reports: ${it.k} #${it.id}`, e); }
+    if (!row || !made) { missing.push(`${kind.folder} #${it.id}`); continue; }
+    const folder = `${kind.folder}/${safe(`${row.date || String(row.added).slice(0, 10)} ${row.title || ""} #${it.id}`)}`;
+    const used = new Set<string>(), nameIn = (n: string) => { // (two files with one name: "photo (2).jpg")
+      const s = safe(n, 140), dot = s.lastIndexOf("."), base = dot > 0 ? s.slice(0, dot) : s, ext = dot > 0 ? s.slice(dot) : "";
+      let x = s, i = 2; while (used.has(x.toLowerCase())) x = `${base} (${i++})${ext}`; used.add(x.toLowerCase()); return `${folder}/${x}`;
+    };
+    try { await add(await toBuffer(made.doc), nameIn(made.pdfName)); } catch (e) { console.error(`Download reports: ${it.k} #${it.id} PDF`, e); missing.push(`${folder} (its PDF)`); }
+    let n = 0;
+    for (const f of made.files) {
+      if (gone) break;
+      if (!fs.existsSync(f.path)) { missing.push(`${folder}/${f.name}`); continue; }
+      await add(fs.createReadStream(f.path), nameIn(f.name)); n++;
+    }
+    list.push(`${folder}  (PDF${n ? ` + ${n} file${n === 1 ? "" : "s"}` : ""})`);
+  }
+  if (gone) return;
+  zip.append([`${job.name}`, `Made ${new Date().toISOString().replace("T", " ").slice(0, 16)} UTC by ${w.name}`, "", `${list.length} report${list.length === 1 ? "" : "s"}, a folder each:`, ...list,
+    ...(missing.length ? ["", "Not found (deleted or missing on the server):", ...missing] : [])].join("\r\n"), { name: "Contents.txt" });
+  console.log(`Download reports: ${list.length} reports zipped for ${w.name}`);
+  await zip.finalize();
+});

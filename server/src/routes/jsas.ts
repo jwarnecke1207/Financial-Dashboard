@@ -133,3 +133,10 @@ jsasRouter.get("/:id(\\d+)/pdf", (req, res) => {
     console.error(e); res.status(500).json({ error: "Server error" });
   }
 });
+
+/** Download reports (reportExport.ts, the owner 2026-11-16): this JSA's PDF and its files, for a folder of its own */
+export function jsaReport(id: number, by: string) {
+  const r = db.prepare("SELECT * FROM jsas WHERE id = ?").get(id) as Record<string, any> | undefined; if (!r) return null;
+  const files = docsOf(id);
+  return { doc: jsaPdf(parse(r) as never, files, by), pdfName: `JSA ${r.jsa_date || ""} ${r.job || ""}`.trim() + ".pdf", files }; // (the name is made safe in reportExport.ts)
+}

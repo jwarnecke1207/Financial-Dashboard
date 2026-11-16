@@ -256,3 +256,12 @@ incidentsRouter.delete("/files/:id(\\d+)", handle((req) => {
   db.prepare("UPDATE incident_files SET removed_at = datetime('now'), removed_by = ? WHERE id = ?").run(w.name, f.id);
   return { ok: true };
 }));
+
+/** Download reports (reportExport.ts, the owner 2026-11-16): this report's PDF and its files, for a folder of its own */
+export function incidentReport(id: number, by: string) {
+  const r = db.prepare("SELECT * FROM incidents WHERE id = ?").get(id) as Record<string, any> | undefined; if (!r) return null;
+  r.classes = JSON.parse(String(r.classes || "[]"));
+  const files = (db.prepare("SELECT name, stored, size, category, uploaded_at AS at FROM incident_files WHERE incident_id = ? AND removed_at IS NULL ORDER BY id").all(id) as { name: string; stored: string; size: number; category: string | null; at: string }[])
+    .map((f) => ({ ...f, path: path.join(FILE_ROOT, String(id), f.stored) }));
+  return { doc: incidentPdf(r as never, files, by), pdfName: `Incident report ${r.incident_date || ""} ${r.emp_name || ""}`.trim() + ".pdf", files }; // (the name is made safe in reportExport.ts)
+}
