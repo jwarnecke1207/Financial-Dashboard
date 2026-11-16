@@ -16,6 +16,7 @@ import { canModels } from "./models";
 import { roleNotify, setRoleNotify } from "./attention";
 import { HttpError } from "../shared";
 import { ticketPdf } from "../ticketPdf";
+import { entrySnap, logEntryChanges } from "../entryChanges";
 import { addDocRoutes } from "../docFiles";
 import { syncIsnQuiet } from "../isnSync";
 import { checkEntryDays, timeHeld } from "../entryWindow";
@@ -398,9 +399,17 @@ dashRouter.post("/entries/delete", wrap((req) => {
   }
   if (ids.length > 1) needPage(c, "history", "edit");
   ownEditable(c, ids);
-  clearEq(ids);
-  const r = db.prepare(`DELETE FROM time_entries WHERE id IN (${marks})`).run(...ids);
-  return { deleted: Number(r.changes) };
+  // a copy kept here too (the Time changes report reads deletes from deleted_entries; they can be put back)
+  const keep = db.prepare(`SELECT te.*, u.name AS employee, j.job_number AS job FROM time_entries te JOIN users u ON u.id = te.user_id JOIN jobs j ON j.id = te.job_id WHERE te.id IN (${marks})`).all(...ids) as unknown as { id: number }[];
+  db.exec("BEGIN");
+  try {
+    const log = db.prepare("INSERT INTO deleted_entries (entry_id, snapshot, deleted_by) VALUES (?, ?, ?)");
+    for (const row of keep) log.run(row.id, JSON.stringify(row), c.name);
+    clearEq(ids);
+    const r = db.prepare(`DELETE FROM time_entries WHERE id IN (${marks})`).run(...ids);
+    db.exec("COMMIT");
+    return { deleted: Number(r.changes) };
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
 }));
 
 dashRouter.post("/entries/update", wrap((req) => {
@@ -423,10 +432,11 @@ dashRouter.post("/entries/update", wrap((req) => {
   if (!sets.length && !eqIds) throw new HttpError(400, "Nothing to change");
   db.exec("BEGIN IMMEDIATE");
   try {
-    const before = baseOf(ids); // what payroll's Deny goes back to
+    const before = baseOf(ids), snap = entrySnap(ids); // what payroll's Deny goes back to; what the Time changes report compares
     if (sets.length) db.prepare(`UPDATE time_entries SET ${sets.join(", ")} WHERE id IN (${ids.map(() => "?").join(",")})`).run(...vals, ...ids);
     if (eqIds) { clearEq(ids); const link = db.prepare("INSERT INTO time_entry_equipment (time_entry_id, equipment_id) VALUES (?, ?)"); for (const id of ids) for (const e of eqIds) link.run(id, e); }
     if ((typeof date === "string" && date) || (typeof jobNumber === "string" && jobNumber)) markEdited(ids, c.w, before); // a date or job change: payroll reviews it (editReview.ts)
+    logEntryChanges(snap, { id: c.id, name: c.name || "" }, "Edited (Time History)"); // the Time changes report (entryChanges.ts)
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); if (String((e as Error).message).includes("UNIQUE")) throw new HttpError(409, "That change would duplicate an existing entry"); throw e; }
   return { updated: ids.length };

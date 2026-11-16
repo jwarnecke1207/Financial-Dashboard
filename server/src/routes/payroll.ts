@@ -1,5 +1,6 @@
 import { Router, Request } from "express";
 import { markEdited, baseOf, reviewsPay, editList, decideEdit, pendingEditCount } from "../editReview";
+import { entrySnap, logEntryChanges } from "../entryChanges";
 import { areaPdf, AreaSection } from "../payrollPdf";
 import * as XLSX from "xlsx";
 import { db, jobArea } from "../db";
@@ -709,7 +710,7 @@ payrollRouter.patch("/entries/:id", fixGuard((req, fx) => {
     jobId = j.id;
   }
   const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  const before = baseOf([id]); // what payroll's Deny goes back to
+  const before = baseOf([id]), snap = entrySnap([id]); // what payroll's Deny goes back to; what the Time changes report compares
   try {
     db.prepare(`UPDATE time_entries SET job_id = ?, orig_job_id = COALESCE(orig_job_id, ?), date = ?, orig_date = CASE WHEN ? <> date THEN COALESCE(orig_date, date) ELSE orig_date END,
                 start_time = ?, end_time = ?, hours = ?, block = CASE WHEN source IS NULL THEN ? ELSE block END,
@@ -717,6 +718,7 @@ payrollRouter.patch("/entries/:id", fixGuard((req, fx) => {
       .run(jobId, row.jid, date, date, hm(start), hm(end), hours, blockOf(start), row.s, row.f, row.h, req.user!.name || whoIs(req.user!.id)?.name || req.user!.username || "", id);
   } catch (e) { if (String((e as Error).message).includes("UNIQUE")) throw new HttpError(409, "Another entry for this person, job and date already has those times"); throw e; }
   markEdited([id], whoIs(req.user!.id), before); // payroll reviews it (editReview.ts)
+  logEntryChanges(snap, { id: req.user!.id, name: req.user!.name || whoIs(req.user!.id)?.name || req.user!.username || "" }, "Fixed (Payroll)"); // the Time changes report (entryChanges.ts)
   return { ok: true };
 }));
 

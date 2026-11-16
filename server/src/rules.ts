@@ -20,6 +20,7 @@ export type Rules = {
   ticketWhen: (when: string | undefined, v: Record<string, unknown>, staff: boolean) => boolean;
   ticketLines: (v: Record<string, unknown>) => { g: string; rows: [string, string][] }[];
   permitStage: (p: { status?: string; locate_no?: unknown; no_permit?: unknown; submitted?: unknown; issued?: unknown }) => "done" | "cancelled" | "locates" | "ready" | "need" | "city";
+  PERMIT_STAGES: [string, string][];
   combinePositions: (ps: Pos[], ownCo: number | null) => { pages: Record<string, Level>; limit: string; companies?: number[]; mva?: true; wholeCo?: true };
   OQ_CUST: [string, string][];
   OQ_CLIENT_COL: Record<string, string>;

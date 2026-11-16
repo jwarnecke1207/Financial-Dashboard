@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { Who, can, unlimited } from "./access";
 import { HttpError } from "./shared";
+import { entrySnap, logEntryChanges } from "./entryChanges";
 
 /*
   Time edits reviewed by payroll (the owner, 2026-11-13: "once they submit it, the superintendent can edit it, but the person doing payroll
@@ -66,6 +67,7 @@ export function decideEdit(id: number, accept: boolean, w: Who) {
   const before = db.prepare("SELECT * FROM time_entries WHERE id = ?").get(id) as Record<string, unknown> | undefined;
   if (!before) throw new HttpError(404, "That entry is no longer there");
   if (before.edit_review !== "pending") throw new HttpError(409, "That edit was already decided. Refresh the page.");
+  const snap = entrySnap([id]); // the Time changes report (entryChanges.ts): a Deny puts values back
   db.exec("BEGIN IMMEDIATE");
   try {
     if (accept) db.prepare("UPDATE time_entries SET edit_review = 'accepted', edit_review_by = ?, edit_review_at = datetime('now'), review_base = NULL WHERE id = ?").run(w.name, id);
@@ -81,6 +83,7 @@ export function decideEdit(id: number, accept: boolean, w: Who) {
     }
     const after = db.prepare("SELECT * FROM time_entries WHERE id = ?").get(id);
     db.prepare("INSERT INTO entry_edit_reviews (entry_id, action, by_name, before, after) VALUES (?, ?, ?, ?, ?)").run(id, accept ? "accepted" : "denied", w.name, JSON.stringify(before), JSON.stringify(after));
+    if (!accept) logEntryChanges(snap, { id: w.id, name: w.name }, "Edit denied by payroll (put back)");
     db.exec("COMMIT");
   } catch (e) {
     db.exec("ROLLBACK");

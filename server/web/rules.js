@@ -9,6 +9,7 @@
   const R = {};
 
   /* ---- Permits: the step a permit is at. no_permit = locates only (the leak sheet load's Locates box): no city permit stages. ---- */
+  R.PERMIT_STAGES = [['need', 'Permit needed'], ['city', 'Waiting on city'], ['locates', 'Needs locates'], ['ready', 'Ready to work'], ['done', 'Done'], ['cancelled', 'Cancelled']]; // the steps' words, in order
   R.permitStage = p => p.status === 'done' ? 'done' : p.status === 'cancelled' ? 'cancelled'
     : !p.locate_no && p.no_permit ? 'locates' : p.no_permit ? 'ready'
     : !p.submitted && !p.issued ? 'need' : !p.issued ? 'city' : !p.locate_no ? 'locates' : 'ready';

@@ -34,6 +34,7 @@ import { addSelfCheck, whenPrimary } from "./primary";
 import { approvalRouter, marksRouter } from "./routes/approval";
 import { backupRouter } from "./routes/backup";
 import { reportExportRouter } from "./routes/reportExport";
+import { timeChangesRouter } from "./entryChanges";
 import { timeDupesRouter } from "./routes/timeDupes";
 import { fleetRouter } from "./routes/fleet";
 import { incidentsRouter } from "./routes/incidents";
@@ -111,6 +112,7 @@ app.use("/maps", mapsRouter); // map pictures for the Permits map: checks its ow
 app.use("/dash/permit-requests", requireAuth, permitCoScope, permitRequestsRouter);
 app.use("/dash/notify", requireAuth, notifyRouter); // announcements and phone notifications (routes/notify.ts, push.ts)
 app.use("/dash/tcp", requireAuth, permitCoScope, tcpRouter); // Traffic Control: setups, asks, the barricade rent check (routes/tcp.ts)
+app.use("/dash/time-changes", requireAuth, timeChangesRouter); // every change to a time line: who, when, from/to (entryChanges.ts; full access)
 app.use("/dash/report-export", reportExportRouter); // Download reports (full access): checks its own sign-in; the .zip goes by a one-use ticket like Backups
 app.use("/dash/job-requests", requireAuth, permitCoScope, jobRequestsRouter); // new jobs sent in by supers, entered by the office (2026-11-10)
 app.use("/dash/email-reports", requireAuth, reportsRouter); // reports emailed to the Document Inbox (its Reports tab, 2026-11-11)

@@ -13,6 +13,7 @@ import { addrKey, splitAddr, cityName, EXPIRY } from "../addr";
 import { fuzzy, lev } from "../fuzzy";
 import { mapsOn, permitPoints, geocodePermits, tilePass, DATED } from "../maps";
 import { HttpError } from "../shared";
+import { recordPdf, mdy } from "../recordPdf";
 import "../permitCo"; // in_co() / cur_co(): each company's own permits
 
 /*
@@ -52,7 +53,7 @@ function permitWho(req: Request, edit = false, pid?: number, act?: "upload" | "r
   if ((can(w, "permits", lv) && inAreas) || (can(w, "requests", lv) && (inAreas || (!!p && p.rb === w.id)))) return w;
   throw new DocError(403, "You can't see this permit's attachments");
 }
-addDocRoutes(permitsRouter, { table: "permit_files", fk: "permit_id", parent: "permits", folder: "permit-files", who: permitWho });
+const permitDocsOf = addDocRoutes(permitsRouter, { table: "permit_files", fk: "permit_id", parent: "permits", folder: "permit-files", who: permitWho });
 const filesRoot = path.join(dataDir, "permit-files");
 /** How many attachments each permit has. */
 export const permitFileCounts = () => new Map((db.prepare("SELECT permit_id AS p, COUNT(*) AS n FROM permit_files WHERE removed_at IS NULL GROUP BY permit_id").all() as unknown as { p: number; n: number }[]).map((r) => [r.p, r.n]));
@@ -569,3 +570,25 @@ permitsRouter.get("/person/:id", handle((req) => {
   const take = (f: (p: Record<string, any>) => boolean) => { const l = rows.filter(f).sort((a, b) => (a.status === "open" ? 0 : 1) - (b.status === "open" ? 0 : 1) || Number(b.rush) - Number(a.rush) || String(a.req_date).localeCompare(String(b.req_date))); return { count: l.filter((p) => p.status === "open").length, list: l.slice(0, 40) }; };
   return { first, assigned: take((p) => hit(p.assignee, office)), superintendent: take((p) => hit(p.contact, supers)), requested: take((p) => p.req_by_id === uid) };
 }));
+
+/** Download reports (reportExport.ts, the owner 2026-11-16: "add the JSAs and permits"): this permit as a PDF (recordPdf.ts) and its files */
+export function permitReport(id: number, by: string) {
+  const p = db.prepare("SELECT * FROM permits WHERE id = ?").get(id) as Record<string, any> | undefined; if (!p) return null;
+  const files = permitDocsOf(id), yn = (v: unknown) => (v ? "Yes" : ""), step = RULES.permitStage(p);
+  const word = Object.fromEntries(RULES.PERMIT_STAGES)[step] || step;
+  const doc = recordPdf({
+    title: "Permit", footer: `Permit #${p.id}`, by, files,
+    sub: [`${p.address || ""}${p.city ? ", " + p.city : ""}`, [p.kind, p.list, p.area && `area ${p.area}`].filter(Boolean).join(" · "), `Where it stands: ${word}${p.rush ? " · EXPEDITE" : ""}`],
+    sections: [
+      { g: "The job", rows: [["Atmos job #", p.job_no], ["Leak #", p.leak_no], ["FCC (Atmos coordinator)", p.fcc], ["Superintendent", p.contact], ["Came in", mdy(p.req_date)], ["Needed by", mdy(p.need_by)],
+        ["Asked for by", p.req_by ? `${p.req_by}${p.req_at ? " on " + mdy(p.req_at) : ""}` : ""], ["Assigned to", p.assignee]] },
+      { g: "City permit", rows: [["Locates only (no city permit)", yn(p.no_permit)], ["Submitted to the city", yn(p.submitted)], ["Issued", yn(p.issued)], ["Permit #", p.permit_no], ["Issued on", mdy(p.issued_date)], ["Expires", mdy(p.expires)]] },
+      { g: "Locates", rows: [["Locate ticket #", p.locate_no], ["Called in", mdy(p.locate_date)], ["City locates", p.city_locates]] },
+      { g: "Traffic control", rows: [["TCP drawn", p.tcp_drawn], ["TCP used", p.tcp_used], ["Closure", p.tcp_closure], ["On", mdy(p.tcp_on)], ["Off", mdy(p.tcp_off)]] },
+      { g: "Pavement cut", rows: [["Cut", p.cut], ["Cut sheet", yn(p.cut_sheet)], ["Cut sheet date", mdy(p.cut_sheet_date)], ["Sent to", p.sent_to]] },
+      { g: "Notes", rows: [["Next step", p.action], ["Status note", p.status_note], ["Tag", p.tag], ["Notes", p.notes], ["Came from", p.sources]] },
+      { g: "Record", rows: [["Status", p.status], ["Done", p.done_at ? mdy(p.done_at) : ""], ["Entered by", p.entered_by], ["Added", mdy(p.created_at)], ["Last changed", `${p.updated_by || ""}${p.updated_at ? " · " + mdy(p.updated_at) : ""}`]] },
+    ],
+  });
+  return { doc, pdfName: `Permit ${p.address || ""} ${p.city || ""}`.trim() + ".pdf", files }; // (the name is made safe in reportExport.ts)
+}

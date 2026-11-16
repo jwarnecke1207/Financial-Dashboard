@@ -5264,7 +5264,7 @@ MODULES.push({
 /* Every Atmos permit job, one row each (what the "Bobcat Poly Permits" workbook held). A job moves through: permit needed → waiting on
    the city → needs locates → ready to work → done. A locate ticket over 14 days old needs calling in again before work; a permit near
    its expiry needs renewing. Superintendents see and change their own areas (as on the Lineup); the office sees everything. */
-const PM_STAGES = [['need', 'Permit needed'], ['city', 'Waiting on city'], ['locates', 'Needs locates'], ['ready', 'Ready to work'], ['done', 'Done'], ['cancelled', 'Cancelled']];
+const PM_STAGES = RULES.PERMIT_STAGES; // (the rulebook: the steps' words, also on a permit's PDF)
 const PM_STAGE_LABEL = Object.fromEntries(PM_STAGES);
 const pmStage = p => RULES.permitStage(p); // the rulebook (rules.js): the same steps as the server's
 const pmLocOld = p => p.status === 'open' && !!p.locate_date && p.locate_date < addDays(TODAY, -14);
@@ -7350,7 +7350,7 @@ const fmtBytes = n => n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? Math.
 const utcWhen = at => { const d = new Date(String(at).replace(' ', 'T') + 'Z'); return isNaN(d) ? esc(at) : d.toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }); };
 /* Download reports (the owner, 2026-11-16: "set dates and it downloads all of the PDF files ... every bore, or incident report, or daily
    safety audit that i select as a separate folder"): full access. Pick the dates and kinds, tick the reports, one .zip (routes/reportExport.ts). */
-const RX_KINDS = [['bore', 'Bore logs'], ['ticket', 'Field tickets'], ['incident', 'Incident reports'], ['audit', 'Daily safety audits'], ['jsa', 'JSAs']];
+const RX_KINDS = [['bore', 'Bore logs'], ['ticket', 'Field tickets'], ['incident', 'Incident reports'], ['audit', 'Daily safety audits'], ['jsa', 'JSAs'], ['permit', 'Permits']];
 const rxDay = (n = 0) => { const d = new Date(Date.now() + n * 864e5); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 let rx = { from: '', to: '', by: 'added', kinds: RX_KINDS.map(k => k[0]), rows: null, off: new Set() };
 MODULES.push({
@@ -7396,7 +7396,7 @@ MODULES.push({
     if (!R.length) { box.innerHTML = `<div class="empty">No reports ${rx.by === 'added' ? 'added' : 'dated'} ${span}.</div>`; return; }
     const groups = RX_KINDS.map(([k, l]) => [k, l, R.filter(r => r.k === k)]).filter(g => g[2].length);
     box.innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><div><h3 style="margin:0">${R.length} report${R.length === 1 ? '' : 's'} ${rx.by === 'added' ? 'added' : 'dated'} ${span}</h3>
-        <div class="small mute">${groups.map(g => `${g[2].length} ${g[2].length === 1 ? { bore: 'bore log', ticket: 'field ticket', incident: 'incident report', audit: 'daily safety audit', jsa: 'JSA' }[g[0]] : g[0] === 'jsa' ? 'JSAs' : g[1].toLowerCase()}`).join(' · ')}. Each one you tick is its own folder in the .zip.</div></div>
+        <div class="small mute">${groups.map(g => `${g[2].length} ${g[2].length === 1 ? { bore: 'bore log', ticket: 'field ticket', incident: 'incident report', audit: 'daily safety audit', jsa: 'JSA', permit: 'permit' }[g[0]] : g[0] === 'jsa' ? 'JSAs' : g[1].toLowerCase()}`).join(' · ')}. Each one you tick is its own folder in the .zip.</div></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-rxall="1">Tick all</button><button class="btn sm" data-rxall="0">Untick all</button><button class="btn pri" id="rx-dl"></button></div></div>
       <div id="rx-msg" class="small" style="margin-top:6px"></div>
       <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th></th><th>Date</th><th>Report</th><th>By</th><th>Job</th><th>Added</th><th class="num">Files</th></tr></thead><tbody>
@@ -7415,6 +7415,63 @@ MODULES.push({
       $('#rx-msg').textContent = `The download starts in a moment. Each report's PDF is made as it goes, so a big pick (lots of photos or videos) takes a while; your browser shows how far along it is.`;
     } catch (e) { toast(e.message); }
     setTimeout(() => this.count(), 3000);
+  },
+});
+/* Time changes (the owner, 2026-11-16: "for every time entry line that gets changed, id like a report to show who, when, and what is was
+   changed from/to"): full access. Every edit (Time History, Payroll fixes, payroll's Deny) and every delete, newest first (src/entryChanges.ts). */
+let tcq = { from: '', to: '', q: '', kind: '', rows: null };
+const tcT = s => { const m = /^(\d{1,2}):(\d{2})/.exec(String(s || '')); return m ? fmtT(+m[1] * 60 + +m[2]) : String(s || ''); };
+const tcVal = (f, v) => v === '' || v == null ? '(blank)' : f === 'Date' ? fmtD(String(v)) : f === 'Start' || f === 'End' ? tcT(v) : String(v);
+const tcWhat = r => r.kind === 'delete'
+  ? `Deleted the line: ${r.changes.filter(c => c[1] !== '' && c[1] != null).map(c => `${c[0]} ${tcVal(c[0], c[1])}`).join(', ')}`
+  : r.changes.map(c => `${c[0]}: ${tcVal(c[0], c[1])} → ${tcVal(c[0], c[2])}`).join('; ');
+MODULES.push({
+  id: 'timechanges', admin: 1, label: 'Time changes', title: 'Time changes', sub: 'Every time entry line that was changed or deleted: who did it, when, and what it was changed from and to.',
+  mount(root) {
+    if (!tcq.from) { tcq.from = rxDay(-7); tcq.to = rxDay(0); }
+    root.innerHTML = `<div class="card"><div class="row" style="align-items:flex-end">
+        <label class="f">Changed from<input type="date" id="tc-from" value="${tcq.from}"></label><label class="f">To<input type="date" id="tc-to" value="${tcq.to}"></label>
+        <label class="f">Show<select id="tc-kind"><option value="">Edits and deletes</option><option value="edit"${tcq.kind === 'edit' ? ' selected' : ''}>Edits only</option><option value="delete"${tcq.kind === 'delete' ? ' selected' : ''}>Deletes only</option></select></label>
+        <label class="f">Search<input type="search" id="tc-q" placeholder="Person, job, who changed it" value="${esc(tcq.q)}"></label></div>
+      <button class="btn pri" id="tc-go">Show changes</button></div>
+      <div class="card" id="tc-res" style="margin-top:14px"><div class="empty small">Loading…</div></div>`;
+    $('#tc-go').onclick = () => this.load();
+    $('#tc-kind').onchange = e => { tcq.kind = e.target.value; this.draw(); };
+    $('#tc-q').oninput = debounce(e => { tcq.q = e.target.value; this.draw(); }, 200);
+    root.onclick = e => {
+      const j = e.target.closest('[data-job]'); if (j) { e.preventDefault(); return openJob(j.dataset.job); }
+      const m = e.target.closest('[data-emp]'); if (m) { e.preventDefault(); return openEmp(m.dataset.emp); }
+      if (e.target.closest('#tc-csv')) this.csv();
+    };
+    this.load();
+  },
+  async load() {
+    tcq.from = $('#tc-from').value; tcq.to = $('#tc-to').value;
+    if (!tcq.from || !tcq.to) return toast('Pick both dates'); if (tcq.from > tcq.to) return toast('The first date is after the second');
+    $('#tc-res').innerHTML = '<div class="empty small">Loading…</div>';
+    try { tcq.rows = (await api(`/dash/time-changes?from=${tcq.from}&to=${tcq.to}`)).rows; } catch (e) { $('#tc-res').innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
+    this.draw();
+  },
+  shown() {
+    const q = tcq.q.trim().toLowerCase();
+    return (tcq.rows || []).filter(r => (!tcq.kind || r.kind === tcq.kind) && (!q || [r.by, r.emp, r.job, r.how, tcWhat(r)].some(x => String(x || '').toLowerCase().includes(q))));
+  },
+  draw() {
+    const box = $('#tc-res'); if (!box || !tcq.rows) return; const L = this.shown();
+    const span = tcq.from === tcq.to ? fmtD(tcq.from) : `${fmtD(tcq.from)} to ${fmtD(tcq.to)}`, edits = L.filter(r => r.kind === 'edit').length;
+    box.innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><div><h3 style="margin:0">${L.length} change${L.length === 1 ? '' : 's'} made ${span}</h3>
+        <div class="small mute">${edits} edit${edits === 1 ? '' : 's'} · ${L.length - edits} delete${L.length - edits === 1 ? '' : 's'}. Newest first.</div></div>${L.length ? '<button class="btn sm" id="tc-csv">Download (Excel CSV)</button>' : ''}</div>
+      ${L.length ? `<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>When</th><th>Changed by</th><th>Person</th><th>The line</th><th>What changed</th><th>How</th></tr></thead><tbody>
+      ${L.map(r => `<tr><td class="small" style="white-space:nowrap">${utcWhen(r.at)}</td><td>${esc(r.by || '—')}</td>
+        <td>${r.empId && S.EMPS?.has(String(r.empId)) ? `<a href="#" data-emp="${esc(String(r.empId))}">${esc(r.emp || '')}</a>` : esc(r.emp || '')}</td>
+        <td class="small" style="white-space:nowrap">${r.date ? fmtD(r.date) : ''}${r.job ? `<div><a href="#" class="mono" data-job="${esc(r.job)}">${esc(r.job)}</a></div>` : ''}</td>
+        <td style="min-width:220px">${r.kind === 'delete' ? `<span style="color:var(--bad)">${esc(tcWhat(r))}</span>` : r.changes.map(c => `<div><span class="mute">${esc(c[0])}:</span> ${esc(tcVal(c[0], c[1]))} → <b>${esc(tcVal(c[0], c[2]))}</b></div>`).join('')}</td>
+        <td class="small mute">${esc(r.how || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty" style="margin-top:10px">No time was changed or deleted then.</div>'}`;
+  },
+  csv() {
+    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [['When (UTC)', 'Changed by', 'Person', 'Date', 'Job', 'What changed', 'How'], ...this.shown().map(r => [r.at, r.by, r.emp, r.date, r.job, tcWhat(r), r.how])];
+    saveBlob(new Blob(['﻿' + rows.map(x => x.map(q).join(',')).join('\r\n')], { type: 'text/csv' }), `time-changes-${tcq.from}-to-${tcq.to}.csv`);
   },
 });
 MODULES.push({
@@ -13656,7 +13713,7 @@ MODULES.push({
   },
 });
 const RAIL_GROUPS = [
-  { label: 'Time', ids: ['entry', 'history', 'approval', 'crews', 'lineup', 'payroll'] },
+  { label: 'Time', ids: ['entry', 'history', 'approval', 'crews', 'lineup', 'payroll', 'timechanges'] },
   { label: 'Jobs', ids: ['jobs', 'bids', 'models', 'jobrequests', 'customers', 'costing'] },
   { label: 'Permits', ids: ['permits', 'tcp', 'requests'] }, // its own folder (the owner, 2026-11-12: "roll permit requests under the permit thing... its own little folder")
   { label: 'Admin', ids: ['employees', 'logins', 'import', 'inbox', 'backup', 'reportdl'] },

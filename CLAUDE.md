@@ -134,7 +134,7 @@ the technical background for working on the code.
 - Download reports (owner, 2026-11-16; Admin, full access only, page `reportdl`): `routes/reportExport.ts` lists bore logs, incident reports,
   Daily Safety Audits and JSAs by date added or report date; the ticked ones come down as one .zip (one-use ticket, like Backups): a folder
   per kind, a folder per report with its PDF and every file on it, plus Contents.txt. Each kind's PDF + files come from its own route
-  (`boreReport`, `incidentReport`, `auditReport`, `jsaReport`, field tickets `ticketReport` in dash.ts + `src/ticketPdf.ts`); a new kind of report
+  (`boreReport`, `incidentReport`, `auditReport`, `jsaReport`, field tickets `ticketReport` in dash.ts + `src/ticketPdf.ts`, permits `permitReport` + `src/recordPdf.ts`, a plain record PDF to reuse); a new kind of report
   gets one of those and a `KINDS` entry.
 - Leak sheets on Job Requests (owner, 2026-11-16): a PDF added to a request is read with the Jobs page's leak sheet reader (leaks.ts
   `readLeakSheets`, shared): leak # (`job_requests.leak_no`), details (`leak_info`, the job's notes on Enter job; the leak # goes to Permits too),
@@ -155,6 +155,10 @@ the technical background for working on the code.
   A single field (a pick list, a box, a tick, a name picked from a search) uses `fieldSave(el, save)`: Save and Cancel appear beside it;
   `fieldsWaiting()` makes leaving warn. Payroll Approval is an Approve / Undo approval button (`approveGo`). Job pin: Save location.
   Left instant on purpose (only the person's own screen): Home for, hiding a Needs-your-attention line, the phone notification tick.
+- Time changes (owner, 2026-11-16: "for every time entry line that gets changed ... who, when, and what is was changed from/to"; page `timechanges`,
+  Time menu, full access): `src/entryChanges.ts`. Edits: `entrySnap(ids)` before the UPDATE, `logEntryChanges(snap, by, how)` after, one row per
+  changed line in `time_entry_changes` (Time History edit, Payroll fix, payroll's Deny); a new way of changing time must call both. Deletes are
+  read from `deleted_entries`, so every delete must keep its copy there (all do, including an employee's own).
 - Time edits reviewed by payroll (owner, 2026-11-13: "the person doing payroll gets a tag that says edited and the ability to accept or deny"):
   `src/editReview.ts`. A time change by anyone but payroll (`reviewsPay`: Change on Payroll + every company) sets `edit_review='pending'` with
   `review_base` = the entry just before (`baseOf` before the UPDATE, then `markEdited`); call both on any new way of changing time. Payroll: the
