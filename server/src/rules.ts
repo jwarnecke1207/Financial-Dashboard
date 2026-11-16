@@ -14,6 +14,8 @@ type OqTasks = { roles?: Record<string, string>; posTasks?: Record<string, strin
 type ReqFor = { req: string[]; custom: boolean; customFor?: string; own?: { add: string[]; drop: string[]; by?: string; at?: string } };
 
 export type Rules = {
+  entryWindow: (today: string, hour: number) => { from: string; to: string };
+  entryOpen: (date: string, win: { from: string; to: string }) => boolean;
   permitStage: (p: { status?: string; locate_no?: unknown; no_permit?: unknown; submitted?: unknown; issued?: unknown }) => "done" | "cancelled" | "locates" | "ready" | "need" | "city";
   combinePositions: (ps: Pos[], ownCo: number | null) => { pages: Record<string, Level>; limit: string; companies?: number[]; mva?: true; wholeCo?: true };
   OQ_CUST: [string, string][];

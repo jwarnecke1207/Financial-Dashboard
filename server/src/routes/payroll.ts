@@ -1,4 +1,5 @@
 import { Router, Request } from "express";
+import { markEdited, baseOf, reviewsPay, editList, decideEdit, pendingEditCount } from "../editReview";
 import { areaPdf, AreaSection } from "../payrollPdf";
 import * as XLSX from "xlsx";
 import { db, jobArea } from "../db";
@@ -122,8 +123,8 @@ function splitEntry(s: number, f: number, paidMin: number): Seg[] {
 
 export interface Line { date: string; empNo: string; employee: string; company: string; job: string; jobDesc: string; area: string; tab?: string; payId: string; units: number | null; amount: number | null; rigHours?: number; sections?: string[]; why?: string; always?: boolean; zero?: boolean }
 
-type RowT = { id: number; date: string; s: string; f: string; h: number; rank: string | null; uid: number; name: string; ext: string | null; urank: string | null; comp: string; jn: string; jd: string };
-const ROWS_SQL = `SELECT te.id AS id, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, te.rank AS rank, u.id AS uid, u.name AS name, u.external_id AS ext, u.rank AS urank,
+type RowT = { id: number; date: string; s: string; f: string; h: number; rank: string | null; er: string | null; uid: number; name: string; ext: string | null; urank: string | null; comp: string; jn: string; jd: string };
+const ROWS_SQL = `SELECT te.id AS id, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, te.rank AS rank, te.edit_review AS er, u.id AS uid, u.name AS name, u.external_id AS ext, u.rank AS urank,
             COALESCE(sb.name, '') AS comp, j.job_number AS jn, j.description AS jd
      FROM time_entries te JOIN users u ON u.id = te.user_id JOIN jobs j ON j.id = te.job_id
      LEFT JOIN subsidiaries sb ON sb.id = u.subsidiary_id
@@ -241,6 +242,7 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
     const k = `${r.uid}|${r.date}|${r.jn}`;
     const l = hours.get(k) ?? { date: r.date, empNo: r.ext || String(r.uid), employee: r.name, company: r.comp, job: r.jn, jobDesc: `${r.jn} ${(r.jd || "").replace(r.jn, "").trim()}`.trim(), area: jobArea(r.jn), payId: "", units: null, amount: null, reg: 0, dbl: 0 };
     for (const sg of segs) { if (isG1 && sg.block !== 1) l.dbl += sg.min / 60; else l.reg += sg.min / 60; }
+    if (r.er === "pending") (l as { edited?: number }).edited = ((l as { edited?: number }).edited ?? 0) + 1; // an edit waiting for payroll: the Edited tag
     hours.set(k, l);
   }
   const lines: Line[] = [];
@@ -468,7 +470,7 @@ payrollRouter.get("/compare", (req, res) => {
 payrollRouter.get("/", (req, res) => {
   try {
     const b = build(req);
-    res.json({ from: b.from, to: b.to, admin: b.admin, issueCount: b.admin ? b.issues.length : 0, issues: b.admin ? b.issues.slice(0, 300) : [], areas: b.areas, jobAreas: b.jobAreas, jobAreaGroups: b.jobAreaGroups, forcedAreas: b.forcedAreas, totals: b.totals, overtime: b.overtime, stats: b.stats, review: b.review.slice(0, 50), byEmployee: b.byEmployee, byJob: b.byJob, lineCount: b.lines.length, linesTruncated: b.lines.length > MAX_LINES, lines: b.lines.slice(0, MAX_LINES).map((l) => [l.date, l.empNo, l.employee, l.company, l.job, l.jobDesc, l.payId, l.units, l.amount]) });
+    res.json({ from: b.from, to: b.to, admin: b.admin, issueCount: b.admin ? b.issues.length : 0, issues: b.admin ? b.issues.slice(0, 300) : [], areas: b.areas, jobAreas: b.jobAreas, jobAreaGroups: b.jobAreaGroups, forcedAreas: b.forcedAreas, totals: b.totals, overtime: b.overtime, stats: b.stats, review: b.review.slice(0, 50), byEmployee: b.byEmployee, byJob: b.byJob, lineCount: b.lines.length, linesTruncated: b.lines.length > MAX_LINES, lines: b.lines.slice(0, MAX_LINES).map((l) => [l.date, l.empNo, l.employee, l.company, l.job, l.jobDesc, l.payId, l.units, l.amount, (l as { edited?: number }).edited ?? 0]), editsWaiting: pendingEditCount() });
   } catch (e) { fail(res, e); }
 });
 
@@ -667,18 +669,18 @@ payrollRouter.get("/entries", fixGuard((req, fx) => {
   const from = String(req.query.from ?? ""), to = String(req.query.to ?? ""), q = String(req.query.employee ?? "").trim().toLowerCase(), qn = exactNo(q);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || !q) throw new HttpError(400, "A period and an employee are required");
   const rows = db.prepare(
-    `SELECT te.id, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, te.notes, te.source, te.edited_by AS eby, te.edited_at AS eat, te.orig_start AS os, te.orig_end AS oe, te.orig_hours AS oh, te.orig_date AS od, oj.job_number AS ojn,
+    `SELECT te.id, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, te.notes, te.source, te.edited_by AS eby, te.edited_at AS eat, te.edit_review AS er, te.edit_review_by AS rby, te.orig_start AS os, te.orig_end AS oe, te.orig_hours AS oh, te.orig_date AS od, oj.job_number AS ojn,
             u.id AS uid, u.name, u.external_id AS ext, j.job_number AS jn, j.description AS jd, j.subsidiary_id AS jsid
      FROM time_entries te JOIN users u ON u.id = te.user_id JOIN jobs j ON j.id = te.job_id LEFT JOIN jobs oj ON oj.id = te.orig_job_id
      WHERE te.date BETWEEN ? AND ? AND (${qn ? "lower(u.external_id) = ? OR (COALESCE(u.external_id, '') = '' AND CAST(u.id AS TEXT) = ?)" : "lower(u.name) LIKE ? OR lower(COALESCE(u.external_id, '')) LIKE ?"}) ORDER BY u.name, te.date, te.start_time LIMIT 800`
-  ).all(from, to, ...(qn ? [qn, qn] : [`%${q}%`, `%${q}%`])) as unknown as { id: number; date: string; s: string; f: string; h: number; notes: string | null; source: string | null; eby: string | null; eat: string | null; os: string | null; oe: string | null; oh: number | null; od: string | null; ojn: string | null; uid: number; name: string; ext: string | null; jn: string; jd: string; jsid: number | null }[];
+  ).all(from, to, ...(qn ? [qn, qn] : [`%${q}%`, `%${q}%`])) as unknown as { id: number; date: string; s: string; f: string; h: number; notes: string | null; source: string | null; eby: string | null; eat: string | null; er: string | null; rby: string | null; os: string | null; oe: string | null; oh: number | null; od: string | null; ojn: string | null; uid: number; name: string; ext: string | null; jn: string; jd: string; jsid: number | null }[];
   const mine = rows.filter((r) => fixable(fx, r.jn, r.jsid)); // a superintendent: only entries on their own areas' jobs
   const sibs = new Map<string, { id: number; s: string; f: string; jn: string }[]>();
   for (const r of rows) { const k = r.uid + "|" + r.date; (sibs.get(k) ?? sibs.set(k, []).get(k)!).push({ id: r.id, s: r.s, f: r.f, jn: r.jn }); }
   return mine.map((r) => {
     const fl = flagsFor(r, sibs.get(r.uid + "|" + r.date) ?? []);
     return { id: r.id, date: r.date, empNo: r.ext || String(r.uid), employee: r.name, job: r.jn, jobDesc: (r.jd || "").replace(r.jn, "").trim(), s: mins(r.s), f: mins(r.f), hours: r.h, notes: r.notes || "", imported: r.source === "import",
-      issues: fl.issues, suggest: fl.suggest ?? null, editedBy: r.eby, editedAt: r.eat, original: r.os ? { s: mins(r.os), f: mins(r.oe!), hours: r.oh, job: r.ojn, date: r.od } : null };
+      issues: fl.issues, suggest: fl.suggest ?? null, editedBy: r.eby, editedAt: r.eat, review: r.er || "", reviewedBy: r.rby || "", original: r.os ? { s: mins(r.os), f: mins(r.oe!), hours: r.oh, job: r.ojn, date: r.od } : null };
   });
 }));
 payrollRouter.patch("/entries/:id", fixGuard((req, fx) => {
@@ -707,14 +709,24 @@ payrollRouter.patch("/entries/:id", fixGuard((req, fx) => {
     jobId = j.id;
   }
   const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const before = baseOf([id]); // what payroll's Deny goes back to
   try {
     db.prepare(`UPDATE time_entries SET job_id = ?, orig_job_id = COALESCE(orig_job_id, ?), date = ?, orig_date = CASE WHEN ? <> date THEN COALESCE(orig_date, date) ELSE orig_date END,
                 start_time = ?, end_time = ?, hours = ?, block = CASE WHEN source IS NULL THEN ? ELSE block END,
                 orig_start = COALESCE(orig_start, ?), orig_end = COALESCE(orig_end, ?), orig_hours = COALESCE(orig_hours, ?), edited_by = ?, edited_at = datetime('now') WHERE id = ?`)
-      .run(jobId, row.jid, date, date, hm(start), hm(end), hours, blockOf(start), row.s, row.f, row.h, req.user!.name || req.user!.username || "", id);
+      .run(jobId, row.jid, date, date, hm(start), hm(end), hours, blockOf(start), row.s, row.f, row.h, req.user!.name || whoIs(req.user!.id)?.name || req.user!.username || "", id);
   } catch (e) { if (String((e as Error).message).includes("UNIQUE")) throw new HttpError(409, "Another entry for this person, job and date already has those times"); throw e; }
+  markEdited([id], whoIs(req.user!.id), before); // payroll reviews it (editReview.ts)
   return { ok: true };
 }));
+
+/* Time edits for payroll to accept or deny (editReview.ts): the list, and the two decisions */
+payrollRouter.get("/edits", (req, res) => {
+  try { const w = whoIs(req.user!.id); if (!reviewsPay(w)) throw new HttpError(403, "Only payroll reviews time edits"); res.json(editList()); } catch (e) { fail(res, e); }
+});
+payrollRouter.post("/edits/:id(\\d+)/:act(accept|deny)", (req, res) => {
+  try { const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive"); res.json(decideEdit(Number(req.params.id), req.params.act === "accept", w)); } catch (e) { fail(res, e); }
+});
 
 /** Which area-weeks in the period are approved, for the Payroll page: area, week, hours and approved / changed / not yet. */
 payrollRouter.get("/approvals", (req, res) => {

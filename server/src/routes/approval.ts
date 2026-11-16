@@ -5,6 +5,7 @@ import { whoIs, can, unlimited, deniedMessage, Who, splitAreas, seesMoney } from
 import { lineupAreas } from "./lineup";
 import { payFor } from "./payroll";
 import { HttpError, addDays } from "../shared";
+import { checkEntryDays } from "../entryWindow";
 import { weekChecks } from "../payrollCheck";
 import { payTabber, ATM, PAY_TAB_FROM } from "../payTab";
 
@@ -109,12 +110,12 @@ export function approvedKeys(from: string, to: string) {
 /** money: false = no dollar amounts (per diem, rig, pay line amounts) for a login without the Money tag; hours, double time and overtime stay */
 function withLines(cur: ReturnType<typeof areaWeek>, wd: ReturnType<typeof weekData>, money = true) {
   const ids = new Set(cur.rows.map((r) => r.id)), mine = wd.inWeek.filter((e) => ids.has(e.uid));
-  const info = new Map<number, { job: string; notes: string; by: string; equip: string }>();
+  const info = new Map<number, { job: string; notes: string; by: string; equip: string; review: string; reviewedBy: string }>();
   if (mine.length) {
     const q = mine.map(() => "?").join(",");
-    for (const d of db.prepare(`SELECT te.id, j.description AS job, te.notes, u.name AS by, (SELECT group_concat(eq.name, ', ') FROM time_entry_equipment x JOIN equipment eq ON eq.id = x.equipment_id WHERE x.time_entry_id = te.id) AS equip
-      FROM time_entries te JOIN jobs j ON j.id = te.job_id LEFT JOIN users u ON u.id = te.created_by WHERE te.id IN (${q})`).all(...mine.map((e) => e.id)) as unknown as { id: number; job: string; notes: string | null; by: string | null; equip: string | null }[])
-      info.set(d.id, { job: d.job, notes: d.notes ?? "", by: d.by ?? "", equip: d.equip ?? "" });
+    for (const d of db.prepare(`SELECT te.id, j.description AS job, te.notes, u.name AS by, te.edit_review AS er, te.edit_review_by AS rby, (SELECT group_concat(eq.name, ', ') FROM time_entry_equipment x JOIN equipment eq ON eq.id = x.equipment_id WHERE x.time_entry_id = te.id) AS equip
+      FROM time_entries te JOIN jobs j ON j.id = te.job_id LEFT JOIN users u ON u.id = te.created_by WHERE te.id IN (${q})`).all(...mine.map((e) => e.id)) as unknown as { id: number; job: string; notes: string | null; by: string | null; equip: string | null; er: string | null; rby: string | null }[])
+      info.set(d.id, { job: d.job, notes: d.notes ?? "", by: d.by ?? "", equip: d.equip ?? "", review: d.er ?? "", reviewedBy: d.rby ?? "" });
   }
   // pay worked out the same way as on Payroll: Grade 1 double time, weekly overtime, per diem and rig
   const pay = payFor(cur.week, cur.days[6]), area = cur.area;
@@ -140,7 +141,7 @@ function withLines(cur: ReturnType<typeof areaWeek>, wd: ReturnType<typeof weekD
       payLines: pl.filter((l, i) => money || l.payId !== "Per Diem" || !pl.slice(0, i).some((x) => x.payId === "Per Diem" && x.date === l.date)).map((l) => ({ date: l.date, jn: l.job, job: l.jobDesc.replace(l.job, "").trim(), area: String(l.area).toUpperCase(), payId: l.payId,
         units: money ? l.units : l.payId === "Welders Rig Reimbursement" ? l.rigHours ?? null : l.units, amount: money ? l.amount : null, ...(money ? {} : { days: l.payId === "Per Diem" ? 1 : undefined }) })) };
     const lines = mine.filter((e) => e.uid === r.id).sort((a, b) => a.date.localeCompare(b.date) || a.s.localeCompare(b.s))
-      .map((e) => ({ id: e.id, date: e.date, jn: e.jn, area: e.area!, s: e.s, f: e.f, h: e.h, ...(info.get(e.id) ?? { job: "", notes: "", by: "", equip: "" }) }));
+      .map((e) => ({ id: e.id, date: e.date, jn: e.jn, area: e.area!, s: e.s, f: e.f, h: e.h, ...(info.get(e.id) ?? { job: "", notes: "", by: "", equip: "", review: "", reviewedBy: "" }) }));
     const zeros = wd.days.flatMap((d) => { const m = wd.marks.get(r.id + "|" + d); return m ? [{ date: d, reason: m.reason, by: m.by ?? "" }] : []; });
     return { ...r, lines, zeros };
   }) };
@@ -200,6 +201,7 @@ marksRouter.post("/", express.json(), handle((req) => {
   const reason = REASONS.includes(String(b.reason)) ? String(b.reason) : "Off";
   if (!dates.length || !ids.length) throw new HttpError(400, "Pick the people and the day");
   if (dates.some((d: string) => d > addDays(today(), 7))) throw new HttpError(400, "That day is too far ahead");
+  checkEntryDays(w, dates); // foremen: this week, and last week until 9 AM Monday
   const ppl = db.prepare(`SELECT id, name, active, subsidiary_id AS sub FROM users WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as unknown as { id: number; name: string; active: number; sub: number | null }[];
   const off = ppl.filter((p) => !p.active); if (off.length) throw new HttpError(400, `${off.map((p) => p.name).join(", ")} ${off.length === 1 ? "is" : "are"} dismissed`);
   if (!unlimited(w) && w.company != null && ppl.some((p) => p.sub !== w.company)) throw new HttpError(403, "You can only enter 0s for people in your company");
@@ -214,8 +216,9 @@ marksRouter.post("/", express.json(), handle((req) => {
   return { ok: true, added: n, skipped };
 }));
 marksRouter.delete("/", express.json(), handle((req) => {
-  markWho(req); const uid = Number(req.body?.userId), date = String(req.body?.date ?? "");
+  const w = markWho(req), uid = Number(req.body?.userId), date = String(req.body?.date ?? "");
   if (!Number.isInteger(uid) || !isIso(date)) throw new HttpError(400, "Pick the person and day");
+  checkEntryDays(w, [date]);
   db.prepare("DELETE FROM day_marks WHERE user_id = ? AND date = ?").run(uid, date);
   return { ok: true };
 }));

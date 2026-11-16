@@ -26,6 +26,7 @@ const TELLTALE: [string, RegExp][] = [
   ["OQ who needs none (oqNoneFor)", /custom\s*\?\s*!\s*(\w+\.)?req(\.length)?\s*:\s*[\w.]+\(p\)\s*===\s*["']Superintendent["']/],
   ["OQ Fusion tasks (oqFusionTask)", /\/\^F\\d\/i/],
   ["OQ name capitals (oqCap)", /\(de\|del\|la\|las\|los\|y\|van\|von\)/],
+  ["foremen's time entry window (entryWindow)", /back\s*===\s*0\s*&&\s*hour\s*<\s*9/],
 ];
 const files: string[] = [path.join(root, "web", "index.html")];
 const walk = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (/\.(ts|js)$/.test(f.name)) files.push(p); } };
@@ -73,6 +74,13 @@ same(RULES.oqNoneFor(RULES.oqReqFor(T, m, person({ title: "Superintendent" })), 
 same(RULES.oqReqFor({ rankTasks: { "Atmos|Pipeline|General Labor": ["R1"] } }, m, person({ rank: "LAB" })).req, ["R1"], "a rank's ticked list beats the Matrix role");
 same(RULES.oqCustOk(person({ list: "Poly" }), "enterprise"), false, "Poly people count Atmos only");
 same(RULES.oqCustOk(person({ list: "Poly" }), "fusion"), true, "Poly people count Fusion");
+
+// a foreman enters this week's time, and last week's until 9:00 AM Central on Monday (the owner, 2026-11-13)
+same(RULES.entryWindow("2026-11-13", 10), { from: "2026-11-09", to: "2026-11-15" }, "Friday: this week only");
+same(RULES.entryWindow("2026-11-15", 23), { from: "2026-11-09", to: "2026-11-15" }, "Sunday night: still this week");
+same(RULES.entryWindow("2026-11-16", 8), { from: "2026-11-09", to: "2026-11-22" }, "Monday 8 AM: last week still open");
+same(RULES.entryWindow("2026-11-16", 9), { from: "2026-11-16", to: "2026-11-22" }, "Monday 9 AM: last week closed");
+same(RULES.entryOpen("2026-11-08", RULES.entryWindow("2026-11-13", 10)), false, "the week before is closed");
 
 if (fails.length) { console.log(`The rulebook test found ${fails.length} problem${fails.length > 1 ? "s" : ""}:`); for (const f of fails) console.log("- " + f); process.exit(1); }
 console.log("Rulebook: every shared rule is written once (web/rules.js), the page loads it, and the rules give the decided answers.");

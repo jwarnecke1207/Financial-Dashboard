@@ -1,4 +1,5 @@
 import express, { Router } from "express";
+import { reviewsPay, pendingEditCount } from "../editReview";
 import { db, jobArea } from "../db";
 import { whoIs, can, unlimited, seesMoney, Who, requestCompanyName } from "../access";
 import { logAccess } from "../accessLog";
@@ -37,7 +38,7 @@ db.exec(`CREATE TABLE IF NOT EXISTS attention_hidden (
    gets every line their access gives them. */
 try { db.exec("ALTER TABLE users ADD COLUMN att_off TEXT"); } catch { /* there already */ }
 export const ATT_CATS: { id: string; label: string; keys: string[] }[] = [
-  { id: "payroll", label: "Payroll approval", keys: ["approval"] },
+  { id: "payroll", label: "Payroll approval and time edits to review", keys: ["approval", "tedit"] },
   { id: "permits", label: "Permits: expedite, new requests, expiring, assigned to me", keys: ["rush", "newreq", "expiring", "mine"] },
   { id: "preq", label: "Updates on permits I asked for", keys: ["preq"] },
   { id: "jobreq", label: "Job requests", keys: ["jrmiss", "jrnew", "jrback"] },
@@ -121,6 +122,11 @@ function itemsFor(w: Who): Item[] {
     const many = a.open.length > 4 ? plural(a.open.length, "area") : a.open.join(", ");
     out.push({ key: "approval", n: a.open.length, sig: a.week, go: "approval", tone: "bad",
       text: `Week of ${fmt(a.week)} isn't approved for ${many}${a.missing ? ` (${plural(a.missing, "day")} still missing time or a 0)` : ""}${a.changed ? `; ${plural(a.changed, "approval")} undone by a later change` : ""}${a.checks ? `; ${plural(a.checks, "thing")} to check` : ""}.` });
+  });
+
+  // Time edits waiting for payroll to accept or deny (editReview.ts; the owner, 2026-11-13)
+  if (reviewsPay(w)) add(() => {
+    const n = pendingEditCount(); if (n) out.push({ key: "tedit", n, go: "payroll", tone: "warn", text: `${plural(n, "time edit")} waiting for you to accept or deny.` });
   });
 
   // Permits: expedites, new requests to look at, permits about to expire, the ones assigned to you (their areas)

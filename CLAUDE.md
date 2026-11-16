@@ -50,7 +50,8 @@ the technical background for working on the code.
 ## Conventions
 - **The rulebook** (owner, 2026-11-12): business rules the page AND the server both need live once, in `server/web/rules.js` (plain JS,
   no imports; the page loads it as `window.RULES` before its own script, the server through `src/rules.ts`, which only adds types).
-  Today: permit steps, positions together, who needs which OQ tasks. Never copy a rule out of it; put a new shared rule in it.
+  Today: permit steps, positions together, who needs which OQ tasks, foremen's time entry window (`entryWindow`: this week + last week until
+  9 AM Central Monday; who it holds and the server checks = `src/entryWindow.ts` `timeHeld` / `checkEntryDays`, on new, changed, deleted time and 0s). Never copy a rule out of it; put a new shared rule in it.
   `test/rules.test.ts` (first part of `npm run test:access`, so every deploy) fails on a copy (telltale pieces of each rule), on the page
   not loading it, and on a rule giving a different answer than the owner decided (its examples: change them with a rule on purpose).
   A change to rules.js is a new page version (index.ts hashes it with index.html), so open pages offer Refresh.
@@ -144,6 +145,11 @@ the technical background for working on the code.
   A single field (a pick list, a box, a tick, a name picked from a search) uses `fieldSave(el, save)`: Save and Cancel appear beside it;
   `fieldsWaiting()` makes leaving warn. Payroll Approval is an Approve / Undo approval button (`approveGo`). Job pin: Save location.
   Left instant on purpose (only the person's own screen): Home for, hiding a Needs-your-attention line, the phone notification tick.
+- Time edits reviewed by payroll (owner, 2026-11-13: "the person doing payroll gets a tag that says edited and the ability to accept or deny"):
+  `src/editReview.ts`. A time change by anyone but payroll (`reviewsPay`: Change on Payroll + every company) sets `edit_review='pending'` with
+  `review_base` = the entry just before (`baseOf` before the UPDATE, then `markEdited`); call both on any new way of changing time. Payroll: the
+  `#p-edits` list and an Edited tag on pay lines (line tuple [9]) dropping down before/after (`peDetail`) with Accept / Deny (`/dash/payroll/edits`);
+  Deny puts `review_base` back; every decision logged in `entry_edit_reviews`. Supers see "waiting for payroll" / "denied" pills; attention key `tedit`.
 - Menu "Your pages" (owner, 2026-11-13): with more than 8 pages, pins + most-opened (up to 6) sit at the top (`navTop`, `navCount` in go(),
   `PUT /dash/me/nav`, users.tile_prefs.nav); worked out when the menu is built, so it doesn't shuffle mid-session; pins from the pencil menu's Your menu.
 - Buttons (owner, 2026-11-12): anything that does something is a button (`btn sm`, or `<a href="#" class="btn sm">`), never an

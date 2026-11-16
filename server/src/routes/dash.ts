@@ -17,6 +17,8 @@ import { roleNotify, setRoleNotify } from "./attention";
 import { HttpError } from "../shared";
 import { addDocRoutes } from "../docFiles";
 import { syncIsnQuiet } from "../isnSync";
+import { checkEntryDays, timeHeld } from "../entryWindow";
+import { markEdited, baseOf } from "../editReview";
 
 /*
   API behind the web dashboard. Every request is scoped on the server by the caller's data limit (see access.ts):
@@ -166,7 +168,7 @@ dashRouter.get("/me", wrap((req) => {
   let list = c.w.full ? comps : own.filter((x) => x.name.toLowerCase() !== "oqs" || can(cw, "oq"));
   if (!c.w.full) { const f = list.filter(opens); if (f.length) list = f; }
   return {
-    user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, invoices: canInvoice(c.id), models: canModels(c.id), architect: isArchitect(c.id),
+    user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, entryHeld: timeHeld(c.w), invoices: canInvoice(c.id), models: canModels(c.id), architect: isArchitect(c.id),
       attOff: !!(db.prepare("SELECT home_att_off AS v FROM users WHERE id = ?").get(c.id) as { v: number | null } | undefined)?.v,
       theme: (db.prepare("SELECT theme AS v FROM users WHERE id = ?").get(c.id) as { v: string | null } | undefined)?.v || null,
       tilePrefs: ((r) => { try { const v = JSON.parse(r?.t || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })(db.prepare("SELECT tile_prefs AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined),
@@ -306,6 +308,7 @@ dashRouter.post("/entries", wrap((req) => {
   if (typeof notes !== "string" || !notes.trim()) throw new HttpError(400, "Notes are required on every entry");
   if (!Array.isArray(equipment) || !equipment.length) throw new HttpError(400, "Check at least one piece of equipment");
   // foremen (and any other employee login) must fill in the field ticket; superintendents and admins may leave it blank or partly filled
+  checkEntryDays(c.w, [date]); // foremen: this week, and last week until 9 AM Monday (entryWindow.ts)
   const values = ticket?.values && typeof ticket.values === "object" ? ticket.values as Record<string, unknown> : null;
   if (c.kind === "employee") {
     if (!values) throw new HttpError(400, "The field ticket is required");
@@ -359,8 +362,9 @@ dashRouter.post("/entries", wrap((req) => {
 }));
 
 function ownEditable(c: Ctx, ids: number[]) {
-  const rows = db.prepare(`SELECT id, user_id, created_by, source FROM time_entries WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as unknown as { id: number; user_id: number; created_by: number; source: string | null }[];
+  const rows = db.prepare(`SELECT id, user_id, created_by, source, date FROM time_entries WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as unknown as { id: number; user_id: number; created_by: number; source: string | null; date: string }[];
   if (rows.length !== ids.length) throw new HttpError(404, "Entry not found");
+  checkEntryDays(c.w, rows.map((r) => r.date)); // foremen: a closed week can't be changed or deleted either
   if (rows.some((r) => r.source === "import")) throw new HttpError(400, "Imported history cannot be edited");
   if (c.kind !== "admin" && rows.some((r) => r.user_id !== c.id && r.created_by !== c.id)) throw new HttpError(403, "You can only change your own entries");
   return rows;
@@ -402,6 +406,7 @@ dashRouter.post("/entries/update", wrap((req) => {
   const c = ctxOf(req); needPage(c, "history", "edit"); const ids = idList(req.body?.ids);
   ownEditable(c, ids);
   const { date, jobNumber, notes, equipment } = req.body ?? {};
+  if (typeof date === "string" && date) checkEntryDays(c.w, [date]);
   /* Every change keeps a record, the same as a Payroll correction (efficiency audit, 2026-11-10): the first date, job, start, end and hours
      stay in the orig_ columns, and who changed it and when in edited_by / edited_at. Payroll's look-up shows "Edited by ... (was ...)". */
   const sets: string[] = []; const vals: (string | number)[] = [];
@@ -417,8 +422,10 @@ dashRouter.post("/entries/update", wrap((req) => {
   if (!sets.length && !eqIds) throw new HttpError(400, "Nothing to change");
   db.exec("BEGIN IMMEDIATE");
   try {
+    const before = baseOf(ids); // what payroll's Deny goes back to
     if (sets.length) db.prepare(`UPDATE time_entries SET ${sets.join(", ")} WHERE id IN (${ids.map(() => "?").join(",")})`).run(...vals, ...ids);
     if (eqIds) { clearEq(ids); const link = db.prepare("INSERT INTO time_entry_equipment (time_entry_id, equipment_id) VALUES (?, ?)"); for (const id of ids) for (const e of eqIds) link.run(id, e); }
+    if ((typeof date === "string" && date) || (typeof jobNumber === "string" && jobNumber)) markEdited(ids, c.w, before); // a date or job change: payroll reviews it (editReview.ts)
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); if (String((e as Error).message).includes("UNIQUE")) throw new HttpError(409, "That change would duplicate an existing entry"); throw e; }
   return { updated: ids.length };

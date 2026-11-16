@@ -101,5 +101,14 @@
   /** the tasks that count toward their dates: the required ones; with no list set yet, every task */
   R.oqCounted = (req, tasks) => (req.length ? tasks.filter(([c]) => req.includes(c)) : tasks);
 
+  /* ---- Time Entry: the days a foreman can still enter or change (the owner, 2026-11-13: "foreman (who will be entering time) can only
+     submit time for that current week until 9am monday morning"): this week, Monday to Sunday, and last week until 9:00 AM Central on the
+     Monday. today = the Central date (YYYY-MM-DD), hour = the Central hour (0-23). Who it holds: src/entryWindow.ts (timeHeld). ---- */
+  R.entryWindow = (today, hour) => {
+    const d = new Date(today + 'T12:00:00Z'), back = (d.getUTCDay() + 6) % 7, day = n => new Date(d.getTime() + n * 864e5).toISOString().slice(0, 10);
+    return { from: back === 0 && hour < 9 ? day(-7) : day(-back), to: day(6 - back) };
+  };
+  R.entryOpen = (date, win) => date >= win.from && date <= win.to;
+
   if (typeof module === 'object' && module.exports) module.exports = R; else root.RULES = R;
 })(typeof self !== 'undefined' ? self : this);

@@ -2245,7 +2245,15 @@ MODULES.push({
     const setMode = m => { S.tmode = m; root.querySelectorAll('[data-tmode]').forEach(b => b.classList.toggle('pri', b.dataset.tmode === m)); const z = m === 'zero';
       $('#t-zero').hidden = !z; $('#t-hrs').hidden = z; $('#t-jobf').hidden = z; $('#t-job').required = !z; $('#t-notes').required = !z; $('#t-save').textContent = z ? 'Save 0 hrs' : 'Save time'; };
     root.querySelectorAll('[data-tmode]').forEach(b => b.onclick = () => setMode(b.dataset.tmode)); setMode(S.tmode || 'hours');
-    const dt = $('#t-date'); dt.value = S.entryDate;
+    const dt = $('#t-date');
+    /* foremen: this week, and last week until 9 AM Central Monday (the rulebook's entryWindow; the server checks it too) */
+    if (S.entryHeld) {
+      const ct = { timeZone: 'America/Chicago' }, now = new Date(), win = RULES.entryWindow(new Intl.DateTimeFormat('en-CA', ct).format(now), Number(new Intl.DateTimeFormat('en-US', { ...ct, hour: 'numeric', hourCycle: 'h23' }).format(now)));
+      dt.min = win.from; dt.max = win.to; if (!RULES.entryOpen(S.entryDate, win)) S.entryDate = S.entryDate < win.from ? win.from : win.to;
+      const lastOpen = win.from < weekStart(win.to);
+      $('#t-job-info').insertAdjacentHTML('beforebegin', `<div class="notice small" style="margin:-4px 0 10px">You can enter time for <b>${fmtD(win.from)} to ${fmtD(win.to)}</b>. ${lastOpen ? `Last week closes <b>today at 9:00 AM</b>.` : `This week closes <b>Monday, ${fmtD(addDays(win.to, 1))} at 9:00 AM</b>.`}</div>`);
+    }
+    dt.value = S.entryDate;
     const info = () => { const v = $('#t-job').value.trim(), j = S.JOBS.get(v); $('#t-job-info').textContent = j ? `${j.desc || 'No description'}${j.contact ? ' · ' + j.contact : ''} · ${fmtH(j.hours)} hrs logged to date` : v ? 'No job with this number. Pick one from the list, or add it under Jobs first.' : ''; };
     combo($('#t-job'), searchJobs, it => { $('#t-job').value = it.value; info(); });
     $('#t-job').addEventListener('input', info);
@@ -7254,7 +7262,7 @@ MODULES.push({
         <td colspan="3" style="white-space:nowrap"><button class="btn sm pri" type="button" data-apsave="${l.id}">Save</button> <button class="btn sm" type="button" data-apcancel>Cancel</button> <span class="small mute">The original is kept.</span></td></tr>`;
     const body = items.length ? items.map(({ d, l, z }) => z
       ? `<tr><td>${fmtD(d)}</td><td colspan="4" class="mute">Didn't work · 0 hrs · ${esc(z.reason)}</td><td colspan="2"></td><td class="small mute">${esc(z.by)}</td></tr>`
-      : aq.edit === l.id ? form(l) : `<tr${l.area !== area ? ' class="mute"' : ''}><td>${fmtD(d)}</td><td><a href="#" data-job="${esc(l.jn)}" class="mono">${esc(l.jn)}</a><div class="small mute">${esc(l.job)}</div></td><td>${esc(l.area)}${l.area !== area ? '<div class="small">other area</div>' : ''}</td><td class="mono small">${esc(l.s)}–${esc(l.f)}</td><td class="num"><b>${fmtH(l.h)}</b></td><td class="small">${esc(l.equip)}</td><td class="small" style="max-width:320px;white-space:normal">${esc(l.notes)}</td><td class="small mute">${esc(l.by)}${ed ? ` <button class="btn sm" type="button" data-apedit="${l.id}" title="Change the date, job, start, end or hours" style="margin-left:6px">Edit</button>` : ''}</td></tr>`).join('')
+      : aq.edit === l.id ? form(l) : `<tr${l.area !== area ? ' class="mute"' : ''}><td>${fmtD(d)}</td><td><a href="#" data-job="${esc(l.jn)}" class="mono">${esc(l.jn)}</a><div class="small mute">${esc(l.job)}</div></td><td>${esc(l.area)}${l.area !== area ? '<div class="small">other area</div>' : ''}</td><td class="mono small">${esc(l.s)}–${esc(l.f)}</td><td class="num"><b>${fmtH(l.h)}</b></td><td class="small">${esc(l.equip)}</td><td class="small" style="max-width:320px;white-space:normal">${esc(l.notes)}</td><td class="small mute">${esc(l.by)}${l.review === 'pending' ? ' <span class="pill warn" title="Payroll accepts or denies it">Edited · waiting for payroll</span>' : l.review === 'denied' ? ` <span class="pill" style="color:var(--bad)" title="Payroll put the first values back">Edit denied${l.reviewedBy ? ' by ' + esc(l.reviewedBy) : ''}</span>` : ''}${ed ? ` <button class="btn sm" type="button" data-apedit="${l.id}" title="Change the date, job, start, end or hours" style="margin-left:6px">Edit</button>` : ''}</td></tr>`).join('')
       : '<tr><td colspan="8" class="mute">No time or 0s entered this week.</td></tr>';
     return `<tr class="ap-lines"><td colspan="13" style="background:var(--panel2);padding:8px 12px 12px 24px;cursor:default">
       <table class="small" style="width:100%"><thead><tr><th>Date</th><th>Job</th><th>Area</th><th>Start–Finish</th><th class="num">Hours</th><th>Equipment</th><th>Notes</th><th>Entered by</th></tr></thead>
@@ -9438,6 +9446,18 @@ function parseClock(str, isEnd) {
   else if (h <= 12 && !(m[1].length === 2 && m[1][0] === '0') && h !== 0 && h < 7) return { err: 'Add AM or PM (for example 5 PM), or use 24-hour time like 17:00.' };
   let v = h * 60 + mi; if (isEnd && v === 0) v = 1440; return { v: Math.min(v, 1440) };
 }
+/* Time edits payroll accepts or denies (the owner, 2026-11-13; server: src/editReview.ts). An edit by anyone but payroll waits: the pay line
+   shows a small Edited tag that drops down the before and after; Accept keeps it, Deny puts the first values back. mode: 'buttons' (payroll),
+   'wait' (anyone else), 'none' (the buttons sit elsewhere). */
+const peTxt = v => `${fmtT(v.s >= 1440 ? 0 : v.s)} to ${fmtT(v.f)} · ${fmtH(v.hours)} h`;
+function peDetail(x, mode) {
+  const ch = (a, b) => (a !== b ? ' style="font-weight:700;color:var(--accent-text)"' : '');
+  return `<table class="small" style="width:auto;margin:2px 0"><tbody>
+    <tr><td class="mute" style="padding-right:10px">Before</td><td>${fmtD(x.was.date)}</td><td class="mono">${esc(x.was.job)}</td><td>${esc(peTxt(x.was))}</td></tr>
+    <tr><td class="mute" style="padding-right:10px">After</td><td${ch(x.was.date, x.date)}>${fmtD(x.date)}</td><td class="mono"${ch(x.was.job, x.job)}>${esc(x.job)}</td><td${ch(peTxt(x.was), peTxt(x))}>${esc(peTxt(x))}</td></tr></tbody></table>
+    <div class="small mute">Edited by ${esc(x.editedBy || 'someone')}${x.editedAt ? ' on ' + fmtD(x.editedAt.slice(0, 10)) : ''}</div>
+    ${mode === 'buttons' ? `<div style="margin-top:6px;display:flex;gap:6px"><button class="btn sm pri" type="button" data-edec="${x.id}|accept">Accept</button><button class="btn sm" type="button" data-edec="${x.id}|deny" title="Puts the first values back">Deny</button></div>` : mode === 'wait' ? '<div class="small mute">Waiting for payroll to accept or deny.</div>' : ''}`;
+}
 /* ============ MODULE: Payroll (admins) ============ */
 /* Laid out like the payroll workbook: a line per employee, day and job with a Pay ID. All the math happens on the server. */
 let pf = { from: '', to: '', company: '', area: '', job: '', emp: '', view: 'lines', jarea: '', calBy: 'emp', otBy: 'job', otRate: (() => { try { return localStorage.getItem('bobcat-ot-rate') || ''; } catch { return ''; } })(), osort: { key: 'premium', dir: 'desc' }, page: 0, sort: { key: 'job', dir: 'asc' }, esort: { key: 'employee', dir: 'asc' }, jsort: { key: 'job', dir: 'asc' } };
@@ -9457,7 +9477,7 @@ MODULES.push({
       <button class="btn" id="pxl">Excel <span class="mute small">every sheet</span></button><button class="btn" id="ppdf" title="One section per job area, then Welders and Drilling. Follows the Area filter: leave it on All areas for everything, or tick the areas you want">PDF <span class="mute small">by area</span></button><button class="btn" id="pcsv">CSV <span class="mute small">pay lines</span></button>
       <button class="btn" id="ptime" title="Hours only, in the payroll timesheet import layout: cost code 10000 Direct Labor, REG for regular and DOT for double time">Time CSV <span class="mute small">import layout</span></button><button class="btn" id="ppdrx" title="Only per diem and rig pay, in the import layout">PD/RIG Excel</button><button class="btn" id="ppdrc" title="Only per diem and rig pay, in the import layout">PD/RIG CSV</button></div></details>`;
     $('#head-actions').querySelector('.dlm-p').addEventListener('click', () => { $('#head-actions .dlm').open = false; }); // a choice closes the menu
-    root.innerHTML = `<div id="p-imp"></div><div id="p-appr"></div><div class="bar"><label class="f">From<input type="date" id="pfrom"></label><label class="f">To<input type="date" id="pto"></label>
+    root.innerHTML = `<div id="p-imp"></div><div id="p-appr"></div><div id="p-edits"></div><div class="bar"><label class="f">From<input type="date" id="pfrom"></label><label class="f">To<input type="date" id="pto"></label>
         ${admin ? `<label class="f">Employee's company<select id="pco"><option value="">All companies</option>${COMPANIES.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>` : ''}
         <div class="f" style="display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--mute);font-weight:600;min-width:150px;flex:1 1 150px" title="A code like D01 shows the pay lines on jobs with that code in the job number (01-D01-00019). Welders and Drilling show those people on every job.">Area<details class="apick" id="pja"><summary>All areas</summary><div class="apanel" id="pjal"></div></details></div>
         <label class="f" style="flex:2 1 200px">Job<input id="pjob" type="search" placeholder="Job number or part of the name" value="${esc(pf.job)}"></label>
@@ -9491,6 +9511,7 @@ MODULES.push({
     root.querySelector('[data-pv]').parentNode.addEventListener('click', e => { const b = e.target.closest('[data-cb]'); if (!b) return; pf.calBy = b.dataset.cb; this.draw(); });
     root.querySelector('[data-pv]').parentNode.onclick = e => { const b = e.target.closest('[data-pv]'); if (!b) return; pf.view = b.dataset.pv; pf.page = 0; this.draw(); };
     const drill = e => { // click an employee or a job to filter by it and see their pay lines
+      if (this.decideClick(e)) return; const pe = e.target.closest('[data-pedit]'); if (pe) { e.preventDefault(); return this.editLine(pe); } // an Edited tag: its dropdown
       const pg = e.target.closest('[data-pemppage]'); if (pg) { e.preventDefault(); return openEmpByNo(pg.dataset.pemppage); }
       const oa = e.target.closest('[data-oarea]'); if (oa) { e.preventDefault(); pf.jarea = oa.dataset.oarea; pf.otBy = 'job'; pf.page = 0; return this.load(); }
       const m = e.target.closest('[data-pemp]'), j = e.target.closest('[data-pjob]');
@@ -9499,6 +9520,7 @@ MODULES.push({
     };
     wireSort($('#pt'), () => pf.view === 'lines' ? pf.sort : pf.view === 'emp' ? pf.esort : pf.view === 'ot' ? pf.osort : pf.jsort, st => { if (pf.view === 'lines') pf.sort = st; else if (pf.view === 'emp') pf.esort = st; else if (pf.view === 'ot') pf.osort = st; else pf.jsort = st; pf.page = 0; this.draw(); }, ['units', 'amount', 'regular', 'double', 'total', 'perDiem', 'rig', 'people', 'hrsPerMan', 'jobCount', 'ot15', 'dt50', 'g1', 'over40', 'pctOver', 'weighted', 'premium', 'weeksOver', 'jobs', 'est'], drill);
     $('#ppg').onclick = e => { const b = e.target.closest('[data-pg]'); if (b) { pf.page += +b.dataset.pg; this.draw(); } };
+    $('#p-edits').onclick = e => this.decideClick(e);
     $('#preview').onclick = drill; $('#pent').onclick = e => this.entryClick(e); $('#pent').oninput = e => this.entryInput(e);
     if ($('#pdupes')) $('#pdupes').onclick = () => timeDupesDrawer({ from: pf.from, to: pf.to }, () => this.load());
     $('#pcmp').onclick = () => payCompareDrawer(this.qs());
@@ -9532,6 +9554,7 @@ MODULES.push({
     if (!pf.from || !pf.to) return;
     if ($('#prange')) $('#prange').innerHTML = [['last', 'Last week'], ['week', 'This week'], ['month', 'This month']].map(([k, l]) => { const [a, z] = histRange(k); return `<button type="button" class="pill${pf.from === a && pf.to === z ? ' on' : ''}" data-hr="${k}">${l}</button>`; }).join('');
     this.approvals();
+    await this.loadEdits();
     try { this.data = await api('/dash/payroll?' + this.qs()); } catch (e) { toast(e.message); return; }
     if (S.unlimited) {
       const pl = $('#parl'); if (pl) {
@@ -9635,7 +9658,7 @@ MODULES.push({
       /* (the user, 2026-11-06, Payroll clean-up) employee # under the name, the job with its kind tag, the pay type as a colored tag;
          the downloads keep the payroll workbook's columns and words */
       el.innerHTML = rows.length ? `<table class="pl"><thead><tr>${thSort(st, 'date', 'Date')}${thSort(st, 'employee', 'Employee')}${thSort(st, 'job', 'Job', 'pl-job')}${thSort(st, 'payId', 'Pay')}${thSort(st, 'units', 'Hours', 'num')}${thSort(st, 'amount', 'Amount', 'num')}</tr></thead><tbody>${rows.slice(pf.page * 100, (pf.page + 1) * 100).map(r => { const j = r[4] && S.JOBS.get(r[4]);
-        return `<tr><td class="mono" style="white-space:nowrap">${fmtD(r[0])}</td><td><a href="#" data-pemp="${esc(r[1] ? r[2] + ' #' + r[1] : r[2])}" style="color:inherit">${esc(r[2])}</a> <a href="#" class="btn sm" data-pemppage="${esc(r[1])}" title="Open employee page" style="color:var(--accent-text);text-decoration:none">↗</a>${r[1] ? `<div class="mute small mono">#${esc(r[1])}</div>` : ''}</td><td class="pl-job">${r[4] ? `<a href="#" data-pjob="${esc(r[4])}" class="mono" style="color:inherit">${esc(r[4])}</a>${j ? ` ${jobTags(j)}${isOvhJob(j) ? '<span class="pill info">Overhead</span>' : ''}` : ''}<div class="mute small">${esc(j ? jobDesc(j) : r[5].replace(r[4], '').trim())}</div>` : r[7] === 0 ? `<span class="mute">${esc(r[5])}</span>` : '<span class="mute">no time that day</span>'}</td><td>${payTag(r[6])}</td><td class="num">${r[7] == null ? '' : fmtH(r[7])}</td><td class="num">${r[8] == null ? '' : money(r[8])}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">No pay lines match.</div>';
+        return `<tr><td class="mono" style="white-space:nowrap">${fmtD(r[0])}</td><td><a href="#" data-pemp="${esc(r[1] ? r[2] + ' #' + r[1] : r[2])}" style="color:inherit">${esc(r[2])}</a> <a href="#" class="btn sm" data-pemppage="${esc(r[1])}" title="Open employee page" style="color:var(--accent-text);text-decoration:none">↗</a>${r[1] ? `<div class="mute small mono">#${esc(r[1])}</div>` : ''}</td><td class="pl-job">${r[4] ? `<a href="#" data-pjob="${esc(r[4])}" class="mono" style="color:inherit">${esc(r[4])}</a>${j ? ` ${jobTags(j)}${isOvhJob(j) ? '<span class="pill info">Overhead</span>' : ''}` : ''}${r[9] ? ` <button class="btn sm" type="button" data-pedit="${esc(r[0] + '|' + r[1] + '|' + r[4])}" title="This line has a time edit waiting for payroll" style="color:var(--warn);font-weight:700;padding:1px 7px">Edited ▾</button>` : ''}<div class="mute small">${esc(j ? jobDesc(j) : r[5].replace(r[4], '').trim())}</div>` : r[7] === 0 ? `<span class="mute">${esc(r[5])}</span>` : '<span class="mute">no time that day</span>'}</td><td>${payTag(r[6])}</td><td class="num">${r[7] == null ? '' : fmtH(r[7])}</td><td class="num">${r[8] == null ? '' : money(r[8])}</td></tr>`; }).join('')}</tbody></table>` : '<div class="empty">No pay lines match.</div>';
       pager = rows.length > 100 ? `<span class="mute">Showing ${pf.page * 100 + 1}–${Math.min(rows.length, (pf.page + 1) * 100)} of ${rows.length.toLocaleString()}</span><span><button class="btn sm" data-pg="-1" ${pf.page === 0 ? 'disabled' : ''}>Previous</button> <span class="mute">Page ${pf.page + 1} of ${pages}</span> <button class="btn sm" data-pg="1" ${pf.page >= pages - 1 ? 'disabled' : ''}>Next</button></span>` : '';
     } else if (pf.view === 'emp') {
       const st = pf.esort, rows = sortList(d.byEmployee, st, EMP_KEYS); $('#pcount').textContent = `${rows.length.toLocaleString()} employees. Click a name to see their lines.`;
@@ -9683,6 +9706,32 @@ MODULES.push({
       toast(fmt === 'csv' ? 'CSV downloaded' : 'Excel report downloaded');
     } catch (e) { toast(e.message); }
   },
+  /* ---- time edits waiting for payroll: a line each (dropdown: before and after), small Accept / Deny ---- */
+  async loadEdits() {
+    const el = $('#p-edits'); this.edits = null; if (!el) return;
+    if (!(may('payroll', 'edit') && S.unlimited)) { el.innerHTML = ''; return; }
+    try { this.edits = await api('/dash/payroll/edits'); } catch { el.innerHTML = ''; return; }
+    const P = this.edits.pending;
+    el.innerHTML = P.length ? `<div class="card" style="margin-bottom:12px;border-left:4px solid var(--warn);padding:10px 14px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px"><b>${P.length} time edit${P.length === 1 ? '' : 's'} waiting for you</b><span class="small mute">Accept keeps the edit. Deny puts the first values back.</span></div>
+      ${P.map(x => `<details style="border-top:1px solid var(--line);padding:5px 0"><summary style="cursor:pointer;display:flex;gap:8px;align-items:center;flex-wrap:wrap;list-style:none"><span class="pill warn">Edited ▾</span><span class="mono small">${fmtD(x.date)}</span><b class="small">${esc(x.employee)}</b><span class="mono small mute">${esc(x.job)}</span><span class="small mute">by ${esc(x.editedBy)}</span><span style="flex:1"></span><button class="btn sm pri" type="button" data-edec="${x.id}|accept">Accept</button><button class="btn sm" type="button" data-edec="${x.id}|deny" title="Puts the first values back">Deny</button></summary><div style="padding:4px 0 2px 8px">${peDetail(x, 'none')}</div></details>`).join('')}</div>` : '';
+  },
+  /** Accept or Deny (anywhere on the page); true when it was one */
+  decideClick(e) {
+    const b = e.target.closest('[data-edec]'); if (!b) return false;
+    e.preventDefault(); e.stopPropagation(); const [id, act] = b.dataset.edec.split('|'); b.disabled = true;
+    api(`/dash/payroll/edits/${id}/${act}`, { method: 'POST' })
+      .then(() => { toast(act === 'accept' ? 'Edit accepted' : 'Edit denied: the first values are back'); return Promise.all([this.load(), S.hist ? loadData().then(rebuild) : 0]); })
+      .catch(er => { toast(er.message); b.disabled = false; });
+    return true;
+  },
+  /** a pay line's Edited tag: its dropdown under the line */
+  editLine(btn) {
+    const tr = btn.closest('tr'), nx = tr.nextElementSibling;
+    if (nx?.classList.contains('pe-sub')) { nx.remove(); btn.textContent = 'Edited ▾'; return; }
+    const [d, no, job] = btn.dataset.pedit.split('|'), L = (this.edits?.pending || []).filter(x => x.date === d && x.empNo === no && x.job === job), mode = may('payroll', 'edit') && S.unlimited ? 'buttons' : 'wait';
+    tr.insertAdjacentHTML('afterend', `<tr class="pe-sub"><td colspan="6" style="background:var(--panel2);padding:8px 12px">${L.length ? L.map(x => peDetail(x, mode)).join('<div style="border-top:1px solid var(--line);margin:8px 0"></div>') : '<span class="small mute">Edited, waiting for payroll to accept or deny.</span>'}</td></tr>`);
+    btn.textContent = 'Edited ▴';
+  },
   /* ---- an employee's time entries (drill-down): problems highlighted, start and end times editable ---- */
   async loadEntries() {
     const el = $('#pent'); if (!el) return;
@@ -9709,7 +9758,7 @@ MODULES.push({
             <td class="num"><input class="in" id="eh" style="width:76px;text-align:right" type="number" step="0.25" min="0" max="24" value="${esc(this.draft.h)}" aria-label="Hours"></td><td class="small">${esc(e.notes)}<div class="mute">Change the job number if it was entered wrong. Type times like 7:00 AM or 17:30; hours fill in from the times unless you change them.</div></td>
             <td class="num" style="white-space:nowrap"><button class="btn sm pri" data-esave="${e.id}">Save</button> <button class="btn sm" data-ecancel>Cancel</button></td></tr>`;
           return `<tr${tint}><td class="mono">${fmtD(e.date)}</td><td><span class="mono">${esc(e.job)}</span><div class="mute small">${esc(e.jobDesc)}</div></td><td class="mono">${fmtT(e.s >= 1440 ? 0 : e.s)}${e.s >= 1440 ? ' <span class="pill warn">24:00</span>' : ''}</td><td class="mono">${fmtT(e.f)}</td><td class="num">${fmtH(e.hours)}</td>
-            <td class="small">${esc(e.notes)}${flag ? `<div style="color:var(--bad);font-weight:600;margin-top:3px">⚠ ${esc(e.issues.join('; '))}</div>` : ''}${e.editedBy ? `<div class="mute" title="Original: ${esc(dispS(e.original.s))} to ${esc(fmtT(e.original.f))}, ${esc(e.original.hours)} hrs">Edited by ${esc(e.editedBy)}${e.original ? ` (was ${e.original.date && e.original.date !== e.date ? fmtD(e.original.date) + ', ' : ''}${e.original.job && e.original.job !== e.job ? 'job ' + esc(e.original.job) + ', ' : ''}${esc(dispS(e.original.s))} to ${esc(fmtT(e.original.f))})` : ''}</div>` : ''}</td>
+            <td class="small">${esc(e.notes)}${flag ? `<div style="color:var(--bad);font-weight:600;margin-top:3px">⚠ ${esc(e.issues.join('; '))}</div>` : ''}${e.review === 'pending' ? '<div><span class="pill warn">Edited · waiting for payroll</span></div>' : e.review === 'denied' ? `<div><span class="pill" style="color:var(--bad)">Edit denied${e.reviewedBy ? ' by ' + esc(e.reviewedBy) : ''}</span></div>` : ''}${e.editedBy ? `<div class="mute" title="Original: ${esc(dispS(e.original.s))} to ${esc(fmtT(e.original.f))}, ${esc(e.original.hours)} hrs">Edited by ${esc(e.editedBy)}${e.original ? ` (was ${e.original.date && e.original.date !== e.date ? fmtD(e.original.date) + ', ' : ''}${e.original.job && e.original.job !== e.job ? 'job ' + esc(e.original.job) + ', ' : ''}${esc(dispS(e.original.s))} to ${esc(fmtT(e.original.f))})` : ''}</div>` : ''}</td>
             <td class="num" style="white-space:nowrap">${e.suggest ? `<button class="btn sm" data-efix="${e.id}" title="Opens the editor with the suggested times">Fix</button> ` : ''}<button class="btn sm" data-eedit="${e.id}">Edit</button>${office ? ` <button class="btn sm danger" data-edel="${e.id}">Delete</button>` : ''}</td></tr>`;
         }).join('')}</tbody></table></div></div>`;
     }).join('');
@@ -13762,7 +13811,7 @@ const rushBanner = () => (S.newReq ? `<div class="notice" style="display:flex;ju
 document.addEventListener('click', e => { if (e.target.closest('[data-gorush]')) { pq.view = 'open'; go('permits'); } });
 async function start() {
   const me = await api('/dash/me');
-  S.uid = me.user.id; S.canInvoice = !!me.user.invoices; S.canModels = !!me.user.models; S.kind = me.user.kind; S.userName = me.user.name; S.userExt = me.user.ext || ''; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.tilePrefs = me.user.tilePrefs || {};
+  S.uid = me.user.id; S.entryHeld = !!me.user.entryHeld; S.canInvoice = !!me.user.invoices; S.canModels = !!me.user.models; S.kind = me.user.kind; S.userName = me.user.name; S.userExt = me.user.ext || ''; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.tilePrefs = me.user.tilePrefs || {};
   // Light/Dark follows the login (the owner, 2026-11-12): the one saved on it wins; never picked on the login yet, this device's pick is saved to it
   if (me.user.theme) themeSet(me.user.theme);
   else { let t0 = null; try { t0 = localStorage.getItem('bobcat-theme'); } catch {} if (t0 === 'light' || t0 === 'dark') api('/dash/me/theme', { method: 'PUT', body: { theme: t0 } }).catch(() => {}); }
