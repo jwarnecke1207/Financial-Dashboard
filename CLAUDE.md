@@ -150,8 +150,10 @@ the technical background for working on the code.
   `review_base` = the entry just before (`baseOf` before the UPDATE, then `markEdited`); call both on any new way of changing time. Payroll: the
   `#p-edits` list and an Edited tag on pay lines (line tuple [9]) dropping down before/after (`peDetail`) with Accept / Deny (`/dash/payroll/edits`);
   Deny puts `review_base` back; every decision logged in `entry_edit_reviews`. Supers see "waiting for payroll" / "denied" pills; attention key `tedit`.
-- Menu "Your pages" (owner, 2026-11-13): with more than 8 pages, pins + most-opened (up to 6) sit at the top (`navTop`, `navCount` in go(),
-  `PUT /dash/me/nav`, users.tile_prefs.nav); worked out when the menu is built, so it doesn't shuffle mid-session; pins from the pencil menu's Your menu.
+- "Your pages" ribbon (owner, 2026-11-13; moved out of the menu into a ribbon across the top of every page 2026-11-16): pins, plus with more than
+  8 pages the most-opened (up to 6) (`navTop`, `navCount` in go(), `PUT /dash/me/nav`, users.tile_prefs.nav); `navRibbon()` is drawn by go() above the
+  page heading, worked out when the menu is built (S.navTop) so it doesn't shuffle; it stops before the round buttons (`--tbw`, set in tbSync); not in
+  pop-out windows. The menu keeps every page in its group. Pins: the ribbon's ✎ or the pencil menu's Your pages.
 - Buttons (owner, 2026-11-12): anything that does something is a button (`btn sm`, or `<a href="#" class="btn sm">`), never an
   underlined text link; plain links are only for names and numbers you open (a job number, a person). Side by side, no dots between.
 - Colors are CSS variables in three theme blocks (light, dark media query, `[data-theme=dark]`); add new ones to all three.

@@ -56,6 +56,14 @@ nav.rail .gi button{padding-left:24px}
 main{padding:28px 32px 84px;min-width:0}
 h1{font:800 26px/1.15 var(--f-display);letter-spacing:-.025em;margin:0;text-wrap:balance}
 .head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+/* Your pages ribbon across the top of every page (owner, 2026-11-16) */
+.navr{display:flex;gap:6px;align-items:center;overflow-x:auto;scrollbar-width:none;margin:-8px 0 16px;padding:2px 0}
+.navr::-webkit-scrollbar{display:none}
+.navr button{flex:0 0 auto;cursor:pointer;white-space:nowrap;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:5px 12px;font:600 12.5px var(--f-body)}
+.navr button:hover{border-color:var(--accent)}
+.navr button[aria-current="page"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-text)}
+.navr button.navr-ed{color:var(--mute);padding:5px 9px}
+body.has-tb .navr{margin-right:var(--tbw,96px)} /* (stops before the round buttons: tbSync sets --tbw) */
 .head p{margin:4px 0 0;color:var(--mute);max-width:70ch}
 @media (max-width:760px){#pop-out{display:none}}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:18px}
@@ -273,7 +281,7 @@ body:has(.map-full) .scrim{z-index:57}body:has(.map-full) .drawer{z-index:58}
 #tb-menu h5{margin:6px 6px 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}#tb-menu .tb-i{display:block;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:8px 10px;font:600 14px var(--f-body);color:var(--ink);cursor:pointer}#tb-menu .tb-i:hover{background:var(--panel2)}
 #tb-menu .tb-seg{display:flex;gap:4px;margin:2px 6px 6px}#tb-menu .tb-seg button{flex:1;font-size:12.5px;padding:6px 4px}
 body.has-tb .head{padding-right:96px}
-@media (max-width:860px){#tb-btns{top:10px;right:12px}.tb-btn{width:34px;height:34px;font-size:15px}#tb-menu{top:52px;right:12px}body.has-tb .head{padding-right:84px}}
+@media (max-width:860px){#tb-btns{top:10px;right:12px}.tb-btn{width:34px;height:34px;font-size:15px}#tb-menu{top:52px;right:12px}body.has-tb .head{padding-right:84px}body.has-tb .navr{margin-top:-4px}}
 #ask-fab{position:fixed;right:18px;bottom:18px;z-index:46;width:54px;height:54px;border-radius:50%;border:0;background:var(--accent);color:var(--accent-ink,#fff);font:800 13px var(--f-body);box-shadow:0 8px 24px rgba(20,23,43,.28);cursor:pointer;display:flex;align-items:center;justify-content:center;flex-direction:column;line-height:1}
 #ask-fab:hover{transform:translateY(-1px)}#ask-fab:focus-visible{outline:3px solid var(--ink);outline-offset:2px}#ask-fab span{font-size:18px;margin-bottom:1px}
 #ask-pop{position:fixed;right:18px;bottom:82px;z-index:47;width:min(440px,calc(100vw - 32px));max-height:min(70vh,640px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 48px rgba(20,23,43,.3);padding:14px 16px}
@@ -1261,10 +1269,10 @@ function go(id, back) {
   if (document.querySelector('.map-full')) document.body.style.overflow = ''; // left a full-screen map
   S.route = id; S.view = MODULES.find(m => m.id === id) || MODULES[0]; navCount(S.view.parent || S.view.id);
   document.querySelectorAll('#rail button[data-id]').forEach(b => b.setAttribute('aria-current', b.dataset.id === (S.view.parent || S.view.id) ? 'page' : 'false'));
-  const curGrp = railGroups().find(g => g.ids.includes(S.view.parent || S.view.id)), inGi = document.querySelector(`#rail .gi button[data-id="${S.view.parent || S.view.id}"]`); // (a page under Your pages leaves its group shut)
+  const curGrp = railGroups().find(g => g.ids.includes(S.view.parent || S.view.id)), inGi = document.querySelector(`#rail .gi button[data-id="${S.view.parent || S.view.id}"]`); // (the page's group opens; Your pages are the ribbon on top)
   if (curGrp && inGi && document.querySelector(`#rail [data-gi="${curGrp.label}"]`)?.hidden) railGroup(curGrp.label, true); else railCurrent();
   const root = $('#main'); root.innerHTML = ''; closeDrawer();
-  root.insertAdjacentHTML('beforeend', pvBar());
+  root.insertAdjacentHTML('beforeend', pvBar() + navRibbon());
   root.insertAdjacentHTML('beforeend', `<div class="head"><div><h1>${esc(S.view.title)}</h1><p>${esc(S.view.sub || '')}</p></div><div id="head-actions"></div></div><div id="body"></div>`);
   S.view.mount($('#body'));
   try { if (moved) history.pushState({ bobcat: 1 }, '', '#' + S.view.id); else history.replaceState({ bobcat: 1 }, '', '#' + S.view.id); } catch {}
@@ -8022,6 +8030,7 @@ function tbSync(off) {
   const show = !off && !!S.token && !!S.uid && (!!S.view || !S.chosen);
   $('#tb-btns').hidden = !show; document.body.classList.toggle('has-tb', show); if (!show) tbClose();
   $('#tb-ann').hidden = !(show && annMaySend() && !S.previewing); // (the megaphone: only for the ones who can send)
+  if (show) document.body.style.setProperty('--tbw', ($('#tb-btns').offsetWidth + 22) + 'px'); // (the Your pages ribbon stops before them)
   const arr = !!document.querySelector('.home-grid')?._hg?.arranging, e = $('#tb-edit'); e.innerHTML = arr ? TB_ICON.ok : TB_ICON.pen; e.classList.toggle('on', arr); e.title = arr ? 'Done arranging: save where the tiles are' : 'Arrange this page, add tiles, light or dark';
 }
 const tbClose = () => { $('#tb-menu').hidden = true; $('#tb-edit').setAttribute('aria-expanded', 'false'); };
@@ -8034,7 +8043,7 @@ function tbOpen() {
   const att = home && S.full && !S.previewing ? '<button class="tb-i" data-tbm="attcats">Needs your attention: choose what shows</button>' : '';
   const tbls = S.chosen && !S.previewing ? pageTables().filter(t => t.dataset.colkey && t.offsetParent) : []; // (the tables showing now)
   const cols = tbls.map((t, i) => `<button class="tb-i" data-tbm="cols" data-tbc="${esc(t.dataset.colkey)}">Columns${tbls.length > 1 || home ? `<div class="small mute" style="font-weight:500">${esc(tableName(t))}</div>` : ''}</button>`).join('');
-  const msgs = `<button class="tb-i" data-tbm="annpast">Announcements</button>${annMaySend() && !S.previewing ? '<button class="tb-i" data-tbm="annnew">+ New announcement</button><button class="tb-i" data-tbm="annsent">Sent announcements <span class="small mute">(who has read them)</span></button>' : ''}<button class="tb-i" data-tbm="push">Phone notifications</button>${S.chosen && !S.previewing ? '<button class="tb-i" data-tbm="navpins">Your menu <span class="small mute">(pages at the top)</span></button>' : ''}`;
+  const msgs = `<button class="tb-i" data-tbm="annpast">Announcements</button>${annMaySend() && !S.previewing ? '<button class="tb-i" data-tbm="annnew">+ New announcement</button><button class="tb-i" data-tbm="annsent">Sent announcements <span class="small mute">(who has read them)</span></button>' : ''}<button class="tb-i" data-tbm="push">Phone notifications</button>${S.chosen && !S.previewing ? '<button class="tb-i" data-tbm="navpins">Your pages <span class="small mute">(the ribbon on top)</span></button>' : ''}`;
   m.innerHTML = `${S.chosen ? `<h5>This page</h5>${(arrange + att + cols) || '<div class="small mute" style="padding:4px 10px 8px">Nothing to arrange on this page.</div>'}` : ''}<h5>Messages</h5>${msgs}<h5>Look</h5><div class="tb-seg">${[['light', 'Light'], ['dark', 'Dark'], ['auto', 'Match my device']].map(([v, l]) => `<button class="btn sm${cur === v ? ' pri' : ''}" data-tbt="${v}">${l}</button>`).join('')}</div>`;
   m.hidden = false; $('#tb-edit').setAttribute('aria-expanded', 'true');
 }
@@ -13620,18 +13629,30 @@ const rushBadge = () => S.full ? '' : (S.rush && S.rush.length ? `<span class="r
   + (S.newReq ? `<span class="rbadge" style="background:var(--warn)" title="${S.newReq} new permit request${S.newReq === 1 ? '' : 's'}">${S.newReq}</span>` : '');
 const pmAlertBadge = () => (S.pmAlerts && !S.full ? `<span class="rbadge" style="background:var(--accent);color:var(--accent-ink)" title="${S.pmAlerts} update${S.pmAlerts === 1 ? '' : 's'} on your permit requests">${S.pmAlerts}</span>` : '');
 const railBtn = (m, name) => `<button data-id="${m.id}">${esc(name || m.label)}${m.id === 'permits' ? rushBadge() : m.id === 'requests' ? pmAlertBadge() : ''}</button>`;
-/* "Your pages" (the owner, 2026-11-13: "a shorter menu for each person"): with more than 8 pages, the ones you pin and the ones you open
-   most sit at the top (up to 6, or every pin), and the rest stay in their groups below. Counted on the login (PUT /dash/me/nav, users.tile_prefs.nav),
+/* "Your pages" (the owner, 2026-11-13: "a shorter menu for each person"; 2026-11-16: "a ribbon across the top of the screen"): the pages you
+   pin, and with more than 8 pages the ones you open most (up to 6, or every pin), are a ribbon of buttons at the top of every page (navRibbon);
+   the menu keeps every page in its group. Counted on the login (PUT /dash/me/nav, users.tile_prefs.nav),
    so it follows the person to every device; the list is worked out when the menu is built (sign-in, switching company), so it doesn't
    shuffle while you work. Pins: the pencil menu, Your menu. */
 const NAV_TOP = 6;
 function navTop(ok) {
-  if (ok.length <= 8 || S.previewing) return [];
+  if (S.previewing) return [];
   const p = S.tilePrefs?.nav || {}, ids = new Set(ok.map(m => m.id)), use = p.use || {};
   const pins = (p.pins || []).filter(id => ids.has(id) && id !== 'overview');
   const most = Object.entries(use).filter(([id, n]) => ids.has(id) && id !== 'overview' && !pins.includes(id) && n >= 1.5).sort((a, b) => b[1] - a[1]).map(x => x[0]);
-  return [...pins, ...most].slice(0, Math.max(NAV_TOP, pins.length));
+  return [...pins, ...(ok.length > 8 ? most : [])].slice(0, Math.max(NAV_TOP, pins.length)); // (a short menu: just the pins)
 }
+/** the ribbon (worked out with the menu, so it doesn't shuffle while you work); not in a popped-out window */
+function navRibbon() {
+  const ids = (S.navTop || []).filter(id => MODULES.some(m => m.id === id)); if (!ids.length || S.popped || S.previewing) return '';
+  const cur = S.view ? (S.view.parent || S.view.id) : '';
+  return `<div class="navr" role="navigation" aria-label="Your pages">${ids.map(id => `<button type="button" data-navr="${id}"${id === cur ? ' aria-current="page"' : ''}>${esc(MODULES.find(m => m.id === id).label)}</button>`).join('')}<button type="button" class="navr-ed" data-navr-ed title="Choose the pages in this ribbon" aria-label="Choose the pages in this ribbon">✎</button></div>`;
+}
+function navRibbonDraw() { const old = document.querySelector('#main .navr'), h = navRibbon(); if (old) old.outerHTML = h; else if (h) $('#main').insertAdjacentHTML('afterbegin', h); }
+document.addEventListener('click', e => {
+  if (e.target.closest('[data-navr-ed]')) return navPinsDrawer();
+  const b = e.target.closest('[data-navr]'); if (b) go(b.dataset.navr);
+});
 let navSaveT = 0;
 function navCount(id) {
   if (!S.tilePrefs || S.previewing || !id || id === 'overview') return;
@@ -13644,25 +13665,24 @@ function navCount(id) {
 function navPinsDrawer() {
   const ok = MODULES.filter(m => !m.hidden && m.id !== 'overview' && allowedModules().includes(m.id)), pins = new Set(S.tilePrefs?.nav?.pins || []);
   const grp = id => railGroups().find(g => g.ids.includes(id))?.label || '';
-  const dr = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Your menu</h3><div class="small mute">Tick the pages you want at the top of the menu, under Your pages. The pages you open most fill the rest (up to ${NAV_TOP}). The change shows the next time the menu is built (switch company or sign in again), or right away when you save.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+  const dr = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Your pages</h3><div class="small mute">Tick the pages you want in the ribbon across the top of the screen. The pages you open most fill the rest (up to ${NAV_TOP}).</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
     <div style="margin-top:12px">${ok.map(m => `<label style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="checkbox" data-navpin="${m.id}" ${pins.has(m.id) ? 'checked' : ''}> <span>${esc(m.label)}${grp(m.id) ? ` <span class="small mute">${esc(grp(m.id))}</span>` : ''}</span></label>`).join('')}</div>
     <div style="display:flex;gap:8px;margin-top:14px"><button class="btn pri" id="nav-save">Save</button><button class="btn" data-close>Cancel</button></div>`);
   bindDrawer(dr); dr.querySelectorAll('[data-close]').forEach(b => b.onclick = closeDrawer);
   $('#nav-save', dr).onclick = async () => {
     const list = [...dr.querySelectorAll('[data-navpin]:checked')].map(c => c.dataset.navpin);
-    try { const r = await api('/dash/me/nav', { method: 'PUT', body: { pins: list } }); S.tilePrefs = { ...(S.tilePrefs || {}), nav: r.nav }; closeDrawer(); buildRail(); toast('Your menu is saved'); } catch (e) { toast(e.message); }
+    try { const r = await api('/dash/me/nav', { method: 'PUT', body: { pins: list } }); S.tilePrefs = { ...(S.tilePrefs || {}), nav: r.nav }; closeDrawer(); buildRail(); navRibbonDraw(); toast('Your pages are saved'); } catch (e) { toast(e.message); }
   };
 }
 function railMenu() {
   const groups = railGroups();
   const ok = MODULES.filter(m => !m.hidden && allowedModules().includes(m.id)), inGrp = new Set(groups.flatMap(g => g.ids)), open = new Set(lsGet('bobcat-rail-open', []));
-  const top = navTop(ok), onTop = new Set(top);
-  const loose = ok.filter(m => !inGrp.has(m.id) && !onTop.has(m.id)).sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b.id) - ownsPage(a.id) : 0); // a company's own pages first (OQs: then Jobs and Employees)
+  S.navTop = navTop(ok); // (the ribbon on top of each page: navRibbon)
+  const loose = ok.filter(m => !inGrp.has(m.id)).sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b.id) - ownsPage(a.id) : 0); // a company's own pages first (OQs: then Jobs and Employees)
   let html = loose.filter(m => m.id === 'overview').map(m => railBtn(m)).join('')
-    + (top.length ? `<div class="rail-h">Your pages</div>${top.map(id => railBtn(ok.find(m => m.id === id))).join('')}<div class="rail-h">All pages</div>` : '')
     + loose.filter(m => m.id !== 'overview').map(m => railBtn(m)).join('');
   for (const g of groups) {
-    const ms = g.ids.map(id => ok.find(m => m.id === id)).filter(m => m && !onTop.has(m.id)); if (!ms.length) continue;
+    const ms = g.ids.map(id => ok.find(m => m.id === id)).filter(Boolean); if (!ms.length) continue;
     if (ms.length === 1) { html += railBtn(ms[0]); continue; } // (the group's own name only when it opens to several pages)
     const on = open.has(g.label);
     html += `<button class="grp" data-grp="${esc(g.label)}" aria-expanded="${on}"><span>${esc(g.label)}${ms.some(m => m.id === 'permits') ? rushBadge() : ''}${ms.some(m => m.id === 'requests') ? pmAlertBadge() : ''}</span><span class="car" aria-hidden="true">▶</span></button><div class="gi" data-gi="${esc(g.label)}" ${on ? '' : 'hidden'}>${ms.map(m => railBtn(m, g.names?.[m.id])).join('')}</div>`;
