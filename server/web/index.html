@@ -6279,7 +6279,9 @@ MODULES.push({
       : d.limited ? `<label class="f">Area<select data-jf="area">${areas.length > 1 ? opt('', 'Pick an area', v.area) : ''}${areas.map(a => opt(a, a, v.area)).join('')}</select></label>`
       : `<label class="f">Area<input data-jf="area" list="jr-areas" value="${esc(v.area)}" placeholder="D01, D04, DRL…"></label>`;
     return `<div class="row">${co}
-        <label class="f">Job type<select data-jf="kind" required>${v.kind ? '' : opt('', 'Pick the type', '')}${d.kinds.map(k => opt(k, k, v.kind)).join('')}</select></label>${area}</div>
+        ${d.office ? `<label class="f">Job type<select data-jf="kind">${opt('', 'Not known yet', v.kind)}${d.kinds.map(k => opt(k, k, v.kind)).join('')}</select></label>`
+          : v.kind && v.kind !== 'Call Out' ? `<label class="f">Job type<input value="${esc(v.kind)}" disabled title="Set by the office"><input type="hidden" data-jf="kind" value="${esc(v.kind)}"></label>` // (the office set it: it stays)
+          : `<label class="f">Grade 1 call out?<select data-jf="kind">${opt('', 'No', v.kind)}${opt('Call Out', 'Yes, Grade 1 call out', v.kind)}</select></label>`}${area}</div>
       <div class="row"><label class="f" style="grid-column:span 2">Address<input data-jf="address" required value="${esc(v.address)}" placeholder="1234 Main St"></label>
         <label class="f">City<input data-jf="city" value="${esc(v.city)}" placeholder="Fort Worth"></label></div>
       <div class="row"><label class="f">FCC / Atmos contact<input data-jf="fcc" list="jr-fccs" value="${esc(v.fcc)}" placeholder="Atmos coordinator"></label>
@@ -6335,7 +6337,7 @@ MODULES.push({
   },
   async send() {
     const f = $('#jr-f'), v = this.readFields(f), b = $('#jr-send'), msg = $('#jr-msg');
-    if (!v.kind) return toast('Pick the job type'); if (!v.address.trim()) return toast('Enter the address');
+    if (!v.address.trim()) return toast('Enter the address'); // (no job type needed: the office picks it when it enters the job; the owner, 2026-11-16)
     if (!this.d.limited && !v.company) return toast('Pick the company');
     b.disabled = true; msg.textContent = 'Sending…';
     if (this.pending.some(f => f._lk === 'reading')) { msg.textContent = 'Reading the leak sheets first…'; await Promise.all(this.pending.map(f => f._wait).filter(Boolean)); }
@@ -6496,19 +6498,22 @@ MODULES.push({
         return;
       }
       if (a === 'enter') {
-        const code = JR_CODE[r.kind], desc = [code, r.address, r.city ? r.city + ', TX' : ''].filter(Boolean).join(' - ');
+        const descOf = k => [JR_CODE[k], r.address, r.city ? r.city + ', TX' : ''].filter(Boolean).join(' - '), desc = descOf(r.kind);
         const p = panel(`<h4 style="margin:0 0 6px">Enter the job</h4><div class="small mute" style="margin-bottom:10px">Makes the job in ${esc(r.company || 'its company')} and copies ${r.files.length ? `the ${r.files.length} file${r.files.length === 1 ? '' : 's'}` : 'any files'} into the job's Files. ${esc(r.req_by || 'The requester')} sees it as entered.</div>
           <form id="jr-nf"><div class="row"><label class="f">Job #<input id="jr-num" required class="mono" placeholder="01-D01-00000"></label><label class="f" style="grid-column:span 2">Description<input id="jr-desc" value="${esc(desc)}"></label></div>
+          <div class="row"><label class="f">Job type<select id="jr-kind" required>${r.kind ? '' : '<option value="">Pick the type</option>'}${me.d.kinds.map(k => `<option${k === r.kind ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select></label></div>
           <div class="row"><label class="f">Contact<input id="jr-contact" value="${esc(r.fcc)}"></label><label class="f">AFE / PO / ref<input id="jr-afe" value="${esc(r.wo)}"></label><label class="f">Contract<input id="jr-contract"></label></div>
           <label class="f" style="display:block;margin-bottom:10px">Anything still missing? <span class="mute">(optional)</span><textarea id="jr-emiss" rows="2" placeholder="e.g. Construction order. The job gets its number now; this stays on ${esc(r.req_by || 'their')}'s Home until they send it.">${esc(r.needs_info ? r.missing || '' : '')}</textarea></label>
           <label id="jr-linkl" style="display:none;gap:8px;align-items:center;margin-bottom:10px;font-weight:600;color:var(--warn)"><input type="checkbox" id="jr-link"> That job # already exists: put this request on it (its details stay as they are)</label>
           <button class="btn pri" type="submit">Enter job</button> <button class="btn" type="button" data-jrx>Never mind</button></form>`);
         const num = $('#jr-num', p), chk = () => { const has = S.JOBS?.has(num.value.trim().toUpperCase()) || S.JOBS?.has(num.value.trim()); $('#jr-linkl', p).style.display = has ? 'flex' : 'none'; };
         num.oninput = chk; num.focus();
+        let autoDesc = desc; $('#jr-kind', p).onchange = e => { const dd = $('#jr-desc', p); if (dd.value === autoDesc) { autoDesc = descOf(e.target.value); dd.value = autoDesc; } }; // (the description follows the type until it's typed over)
         $('[data-jrx]', p).onclick = () => { p.innerHTML = ''; };
         $('#jr-nf', p).onsubmit = async ev => {
           ev.preventDefault();
-          const body = { job_number: num.value, desc: $('#jr-desc', p).value, contact: $('#jr-contact', p).value, afe: $('#jr-afe', p).value, contract: $('#jr-contract', p).value, missing: $('#jr-emiss', p).value, link: $('#jr-link', p).checked };
+          if (!$('#jr-kind', p).value) return toast('Pick the job type');
+          const body = { kind: $('#jr-kind', p).value, job_number: num.value, desc: $('#jr-desc', p).value, contact: $('#jr-contact', p).value, afe: $('#jr-afe', p).value, contract: $('#jr-contract', p).value, missing: $('#jr-emiss', p).value, link: $('#jr-link', p).checked };
           let res; try { res = await api(`/dash/job-requests/${id}/enter`, { method: 'POST', body }); } catch (er) { if (/already exists/i.test(er.message)) $('#jr-linkl', p).style.display = 'flex'; return toast(er.message); }
           toast(`Job ${res.job_number} entered${res.files ? ` · ${res.files} file${res.files === 1 ? '' : 's'} put in its Files` : ''}${body.missing.trim() ? ' · waiting on info' : ''}`);
           await reloadLists().catch(() => {}); reload();

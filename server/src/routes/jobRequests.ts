@@ -124,7 +124,7 @@ const open = (r: { status: string; needs_info: number }) => r.status === "new" |
 function fields(w: Who, b: Record<string, unknown>) {
   const o = { kind: str(b.kind, 40), address: str(b.address, 200), city: str(b.city, 80), area: str(b.area, 20).toUpperCase(), fcc: str(b.fcc, 80), wo: str(b.wo, 80), work: b.work === undefined ? "" : text(b.work),
     leak_no: str(b.leak_no, 12).replace(/\D/g, ""), leak_info: b.leak_info === undefined ? null : text(b.leak_info, 2000) || null };
-  if (!JOB_REQUEST_KINDS.includes(o.kind)) throw new HttpError(400, "Pick the job type");
+  if (o.kind && !JOB_REQUEST_KINDS.includes(o.kind)) throw new HttpError(400, "Pick the job type"); // (a superintendent only says whether it's a Grade 1 call out; the office picks the type when it enters the job: the owner, 2026-11-16)
   if (!o.address) throw new HttpError(400, "Enter the address");
   // no "What's the work?" box (the owner, 2026-11-10: "i do not need this box"); older requests keep theirs
   let sid: number | null = null;
@@ -264,6 +264,9 @@ jobRequestsRouter.post("/:id(\\d+)/enter", express.json(), handle((req) => {
   if (!office(w)) throw new HttpError(403, "Only the office enters jobs");
   if (r.status !== "new") throw new HttpError(400, r.status === "entered" ? "The job was already entered" : "This request isn't open");
   const num = str(b.job_number, 40).toUpperCase(); if (!num) throw new HttpError(400, "Enter the job number");
+  const kind = str(b.kind, 40); if (kind && !JOB_REQUEST_KINDS.includes(kind)) throw new HttpError(400, "Pick the job type");
+  if (!kind && !r.kind) throw new HttpError(400, "Pick the job type");
+  if (kind && kind !== r.kind) { db.prepare("UPDATE job_requests SET kind = ? WHERE id = ?").run(kind, r.id); r.kind = kind; }
   const missing = text(b.missing, 1500);
   let job = db.prepare("SELECT id, subsidiary_id FROM jobs WHERE job_number = ? COLLATE NOCASE").get(num) as { id: number; subsidiary_id: number | null } | undefined;
   if (job && b.link !== true) throw new HttpError(409, `Job ${num} already exists. Tick "Use the existing job" to put this request on it.`);
