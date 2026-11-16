@@ -63,7 +63,7 @@ h1{font:800 26px/1.15 var(--f-display);letter-spacing:-.025em;margin:0;text-wrap
 .navr button:hover{border-color:var(--accent)}
 .navr button[aria-current="page"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent-text)}
 .navr button.navr-ed{color:var(--mute);padding:5px 9px}
-body.has-tb .navr{margin-right:var(--tbw,96px)} /* (stops before the round buttons: tbSync sets --tbw) */
+body.has-tb .navr{margin-right:var(--tbw,96px)} body.has-tb .pvbar{margin-right:var(--tbw,96px)} /* (the preview bar's Exit preview stays clear of the round buttons) */ /* (stops before the round buttons: tbSync sets --tbw) */
 .head p{margin:4px 0 0;color:var(--mute);max-width:70ch}
 @media (max-width:760px){#pop-out{display:none}}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:18px}
@@ -841,10 +841,10 @@ function hbars(items) {
 function renderLanding() {
   if (S.chosen) return;
   $('#rail').hidden = true; $('.app').classList.add('landing');
-  $('#main').innerHTML = `<div class="landing-wrap"><img class="logo-big" src="logo.png" alt="Bobcat Contracting L.L.C.">
+  $('#main').innerHTML = `${pvBar()}<div class="landing-wrap"><img class="logo-big" src="logo.png" alt="Bobcat Contracting L.L.C.">
     <h1>Choose a company</h1><p class="mute" style="margin:6px 0 18px">Each company shows only its own data.</p><div id="land-ann" style="text-align:left;margin:0 0 4px"></div>
     <div class="tiles">${COMPANIES.map(c => `<button class="tile" data-co="${esc(c)}"><span class="tn">${esc(c)}</span></button>`).join('')}</div>
-    <div style="margin-top:22px;display:flex;gap:16px;flex-wrap:wrap;align-items:center">${S.full && !S.previewing ? '<button class="btn" data-co="">All companies (admin view)</button>' : ''}${may('incidents', 'edit') ? '<button class="btn pri" data-newinc>+ New incident report</button>' : ''}${jsaBtn() ? '<button class="btn pri" data-newjsa>+ New JSA</button>' : ''}${archBox()} <button class="btn sm" data-signout>Sign out</button></div></div>`;
+    <div style="margin-top:22px;display:flex;gap:16px;flex-wrap:wrap;align-items:center">${S.full && !S.previewing ? '<button class="btn" data-co="">All companies (admin view)</button>' : ''}${may('incidents', 'edit') ? '<button class="btn pri" data-newinc>+ New incident report</button>' : ''}${jsaBtn() ? '<button class="btn pri" data-newjsa>+ New JSA</button>' : ''}${archBox()} ${S.previewing ? '' : '<button class="btn sm" data-signout>Sign out</button>'}</div></div>`;
   $('#main').onclick = e => {
     if (e.target.closest('[data-signout]')) return signOut();
     if (e.target.closest('[data-newinc]')) { S.newIncident = true; return chooseCompany(SAFETY_CO); } // opens Safety's Incident Reports with a blank First Call form
@@ -4383,6 +4383,7 @@ async function startPreview(company, codes, o = {}) {
     S.access = me.access; S.full = !!me.access.full; S.isAdmin = S.full; S.unlimited = S.full || me.access.limit === 'none'; S.kind = me.user.kind; S.multi = !!me.multi; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.canInvoice = !!me.user.invoices; S.canModels = !!me.user.models; // (their own one-person pages, as they see them)
     S.previewing.pages = S.full ? Object.fromEntries(ACCESS_PAGES.map(p => [p.id, 'edit'])) : me.access.pages || {}; S.previewing.mva = !!me.access.mva;
     S.myScope = me.scope; if (me.companies?.length) COMPANIES = me.companies;
+    if (COMPANIES.length > 1) { loadPmAlerts(); return showLanding(); } // several companies: Choose a company, as they see it when they sign in (the owner, 2026-11-16)
     await chooseCompany(me.company || (S.full ? null : COMPANIES[0] || null)); loadPmAlerts(); return;
   }
   S.previewing = { pages: o.pages || SUPER_PAGES, mva: !!o.mva, who: o.who || 'a superintendent', note: o.note || '', back: o.back || 'logins' };
@@ -4393,7 +4394,7 @@ function exitPreview() {
   if (P?.orig) { const o = P.orig; Object.assign(S, { access: o.access, full: o.full, unlimited: o.unlimited, isAdmin: o.isAdmin, kind: o.kind, multi: o.multi, home: o.home, homeTiles: o.homeTiles, attOff: o.attOff, canInvoice: o.canInvoice, canModels: o.canModels }); COMPANIES = o.companies; }
   S.previewing = false; S.myScope = P?.orig ? P.orig.myScope : null; chooseCompany(null).then(() => { go(back); loadPmAlerts(); });
 }
-const pvBar = () => S.previewing ? `<div class="pvbar"><span><b>Preview${S.previewing.uid ? ', look only' : ''}.</b> What ${esc(S.previewing.who)} sees${S.company ? ': ' + esc(S.company) : ': every company'}${S.myScope?.codes?.length ? ' · ' + esc(S.myScope.codes.join(', ')) : ''}.${S.previewing.note ? ' ' + esc(S.previewing.note) : ''} Nothing here changes their access.</span><button class="btn sm" data-exit-preview>Exit preview</button></div>` : '';
+const pvBar = () => S.previewing ? `<div class="pvbar"><span><b>Preview${S.previewing.uid ? ', look only' : ''}.</b> What ${esc(S.previewing.who)} sees${S.company ? ': ' + esc(S.company) : S.chosen ? ': every company' : ': Choose a company'}${S.myScope?.codes?.length ? ' · ' + esc(S.myScope.codes.join(', ')) : ''}.${S.previewing.note ? ' ' + esc(S.previewing.note) : ''} Nothing here changes their access.</span><button class="btn sm" data-exit-preview>Exit preview</button></div>` : '';
 document.addEventListener('click', e => { if (e.target.closest('[data-exit-preview]')) exitPreview(); });
 
 /* ============ MODULE: Crews (a rough list of who works together, worked out from a week of time entries) ============ */
@@ -13868,7 +13869,7 @@ function railCurrent() {
 function goHome() { const ok = allowedModules(); if (ok.length) go(ok.includes('overview') ? 'overview' : ok[0]); }
 function buildRail() {
   const sub = (S.company || 'ALL COMPANIES').toUpperCase() + (S.myScope && S.myScope.codes && S.myScope.codes.length ? ' · ' + S.myScope.codes.join(', ').toUpperCase() : '');
-  const canSwitch = COMPANIES.length > 0 && !S.previewing; // everyone can go back to Choose a company (their companies, New JSA...)
+  const canSwitch = COMPANIES.length > 0 && (!S.previewing || (!!S.previewing.uid && COMPANIES.length > 1)); // everyone can go back to Choose a company (their companies, New JSA...); a preview of a person too
   $('#rail').innerHTML = `<div class="brand"><button type="button" class="home-logo" data-home title="Home" aria-label="Go to your Home page"><img src="logo.png" alt="Bobcat Contracting L.L.C."></button><small>${esc(sub)}</small></div><div class="gsearch"><input id="gs" type="search" placeholder="Search everything" aria-label="Search everything (Ctrl+K)" title="Ctrl+K or / to search from anywhere" autocomplete="off"></div>${canSwitch ? '<button data-switch class="switch">← Switch company</button>' : ''}${S.company === FLEET_CO ? flYardSel() : jsaBtn() ? '<button data-jsanew class="switch" title="Fill in and submit a Job Safety Analysis">+ New JSA</button>' : ''}` +
     railMenu() +
     `<div class="foot">${archBox()}${nameBox()}</div><div class="foot" id="foot" style="margin-top:0">${esc(S.userName)} <a href="#" class="btn sm" data-signout style="color:inherit">Sign out</a></div>`;

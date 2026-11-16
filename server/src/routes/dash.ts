@@ -179,7 +179,7 @@ dashRouter.get("/me", wrap((req) => {
     access: { full: c.w.full, pm: c.w.pm, pages: c.w.pages, limit: c.w.limit, mva: !!c.w.mvaOnly },
     companies: list.map((x) => x.name), // OQs: logins with the OQs page
     scope: c.kind === "super" ? { company: own[0]?.name ?? null, codes: c.codes ? [...c.codes] : [] } : null,
-    company: c.w.full ? null : (list.find((x) => x.id === c.scopeCompany) ?? list[0])?.name ?? null,
+    company: c.w.full ? null : (list.find((x) => x.id === c.scopeCompany) ?? list.find((x) => x.id === c.w.subsidiaryId) ?? list[0])?.name ?? null, // (their own company before the first one alphabetically)
     multi: !c.w.full && list.length > 1, // more than one company: the Choose a company screen with just theirs (one company: straight in)
     equipment, archiveBefore: ARCHIVE_BEFORE,
   };
