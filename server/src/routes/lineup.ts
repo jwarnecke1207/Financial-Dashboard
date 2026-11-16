@@ -1,4 +1,5 @@
 import express, { Router, Request } from "express";
+import { isSuperRole } from "../oqDue";
 import * as XLSX from "xlsx";
 import { db } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
@@ -43,6 +44,9 @@ const isMe = (w: Who, p: Super) => (p.emp && w.ext ? p.emp === w.ext : sameName(
 const areasOf = (w: Who, secs: { area: string; supers: Super[] }[]) => new Set([...w.codes.map((c) => c.toUpperCase()), ...w.areas, ...secs.filter((s) => s.supers.some((p) => isMe(w, p))).map((s) => String(s.area).toUpperCase())]);
 /** A section is this login's when its area is one of the login's areas. A login that sees every company has them all. */
 const mine = (w: Who, s: { area: string }, areas: Set<string>) => unlimited(w) || areas.has(String(s.area).toUpperCase());
+/** Seeing a section (the owner, 2026-11-16: "every superintendent needs to see everyone on the lineup"): a superintendent sees every area;
+    changing one is still only their own (mine). */
+const sees = (w: Who, s: { area: string }, areas: Set<string>) => mine(w, s, areas) || isSuperRole(w);
 /** A new section a superintendent adds lists them. */
 const keepSelf = (w: Who, s: { supers: Super[] }) => { if (!unlimited(w) && !s.supers.some((p) => isMe(w, p))) s.supers.unshift({ name: w.name, cell: "", emp: w.ext }); };
 const isDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -119,7 +123,7 @@ lineupRouter.get("/day/:date", handle((req) => {
   const w = who(req); const date = String(req.params.date);
   if (!isDate(date)) throw new HttpError(400, "Pick a day");
   const prev = (db.prepare("SELECT DISTINCT date FROM lineup_sections WHERE date < ? ORDER BY date DESC LIMIT 3").all(date) as unknown as { date: string }[]).map((r) => r.date);
-  const P = people(), day = sectionsOf(date, P), A = areasOf(w, day), sections = day.filter((s) => mine(w, s, A)), prior = priorRows(date);
+  const P = people(), day = sectionsOf(date, P), A = areasOf(w, day), sections = day.filter((s) => sees(w, s, A)).map((s) => ({ ...s, own: mine(w, s, A) })), prior = priorRows(date); // own: theirs to change
   for (const v of Object.values(prior)) freshNames([{ supers: [], crews: [v.crew] }], P);
   if (!unlimited(w)) { const keys = new Set(sections.flatMap((s) => s.crews.map(crewKey))); for (const k of Object.keys(prior)) if (!keys.has(k)) delete prior[k]; }
   // the login's areas on the last lineup that this day doesn't have yet (someone else started first: Start the other areas)
@@ -133,7 +137,7 @@ lineupRouter.get("/map/:date", handle((req) => {
   const w = who(req); const date = String(req.params.date);
   if (!isDate(date)) throw new HttpError(400, "Pick a day");
   if (!mapsOn()) return { on: false };
-  const day = sectionsOf(date), A = areasOf(w, day), mineSecs = day.filter((s) => mine(w, s, A)), areas = new Set(mineSecs.map((s) => String(s.area).toUpperCase()));
+  const day = sectionsOf(date), A = areasOf(w, day), mineSecs = day.filter((s) => sees(w, s, A)), areas = new Set(mineSecs.map((s) => String(s.area).toUpperCase()));
   const crews = lineupPoints(date).filter((c) => unlimited(w) || areas.has(String(c.area).toUpperCase()));
   if (crews.some((c) => c.waiting)) void geocodePermits(400, date); // new addresses: look them up now
   return { on: true, pass: tilePass(w.id), date, crews, total: mineSecs.reduce((t, s) => t + (s.crews as Crew[]).filter((c) => c.lv || c.foreman).length, 0) };
@@ -144,7 +148,7 @@ lineupRouter.get("/week/:date", handle((req) => {
   const w = who(req); const date = String(req.params.date);
   if (!isDate(date)) throw new HttpError(400, "Pick a week");
   const wk = monday(date);
-  const P = people(), days = Array.from({ length: 7 }, (_, i) => { const d = addDays(wk, i), all = sectionsOf(d, P), A = areasOf(w, all); return { date: d, sections: all.filter((s) => mine(w, s, A)) }; });
+  const P = people(), days = Array.from({ length: 7 }, (_, i) => { const d = addDays(wk, i), all = sectionsOf(d, P), A = areasOf(w, all); return { date: d, sections: all.filter((s) => sees(w, s, A)) }; });
   // each crew's last filled-in row before Monday, for the calendar's "changed from the day before" on Monday
   const prior = priorRows(wk), keys = new Set(days.flatMap((d) => d.sections.flatMap((s) => s.crews.map(crewKey))));
   for (const k of Object.keys(prior)) if (!keys.has(k)) delete prior[k];

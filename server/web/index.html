@@ -5001,7 +5001,7 @@ MODULES.push({
   },
   /* may this person change a section of this area? (the server checks the same) */
   /* the server only sends a superintendent their own areas, so every area shown can be changed; bore rigs are for the Drilling area (DRL) */
-  canArea(area) { if (!may('lineup', 'edit')) return false; if (S.unlimited) return true; return area !== 'BORE' || (this.codes || []).includes('DRL'); },
+  canArea(area, s) { if (!may('lineup', 'edit')) return false; if (S.unlimited) return true; if (s && s.own === false) return false; return area !== 'BORE' || (this.codes || []).includes('DRL'); }, // (another superintendent's area: shown, not changed)
   async load() {
     if (!$('#lu-body')) return;
     $('#lu-date').value = lq.date;
@@ -5079,7 +5079,7 @@ MODULES.push({
     el.innerHTML = rows.length ? `<div class="notice small" style="margin-bottom:12px${left.length ? '' : ';border-color:var(--good)'}"><b>${done} of ${rows.length}</b> crews submitted${left.length ? ` · still to submit: ${left.map(x => `${esc(x.s.area || 'no area')}${x.s.supers.some(p => p.name) ? ' ' + esc(x.s.supers.map(p => p.name).filter(Boolean).join(' & ')) : ''} (${x.n})`).join(', ')}` : ' · all done'}</div>` : '';
   },
   sectionHtml(s, i) {
-    const ok = this.canArea(s.area), dis = ok ? '' : ' disabled', inp = (f, v, w, extra = '') => `<input class="in" data-f="${f}" value="${esc(v || '')}"${f === 'lv' ? ' style="font-weight:700"' : f === 'foreman' ? ' style="font-weight:600"' : ''}${dis}${extra}>`;
+    const ok = this.canArea(s.area, s), dis = ok ? '' : ' disabled', inp = (f, v, w, extra = '') => `<input class="in" data-f="${f}" value="${esc(v || '')}"${f === 'lv' ? ' style="font-weight:700"' : f === 'foreman' ? ' style="font-weight:600"' : ''}${dis}${extra}>`;
     const prior = c => (this.day.prior || {})[luKey(c)];
     const fillBtn = (c, r) => { const p = prior(c); return ok ? `<button class="btn sm" data-lfill="${r}" ${p ? `title="Fill this crew's job, address and the rest from ${fmtD(p.date)}"` : 'disabled title="No earlier day for this crew"'} aria-label="Copy yesterday" style="align-self:flex-end;padding:6px 9px">↺</button>` : ''; };
     /* each crew: a card with its boxes in the user's column order on two lines, LV # to Leak # then City to Desc. (the user, 2026-11-09) */
