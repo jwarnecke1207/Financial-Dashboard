@@ -247,6 +247,29 @@ invoices.ts; each added once and logged)
   job's files such as the bore log copies). Rates (FY 2026 Atmos sheets) are under **Rates and attachments**; change them
   when Atmos's new fiscal year (Oct 1) rates come out. Grade 1 call-out and per-foot invoices are not built yet.
 
+**Poly and Pipeline are built separately** (owner, 2026-11-17: they "do not share a lineup, jobs, or invoice format")
+- Inside Pipeline these Poly pieces are hidden (Poly, the other companies and All companies keep them; nothing deleted): Lineup, the Crew board
+  (and Poly's lineup crews on Crews), Bore Logs, Invoices (Atmos Poly), the leak-sheet loader and Leak timing on Jobs, and the leak repair field
+  ticket on Time Entry (time on a Pipeline job never asks for it). Permits, Traffic Control and Permit/Job Requests stay in Pipeline for now.
+- Still to build for Pipeline (owner's answers): its own lineup (crews by project/spread, equipment on each crew, where on the route by station,
+  the day's work plan); job details (project manager, superintendent, customer rep/inspector, bid items with unit prices, location/county/permits);
+  its invoices (percent complete, time and materials, lump-sum milestones).
+
+**Projects** (Pipeline, owner 2026-11-17; menu Jobs → Projects; `routes/projects.ts`)
+- Pipeline jobs are big projects (miles, months). A job becomes a project with **+ New project** (or "Track as a project" on a Pipeline job's
+  page): start date, target finish, route length, its **steps** (typed per project, no default list, each with planned feet and, for Money
+  logins, a dollar amount) and **milestones** (target date, done date).
+- **Foremen enter the feet their crew did on each step each day** (Enter footage, on the phone), only for the days Time Entry allows them
+  (this week, last week until Monday 9 AM). Superintendents and the office can fix any line.
+- % done per step = feet done ÷ planned feet. **Overall % is weighed by money** (each step's share of the dollars) once every step has an amount;
+  until then each step counts the same. "Should be by today" = a straight line from the start to the target finish; more than 2 points under it
+  = Behind.
+- **Money** (full access + Money tag only): contract = the steps' amounts, change orders (pending / approved / rejected; approved ones make the
+  revised contract), earned = overall % × revised contract, cost and billed to date from the NetSuite report on Job Costing.
+- Superintendent roles were given Change on Projects and Foreman roles View + "Enter project footage" (once, logged). Nothing is erased:
+  stopping a project, taking off a step, a footage line or a change order keeps it, and every change is listed on the project.
+- Not built yet (owner said later): customer progress reports, daily reports, materials, inspections/test records.
+
 **Job Costing** (from the NetSuite Job Profit report uploaded on the page; company by company since 2026-11-10: anyone with the Job Costing page who is held to a company sees only that company's jobs, totals and job-page card; uploading the report stays every-company only)
 - Job numbers ending **-00000** are non-billable overhead accounts (yard, shop, non-billable time), not jobs. They're kept out
   of the job totals, the list and the charts, and shown as their own **Overhead** tile with "profit after overhead"

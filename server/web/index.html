@@ -157,6 +157,9 @@ details.appr>summary{cursor:pointer;list-style:none}details.appr>summary::-webki
 @media (max-width:1100px){.inv-split{grid-template-columns:minmax(0,1fr)}.inv-pv{position:static;height:80vh}}
 @media (max-width:640px){.inv-tabs{grid-template-columns:1fr}}
 .pill.warn{color:var(--warn);border-color:transparent;background:color-mix(in srgb,var(--warn) 16%,transparent)}
+.pill.bad{color:var(--bad);border-color:transparent;background:color-mix(in srgb,var(--bad) 14%,transparent)}
+.pj-bar{position:relative;height:8px;border-radius:4px;background:var(--bar-mute);margin-top:4px;min-width:80px}.pj-bar i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--bar)}.pj-bar b{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--ink)}
+.pj-mv{display:flex;gap:4px;align-items:end;padding-bottom:6px}
 .pager{display:flex;gap:8px;align-items:center;justify-content:space-between;margin-top:12px;flex-wrap:wrap}
 .combo{position:relative}
 .pop{position:absolute;z-index:20;left:0;right:0;top:100%;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-sm);box-shadow:0 12px 32px rgba(20,23,43,.2);max-height:280px;overflow:auto;margin-top:4px;padding:4px}
@@ -1161,7 +1164,13 @@ const SUPER_PAGES = { overview: 'view', entry: 'edit', jobs: 'view', history: 'e
 /* Pages not rolled out yet: hidden from everyone, full access too (the user, 2026-11-05: "Hide the billing tab from everyone. We are not
    rolling that out either"). Everyone's boxes stay as they are; take a page out of this list to bring it back. */
 const NOT_ROLLED_OUT = new Set(); // pages built but hidden from everyone (empty: Billing was removed 2026-11-10, Invoices does its job)
-const may = (page, level = 'view') => { if (NOT_ROLLED_OUT.has(page)) return false; const P = S.previewing; if (P) { const v = P.pages[page]; return level === 'view' ? !!v : v === 'edit'; } const v = S.access?.pages?.[page]; return S.full || v === 'edit' || (level === 'view' && v === 'view'); };
+/* Poly's own pages and pieces, off inside Pipeline (the owner, 2026-11-17: "the poly division and pipeline division do not share a lineup, jobs,
+   or invoice format. We are going to have to build this different"): Poly's Lineup (by its D01-D06/DRL areas), the drilling team's Bore Logs and
+   the Atmos Poly invoice builder, with every tile and piece that borrows them. Only hidden in Pipeline; Poly, the other companies and All companies
+   keep them. Also off in Pipeline: the Crew board tab, the leak-sheet loader and Leak timing, and the leak field ticket (rulebook ticketFor). */
+const PIPE_CO = 'Pipeline', POLY_ONLY = new Set(['lineup', 'borelogs', 'invoices']);
+const polyOff = page => S.company === PIPE_CO && POLY_ONLY.has(page);
+const may = (page, level = 'view') => { if (NOT_ROLLED_OUT.has(page) || polyOff(page)) return false; const P = S.previewing; if (P) { const v = P.pages[page]; return level === 'view' ? !!v : v === 'edit'; } const v = S.access?.pages?.[page]; return S.full || v === 'edit' || (level === 'view' && v === 'view'); };
 const PAGE_OF = { job: 'jobs', employee: 'employees', dupes: 'employees', customer: 'customers' };
 /* Fleet and Safety have their own pages (a page's cos lists the companies it belongs to): Fleet the assets and its vehicle accidents, Safety
    every incident report. The other companies don't show those pages; All companies shows everything. */
@@ -1172,7 +1181,7 @@ const cosOf = id => MODULES.find(m => m.id === id)?.cos, ownsPage = id => !!cosO
 const OQ_SHARED = ['jobs', 'job', 'employees', 'employee', 'dupes']; // Jobs and Employees in OQs, every company's (the user asked 2026-11-05)
 const MONEY_MODS = new Set(['costing', 'inbox', 'invoices', 'payroll', 'bids']); // money pages: full access or the Money tag (the owner, 2026-11-11)
 const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'overview' ? true : m.id === 'invoices' ? !!S.canInvoice : m.id === 'models' ? !!S.canModels : m.id === 'logins' || m.arch ? !!S.architect && !S.previewing : m.legal ? !!S.canLegal : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id) || (S.company === LEGAL_CO && !!S.canLegal && LEGAL_SAFETY.includes(m.id))).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
-  .filter(id => !NOT_ROLLED_OUT.has(id))
+  .filter(id => !NOT_ROLLED_OUT.has(id) && !polyOff(id))
   .filter(id => OWN_PAGES_CO.includes(S.company) ? ownsPage(id) || id === 'logins' || id === 'backup' || (S.company === OQ_CO && OQ_SHARED.includes(id)) : !(S.company && cosOf(id) && !cosOf(id).includes(S.company)))
   .sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b) - ownsPage(a) || (S.company === LEGAL_CO ? !!MODULES.find(m => m.id === b)?.legal - !!MODULES.find(m => m.id === a)?.legal : 0) : 0); // Fleet and Safety open on their own first page (Legal: on Injury rates)
 const LEGAL_SAFETY = ['incidents', 'audits', 'jsas']; // Safety's pages, which Legal has too (server: access.ts LEGAL_REACH)
@@ -2142,6 +2151,8 @@ function rowClicks(e) {
 const tkWhen = w => w ? (v => RULES.ticketWhen(w, v, S.kind !== 'employee')) : undefined;
 const TK_GROUPS = RULES.TICKET_FORM.map(g => ({ ...g, when: tkWhen(g.when), f: g.f.map(f => ({ ...f, when: tkWhen(f.when) })) }));
 const tkOpt = RULES.ticketOpt;
+/** does the job picked on Time Entry take the leak field ticket? (rulebook ticketFor: never a Pipeline job) */
+const tkNeeded = () => { const j = S.JOBS.get(($('#t-job')?.value || '').trim()); return !j || RULES.ticketFor(j.comp); };
 const tkShow = (v, g, f) => (!g.when || g.when(v)) && (!f.when || f.when(v));
 /* The field ticket in its own panel, laid out like the bore log (the owner, 2026-11-13: "i want the full bore log style but no signature
    panel for the fcc"): plain headings, boxes sized to fit side by side, each Yes/No question on its own numbered line with the answer on
@@ -2158,7 +2169,7 @@ const TK = {
   has() { return Object.values(this.v).some(x => x !== '') || this.files.length > 0; },
   /* on Time Entry: where the ticket stands, and the button */
   draw() {
-    const r = this.root; if (!r || !r.isConnected) return;
+    const r = this.root; if (!r || !r.isConnected) return; r.hidden = !tkNeeded();
     const emp = S.kind === 'employee', errs = this.collect().errors, v = this.v, started = this.has(), nf = this.files.length;
     const bits = [v.workType && tkOpt(TK_GROUPS[0].f[0], v.workType), v.address, v.leakNo && 'Leak ' + v.leakNo, v.projectNo && 'Project ' + v.projectNo, nf && `${nf} photo${nf === 1 ? '' : 's'} or file${nf === 1 ? '' : 's'}`].filter(Boolean);
     const [st, c] = !started ? (emp ? ['Not filled in yet', 'var(--bad)'] : ['Not filled in (optional for you)', 'var(--mute)']) : emp && errs.length ? [`${errs.length} answer${errs.length === 1 ? '' : 's'} still needed`, 'var(--warn)'] : ['✓ Filled in', 'var(--good)'];
@@ -2425,12 +2436,12 @@ MODULES.push({
       if (s.v == null || en.v == null) return toast('Enter a start and end time.');
       if (!equipment.length) return toast('Check at least one piece of equipment.');
       if (!notes) return toast('Notes are required on every entry.');
-      const tkr = TK.collect();
+      const tkOn = tkNeeded(), tkr = tkOn ? TK.collect() : { values: null, errors: [] };
       if (tkr.errors.length) { TK.open(tkr.errors); return toast('Finish the field ticket before saving time.'); }
       const segs = splitDays(s.v, en.v), btn = $('#t-save'); btn.disabled = true;
       try {
-        const r = await api('/dash/entries', { method: 'POST', body: { date, jobNumber: job, userIds: S.crew.map(c => Number(c.id)), start: s.v, end: en.v, notes, equipment, rank: $('#t-rank').value, ticket: { values: tkr.values, files: TK.files.length } } });
-        let bad = 0; if (r.ticketId) for (const [i, f] of TK.files.entries()) { $('#t-sum').textContent = `Uploading ${f.name} (${i + 1} of ${TK.files.length})…`; try { await tkUpload(r.ticketId, f); } catch (er) { bad++; toast(`${f.name}: ${er.message}`); } }
+        const r = await api('/dash/entries', { method: 'POST', body: { date, jobNumber: job, userIds: S.crew.map(c => Number(c.id)), start: s.v, end: en.v, notes, equipment, rank: $('#t-rank').value, ticket: tkOn ? { values: tkr.values, files: TK.files.length } : null } });
+        let bad = 0; if (tkOn && r.ticketId) for (const [i, f] of TK.files.entries()) { $('#t-sum').textContent = `Uploading ${f.name} (${i + 1} of ${TK.files.length})…`; try { await tkUpload(r.ticketId, f); } catch (er) { bad++; toast(`${f.name}: ${er.message}`); } }
         toast(`Saved ${S.crew.length} ${S.crew.length === 1 ? 'person' : 'people'} · ${fmtH(S.crew.length * sum(segs, x => x.h))} hrs${segs.length > 1 ? ' · split into ' + segs.length + ' blocks' : ''}${bad ? ` · ${bad} photo${bad === 1 ? '' : 's'} didn't upload` : ''}`);
         S.crew = []; crew(); $('#t-notes').value = ''; $('#tf').querySelectorAll('input[data-eq]').forEach(i => i.checked = false); TK.reset(); $('#t-emp').focus();
         await reloadLive();
@@ -2438,6 +2449,7 @@ MODULES.push({
       btn.disabled = false;
     });
     TK.mount($('#tk'));
+    for (const ev of ['input', 'change']) $('#t-job').addEventListener(ev, () => TK.draw()); // (a Pipeline job: no leak ticket box)
     this.favs(); this.update();
   },
   /* the 0s entered for the day, under the entries */
@@ -2463,7 +2475,7 @@ MODULES.push({
   id: 'jobs', label: 'Jobs', title: 'Jobs', sub: 'Every job number with its hours, contact and notes.',
   mount(root) {
     if (may('jobs', 'edit')) {
-      $('#head-actions').innerHTML = `${may('jobs', 'edit') && (S.unlimited || (dataCo() && !OWN_PAGES_CO.includes(S.company))) ? '<input type="file" id="leakf" accept=".pdf,application/pdf" hidden><button class="btn" id="leakb" title="Make jobs from Atmos leak sheets (a PDF, one leak per page)">Upload leak sheets</button> ' : ''}<button class="btn pri" id="newjob">+ New job</button>`;
+      $('#head-actions').innerHTML = `${may('jobs', 'edit') && S.company !== PIPE_CO && (S.unlimited || (dataCo() && !OWN_PAGES_CO.includes(S.company))) ? '<input type="file" id="leakf" accept=".pdf,application/pdf" hidden><button class="btn" id="leakb" title="Make jobs from Atmos leak sheets (a PDF, one leak per page)">Upload leak sheets</button> ' : ''}<button class="btn pri" id="newjob">+ New job</button>`;
       $('#newjob').onclick = () => { if (allowedModules().includes('jobrequests') && may('jobrequests', 'edit') && !OWN_PAGES_CO.includes(S.company)) { jr.newJob = true; go('jobrequests'); } else openJob(null); }; // (the Job Requests form: the owner, 2026-11-17)
       if ($('#leakb')) { $('#leakb').onclick = () => $('#leakf').click(); $('#leakf').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) leakSheets(f); }; }
       if ($('#leakb')) pageDrop(root, { input: '#leakf', text: 'Drag Atmos leak sheets (a PDF) here to make jobs from them, or click to pick it', busy: 'Drop the leak sheets to read them' });
@@ -2704,7 +2716,7 @@ MODULES.push({
     const h1 = $('#main h1'); if (h1) { h1.textContent = j.id; if (jobTags(j)) h1.insertAdjacentHTML('beforeend', ` <span class="jk h">${jobTags(j)}</span>`); }
     const sub = $('#main .head p'); if (sub) sub.textContent = [jobDesc(j), j.comp, j.status ? (j.status === 'open' ? 'Open' : 'Closed') : ''].filter(Boolean).join(' · ');
     $('#head-actions').innerHTML = `<button class="btn" id="jp-back">← Back</button> <button class="btn" id="jp-csv">Export CSV</button>${may('jobs', 'edit') ? ' <button class="btn pri" id="jp-edit">Edit details</button>' + (j.closed ? ' <button class="btn" id="jp-open">Reopen job</button>' : ' <button class="btn" id="jp-close" title="Archive this job: it keeps its time and files but leaves Time Entry">Close job</button>') : ''}`;
-    root.innerHTML = `<div id="jp-leak"></div><div class="kpis" id="jp-k"></div>
+    root.innerHTML = `<div id="jp-leak"></div>${may('projects') ? '<div id="jp-proj"></div>' : ''}<div class="kpis" id="jp-k"></div>
       <div class="charts"><div class="card cbox"><h2>Job details</h2><div id="jp-det"></div></div><div class="card cbox"><h2>Hours by week</h2><div class="csub">The last 12 weeks with time on this job.</div><div id="jp-wk"></div></div></div>
       <div class="card" style="margin:14px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Map: pipe route and events</h2><span id="jm-head"></span></div><div class="csub" id="jm-sub"></div><div id="jm-map" class="jm-map"></div><div id="jm-where" class="small mute" style="margin-top:6px"></div><div id="jm-list"></div></div>
       ${may('permits') || may('tcpask') ? '<div class="card" style="margin:14px 0"><h2>Traffic control</h2><div class="csub">Barricade setups on this job (Traffic Control).</div><div id="jp-tcpb"><div class="empty small">Loading…</div></div></div>' : ''}
@@ -2741,11 +2753,11 @@ MODULES.push({
       saveBlob(new Blob(['﻿' + csv], { type: 'text/csv' }), `${j.id}-time.csv`); toast(`Exported ${rows.length.toLocaleString()} rows`);
     };
     if (may('jobfiles')) this.mountFiles(j); if (may('costing')) this.loadCosting(j);
-    this.update(); jobMapCard(j); this.leakTimes(j); if ($('#jp-tcpb')) tcpJobCard(j);
+    this.update(); jobMapCard(j); this.leakTimes(j); if ($('#jp-proj')) pjJobCard(j); if ($('#jp-tcpb')) tcpJobCard(j);
   },
   /* a leak job: found (leak sheet) -> received (sheet loaded) -> finished (last day worked), with the days between (the owner, 2026-11-10) */
   async leakTimes(j) {
-    if (!j.dbId) return; let r; try { r = (await api('/dash/leaks/timing?job=' + j.dbId)).rows[0]; } catch { return; }
+    if (!j.dbId || j.comp === PIPE_CO || S.company === PIPE_CO) return; let r; try { r = (await api('/dash/leaks/timing?job=' + j.dbId)).rows[0]; } catch { return; }
     const el = $('#jp-leak'); if (!el || !r || S.jobPage !== j.id) return;
     const step = (l, v, sub) => `<div style="flex:1 1 150px"><div class="small mute">${l}</div><div style="font-weight:700">${v}</div>${sub ? `<div class="small mute">${sub}</div>` : ''}</div>`;
     el.innerHTML = `<div class="card" style="margin-bottom:14px"><h2 style="margin-bottom:6px">Leak timing${r.leakNo ? ` <span class="mute" style="font-weight:400">· leak ${esc(r.leakNo)}</span>` : ''}</h2><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start">
@@ -4989,13 +5001,14 @@ MODULES.push({
   mount(root) {
     const lastD = S.ENT.reduce((m, x) => x.d > m ? x.d : m, ''); if (!cq.week) cq.week = weekStart(lastD || TODAY);
     $('#head-actions').innerHTML = '<button class="btn" id="cr-csv">Download CSV</button>';
-    root.innerHTML = `<div class="bar" id="cr-tabs"><button class="btn" data-crt="board">Crew board</button><button class="btn" data-crt="week">Who worked together</button></div><div id="cr-board"></div><div id="cr-weekwrap"><div class="notice small" style="margin-bottom:10px">Worked out from the time sheets: every BC number on that week's Lineup is a crew, its foreman plus the people who worked alongside them. For checking the crew board against what really happened.</div><div class="bar"><button class="btn" id="cr-prev">← Previous week</button><label class="f">Week of (Monday)<input type="date" id="cr-wk"></label><button class="btn" id="cr-next">Next week →</button><button class="btn" id="cr-this">This week</button>
+    root.innerHTML = `<div class="bar" id="cr-tabs">${S.company === PIPE_CO ? '' : '<button class="btn" data-crt="board">Crew board</button>'}<button class="btn" data-crt="week">Who worked together</button></div><div id="cr-board"></div><div id="cr-weekwrap"><div class="notice small" style="margin-bottom:10px">${S.company === PIPE_CO ? 'Worked out from the time sheets: people who worked the same days on the same jobs are grouped as a crew.' : 'Worked out from the time sheets: every BC number on the Lineup that week is a crew, its foreman plus the people who worked alongside them. For checking the crew board against what really happened.'}</div><div class="bar"><button class="btn" id="cr-prev">← Previous week</button><label class="f">Week of (Monday)<input type="date" id="cr-wk"></label><button class="btn" id="cr-next">Next week →</button><button class="btn" id="cr-this">This week</button>
       <label class="f" title="How alike two people's days must be to count as one crew. Loose gives bigger crews, strict gives smaller ones.">Grouping<select id="cr-sens"><option value="0.7">Strict (together almost every day)</option><option value="0.5">Normal</option><option value="0.3">Loose (together some days)</option></select></label>
       <label class="f" style="flex:2 1 220px">Find<input id="cr-q" type="search" placeholder="Name or job #" value="${esc(cq.q)}"></label></div>
       <div id="cr-lu"></div><div class="kpis" id="cr-k"></div><div id="cr-list"></div><div id="cr-idle"></div><div class="card" id="cr-alone" style="margin-top:14px"></div><div class="card" id="cr-drivers" style="margin-top:14px"></div><div class="card" id="cr-welders" style="margin-top:14px"></div></div>`;
     $('#cr-sens').value = cq.sens; $('#cr-wk').value = cq.week;
     rbBind($('#cr-board'));
-    const showTab = () => { cq.tab = cq.tab || 'board'; $('#cr-board').hidden = cq.tab !== 'board'; $('#cr-weekwrap').hidden = cq.tab !== 'week'; if ($('#cr-csv')) $('#cr-csv').hidden = cq.tab !== 'week';
+    const showTab = () => { cq.tab = S.company === PIPE_CO ? 'week' : cq.tab || 'board'; // (the Crew board is Poly's Crew Master sheet: not in Pipeline)
+      $('#cr-board').hidden = cq.tab !== 'board'; $('#cr-weekwrap').hidden = cq.tab !== 'week'; if ($('#cr-csv')) $('#cr-csv').hidden = cq.tab !== 'week';
       root.querySelectorAll('[data-crt]').forEach(b => b.classList.toggle('pri', b.dataset.crt === cq.tab)); if (cq.tab === 'board') rbLoad(); };
     $('#cr-tabs').onclick = e => { const b = e.target.closest('[data-crt]'); if (b) { cq.tab = b.dataset.crt; showTab(); } };
     showTab();
@@ -5023,6 +5036,7 @@ MODULES.push({
   },
   async loadLineup() {
     const wk = cq.week; cq.luWeek = wk;
+    if (S.company === PIPE_CO) { cq.lineup = []; cq.loaded = null; cq.luSource = ''; return this.update(); } // (Poly's lineup crews: not in Pipeline; crews come from the time sheets alone)
     try { const d = await api('/dash/crew-lineup?week=' + wk); if (cq.week !== wk) return; cq.lineup = d.crews || []; cq.loaded = d.loaded; cq.luSource = d.source || ''; }
     catch { cq.lineup = []; cq.luSource = ''; }
     this.update();
@@ -5030,6 +5044,7 @@ MODULES.push({
   /* the crew lineup card: what is loaded, uploading a new one, and matching each foreman to an employee */
   drawLineup() {
     const el = $('#cr-lu'); if (!el) return; $('#cr-sens').closest('label').hidden = !!cq.lineup.length;
+    if (S.company === PIPE_CO) { el.innerHTML = ''; return; } // (no Poly lineup workbook in Pipeline)
     if (cq.luSource === 'lineup') { // the crews come from the Lineup page for this week: foremen are fixed there (the employee on the row)
       const un = cq.lineup.filter(c => c.userId == null && !c.also);
       el.innerHTML = `<div class="notice small" style="margin-bottom:14px">Crews come from the <b>Lineup</b> page: ${cq.lineup.length} BC number${cq.lineup.length === 1 ? '' : 's'} the week of ${fmtD(cq.week)}. Each one is its foreman plus the people who worked alongside them (same job, overlapping time) or whose time they entered.${un.length ? ` <b>Foreman not matched to an employee:</b> ${un.map(c => `${esc(c.code)} ${esc(c.foreman || '(no foreman)')}`).join(', ')}. Pick the employee on that Lineup row so the crew fills in.` : ''}</div>`;
@@ -7925,6 +7940,8 @@ const ACCESS_PAGES = [
   { id: 'asbuilt', sw: 1, g: 'Jobs', label: 'Load as-built reports', edit: '', note: 'a tag: the Load as-built reports button on Jobs (read WDR reports and draw them on the jobs this login sees), without Change on Job maps (everyone above a foreman)' },
   { id: 'jsanew', sw: 1, g: 'Safety', label: 'New JSA button', edit: '', note: 'a tag: the + New JSA button on Choose a company and in the sidebar (foremen and superintendents)' },
   { id: 'jobenter', sw: 1, g: 'Jobs', label: 'Enter job requests', edit: '', note: 'a tag (with Change on Job Requests): see every job request in the company, enter them as jobs (their files go to the job\'s Files), mark Missing Info and send them to Permits' },
+  { id: 'projects', g: 'Jobs', label: 'Projects', edit: 'set projects up (dates, steps with planned feet, milestones) and fix the footage anyone entered; with the Money tag also step amounts and change orders', note: 'Pipeline' },
+  { id: 'projfeet', sw: 1, g: 'Jobs', label: 'Enter project footage', edit: '', note: 'a tag (with Projects): enter the feet their crew did on each step each day, inside the Time Entry window for foremen; the Foreman role has it' },
   { id: 'borelogs', g: 'Jobs', label: 'Bore Logs', edit: 'fill in, save and submit bore logs', note: 'Poly Distribution' },
   { id: 'customers', g: 'Jobs', label: 'Customers', edit: 'edit customer details' },
   { id: 'costing', g: 'Jobs', label: 'Job Costing', edit: 'leave jobs out (and upload the report: every company only)', note: 'company by company: a login limited to a company sees only its jobs' },
@@ -14752,9 +14769,248 @@ MODULES.push({
     const f = root.querySelector('iframe'); f.title = m.title; M3D.frame = f; f.src = m.view + (th ? '?theme=' + encodeURIComponent(th) : '');
   },
 });
+/* ============ Projects (Pipeline; the owner, 2026-11-17: "much larger scale projects over several miles and several months"): each project's
+   steps with planned feet, the feet the foremen enter each day, % done (overall weighed by each step's dollars when every step has one), where it
+   should be by today (a straight line from the start to the target finish), milestones, and with the Money tag the dollars and change orders.
+   Server: routes/projects.ts (it works out every number; the page only shows them). ============ */
+const PJ = { want: null };
+const pjPct = v => v == null ? '—' : Math.round(v * 100) + '%';
+const pjFt = v => Math.round(v || 0).toLocaleString();
+const PJ_SCHED = { behind: ['Behind', 'bad'], 'past target': ['Past target finish', 'bad'], 'on pace': ['On pace', 'on'], ahead: ['Ahead', 'on'], done: ['Done', 'on'], 'not started': ['Not started', 'info'], 'no dates': ['No dates set', ''] };
+const pjPill = s => { const [t, c] = PJ_SCHED[s] || [s, '']; return `<span class="pill ${c}">${esc(t)}</span>`; };
+const pjBar = (v, exp) => `<div class="pj-bar"><i style="width:${Math.round(Math.min(1, v || 0) * 100)}%"></i>${exp != null ? `<b style="left:${Math.round(exp * 100)}%" title="Where it should be by today"></b>` : ''}</div>`;
+const pjMs = m => m.done ? `<span class="pill ${m.doneLate ? 'warn' : 'on'}">${m.doneLate ? 'Done late' : 'Done'} ${fmtD(m.done)}</span>` : m.late ? '<span class="pill bad">Late</span>' : m.target ? '<span class="pill">Coming up</span>' : '<span class="pill">No date</span>';
+function openProject(jobId) { PJ.want = jobId; go('projects'); }
+/** a tile's list: a small table whose total is the tile's number; rows with a job open that project */
+function pjDrill(title, total, head, rows, sub) {
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(title)}: ${total}</h3>${sub ? `<div class="small mute">${sub}</div>` : ''}</div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <div class="tablewrap" style="margin-top:10px"><table><thead><tr>${head.map(h => `<th${/^(Feet|Planned|Done ft|Amount)/.test(h) ? ' class="num"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>
+    ${rows.map(r => `<tr${r.job != null ? ` data-pjo="${esc(r.job)}" style="cursor:pointer"` : ''}>${r.cells.map(c => `<td${typeof c === 'object' ? ' class="num"' : ''}>${typeof c === 'object' ? c.n : c}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${head.length}" class="mute">Nothing here.</td></tr>`}</tbody></table></div>`);
+  d.addEventListener('click', e => { const t = e.target.closest('[data-pjo]'); if (t) { closeDrawer(); openProject(+t.dataset.pjo); } });
+}
+/** set a project up or change it: dates, length, steps (dollars with the Money tag), milestones. Nothing is saved until Save. */
+function pjSetupDrawer(jobId, label, cur, after) {
+  const M = seesMoney();
+  const st = { start: cur?.start || '', finish: cur?.finish || '', lengthFt: cur?.lengthFt || '', notes: cur?.notes || '',
+    steps: (cur?.steps || []).map(s => ({ id: s.id, name: s.name, plannedFt: s.plannedFt, amount: s.amount ?? '' })), ms: (cur?.milestones || []).map(m => ({ id: m.id, name: m.name, target: m.target, done: m.done })) };
+  let dirty = false;
+  const html = () => `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${cur && !cur.removed ? 'Project setup' : 'Set up a project'}</h3><div class="small mute">${esc(label)}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <form id="pjs"><div class="row" style="margin-top:12px">
+      <label class="f">Start<input type="date" id="pjs-start" value="${esc(st.start)}"></label>
+      <label class="f">Target finish<input type="date" id="pjs-finish" value="${esc(st.finish)}"></label>
+      <label class="f">Route length (ft)<input type="number" inputmode="decimal" min="0" step="any" id="pjs-len" value="${esc(st.lengthFt)}" placeholder="e.g. 32700"></label>
+      <label class="f" style="grid-column:1/-1">Notes<textarea id="pjs-notes">${esc(st.notes)}</textarea></label></div>
+    <h3 style="margin:16px 0 4px">Steps</h3><div class="small mute" style="margin-bottom:8px">The work you track by the foot, in order (clearing, ditch, string, weld...).${M ? ' Give every step its dollar amount to weigh the overall % by money; the contract is their total.' : ''}</div>
+    <div id="pjs-steps">${st.steps.map((s, i) => `<div class="row pj-row" data-i="${i}" style="align-items:end">
+      <label class="f" style="flex:2 1 150px">Step<input data-k="name" value="${esc(s.name)}" placeholder="Weld"></label>
+      <label class="f" style="flex:1 1 110px">Planned ft<input type="number" inputmode="decimal" min="0" step="any" data-k="plannedFt" value="${esc(s.plannedFt)}"></label>
+      ${M ? `<label class="f" style="flex:1 1 120px">Amount ($)<input inputmode="decimal" data-k="amount" value="${esc(s.amount)}"></label>` : ''}
+      <span class="pj-mv"><button type="button" class="btn sm" data-up="${i}" title="Move up">↑</button><button type="button" class="btn sm" data-dn="${i}" title="Move down">↓</button><button type="button" class="btn sm" data-rm="${i}" title="Take this step off (its footage is kept)">✕</button></span></div>`).join('') || '<div class="small mute">No steps yet.</div>'}</div>
+    <button type="button" class="btn sm" id="pjs-add" style="margin-top:6px">+ Add step</button>
+    <h3 style="margin:16px 0 4px">Milestones</h3>
+    <div id="pjs-ms">${st.ms.map((m, i) => `<div class="row pj-mrow" data-i="${i}" style="align-items:end">
+      <label class="f" style="flex:2 1 150px">Milestone<input data-k="name" value="${esc(m.name)}" placeholder="Road bore, tie-in, hydro test..."></label>
+      <label class="f" style="flex:1 1 130px">Target<input type="date" data-k="target" value="${esc(m.target)}"></label>
+      <label class="f" style="flex:1 1 130px">Done<input type="date" data-k="done" value="${esc(m.done)}"></label>
+      <span class="pj-mv"><button type="button" class="btn sm" data-mrm="${i}" title="Take this milestone off">✕</button></span></div>`).join('') || '<div class="small mute">No milestones yet.</div>'}</div>
+    <button type="button" class="btn sm" id="pjs-madd" style="margin-top:6px">+ Add milestone</button>
+    <div style="display:flex;gap:8px;margin-top:16px"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" id="pjs-cancel">Cancel</button></div></form>`;
+  const sync = d => {
+    st.start = $('#pjs-start', d).value; st.finish = $('#pjs-finish', d).value; st.lengthFt = $('#pjs-len', d).value; st.notes = $('#pjs-notes', d).value;
+    d.querySelectorAll('.pj-row').forEach(r => { const s = st.steps[+r.dataset.i]; r.querySelectorAll('[data-k]').forEach(i => { s[i.dataset.k] = i.value; }); });
+    d.querySelectorAll('.pj-mrow').forEach(r => { const m = st.ms[+r.dataset.i]; r.querySelectorAll('[data-k]').forEach(i => { m[i.dataset.k] = i.value; }); });
+  };
+  const d = openDrawer(html(), () => html());
+  const bind = () => {
+    d._canClose = () => !dirty || confirm('Leave without saving this project setup?');
+    $('#pjs-cancel', d).onclick = () => closeDrawer(true);
+    $('#pjs', d).oninput = () => { dirty = true; };
+    const redo = fn => { sync(d); fn(); dirty = true; d._redraw(); };
+    $('#pjs-add', d).onclick = () => redo(() => st.steps.push({ id: 0, name: '', plannedFt: st.lengthFt || '', amount: '' }));
+    $('#pjs-madd', d).onclick = () => redo(() => st.ms.push({ id: 0, name: '', target: '', done: '' }));
+    d.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => redo(() => st.steps.splice(+b.dataset.rm, 1)));
+    d.querySelectorAll('[data-mrm]').forEach(b => b.onclick = () => redo(() => st.ms.splice(+b.dataset.mrm, 1)));
+    d.querySelectorAll('[data-up],[data-dn]').forEach(b => b.onclick = () => redo(() => { const i = +(b.dataset.up ?? b.dataset.dn), j = b.dataset.up != null ? i - 1 : i + 1; if (j >= 0 && j < st.steps.length) [st.steps[i], st.steps[j]] = [st.steps[j], st.steps[i]]; }));
+    $('#pjs', d).onsubmit = async e => {
+      e.preventDefault(); if (!writeGuard()) return; sync(d);
+      if (st.steps.some(s => !s.name.trim())) return toast('Every step needs a name (or take it off with ✕).');
+      if (st.ms.some(m => !m.name.trim())) return toast('Every milestone needs a name (or take it off with ✕).');
+      const body = { start: st.start, finish: st.finish, lengthFt: st.lengthFt, notes: st.notes, steps: st.steps.map(s => ({ id: s.id, name: s.name, plannedFt: s.plannedFt, ...(M ? { amount: s.amount } : {}) })), milestones: st.ms };
+      try { await api('/dash/projects/' + jobId, { method: 'PUT', body }); dirty = false; toast(cur && !cur.removed ? 'Project saved' : 'Project set up'); closeDrawer(true); after?.(); } catch (er) { toast(er.message); }
+    };
+  };
+  d._bind = bind; bind();
+}
+/** a new project: pick one of the company's open jobs, then set it up */
+function pjNewDrawer() {
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>New project</h3><div class="small mute">Pick the job to track as a project.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <label class="f" style="margin-top:12px">Job<input id="pjn-q" type="search" placeholder="Job # or description" autocomplete="off"></label><div id="pjn-list" style="margin-top:8px"><div class="empty small">Loading…</div></div>`);
+  const look = async () => {
+    let r; try { r = await api('/dash/projects/jobs?q=' + encodeURIComponent($('#pjn-q', d).value.trim())); } catch (e) { $('#pjn-list', d).innerHTML = `<div class="empty small">${esc(e.message)}</div>`; return; }
+    $('#pjn-list', d).innerHTML = r.jobs.map(j => `<button type="button" class="btn" data-pjn="${j.id}" data-lbl="${esc(j.n + ' ' + j.desc)}" style="display:block;width:100%;text-align:left;margin-bottom:6px"><b class="mono">${esc(j.n)}</b> <span class="small">${esc(j.desc)}</span></button>`).join('') || '<div class="empty small">No open jobs match (jobs already tracked as projects are left out).</div>';
+  };
+  $('#pjn-q', d).oninput = debounce(look, 250); look();
+  d.addEventListener('click', e => { const b = e.target.closest('[data-pjn]'); if (b) pjSetupDrawer(+b.dataset.pjn, b.dataset.lbl, null, () => openProject(+b.dataset.pjn)); });
+}
+/** the feet this login's crew did on each step for a day, and a note (replaces what they entered for that day) */
+function pjFeetDrawer(dd, after) {
+  const p = dd.project, win = dd.window;
+  const mine = date => new Map(dd.feet.filter(f => f.uid === dd.me && f.date === date).map(f => [f.stepId, f.feet]));
+  const noteOf = date => dd.notes.find(n => n.uid === dd.me && n.date === date)?.note || '';
+  let date = dd.today, dirty = false;
+  const html = () => `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Footage</h3><div class="small mute">${esc(p.jobNumber)} ${esc(p.desc)}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <form id="pjf"><label class="f" style="max-width:220px;margin-top:12px">Day<input type="date" id="pjf-d" value="${esc(date)}" max="${esc(dd.today)}"${win ? ` min="${esc(win.from)}"` : ''}></label>
+    <div class="small mute" style="margin:6px 0 10px">The feet your crew did on each step that day. Leave a step blank if you didn't work it.${win ? ` Like time, you can enter ${fmtD(win.from)} to ${fmtD(dd.today)}.` : ''}</div>
+    ${p.steps.map(s => { const v = mine(date).get(s.id); return `<label class="f" style="margin-bottom:8px">${esc(s.name)} <span class="small mute">(${pjFt(s.doneFt)} of ${pjFt(s.plannedFt)} ft done)</span><input type="number" inputmode="decimal" min="0" step="any" data-pjs="${s.id}" value="${v ?? ''}" placeholder="feet today"></label>`; }).join('') || '<div class="notice small">This project has no steps yet. Ask the office or your superintendent to set them up.</div>'}
+    <label class="f" style="margin-top:8px">Notes for the day (optional)<textarea id="pjf-n" placeholder="Rock, rain, a road crossing...">${esc(noteOf(date))}</textarea></label>
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn pri" type="submit"${p.steps.length ? '' : ' disabled'}>Save</button><button class="btn" type="button" id="pjf-cancel">Cancel</button></div></form>`;
+  const d = openDrawer(html(), () => html());
+  const bind = () => {
+    d._canClose = () => !dirty || confirm('Leave without saving this footage?');
+    $('#pjf-cancel', d).onclick = () => closeDrawer(true);
+    $('#pjf', d).oninput = e => { if (e.target.id !== 'pjf-d') dirty = true; };
+    $('#pjf-d', d).onchange = e => { const v = e.target.value; if (!v) return; if (dirty && !confirm('Drop what you typed for the other day?')) { e.target.value = date; return; } date = v; dirty = false; d._redraw(); };
+    $('#pjf', d).onsubmit = async e => {
+      e.preventDefault(); if (!writeGuard()) return;
+      const lines = [...d.querySelectorAll('[data-pjs]')].map(i => ({ stepId: +i.dataset.pjs, feet: i.value.trim() }));
+      try { await api(`/dash/projects/${p.jobId}/day`, { method: 'PUT', body: { date, lines, note: $('#pjf-n', d).value } }); dirty = false; toast('Footage saved'); closeDrawer(true); after?.(); } catch (er) { toast(er.message); }
+    };
+  };
+  d._bind = bind; bind();
+}
+/** fix one footage line (0 or blank takes it off) */
+function pjFixDrawer(jobId, f, stepName, after) {
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Fix footage</h3><div class="small mute">${fmtD(f.date)} · ${esc(stepName)} · entered by ${esc(f.byName || '?')}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <form id="pjx"><label class="f" style="max-width:220px;margin-top:12px">Feet<input type="number" inputmode="decimal" min="0" step="any" id="pjx-f" value="${esc(f.feet)}"></label><div class="small mute">0 or blank takes this line off (it's kept in the project's changes).</div>
+    <div style="display:flex;gap:8px;margin-top:12px"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" id="pjx-cancel">Cancel</button></div></form>`);
+  $('#pjx-cancel', d).onclick = () => closeDrawer(true);
+  $('#pjx', d).onsubmit = async e => { e.preventDefault(); if (!writeGuard()) return; try { await api(`/dash/projects/${jobId}/feet/${f.id}`, { method: 'PUT', body: { feet: $('#pjx-f', d).value.trim() } }); toast('Footage saved'); closeDrawer(true); after?.(); } catch (er) { toast(er.message); } };
+}
+/** a change order (Money + Change on Projects) */
+function pjCoDrawer(jobId, co, after) {
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><h3>${co ? 'Change order' : 'New change order'}</h3><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <form id="pjc"><div class="row" style="margin-top:12px"><label class="f">CO #<input id="pjc-n" value="${esc(co?.number || '')}"></label><label class="f">Date<input type="date" id="pjc-d" value="${esc(co?.date || TODAY)}"></label>
+      <label class="f">Amount ($)<input inputmode="decimal" id="pjc-a" value="${co ? esc(co.amount) : ''}" placeholder="can be less than 0"></label>
+      <label class="f">Status<select id="pjc-s">${[['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected']].map(([v, l]) => `<option value="${v}"${(co?.status || 'pending') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="f" style="grid-column:1/-1">What it's for<textarea id="pjc-w">${esc(co?.description || '')}</textarea></label></div>
+    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" id="pjc-cancel">Cancel</button>${co ? '<button class="btn" type="button" id="pjc-rm">Take it off</button>' : ''}</div></form>`);
+  $('#pjc-cancel', d).onclick = () => closeDrawer(true);
+  const send = async body => { try { await api(`/dash/projects/${jobId}/cos${co ? '/' + co.id : ''}`, { method: co ? 'PUT' : 'POST', body }); toast(body.remove ? 'Change order taken off' : 'Change order saved'); closeDrawer(true); after?.(); } catch (er) { toast(er.message); } };
+  $('#pjc', d).onsubmit = e => { e.preventDefault(); if (!writeGuard()) return; send({ number: $('#pjc-n', d).value, date: $('#pjc-d', d).value, amount: $('#pjc-a', d).value, status: $('#pjc-s', d).value, description: $('#pjc-w', d).value }); };
+  if (co) $('#pjc-rm', d).onclick = e => { const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to take it off'; b.classList.add('danger'); return; } send({ remove: 1 }); };
+}
+/** the job page's Project card: the numbers at a glance, or (Change, a Pipeline job) a button to start tracking it */
+async function pjJobCard(j) {
+  const el = $('#jp-proj'); if (!el || !j.dbId) return;
+  let d; try { d = await api('/dash/projects/' + j.dbId); } catch (e) {
+    if (S.jobPage !== j.id || !$('#jp-proj')) return;
+    if (e.status === 404 && may('projects', 'edit') && j.comp === 'Pipeline') { el.innerHTML = '<div class="card" style="margin-bottom:14px"><h2>Project</h2><div class="csub">Track this job\'s footage by step, its schedule and milestones.</div><button class="btn" id="jp-pjnew">Track as a project</button></div>'; $('#jp-pjnew').onclick = () => pjSetupDrawer(j.dbId, `${j.id} ${jobDesc(j)}`, null, () => openProject(j.dbId)); }
+    return;
+  }
+  if (S.jobPage !== j.id || !$('#jp-proj') || d.project.removed) return;
+  const p = d.project, open = allowedModules().includes('projects');
+  el.innerHTML = `<div class="card" style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Project</h2>${open ? '<button class="btn sm" id="jp-pjopen">Open project</button>' : ''}</div>
+    <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-top:8px"><div style="flex:1 1 220px"><b>${pjPct(p.overall)} done</b>${p.expected != null ? ` <span class="small mute">(${pjPct(p.expected)} by today)</span>` : ''} ${pjPill(p.schedule)}${pjBar(p.overall, p.expected)}</div>
+    <div class="small">${p.next ? `Next: <b>${esc(p.next.name)}</b>${p.next.target ? ' ' + fmtD(p.next.target) : ''}${p.next.late ? ' <span class="pill bad">Late</span>' : ''}` : 'No milestones waiting'}<div class="mute">${pjFt(p.feet7)} ft in the last 7 days</div></div></div></div>`;
+  if (open) $('#jp-pjopen').onclick = () => openProject(j.dbId);
+}
+MODULES.push({
+  id: 'projects', cos: ['Pipeline'], label: 'Projects', title: 'Projects', sub: 'Pipeline projects: feet done on each step against the plan, where each should be by today, and its milestones.',
+  mount(root) {
+    this.open = PJ.want != null ? PJ.want : S.navBack ? (this.open ?? null) : null; PJ.want = null; this.root = root;
+    root.innerHTML = '<div class="empty small">Loading…</div>';
+    return this.open != null ? this.detail() : this.list();
+  },
+  async list() {
+    const root = this.root; let d;
+    try { d = await api('/dash/projects' + (this.stopped ? '?removed=1' : '')); } catch (e) { root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    if (S.view?.id !== 'projects' || this.open != null) return;
+    const P = d.projects, M = d.money, live = P.filter(p => !p.removed);
+    $('#head-actions').innerHTML = d.canSetup ? '<button class="btn pri" id="pj-new">+ New project</button>' : '';
+    if ($('#pj-new')) $('#pj-new').onclick = pjNewDrawer;
+    const behind = live.filter(p => p.schedule === 'behind' || p.schedule === 'past target'), late = live.flatMap(p => p.milestones.filter(m => m.late).map(m => ({ p, m }))), f7 = live.reduce((a, p) => a + p.feet7, 0);
+    root.innerHTML = `<div class="kpis" id="pj-k">${tapTile('pjt', 'all', 'Projects', live.length.toLocaleString(), 'being tracked')}${tapTile('pjt', 'behind', 'Behind schedule', behind.length ? `<strong style="color:var(--bad);font:inherit">${behind.length}</strong>` : '0', 'or past the target finish')}${tapTile('pjt', 'late', 'Milestones late', late.length ? `<strong style="color:var(--bad);font:inherit">${late.length}</strong>` : '0', 'past their target date')}${tapTile('pjt', 'f7', 'Feet, last 7 days', pjFt(f7), 'every step, every project')}</div>
+      <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Projects</h2>${d.canSetup ? `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pj-stopped"${this.stopped ? ' checked' : ''}> Show projects no longer tracked</label>` : ''}</div>
+      <div class="csub">Tap a project for its steps, milestones and daily footage.${d.canFeet ? ' Foremen: open your project and press Enter footage.' : ''}</div>
+      <div class="tablewrap"><table><thead><tr><th>Job</th><th>Done</th><th>Should be by today</th><th>Schedule</th><th>Next milestone</th><th class="num">Feet, last 7 days</th>${M ? '<th class="num">Revised contract</th><th class="num">Earned</th><th class="num">Cost to date</th>' : ''}</tr></thead><tbody id="pj-rows">
+      ${P.map(p => `<tr data-pj="${p.jobId}" style="cursor:pointer"><td><b class="mono">${esc(p.jobNumber)}</b>${p.removed ? ' <span class="pill">Not tracked</span>' : ''}<div class="small mute">${esc(p.desc)}</div></td><td style="min-width:130px">${pjPct(p.overall)}${pjBar(p.overall, p.expected)}</td><td>${pjPct(p.expected)}</td><td>${pjPill(p.schedule)}</td>
+        <td class="small">${p.next ? `${esc(p.next.name)}${p.next.target ? ' · ' + fmtD(p.next.target) : ''}${p.next.late ? ' <span class="pill bad">Late</span>' : ''}` : '—'}</td><td class="num">${pjFt(p.feet7)}</td>
+        ${M ? `<td class="num">${money(p.money.revised)}</td><td class="num">${money(p.money.earned)}</td><td class="num">${p.money.cost != null ? money(p.money.cost) : '—'}</td>` : ''}</tr>`).join('') || `<tr><td colspan="${M ? 9 : 6}" class="mute">No projects yet.${d.canSetup ? ' Press + New project to track one.' : ''}</td></tr>`}</tbody></table></div></div>`;
+    $('#pj-rows').onclick = e => { const r = e.target.closest('[data-pj]'); if (r) openProject(+r.dataset.pj); };
+    if ($('#pj-stopped')) $('#pj-stopped').onchange = e => { this.stopped = e.target.checked; this.list(); };
+    const row = p => ({ job: p.jobId, cells: [`<b class="mono">${esc(p.jobNumber)}</b> <span class="small">${esc(p.desc)}</span>`, pjPct(p.overall), pjPill(p.schedule)] });
+    $('#pj-k').onclick = e => {
+      const k = e.target.closest('[data-pjt]')?.dataset.pjt; if (!k) return;
+      if (k === 'all') pjDrill('Projects', live.length, ['Job', 'Done', 'Schedule'], live.map(row));
+      if (k === 'behind') pjDrill('Behind schedule', behind.length, ['Job', 'Done', 'Schedule', 'Should be by today'], behind.map(p => ({ ...row(p), cells: [...row(p).cells, pjPct(p.expected)] })), 'Done is more than 2 points under where a straight line from the start to the target finish would put it today, or the target finish has passed.');
+      if (k === 'late') pjDrill('Milestones late', late.length, ['Job', 'Milestone', 'Target'], late.map(({ p, m }) => ({ job: p.jobId, cells: [`<b class="mono">${esc(p.jobNumber)}</b>`, esc(m.name), fmtD(m.target)] })));
+      if (k === 'f7') pjDrill('Feet, last 7 days', pjFt(f7), ['Job', 'Feet'], live.filter(p => p.feet7).map(p => ({ job: p.jobId, cells: [`<b class="mono">${esc(p.jobNumber)}</b> <span class="small">${esc(p.desc)}</span>`, { n: pjFt(p.feet7) }] })), `${fmtD(addDays(d.today, -6))} – ${fmtD(d.today)}`);
+    };
+  },
+  async detail() {
+    const root = this.root, jid = this.open; let d;
+    try { d = await api('/dash/projects/' + jid); } catch (e) { $('#head-actions').innerHTML = '<button class="btn" id="pj-back">← All projects</button>'; $('#pj-back').onclick = () => go('projects'); root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    if (S.view?.id !== 'projects' || this.open !== jid) return;
+    const p = d.project, M = d.money, m = p.money, reload = () => { if (S.view?.id === 'projects' && this.open === jid) this.detail(); };
+    const h1 = $('#main h1'); if (h1) h1.textContent = p.jobNumber;
+    const sub = $('#main .head p'); if (sub) sub.textContent = [p.desc, p.start ? 'Start ' + fmtD(p.start) : '', p.finish ? 'Target finish ' + fmtD(p.finish) : '', p.lengthFt ? `${pjFt(p.lengthFt)} ft (${(p.lengthFt / 5280).toFixed(1)} mi)` : ''].filter(Boolean).join(' · ');
+    const job = S.JOBS.get(p.jobNumber), canJob = !!job && allowedModules().includes('job');
+    $('#head-actions').innerHTML = `<button class="btn" id="pj-back">← All projects</button>${d.canFeet && !p.removed ? ' <button class="btn pri" id="pj-feet">Enter footage</button>' : ''}${d.canSetup ? ` <button class="btn" id="pj-edit">${p.removed ? 'Track it again' : 'Edit setup'}</button>` : ''}${canJob ? ' <button class="btn" id="pj-job">Open job</button>' : ''}${d.canSetup && !p.removed ? ' <button class="btn" id="pj-stop">Stop tracking</button>' : ''}`;
+    $('#pj-back').onclick = () => go('projects');
+    if ($('#pj-feet')) $('#pj-feet').onclick = () => pjFeetDrawer(d, reload);
+    if ($('#pj-edit')) $('#pj-edit').onclick = () => pjSetupDrawer(jid, `${p.jobNumber} ${p.desc}`, p, reload);
+    if ($('#pj-job')) $('#pj-job').onclick = () => openJob(p.jobNumber);
+    if ($('#pj-stop')) $('#pj-stop').onclick = async e => { const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again: stop tracking (kept, can be tracked again)'; b.classList.add('danger'); return; } try { await api('/dash/projects/' + jid, { method: 'DELETE' }); toast('No longer tracked as a project'); go('projects'); } catch (er) { toast(er.message); } };
+    const stepName = new Map(p.steps.map(s => [s.id, s.name])), late = p.milestones.filter(x => x.late), from7 = addDays(d.today, -6);
+    const mayFix = f => d.canSetup || (d.canFeet && f.uid === d.me && (!d.window || (f.date >= d.window.from && f.date <= d.window.to)));
+    const days = [...new Set([...d.feet.map(f => f.date), ...d.notes.map(n => n.date)])].sort().reverse(), shown = this.allDays ? days : days.slice(0, 14);
+    const fld = (k, v, note) => `<div><div class="mute small">${k}</div><div style="font-weight:700">${v}</div>${note ? `<div class="small mute">${note}</div>` : ''}</div>`;
+    root.innerHTML = `${p.removed ? '<div class="notice" style="margin-bottom:12px">This job is no longer tracked as a project. Track it again to bring it back with everything it had.</div>' : ''}
+      <div class="kpis" id="pj-dk">${tapTile('pjd', 'steps', 'Done', pjPct(p.overall), p.weighed === 'money' ? 'steps weighed by their dollars' : 'each step counts the same')}${tapTile('pjd', 'sched', 'Should be by today', pjPct(p.expected), p.expected == null ? 'set a start and target finish' : PJ_SCHED[p.schedule]?.[0] || '')}${tapTile('pjd', 'ms', 'Milestones late', late.length ? `<strong style="color:var(--bad);font:inherit">${late.length}</strong>` : '0', `of ${p.milestones.length}`)}${tapTile('pjd', 'f7', 'Feet, last 7 days', pjFt(p.feet7), 'every step')}</div>
+      <div class="card" style="margin:14px 0"><h2>Steps</h2><div class="csub">${p.weighed === 'money' ? 'Overall % done is weighed by each step\'s dollars.' : M ? 'Each step counts the same toward the overall %. Give every step a dollar amount (Edit setup) to weigh them by money.' : 'Overall % done adds the steps up by their share of the work.'}</div>
+        <div class="tablewrap"><table><thead><tr><th>Step</th><th class="num">Planned ft</th><th class="num">Done ft</th><th>% done</th><th class="num">Last 7 days</th>${M ? '<th class="num">Amount</th><th class="num">Earned</th>' : ''}</tr></thead><tbody>
+        ${p.steps.map(s => `<tr><td><b>${esc(s.name)}</b></td><td class="num">${pjFt(s.plannedFt)}</td><td class="num">${pjFt(s.doneFt)}</td><td style="min-width:130px">${pjPct(s.pct)}${pjBar(s.pct)}</td><td class="num">${pjFt(s.feet7)}</td>${M ? `<td class="num">${s.amount != null ? money(s.amount) : '—'}</td><td class="num">${s.amount != null ? money(s.amount * s.pct) : '—'}</td>` : ''}</tr>`).join('') || `<tr><td colspan="${M ? 7 : 5}" class="mute">No steps yet.${d.canSetup ? ' Press Edit setup to add them.' : ''}</td></tr>`}</tbody></table></div></div>
+      <div class="card" style="margin-bottom:14px"><h2>Milestones</h2><div class="tablewrap"><table><thead><tr><th>Milestone</th><th>Target</th><th>Done</th><th></th></tr></thead><tbody>
+        ${p.milestones.map(x => `<tr><td><b>${esc(x.name)}</b></td><td>${fmtD(x.target)}</td><td>${fmtD(x.done)}</td><td>${pjMs(x)}</td></tr>`).join('') || `<tr><td colspan="4" class="mute">No milestones yet.</td></tr>`}</tbody></table></div></div>
+      ${M && m ? `<div class="card" style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Money</h2>${d.canSetup ? '<button class="btn sm" id="pj-co">+ Change order</button>' : ''}</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px;margin:12px 0">${fld('Contract', money(m.contract), 'the steps\' amounts added up')}${fld('Approved change orders', money(m.approved))}${fld('Revised contract', money(m.revised))}${fld('Pending change orders', money(m.pending), 'not in the revised contract yet')}
+          ${fld('Earned so far', money(m.earned), `${pjPct(p.overall)} done × revised contract`)}${fld('Cost to date', m.cost != null ? money(m.cost) : '—', m.cost != null ? `NetSuite report${m.costAsOf ? ', as of ' + fmtD(String(m.costAsOf).slice(0, 10)) : ''}` : 'not in the NetSuite report')}${fld('Billed to date', m.billed != null ? money(m.billed) : '—', 'NetSuite report')}
+          ${m.cost != null ? fld('Earned minus cost', `<span style="color:var(--${m.earned - m.cost < 0 ? 'bad' : 'good'})">${money(m.earned - m.cost)}</span>`) : ''}</div>
+        <div class="tablewrap"><table><thead><tr><th>CO #</th><th>Date</th><th>What it's for</th><th class="num">Amount</th><th>Status</th>${d.canSetup ? '<th></th>' : ''}</tr></thead><tbody id="pj-cos">
+        ${m.cos.map(c => `<tr><td>${esc(c.number || '—')}</td><td>${fmtD(c.date)}</td><td class="small">${esc(c.description)}</td><td class="num">${money(c.amount)}</td><td><span class="pill ${c.status === 'approved' ? 'on' : c.status === 'rejected' ? '' : 'warn'}">${esc(c.status[0].toUpperCase() + c.status.slice(1))}</span></td>${d.canSetup ? `<td><button class="btn sm" data-coid="${c.id}">Change</button></td>` : ''}</tr>`).join('') || `<tr><td colspan="6" class="mute">No change orders.</td></tr>`}</tbody></table></div></div>` : ''}
+      <div class="card" style="margin-bottom:14px"><h2>Daily footage</h2><div class="csub">What each foreman entered, by day.</div><div class="tablewrap"><table><thead><tr><th>Day</th><th>Who</th><th>Step</th><th class="num">Feet</th><th></th></tr></thead><tbody id="pj-feetrows">
+        ${shown.map(day => { const fs = d.feet.filter(f => f.date === day), ns = d.notes.filter(n => n.date === day); return fs.map((f, i) => `<tr><td>${i ? '' : `<b>${fmtD(day)}</b>`}</td><td class="small">${esc(f.byName || '')}</td><td>${esc(stepName.get(f.stepId) || '(a step taken off)')}</td><td class="num">${pjFt(f.feet)}</td><td>${mayFix(f) ? `<button class="btn sm" data-fix="${f.id}">Fix</button>` : ''}</td></tr>`).join('')
+          + ns.map((n, i) => `<tr><td>${fs.length || i ? '' : `<b>${fmtD(day)}</b>`}</td><td class="small">${esc(n.byName || '')}</td><td colspan="3" class="small" style="white-space:pre-wrap">📝 ${esc(n.note)}</td></tr>`).join(''); }).join('') || '<tr><td colspan="5" class="mute">No footage entered yet.</td></tr>'}</tbody></table></div>
+        ${days.length > shown.length ? `<button class="btn sm" id="pj-alldays" style="margin-top:8px">Show all ${days.length} days</button>` : ''}</div>
+      ${d.changes.length ? `<div class="card"><h2>Changes</h2><div class="csub">Who changed this project and when (the last 60).</div><div class="small">${d.changes.map(c => `<div style="padding:3px 0;border-bottom:1px solid var(--line)">${utcWhen(c.at)} · <b>${esc(c.byName || '?')}</b> · ${esc(c.what)}</div>`).join('')}</div></div>` : ''}`;
+    if ($('#pj-alldays')) $('#pj-alldays').onclick = () => { this.allDays = true; this.detail(); };
+    if ($('#pj-co')) $('#pj-co').onclick = () => pjCoDrawer(jid, null, reload);
+    $('#pj-cos')?.addEventListener('click', e => { const b = e.target.closest('[data-coid]'); if (b) pjCoDrawer(jid, m.cos.find(c => c.id === +b.dataset.coid), reload); });
+    $('#pj-feetrows').onclick = e => { const b = e.target.closest('[data-fix]'); if (!b) return; const f = d.feet.find(x => x.id === +b.dataset.fix); if (f) pjFixDrawer(jid, f, stepName.get(f.stepId) || 'a step taken off', reload); };
+    $('#pj-dk').onclick = e => {
+      const k = e.target.closest('[data-pjd]')?.dataset.pjd; if (!k) return;
+      if (k === 'steps') pjDrill('Done', pjPct(p.overall), ['Step', 'Planned ft', 'Done ft', '% done'], p.steps.map(s => ({ cells: [esc(s.name), { n: pjFt(s.plannedFt) }, { n: pjFt(s.doneFt) }, pjPct(s.pct)] })), p.weighed === 'money' ? 'Each step counts by its share of the steps\' dollars.' : 'Each step counts the same.');
+      if (k === 'sched') pjDrill('Should be by today', pjPct(p.expected), ['', ''], p.expected == null ? [] : [{ cells: ['Start', fmtD(p.start)] }, { cells: ['Target finish', fmtD(p.finish)] }, { cells: ['Days so far', Math.max(0, Math.round((Date.parse(d.today) - Date.parse(p.start)) / 864e5)).toLocaleString()] }, { cells: ['Days in all', Math.round((Date.parse(p.finish) - Date.parse(p.start)) / 864e5).toLocaleString()] }, { cells: ['Done', pjPct(p.overall)] }, { cells: ['Schedule', pjPill(p.schedule)] }], 'A straight line from the start to the target finish: days so far ÷ days in all.');
+      if (k === 'ms') pjDrill('Milestones late', late.length, ['Milestone', 'Target'], late.map(x => ({ cells: [esc(x.name), fmtD(x.target)] })));
+      if (k === 'f7') { const fs = d.feet.filter(f => f.date >= from7 && f.date <= d.today); pjDrill('Feet, last 7 days', pjFt(fs.reduce((a, f) => a + f.feet, 0)), ['Day', 'Who', 'Step', 'Feet'], fs.map(f => ({ cells: [fmtD(f.date), esc(f.byName || ''), esc(stepName.get(f.stepId) || '(a step taken off)'), { n: pjFt(f.feet) }] })), `${fmtD(from7)} – ${fmtD(d.today)}`); }
+    };
+  },
+});
+HELP.projects = {
+  'Projects': 'Jobs being tracked as projects in this company (the ones your login can see).',
+  'Behind schedule': 'Projects whose % done is more than 2 points under where a straight line from the start to the target finish puts them today, or whose target finish has passed.',
+  'Milestones late': 'Milestones not marked done whose target date has passed.',
+  'Feet, last 7 days': 'Feet the foremen entered on every step in the last 7 days, today included.',
+  'Done': 'Feet done ÷ planned feet on each step, added up: by each step\'s dollars when every step has one, otherwise each step counts the same.',
+  'Should be by today': 'Where the project would be on a straight line from its start to its target finish: days so far ÷ days in all.',
+  '% done': 'Feet entered on this step ÷ its planned feet (never more than 100%).',
+  'Earned': 'Revised contract × % done (for a step: its amount × its % done).',
+  'Revised contract': 'The steps\' amounts added up, plus the approved change orders.',
+  'Cost to date': 'From the latest NetSuite Job Profit report uploaded on Job Costing.',
+};
 const RAIL_GROUPS = [
   { label: 'Time', ids: ['entry', 'history', 'approval', 'crews', 'lineup', 'payroll', 'timechanges'] },
-  { label: 'Jobs', ids: ['jobs', 'bids', 'models', 'jobrequests', 'customers', 'costing'] },
+  { label: 'Jobs', ids: ['jobs', 'projects', 'bids', 'models', 'jobrequests', 'customers', 'costing'] },
   { label: 'Permits', ids: ['permits', 'tcp', 'requests'] }, // its own folder (the owner, 2026-11-12: "roll permit requests under the permit thing... its own little folder")
   { label: 'Admin', ids: ['employees', 'logins', 'orgchart', 'import', 'inbox', 'backup', 'reportdl'] },
   { label: 'Fleet', ids: ['fleethome', 'fleet', 'fleetsvc', 'fleetreg'], fleet: 1 }, // in All companies

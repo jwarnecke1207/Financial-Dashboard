@@ -195,6 +195,21 @@ the technical background for working on the code.
   moves in `org_reports` + `org_moves`; logged on each History, including a boss's changed reach). access.ts `reportsReach`/`withReports` (in whoIs):
   a boss held to a company also sees the job codes and areas of everyone under them in that company (all levels; someone whole-company under them =
   whole company); only adds; own-time-only and every-company bosses unchanged; reports in other companies add nothing yet. Access test checks it.
+- Projects (owner, 2026-11-17: Pipeline is "more of a project based entity ... several miles and several months"; page `projects`, `cos: ['Pipeline']`,
+  Jobs menu): `routes/projects.ts`. A project = one job: start, target finish, route length, steps typed per project (no default list; planned ft,
+  `amount` $ Money only), milestones; foremen add feet per step per day (`project_feet`, one row per step/day/person, a day note in
+  `project_day_notes`) with the `projfeet` tag, held to the rulebook's `entryWindow` like time (`timeHeld`). The server works out every number
+  (`summary`): % per step, overall % weighed by the steps' dollars when every step has one (else equal), expected % = straight line start -> target,
+  schedule (behind/ahead = 2 points), milestones late; Money: contract = steps' amounts, change orders (`project_cos`), revised, earned = overall x
+  revised, cost/billed from `job_costs`. View = jobs it can see (`jobAllowed`); Change = set up + fix anyone's feet; removes are soft; every change in
+  `project_log`. Supers got Change, foremen View + projfeet once (meta `projects_access_2026`). Job page card: `pjJobCard`. Access test: PROJECT $.
+- Poly vs Pipeline (owner, 2026-11-17: "the poly division and pipeline division do not share a lineup, jobs, or invoice format. We are going to have
+  to build this different"): inside Pipeline the page treats Poly's pages as closed: `POLY_ONLY` (lineup, borelogs, invoices) via `polyOff` in `may()`
+  and `allowedModules()`, so their menu items, Home tiles and borrowed pieces go too. Also off in Pipeline: the Crew board tab and Poly's lineup crews
+  on Crews (time-sheet grouping only), the leak-sheet loader on Jobs, Leak timing, and the leak field ticket (rulebook `ticketFor(company)`: page
+  `tkNeeded`, server POST /dash/entries). Server pages are unchanged (it's not a security line). Pipeline's own lineup, job details and invoices are to
+  be built: lineup = crews by project/spread, equipment per crew, station range, daily work plan; jobs = PM/super/customer rep, bid items with unit
+  prices, location/county/permits; billing = percent complete, time and materials, lump-sum milestones (not unit price).
 - Time edits reviewed by payroll (owner, 2026-11-13: "the person doing payroll gets a tag that says edited and the ability to accept or deny"):
   `src/editReview.ts`. A time change by anyone but payroll (`reviewsPay`: Change on Payroll + every company) sets `edit_review='pending'` with
   `review_base` = the entry just before (`baseOf` before the UPDATE, then `markEdited`); call both on any new way of changing time. Payroll: the

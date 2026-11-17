@@ -185,6 +185,10 @@
       { k: 'fccName', l: 'FCC name', t: 'text', req: 1 }] },
   ];
   /** is a group or field with this `when` shown, for these answers (staff: not an employee login) */
+  /* ---- Which jobs take the leak repair field ticket (the owner, 2026-11-17: "the poly division and pipeline division do not share a lineup,
+     jobs, or invoice format"): it's Poly's leak form, so a Pipeline job never asks for it; every other company's jobs still do.
+     company = the job's company name. Time Entry (the page) and the server's time check both ask this. ---- */
+  R.ticketFor = company => !/^pipeline$/i.test(String(company || '').trim());
   R.ticketWhen = (when, v, staff) => !when || (when === 'leak' ? v.workType === 'regular' || v.workType === 'grade1' : when === 'reg' ? v.workType === 'regular'
     : when === 'staff' ? !!staff : String(when).indexOf('yes:') === 0 ? v[String(when).slice(4)] === 'yes' : true);
   /** a choice's words (radio) */

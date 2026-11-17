@@ -15,6 +15,7 @@ import { canInvoice, invoiceUsers } from "./invoices";
 import { canModels } from "./models";
 import { roleNotify, setRoleNotify } from "./attention";
 import { HttpError, centralToday, addDays } from "../shared";
+import { RULES } from "../rules";
 import { ticketPdf } from "../ticketPdf";
 import { entrySnap, logEntryChanges } from "../entryChanges";
 import { addDocRoutes } from "../docFiles";
@@ -322,7 +323,8 @@ dashRouter.post("/entries", wrap((req) => {
   // foremen (and any other employee login) must fill in the field ticket; superintendents and admins may leave it blank or partly filled
   checkEntryDays(c.w, [date]); // foremen: this week, and last week until 9 AM Monday (entryWindow.ts)
   const values = ticket?.values && typeof ticket.values === "object" ? ticket.values as Record<string, unknown> : null;
-  if (c.kind === "employee") {
+  const tkJob = typeof jobNumber === "string" ? db.prepare("SELECT s.name AS co FROM jobs j LEFT JOIN subsidiaries s ON s.id = j.subsidiary_id WHERE j.job_number = ?").get(jobNumber) as { co: string | null } | undefined : undefined;
+  if (c.kind === "employee" && RULES.ticketFor(tkJob?.co ?? "")) { // (the leak ticket is Poly's: never on a Pipeline job, rulebook ticketFor)
     if (!values) throw new HttpError(400, "The field ticket is required");
     const missing = ticketRequired.filter((k) => !String(values[k] ?? "").trim());
     if (missing.length) throw new HttpError(400, `Field ticket is missing: ${missing.join(", ")}`);

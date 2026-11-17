@@ -27,6 +27,7 @@ const TELLTALE: [string, RegExp][] = [
   ["OQ Fusion tasks (oqFusionTask)", /\/\^F\\d\/i/],
   ["OQ name capitals (oqCap)", /\(de\|del\|la\|las\|los\|y\|van\|von\)/],
   ["foremen's time entry window (entryWindow)", /back\s*===\s*0\s*&&\s*hour\s*<\s*9/],
+  ["which jobs take the leak field ticket (ticketFor)", /!\s*\/\^pipeline\$\/i\.test\(/],
   ["the field ticket form (TICKET_FORM)", /k:\s*['"]calledOffTime['"]/],
   ["OSHA recordable treatments (OSHA_TREATMENTS)", /k:\s*['"]sutures['"]/],
   ["incident Safety review choices (INC_REVIEW)", /['"]Probe Rod Contact['"]/],
@@ -87,6 +88,7 @@ same(RULES.entryWindow("2026-11-16", 8), { from: "2026-11-09", to: "2026-11-22" 
 same(RULES.entryWindow("2026-11-16", 9), { from: "2026-11-16", to: "2026-11-22" }, "Monday 9 AM: last week closed");
 same(RULES.entryOpen("2026-11-08", RULES.entryWindow("2026-11-13", 10)), false, "the week before is closed");
 same(RULES.ticketLines({ workType: "regular", leakNo: "123", bore: "yes", boreSoil: "rock", foreman: "" }), [{ g: "Ticket", rows: [["Type of work", "Regular leak"], ["Leak #", "123"]] }, { g: "Bore", rows: [["Bore used?", "Yes"], ["Soil type", "Rock"]] }], "a field ticket's printed lines");
+same([RULES.ticketFor("Pipeline"), RULES.ticketFor("Poly Distribution"), RULES.ticketFor(""), RULES.ticketFor(" pipeline ")], [false, true, true, false], "the leak field ticket: never on a Pipeline job");
 same([RULES.ticketWhen("leak", { workType: "grade1" }, false), RULES.ticketWhen("reg", { workType: "grade1" }, false), RULES.ticketWhen("staff", {}, false), RULES.ticketWhen("yes:bore", { bore: "yes" }, false)], [true, false, false, true], "when field ticket questions show");
 // OSHA recordable or not, 29 CFR 1904.7 (Legal, the owner 2026-11-16): stitches and prescriptions are medical treatment; a tetanus shot,
 // bandages and X-rays alone are first aid; the most serious outcome wins

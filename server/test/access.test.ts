@@ -28,8 +28,9 @@ const MARK: Record<string, RegExp> = {
   "3D MODEL": /CANARY-MODEL/, // a 3D job model: only the Architect and the logins in meta model_users
   "LEGAL": /CANARY-LEGAL/, // Legal's injury cases and corrective actions (routes/legal.ts): only the Architect and the logins in meta legal_users
   "A02 CREW": /CANARY-A02-CREW/, "BETA CREW": /CANARY-BETA-CREW/, // crews on the crew board (routes/crewRoster.ts): a login held to areas sees only its own
+  "PROJECT $": /246,?813\.57|135,?791\.13/, // a project step's dollars and a change order (routes/projects.ts): Money only
 };
-const MONEY = ["JOB COSTS $", "PER DIEM $", "INVOICE $", "CONTRACT PRICE $"];
+const MONEY = ["JOB COSTS $", "PER DIEM $", "INVOICE $", "CONTRACT PRICE $", "PROJECT $"];
 const ALPHA = ["3D MODEL", "A01 JOB", "A02 JOB", "A01 PERMIT", "A02 PERMIT", "OTHER PERSON'S TIME (A01)", "A02 TIME", "ALPHA PERSON", "A02 CREW"];
 const BETA = ["BETA JOB", "BETA PERMIT", "BETA TIME", "BETA PERSON", "BETA CREW"];
 type L = { key: string; label: string; forbid: string[]; mustSee?: string[]; cos: string[]; out?: boolean };
@@ -105,6 +106,21 @@ async function seed() {
   ids.tA2 = ins("tcp_setups", { area: "A02", job_no: "91-A02-00001", address: "77 Tcp Test Rd", key: "77 tcp test", subsidiary_id: alpha, req_kind: "setup" }); // an A02 traffic-control setup
   ins("job_costs", { project_number: "91-A01-00001", description: "Alpha job", revenue: 987654.32, costs: 876543.21, profit: 111111.11, company: "Alpha Co" });
   ins("per_diem_standing", { user_id: w200, amount: 61.37, always: 1 });
+  // a project on each job (routes/projects.ts): the A01 one has step dollars and an approved change order (Money only); the A02 and Beta ones carry
+  // their job's marker in a step name and a day note, so a login held to A01 (or to Beta) must never see them
+  await import("../src/routes/projects"); // (makes the projects' tables)
+  const dayOff = (n: number) => new Date(Date.parse(today + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+  const proj = (j: number, steps: [string, number, number | null][], note: string) => {
+    const p = ins("projects", { job_id: j, start: dayOff(-30), finish: dayOff(60), length_ft: 1000 });
+    const sids = steps.map(([name, ft, amount], i) => ins("project_steps", { project_id: p, name, planned_ft: ft, amount, sort: i }));
+    ins("project_feet", { project_id: p, step_id: sids[0], date: today, feet: 120, user_id: ids.foremanA, by_name: "Test Foreman" });
+    ins("project_day_notes", { project_id: p, date: today, user_id: ids.foremanA, by_name: "Test Foreman", note });
+    return { p, s: sids[0] };
+  };
+  const pA1 = proj(jA1, [["Weld", 1000, 246813.57], ["Ditch", 1000, 100000]], "A01 footage note"), pA2 = proj(jA2, [["CANARY-A02-JOB step", 1000, null]], "CANARY-A02-JOB note");
+  proj(jB, [["CANARY-BETA-JOB step", 1000, null]], "CANARY-BETA-JOB note");
+  ins("project_cos", { project_id: pA1.p, number: "CO-1", description: "Extra bore", amount: 135791.13, status: "approved" });
+  Object.assign(ids, { pjStepA1: pA1.s, pjStepA2: pA2.s });
   // the crew board: a crew in A01, A02 and B01, each with its area's made-up worker
   await import("../src/routes/crewRoster"); // (makes the board's tables)
   const crew = (area: string, label: string, uid: number) => { const c = ins("crew_roster_crews", { area, label }); ins("crew_roster_people", { user_id: uid, crew_id: c, area, position: "Labor", equip: label + " truck" }); };
@@ -397,6 +413,26 @@ const fail = (s: string) => { fails.push(s); };
     if (!want.length || !want.every((h) => scriptSrc.includes(h))) fail(`The page's own inline script isn't allowed by the policy (it wouldn't run): ${scriptSrc.slice(0, 160)}`);
     const v = await fetch(BASE + `/model-view/${ids.model}/not-a-ticket`); if (v.status < 400 || /CANARY-MODEL/.test(await v.text())) fail(`A 3D model's page opened without a ticket (${v.status})`);
     const other = await fetch(BASE + `/model-view/${ids.model}/${(await import("../src/auth")).signTicket(`model:${ids.model}`, ids.admin2, 5).token}`); if (other.status < 400) fail(`A 3D model's page opened for a login not given RoboBid (${other.status})`); }
+  // Projects (Pipeline, 2026-11-17): a superintendent sets up their areas' projects, a foreman enters footage on them inside the time window,
+  // change orders and step dollars stay with Money
+  { const a = await ask("GET", "/dash/projects", "superA", "Alpha Co"); if (a.status !== 200 || !/91-A01-00001/.test(a.text)) fail(`An A01 superintendent can't see the A01 project (${a.status}): the Projects checks prove nothing`); }
+  { const a = await ask("PUT", `/dash/projects/${ids.jA1}/day`, "foremanA", "Alpha Co", { date: today, lines: [{ stepId: ids.pjStepA1, feet: 55 }], note: "test" });
+    if (a.status !== 200) fail(`A foreman couldn't enter footage on their own area's project (${a.status}): ${a.text.slice(0, 120)}`); }
+  await mustRefuse("A01 foreman entering footage on an A02 project", "PUT", `/dash/projects/${ids.jA2}/day`, "foremanA", "Alpha Co", { date: today, lines: [{ stepId: ids.pjStepA2, feet: 5 }] });
+  await mustRefuse("Foreman entering footage for a week long closed", "PUT", `/dash/projects/${ids.jA1}/day`, "foremanA", "Alpha Co", { date: new Date(Date.parse(today + "T12:00:00Z") - 40 * 864e5).toISOString().slice(0, 10), lines: [{ stepId: ids.pjStepA1, feet: 5 }] });
+  await mustRefuse("Foreman (Projects view) changing a project's setup", "PUT", `/dash/projects/${ids.jA1}`, "foremanA", "Alpha Co", { steps: [] });
+  await mustRefuse("A01 superintendent setting up an A02 job as a project", "PUT", `/dash/projects/${ids.jA2}`, "superA", "Alpha Co", { steps: [] });
+  await mustRefuse("Superintendent (no Money) adding a change order", "POST", `/dash/projects/${ids.jA1}/cos`, "superA", "Alpha Co", { amount: 5 });
+  await mustRefuse("Employee opening Projects", "GET", "/dash/projects", "emp", "Alpha Co", undefined);
+  await mustRefuse("Beta-only login opening an Alpha project", "GET", `/dash/projects/${ids.jA1}`, "betaOnly", "Alpha Co", undefined);
+  { const g = await ask("GET", `/dash/projects/${ids.jA1}`, "superA", "Alpha Co"); let p: any = null; try { p = JSON.parse(g.text).project; } catch { /* below */ }
+    if (!p) fail(`An A01 superintendent couldn't open the A01 project (${g.status})`);
+    else {
+      const a = await ask("PUT", `/dash/projects/${ids.jA1}`, "superA", "Alpha Co", { start: p.start, finish: p.finish, lengthFt: p.lengthFt, steps: p.steps.map((s: any) => ({ id: s.id, name: s.name, plannedFt: s.plannedFt, amount: 1 })), milestones: [{ name: "Tie-in", target: today }] });
+      if (a.status !== 200) fail(`An A01 superintendent couldn't save the A01 project's setup (${a.status}): ${a.text.slice(0, 120)}`);
+      const b = await ask("GET", `/dash/projects/${ids.jA1}`, "admin2", "Alpha Co"); if (!/246813\.57/.test(b.text)) fail("A superintendent's project save (no Money) changed or lost the step dollars");
+      if (!/Tie-in/.test(b.text)) fail("A superintendent's project save didn't keep its milestone");
+    } }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);
   const jobAfter = (await import("../src/db")).db.prepare("SELECT description FROM jobs WHERE id = ?").get(ids.jA1) as { description: string };

@@ -17,6 +17,7 @@ export type Rules = {
   entryWindow: (today: string, hour: number) => { from: string; to: string };
   entryOpen: (date: string, win: { from: string; to: string }) => boolean;
   TICKET_FORM: { g: string; when?: string; f: { k: string; l: string; t: string; req?: number; o?: [string, string][]; when?: string }[] }[];
+  ticketFor: (company: string | null | undefined) => boolean;
   ticketWhen: (when: string | undefined, v: Record<string, unknown>, staff: boolean) => boolean;
   ticketLines: (v: Record<string, unknown>) => { g: string; rows: [string, string][] }[];
   permitStage: (p: { status?: string; locate_no?: unknown; no_permit?: unknown; submitted?: unknown; issued?: unknown }) => "done" | "cancelled" | "locates" | "ready" | "need" | "city";

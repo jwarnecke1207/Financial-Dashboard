@@ -43,6 +43,7 @@ import { auditsRouter } from "./routes/audits";
 import { jsasRouter } from "./routes/jsas";
 import { boreLogsRouter } from "./routes/boreLogs";
 import { jobMapsRouter } from "./routes/jobMaps";
+import { projectsRouter } from "./routes/projects";
 import { invoicesRouter } from "./routes/invoices";
 import { leaksRouter } from "./routes/leaks";
 import { oqRouter } from "./routes/oq";
@@ -136,6 +137,7 @@ app.use("/dash/audits", requireAuth, auditsRouter);
 app.use("/dash/jsas", requireAuth, jsasRouter);
 app.use("/dash/invoices", requireAuth, requireMoney, invoicesRouter); // the owner's own invoice builder (only the logins in meta invoice_users)
 app.use("/dash/job-map", requireAuth, jobMapsRouter); // pipe routes and welds / tie-ins drawn on each job's map
+app.use("/dash/projects", requireAuth, projectsRouter); // Pipeline projects: footage by step, schedule, milestones, change orders (routes/projects.ts, 2026-11-17)
 app.use("/dash/bore-logs", requireAuth, boreLogsRouter); // the drilling team's bore logs (Poly Distribution)
 app.use("/dash/leaks", requireAuth, leaksRouter); // Atmos leak sheets to jobs (office)
 app.use("/dash/pin", requireAuth, pinsRouter); // page PINs: choose, type, the Architect resets (routes/pins.ts)
