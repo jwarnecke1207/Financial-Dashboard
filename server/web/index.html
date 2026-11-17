@@ -5495,6 +5495,7 @@ MODULES.push({
 const PM_STAGES = RULES.PERMIT_STAGES; // (the rulebook: the steps' words, also on a permit's PDF)
 const PM_STAGE_LABEL = Object.fromEntries(PM_STAGES);
 const pmStage = p => RULES.permitStage(p); // the rulebook (rules.js): the same steps as the server's
+const pmAreaKey = p => String(p.area || '').trim().toUpperCase() || '~'; // the Permits list's area headings (no area last)
 const pmLocOld = p => p.status === 'open' && !!p.locate_date && p.locate_date < addDays(TODAY, -14);
 const pmExp = p => p.status === 'open' && !!p.expires && p.expires <= addDays(TODAY, 14);
 const pmFlags = p => [p.rush && 'Expedite', pmExp(p) && (p.expires < TODAY ? 'Permit expired' : 'Permit expires soon'), pmLocOld(p) && pmStage(p) === 'ready' && 'Locate over 14 days old'].filter(Boolean);
@@ -5626,19 +5627,25 @@ MODULES.push({
     if (!this.d || !$('#pm-t')) return;
     this.drawRush(); this.drawNewReq();
     document.querySelectorAll('#body [data-pv]').forEach(b => b.classList.toggle('pri', b.dataset.pv === pq.view));
+    /* the area headings are for the people entering permits (Change on Permits, every area), not superintendents (the owner, 2026-11-17) */
+    const byArea = !!this.d.edit && !this.d.mine;
     const base = this.filtered(), cnt = new Map(); base.forEach(p => { const s = pmStage(p); cnt.set(s, (cnt.get(s) || 0) + 1); });
     $('#pm-stages').innerHTML = PM_STAGES.filter(([k]) => cnt.get(k)).map(([k, l]) => `<button class="btn sm${pq.stage === k ? ' pri' : ''}" data-pst="${k}">${l} <b>${cnt.get(k).toLocaleString()}</b></button>`).join('');
     const list = sortList(base.filter(p => !pq.stage || pmStage(p) === pq.stage), pq.sort, {
       area: p => p.area || '', address: p => (p.address || '').toLowerCase(), fcc: p => (p.fcc || '').toLowerCase(), req_date: p => p.req_date || '', locate_date: p => p.locate_date || '',
-      stage: p => PM_STAGES.findIndex(([k]) => k === pmStage(p)), permit: p => p.permit_no || '' }).sort((a, b) => (b.rush && b.status === 'open' ? 1 : 0) - (a.rush && a.status === 'open' ? 1 : 0));
+      stage: p => PM_STAGES.findIndex(([k]) => k === pmStage(p)), permit: p => p.permit_no || '' }).sort((a, b) => (b.rush && b.status === 'open' ? 1 : 0) - (a.rush && a.status === 'open' ? 1 : 0))
+      .sort((a, b) => !byArea ? 0 : (pq.sort?.key === 'area' && pq.sort.dir !== 'asc' ? -1 : 1) * ((x, y) => x < y ? -1 : x > y ? 1 : 0)(pmAreaKey(a), pmAreaKey(b))); // broken up by area (the owner, 2026-11-17: "the way that the bore logs are, but by area"); rush first and the chosen order inside each
     this.shown = list.slice(0, pq.shown); this.matching = list;
+    const arTot = new Map(); for (const p of list) { const k = pmAreaKey(p), t = arTot.get(k) || arTot.set(k, { n: 0, st: new Map(), rush: 0 }).get(k); t.n++; t.st.set(pmStage(p), (t.st.get(pmStage(p)) || 0) + 1); if (p.rush && p.status === 'open') t.rush++; }
+    const nCols = may('permits', 'edit') ? 11 : 10, areaRow = k => { const t = arTot.get(k);
+      return `<tr class="pm-ar"><td colspan="${nCols}" style="background:var(--panel2);padding-top:12px;border-top:2px solid var(--line)"><b>${k === '~' ? 'No area' : esc(k)}</b> <span class="small mute">· ${t.n.toLocaleString()} job${t.n === 1 ? '' : 's'}${t.rush ? ` · ⚡ ${t.rush} rush` : ''}${PM_STAGES.filter(([s0]) => t.st.get(s0)).map(([s0, l]) => ` · ${t.st.get(s0).toLocaleString()} ${esc(l.toLowerCase())}`).join('')}</span></td></tr>`; };
     $('#pm-count').textContent = `${list.length.toLocaleString()} job${list.length === 1 ? '' : 's'}`;
     const edit = may('permits', 'edit'), allSel = this.shown.length && this.shown.every(p => this.sel.has(p.id));
     const pill = (t, c) => `<span class="pill" style="${c === 'bad' ? 'color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent);border-color:transparent' : c === 'warn' ? 'color:var(--warn);background:color-mix(in srgb,var(--warn) 16%,transparent);border-color:transparent' : c === 'good' ? 'color:var(--good);background:color-mix(in srgb,var(--good) 14%,transparent);border-color:transparent' : ''}">${esc(t)}</span>`;
     const stageC = { need: 'warn', city: '', locates: 'warn', ready: 'good', done: 'good', cancelled: '' };
-    $('#pm-t').innerHTML = list.length ? `<table><thead><tr>${edit ? `<th style="width:28px"><input type="checkbox" data-pselall ${allSel ? 'checked' : ''} aria-label="Select all shown"></th>` : ''}${thSort(pq.sort, 'area', 'Area')}${thSort(pq.sort, 'address', 'Address')}${thSort(pq.sort, 'req_date', 'Came in')}<th>Type</th>${thSort(pq.sort, 'fcc', 'FCC')}${thSort(pq.sort, 'permit', 'Permit')}${thSort(pq.sort, 'locate_date', 'Locate')}${thSort(pq.sort, 'stage', 'Stage')}<th>Next</th><th>On the lineup</th></tr></thead><tbody>${this.shown.map(p => {
+    $('#pm-t').innerHTML = list.length ? `<table><thead><tr>${edit ? `<th style="width:28px"><input type="checkbox" data-pselall ${allSel ? 'checked' : ''} aria-label="Select all shown"></th>` : ''}${thSort(pq.sort, 'area', 'Area')}${thSort(pq.sort, 'address', 'Address')}${thSort(pq.sort, 'req_date', 'Came in')}<th>Type</th>${thSort(pq.sort, 'fcc', 'FCC')}${thSort(pq.sort, 'permit', 'Permit')}${thSort(pq.sort, 'locate_date', 'Locate')}${thSort(pq.sort, 'stage', 'Stage')}<th>Next</th><th>On the lineup</th></tr></thead><tbody>${this.shown.map((p, i) => {
       const st = pmStage(p), fl = pmFlags(p);
-      return `<tr class="click" data-pid="${p.id}">${edit ? `<td><input type="checkbox" data-psel="${p.id}" ${this.sel.has(p.id) ? 'checked' : ''} aria-label="Select ${esc(p.address)}"></td>` : ''}
+      return `${byArea && (i === 0 || pmAreaKey(this.shown[i - 1]) !== pmAreaKey(p)) ? areaRow(pmAreaKey(p)) : ''}<tr class="click" data-pid="${p.id}">${edit ? `<td><input type="checkbox" data-psel="${p.id}" ${this.sel.has(p.id) ? 'checked' : ''} aria-label="Select ${esc(p.address)}"></td>` : ''}
         <td class="mono">${esc(p.area || '')}${p.area_guess ? '<div class="small mute" title="Filled in from the city when the workbook was loaded. Saving the permit confirms it.">guessed</div>' : ''}</td>
         <td><div style="font-weight:600">${esc(p.address)}${p.nfiles ? ` <span class="small mute" title="${p.nfiles} attachment${p.nfiles === 1 ? '' : 's'}">📎${p.nfiles}</span>` : ''}</div><div class="small mute">${esc(p.city || '')}${p.leak_no ? ' · leak ' + esc(p.leak_no) : ''}${p.job_no ? ' · ' + esc(p.job_no) : ''}</div>${fl.length || (!p.reviewed && p.status === 'open') ? `<div style="margin-top:3px;display:flex;gap:4px;flex-wrap:wrap">${!p.reviewed && p.status === 'open' ? pill('New request', 'warn') : ''}${fl.map(f => pill(f, f === 'Expedite' ? 'warn' : 'bad')).join('')}</div>` : ''}</td>
         <td class="mono small">${pmMd(p.req_date)}</td>
