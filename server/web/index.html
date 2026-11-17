@@ -2472,7 +2472,7 @@ MODULES.push({
   mount(root) {
     if (may('jobs', 'edit')) {
       $('#head-actions').innerHTML = `${may('jobs', 'edit') && (S.unlimited || (dataCo() && !OWN_PAGES_CO.includes(S.company))) ? '<input type="file" id="leakf" accept=".pdf,application/pdf" hidden><button class="btn" id="leakb" title="Make jobs from Atmos leak sheets (a PDF, one leak per page)">Upload leak sheets</button> ' : ''}<button class="btn pri" id="newjob">+ New job</button>`;
-      $('#newjob').onclick = () => openJob(null);
+      $('#newjob').onclick = () => { if (allowedModules().includes('jobrequests') && may('jobrequests', 'edit') && !OWN_PAGES_CO.includes(S.company)) { jr.newJob = true; go('jobrequests'); } else openJob(null); }; // (the Job Requests form: the owner, 2026-11-17)
       if ($('#leakb')) { $('#leakb').onclick = () => $('#leakf').click(); $('#leakf').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) leakSheets(f); }; }
       if ($('#leakb')) pageDrop(root, { input: '#leakf', text: 'Drag Atmos leak sheets (a PDF) here to make jobs from them, or click to pick it', busy: 'Drop the leak sheets to read them' });
     }
@@ -6191,7 +6191,7 @@ MODULES.push({
 /* The owner, 2026-11-10: a job request form with drag and drop uploads. The office (full access + Change on Jobs) enters the job, or marks
    it Missing Info with what's missing: that stays as a chart at the top of the requester's Home and Job Requests page until they fix it and
    resend it. See server/src/routes/jobRequests.ts. */
-let jr = { show: '', q: '', open: 0 };
+let jr = { show: '', q: '', open: 0, newJob: false };
 const JR_ST = { new: ['With the office', 'var(--info)'], missing: ['Waiting on info', 'var(--bad)'], entered: ['Job entered', 'var(--good)'], cancelled: ['Cancelled', 'var(--mute)'] };
 /** where a request stands: Missing Info wins (the owner, 2026-11-10: an entered job waiting on info stays on the chart until the info comes in) */
 const jrStage = r => r.status === 'cancelled' ? 'cancelled' : r.needs_info ? 'missing' : r.status === 'new' ? 'new' : 'entered';
@@ -6585,7 +6585,7 @@ MODULES.push({
       <div class="tablewrap" id="jr-t" style="margin-top:10px"><div class="empty small">Loading…</div></div></div>
       <div class="card" id="jr-mc"><h2 style="margin:0">Waiting on info <span id="jr-mn"></span></h2><div class="small mute" id="jr-msub"></div>
       <div class="tablewrap" id="jr-mt" style="margin-top:10px"></div></div></div>`;
-    this.v = null; this.pending = [];
+    this.v = null; this.pending = []; this.fromJobs = jr.newJob; jr.newJob = false; if (this.fromJobs) this.formOpen = true; // (Jobs' + New job)
     $('#jr-q').oninput = debounce(e => { jr.q = e.target.value; this.drawList(); }, 200);
     $('#jr-show').onchange = e => { jr.show = e.target.value; this.drawList(); };
     root.onclick = e => {
@@ -6599,6 +6599,7 @@ MODULES.push({
     if (!$('#jr-t')) return;
     const d = this.d; if (!jr.show || jr.show === 'missing') jr.show = d.office ? 'new' : 'open'; // (waiting on info has its own table)
     this.drawForm(); this.drawList();
+    if (this.fromJobs && $('#jr-f')) { $('#jr-f [data-jf="address"]')?.focus({ preventScroll: true }); }
     if (jr.open) { const id = jr.open, fix = jr.fix; jr.open = 0; jr.fix = false; this.openReq(id, fix); }
   },
   /* ---- the fields of a request (the new-request form and Edit in a request) ---- */
@@ -6632,7 +6633,7 @@ MODULES.push({
       <div class="small mute" style="margin-top:4px">Fill in what you know and attach the paperwork (construction order, maps, prints, pictures). The office enters the job, or sends it back to you as Missing Info.</div></summary>
       <form id="jr-f" autocomplete="off" style="margin-top:12px">${this.fieldsHtml(this.v)}
       <div style="margin:0 0 6px">${jrDropHtml('jr-up', 'Construction orders, maps, prints, pictures, leak sheets: any kind of file. Leak sheets fill in the leak # and address.')}</div><div id="jr-pend" style="margin-bottom:12px"></div>
-      <div id="jr-msg" class="small" style="margin-bottom:8px"></div><button class="btn pri" type="submit" id="jr-send">Send to the office</button></form></details>`;
+      <div id="jr-msg" class="small" style="margin-bottom:8px"></div><button class="btn pri" type="submit" id="jr-send">${this.fromJobs && d.office ? 'Next: enter the job' : 'Send to the office'}</button></form></details>`;
     const f = $('#jr-f');
     $('#jr-det').ontoggle = e => { this.formOpen = e.target.open; };
     f.addEventListener('input', () => { this.v = this.readFields(f); });
@@ -6682,8 +6683,11 @@ MODULES.push({
       const body = L.map((l, i) => ({ fileId: l.file._id, pages: l.pages, leakNo: i ? l.leakNo : v.leak_no || l.leakNo, address: i ? l.address : v.address, city: i ? l.city : v.city, fcc: i ? l.fcc : v.fcc, info: i || (v.leak_no || '') === l.leakNo ? l.info : '', area: l.area }));
       try { split = (await api(`/dash/job-requests/${id}/leaks`, { method: 'POST', body: { leaks: body } })).ids.length; } catch (e) { toast(`Sent, but the leaks weren't split: ${e.message}. Open the request and press Read the leak sheets.`); }
     }
-    toast(bad ? `Sent, but ${bad} file${bad === 1 ? '' : 's'} didn't upload: open the request and add ${bad === 1 ? 'it' : 'them'} again` : split > 1 ? `Sent to the office: ${split} requests, one per leak` : 'Sent to the office');
+    const next = this.fromJobs && this.d.office;
+    if (next && !bad && split < 2) toast('Saved. Now give it its job #'); else toast(bad ? `Sent, but ${bad} file${bad === 1 ? '' : 's'} didn't upload: open the request and add ${bad === 1 ? 'it' : 'them'} again` : split > 1 ? `Sent to the office: ${split} requests, one per leak` : 'Sent to the office');
+    this.fromJobs = false;
     this.v = this.blank(); this.pending = []; this.formOpen = false; await this.load();
+    if (next) this.openReq(id, false, 'enter'); // (from Jobs' + New job: straight on to giving it its job #)
   },
   /* ---- the list ---- */
   drawList() {
@@ -6727,7 +6731,7 @@ MODULES.push({
     $('#jr-mt').querySelectorAll('[data-job]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); openJob(a.dataset.job); });
   },
   /* ---- one request (a drawer): details, files, history and what can be done with it ---- */
-  async openReq(id, fix) {
+  async openReq(id, fix, then) {
     let r; try { r = await api('/dash/job-requests/' + id); } catch (e) { return toast(e.message); }
     const me = this, d = this.d, [sl, sc] = JR_ST[jrStage(r)];
     const fld = (l, v) => v ? `<div><div class="small mute">${l}</div><div style="white-space:pre-wrap">${v}</div></div>` : '';
@@ -6858,6 +6862,7 @@ MODULES.push({
     });
     this.drawFiles($('#jr-files', dr), r, () => reload());
     if (fix && r.canEdit && r.needs_info) edit(true);
+    if (then === 'enter') act.querySelector('[data-jra="enter"]')?.click();
   },
   drawFiles(el, r, changed) {
     const files = r.files, can = r.canFiles, rmOk = can && r.status !== 'entered';
