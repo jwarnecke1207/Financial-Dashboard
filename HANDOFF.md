@@ -253,7 +253,8 @@ invoices.ts; each added once and logged)
 **Poly and Pipeline are built separately** (owner, 2026-11-17: they "do not share a lineup, jobs, or invoice format")
 - Inside Pipeline these Poly pieces are hidden (Poly, the other companies and All companies keep them; nothing deleted): Lineup, the Crew board
   (and Poly's lineup crews on Crews), Bore Logs, Invoices (Atmos Poly), the leak-sheet loader and Leak timing on Jobs, and the leak repair field
-  ticket on Time Entry (time on a Pipeline job never asks for it). Permits, Traffic Control and Permit/Job Requests stay in Pipeline for now.
+  ticket on Time Entry (time on a Pipeline job never asks for it). Permit Requests and Job Requests are hidden in Pipeline too (owner, 2026-11-17: "Pipeline guys don't request their own permits
+  and job numbers"; their Needs-your-attention lines and Home tiles go with them; + New job on Jobs shows only to Change on Jobs there). Permits and Traffic Control stay.
 - Still to build for Pipeline (owner's answers): its own lineup (crews by project/spread, equipment on each crew, where on the route by station,
   the day's work plan); job details (project manager, superintendent, customer rep/inspector, bid items with unit prices, location/county/permits);
   its invoices (percent complete, time and materials, lump-sum milestones).

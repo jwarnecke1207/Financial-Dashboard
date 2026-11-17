@@ -1168,7 +1168,8 @@ const NOT_ROLLED_OUT = new Set(); // pages built but hidden from everyone (empty
    or invoice format. We are going to have to build this different"): Poly's Lineup (by its D01-D06/DRL areas), the drilling team's Bore Logs and
    the Atmos Poly invoice builder, with every tile and piece that borrows them. Only hidden in Pipeline; Poly, the other companies and All companies
    keep them. Also off in Pipeline: the Crew board tab, the leak-sheet loader and Leak timing, and the leak field ticket (rulebook ticketFor). */
-const PIPE_CO = 'Pipeline', POLY_ONLY = new Set(['lineup', 'borelogs', 'invoices']);
+// requests, jobrequests (the owner, 2026-11-17): "Pipeline guys don't request their own permits and job numbers"
+const PIPE_CO = 'Pipeline', POLY_ONLY = new Set(['lineup', 'borelogs', 'invoices', 'requests', 'jobrequests']);
 const polyOff = page => S.company === PIPE_CO && POLY_ONLY.has(page);
 const may = (page, level = 'view') => { if (NOT_ROLLED_OUT.has(page) || polyOff(page)) return false; const P = S.previewing; if (P) { const v = P.pages[page]; return level === 'view' ? !!v : v === 'edit'; } const v = S.access?.pages?.[page]; return S.full || v === 'edit' || (level === 'view' && v === 'view'); };
 const PAGE_OF = { job: 'jobs', employee: 'employees', dupes: 'employees', customer: 'customers' };
@@ -2475,8 +2476,8 @@ MODULES.push({
   id: 'jobs', label: 'Jobs', title: 'Jobs', sub: 'Every job number with its hours, contact and notes.',
   mount(root) {
     if (may('jobs', 'edit')) {
-      $('#head-actions').innerHTML = `${may('jobs', 'edit') && S.company !== PIPE_CO && (S.unlimited || (dataCo() && !OWN_PAGES_CO.includes(S.company))) ? '<input type="file" id="leakf" accept=".pdf,application/pdf" hidden><button class="btn" id="leakb" title="Make jobs from Atmos leak sheets (a PDF, one leak per page)">Upload leak sheets</button> ' : ''}<button class="btn pri" id="newjob">+ New job</button>`;
-      $('#newjob').onclick = () => { if (allowedModules().includes('jobrequests') && may('jobrequests', 'edit') && !OWN_PAGES_CO.includes(S.company)) { jr.newJob = true; go('jobrequests'); } else openJob(null); }; // (the Job Requests form: the owner, 2026-11-17)
+      $('#head-actions').innerHTML = `${may('jobs', 'edit') && S.company !== PIPE_CO && (S.unlimited || (dataCo() && !OWN_PAGES_CO.includes(S.company))) ? '<input type="file" id="leakf" accept=".pdf,application/pdf" hidden><button class="btn" id="leakb" title="Make jobs from Atmos leak sheets (a PDF, one leak per page)">Upload leak sheets</button> ' : ''}${may('jobs', 'edit') || allowedModules().includes('jobrequests') ? '<button class="btn pri" id="newjob">+ New job</button>' : ''}`;
+      if ($('#newjob')) $('#newjob').onclick = () => { if (allowedModules().includes('jobrequests') && may('jobrequests', 'edit') && !OWN_PAGES_CO.includes(S.company)) { jr.newJob = true; go('jobrequests'); } else openJob(null); }; // (the Job Requests form: the owner, 2026-11-17)
       if ($('#leakb')) { $('#leakb').onclick = () => $('#leakf').click(); $('#leakf').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) leakSheets(f); }; }
       if ($('#leakb')) pageDrop(root, { input: '#leakf', text: 'Drag Atmos leak sheets (a PDF) here to make jobs from them, or click to pick it', busy: 'Drop the leak sheets to read them' });
     }
@@ -6558,7 +6559,8 @@ function attHomeBox() {
       <div style="flex:1;min-width:0"><div>${a.important ? '<span class="pill" style="background:var(--bad);color:#fff;border-color:var(--bad);margin-right:6px">Important</span>' : ''}<b>${esc(a.title)}</b></div>
         <div class="small mute">Announcement from ${esc(a.by || '')} · ${annWhen(a.at)}</div>${a.body ? `<div style="margin-top:4px">${annBodyHtml(a.body)}</div>` : ''}</div>
       <button class="btn sm pri" data-annok="${a.id}" style="flex:none">Got it</button></div>`).join('');
-    const all = d.items || [], tone = t => (t === 'bad' ? 'var(--bad)' : t === 'warn' ? 'var(--warn)' : 'var(--info)');
+    // (inside Pipeline, no lines for pages closed there: polyOff)
+    const all = (d.items || []).filter(i => !polyOff(ATT_PAGE[i.key] || i.go)), tone = t => (t === 'bad' ? 'var(--bad)' : t === 'warn' ? 'var(--warn)' : 'var(--info)');
     const items = all.filter(i => !i.hidden), nHid = all.length - items.length, shown = attShowHidden ? all : items;
     const pg = it => ATT_PAGE[it.key] || it.go;
     const where = it => { if (allowedModules().includes(pg(it))) return { here: true }; const co = MODULES.find(m => m.id === pg(it))?.cos?.[0]; return co && co !== S.company && COMPANIES.includes(co) ? { co } : {}; }; // (only a company they can open: a line given to them can be for a page they can't)
