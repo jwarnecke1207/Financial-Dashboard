@@ -16,7 +16,7 @@ import { HttpError, centralToday } from "../shared";
   Bids (the owner, 2026-11-10: "for the bid jobs, we are given job packets and a schedule of when the bids are due. Id like to create
   something for these guys that uses this kind of schedule"). Replaces the Bid Schedule workbook (Active / Submitted Jobs / Old tabs).
   - The board: bids by due date (this week, next week, later) and the pre-bids, with the workbook's columns: bid date and time, job name,
-    work, scope and prints in hand, location, Atmos project analyst, start / in-service, drill bid (Dakota...), estimator.
+    work, scope and prints in hand, location, Atmos project analyst, start / in-service, soil type (Dirt / Rock), materials provided (Yes = the customer supplies).
   - Each bid keeps its job packet (bid_files, dropped on it). Claude can read a packet (scope of work, prints) and fill in the bid:
     POST /read (files sent with the request, nothing kept) and POST /:id/read (the files already on the bid).
   - After it's turned in: our price, then won or lost with the low bidder and their price; a won bid becomes a job (its packet copied
@@ -60,6 +60,10 @@ db.exec(`
    workup_at / workup_by; set and taken off from the bid's panel, each in its history. */
 try { db.exec("ALTER TABLE bids ADD COLUMN workup_at TEXT"); } catch { /* there already */ }
 try { db.exec("ALTER TABLE bids ADD COLUMN workup_by TEXT"); } catch { /* there already */ }
+/* Soil type and Materials provided (the owner, 2026-11-17: in place of Drill bid and Estimator, which are no longer shown or typed; what was
+   saved in them stays in the table). soil: '' (not said), Dirt or Rock. materials: '' (not said), Y = the customer supplies the materials, N = we do. */
+try { db.exec("ALTER TABLE bids ADD COLUMN soil TEXT NOT NULL DEFAULT ''"); } catch { /* there already */ }
+try { db.exec("ALTER TABLE bids ADD COLUMN materials TEXT NOT NULL DEFAULT ''"); } catch { /* there already */ }
 
 /* Nothing from before 7/4/2025 (the owner, 2026-11-10: "anything before 7/4/2025 deleted. I dont need it and dont need a record of it. It was an
    accident"): the bids due before then, and the Old tab's rows with no date (all 2022-23), are erased for good once (their packet files, history
@@ -98,8 +102,8 @@ const STATUSES = ["open", "submitted", "won", "lost", "nobid"];
 const event = (id: number, by: string, what: string, note?: string | null) => db.prepare("INSERT INTO bid_events (bid_id, by, what, note) VALUES (?, ?, ?, ?)").run(id, by, what, note || null);
 const touch = (id: number, by: string) => db.prepare("UPDATE bids SET updated_by = ?, updated_at = datetime('now') WHERE id = ?").run(by, id);
 
-const COLS = `b.id, b.customer, b.name, b.work, b.location, b.analyst, b.estimator, b.project_no, b.bid_date, b.bid_time, b.bid_when, b.prebid_date, b.prebid_time,
-  b.prebid_place, b.prebid_by, b.has_scope, b.has_prints, b.dates, b.drill_bid, b.notes, b.highlights, b.status, b.amount, b.low_bidder, b.low_amount, b.result_note,
+const COLS = `b.id, b.customer, b.name, b.work, b.location, b.analyst, b.project_no, b.bid_date, b.bid_time, b.bid_when, b.prebid_date, b.prebid_time,
+  b.prebid_place, b.prebid_by, b.has_scope, b.has_prints, b.dates, b.soil, b.materials, b.notes, b.highlights, b.status, b.amount, b.low_bidder, b.low_amount, b.result_note,
   b.submitted_at, b.result_at, b.job_id, b.job_number, b.src, b.workup_at, b.workup_by, b.created_by, b.created_at, b.updated_by, b.updated_at,
   (SELECT COUNT(*) FROM bid_files f WHERE f.bid_id = b.id AND f.removed_at IS NULL) AS nfiles`;
 type Bid = { id: number; name: string; status: string; job_id: number | null; customer: string; location: string; work: string; project_no: string; analyst: string; amount: number | null };
@@ -110,12 +114,15 @@ function getBid(id: number) {
 }
 
 /** the fields a person can type on a bid */
-const FIELDS = ["customer", "name", "work", "location", "analyst", "estimator", "project_no", "bid_time", "bid_when", "prebid_time", "prebid_place", "prebid_by", "dates", "drill_bid", "notes", "highlights"] as const;
+const SOILS = ["Dirt", "Rock"];
+const FIELDS = ["customer", "name", "work", "location", "analyst", "project_no", "bid_time", "bid_when", "prebid_time", "prebid_place", "prebid_by", "dates", "notes", "highlights"] as const;
 function fields(b: Record<string, unknown>) {
   const o: Record<string, unknown> = {};
   for (const k of FIELDS) if (b[k] !== undefined) o[k] = k === "notes" || k === "highlights" || k === "work" ? text(b[k], k === "work" ? 600 : 4000) : str(b[k], k === "name" ? 150 : 120);
   for (const k of ["bid_date", "prebid_date"]) if (b[k] !== undefined) o[k] = isoDay(b[k]);
   for (const k of ["has_scope", "has_prints"]) if (b[k] !== undefined) o[k] = b[k] ? 1 : 0;
+  if (b.soil !== undefined) { const v = str(b.soil, 10); if (v && !SOILS.includes(v)) throw new HttpError(400, "Soil type is Dirt or Rock"); o.soil = v; }
+  if (b.materials !== undefined) { const v = str(b.materials, 1).toUpperCase(); if (v && v !== "Y" && v !== "N") throw new HttpError(400, "Materials provided is Yes or No"); o.materials = v; }
   if (o.name !== undefined && !o.name) throw new HttpError(400, "The bid needs a job name");
   return o;
 }
@@ -125,7 +132,7 @@ bidsRouter.get("/", handle((req) => {
   const w = who(req);
   const rows = db.prepare(`SELECT ${COLS} FROM bids b WHERE b.removed_at IS NULL ORDER BY COALESCE(b.bid_date, '9999') DESC, b.id DESC`).all();
   const list = (col: string) => (db.prepare(`SELECT ${col} AS v, COUNT(*) AS n FROM bids WHERE removed_at IS NULL AND TRIM(${col}) <> '' GROUP BY UPPER(TRIM(${col})) ORDER BY MAX(COALESCE(bid_date, '')) DESC LIMIT 60`).all() as { v: string }[]).map((r) => r.v.trim());
-  return { rows, edit: can(w, "bids", "edit"), makeJob: office(w), me: w.name, lists: { customer: list("customer"), analyst: list("analyst"), estimator: list("estimator"), drill_bid: list("drill_bid"), low_bidder: list("low_bidder"), location: list("location") } };
+  return { rows, edit: can(w, "bids", "edit"), makeJob: office(w), me: w.name, lists: { customer: list("customer"), analyst: list("analyst"), low_bidder: list("low_bidder"), location: list("location") } };
 }));
 
 /** Upcoming bids on one page, to print (open bids due from today on): see bidSchedulePdf.ts */

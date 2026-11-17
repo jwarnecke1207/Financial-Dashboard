@@ -6,13 +6,13 @@ import { addDays, LOGO } from "./shared";
 /*
   Upcoming bids on one page (the owner, 2026-11-10: "i just want a one page print out of upcoming bids"). Letter, landscape: the open bids
   due from today on, soonest first, in bands (this week, next week, later). Each row: due day and time (and the pre-bid), job and work,
-  scope / prints in hand, location, analyst, start / in service, drill bid, estimator. The type gets smaller to fit everything on the
+  scope / prints in hand, location, analyst, start / in service, soil type, materials provided (Yes = the customer supplies). The type gets smaller to fit everything on the
   page; if it still can't, the last line says how many more are on the dashboard.
 */
 const INK = "#14172b", MUTE = "#5b6170", LINE = "#d0d5dd", HEAD = "#1f2a44", BAND = "#dce4f2", RED = "#b42318", GREEN = "#1e7b3a", AMBER = "#9a5b00";
 export type BidRow = {
-  id: number; customer: string; name: string; work: string; location: string; analyst: string; estimator: string; bid_date: string | null; bid_time: string;
-  prebid_date: string | null; prebid_time: string; has_scope: number; has_prints: number; dates: string; drill_bid: string; status: string;
+  id: number; customer: string; name: string; work: string; location: string; analyst: string; bid_date: string | null; bid_time: string;
+  prebid_date: string | null; prebid_time: string; has_scope: number; has_prints: number; dates: string; soil: string; materials: string; status: string;
 };
 const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const md = (iso: string) => `${+iso.slice(5, 7)}/${+iso.slice(8, 10)}`;
@@ -33,13 +33,13 @@ export function bidSchedulePdf(rows: BidRow[], today: string, printedAt: string)
   const cols: Col[] = [
     { h: "Due", w: 84, bold: true, v: (b) => `${dayOf(b.bid_date!)} ${md(b.bid_date!)}`, sub: (b) => [b.bid_time, b.prebid_date && b.prebid_date >= today ? `Pre-bid ${dayOf(b.prebid_date)} ${md(b.prebid_date)}${b.prebid_time ? " " + b.prebid_time : ""}` : ""].filter(Boolean).join("\n"),
       color: (b) => (b.bid_date === today ? AMBER : undefined) },
-    { h: "Job", w: 236, bold: true, v: (b) => `${b.name}${b.customer && !/^atmos/i.test(b.customer) ? ` (${b.customer})` : ""}`, sub: (b) => b.work },
+    { h: "Job", w: 204, bold: true, v: (b) => `${b.name}${b.customer && !/^atmos/i.test(b.customer) ? ` (${b.customer})` : ""}`, sub: (b) => b.work },
     { h: "In hand", w: 62, v: (b) => [b.has_scope ? "Scope" : "No scope", b.has_prints ? "Prints" : "No prints"].join("\n"), color: (b) => (b.has_scope && b.has_prints ? GREEN : RED) },
     { h: "Location", w: 84, v: (b) => b.location },
     { h: "Analyst", w: 86, v: (b) => b.analyst },
     { h: "Start / in service", w: 80, v: (b) => b.dates },
-    { h: "Drill bid", w: 50, v: (b) => b.drill_bid },
-    { h: "Estimator", w: 50, v: (b) => b.estimator },
+    { h: "Soil", w: 40, v: (b) => b.soil },
+    { h: "Materials provided", w: 92, v: (b) => (b.materials === "Y" ? "Yes" : b.materials === "N" ? "No" : "") },
   ];
 
   /* the biggest type that fits everything on the page (down to 6.5 pt); past that, as many rows as fit */
