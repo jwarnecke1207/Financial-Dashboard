@@ -6,7 +6,7 @@ import { whoIs, can, unlimited, deniedMessage, PAGE_LABEL, Level, splitAreas, se
 import { hashPassword } from "../auth";
 import { uniqueUsername } from "../usernames";
 import { fuzzy } from "../fuzzy";
-import { HttpError } from "../shared";
+import { HttpError, centralToday } from "../shared";
 
 /*
   Admin-only import of a time export (Excel or CSV). Expected columns, any order, names not case sensitive:
@@ -655,7 +655,7 @@ importTimeRouter.post("/team", express.raw({ type: () => true, limit: "40mb" }),
   let updated = 0, added = 0, turnedOff = 0;
   const placeholder = hashPassword(crypto.randomBytes(24).toString("base64url"));
   const before = db.prepare("SELECT name, rank, subsidiary_id, active, start_date, external_id, areas, role, position, dismissed_at FROM users WHERE id = ?");
-  const dismissDate = db.prepare("UPDATE users SET dismissed_at = CASE WHEN active = 0 THEN COALESCE(dismissed_at, date('now')) ELSE NULL END WHERE id = ?");
+  const dismissDate = db.prepare("UPDATE users SET dismissed_at = CASE WHEN active = 0 THEN COALESCE(dismissed_at, ?) ELSE NULL END WHERE id = ?");
   const snap: { changed: { id: number; before: unknown; scope: unknown }[]; turnedOff: number[]; added: number[] } = { changed: [], turnedOff: [], added: [] };
   db.exec("BEGIN IMMEDIATE");
   try {
@@ -666,17 +666,17 @@ importTimeRouter.post("/team", express.raw({ type: () => true, limit: "40mb" }),
       const has = (k: string) => p.what.some((x) => kindOf(x) === k);
       upd.run(has("name") ? p.name || u.name : u.name, has("rank") ? p.rank || u.rank : u.rank, has("company") && !u.protectedLogin && p.sub != null ? p.sub : u.sub, has("status") && !u.protectedLogin && p.active != null ? p.active : u.active,
         has("start") ? p.start || u.start : u.start, has("areas") ? p.areas || u.areas || "" : u.areas || "", has("ext") && p.giveExt ? p.ext : u.ext, u.id); updated++;
-      dismissDate.run(u.id);
+      dismissDate.run(centralToday(), u.id);
       if (p.what.some((w) => w.startsWith("made a project"))) { db.prepare("DELETE FROM scopes WHERE user_id = ?").run(u.id); db.prepare("UPDATE users SET role = 'admin', position = 'PM' WHERE id = ?").run(u.id); }
     }
-    if (missing.length) { const off = db.prepare("UPDATE users SET active = 0 WHERE id = ?"); for (const m of missing) { off.run(m.u.id); dismissDate.run(m.u.id); snap.turnedOff.push(m.u.id); turnedOff++; } }
+    if (missing.length) { const off = db.prepare("UPDATE users SET active = 0 WHERE id = ?"); for (const m of missing) { off.run(m.u.id); dismissDate.run(centralToday(), m.u.id); snap.turnedOff.push(m.u.id); turnedOff++; } }
     if (addNew) {
       const ins = db.prepare("INSERT INTO users (name, username, password_hash, role, position, active, subsidiary_id, external_id, rank, start_date, areas) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
       const usernames = new Set<string>(); for (const u of db.prepare("SELECT username FROM users").all() as unknown as { username: string }[]) usernames.add(u.username);
       for (const p of fresh) {
         const username = uniqueUsername(p.name, usernames);
         const nid = Number(ins.run(p.name, username, placeholder, pmAdmin && p.pm ? "admin" : "employee", pmAdmin && p.pm ? "PM" : null, p.active === 0 ? 0 : 1, p.sub, p.ext || null, p.rank || null, p.start || null, p.areas || "").lastInsertRowid);
-        snap.added.push(nid); dismissDate.run(nid); added++;
+        snap.added.push(nid); dismissDate.run(centralToday(), nid); added++;
       }
     }
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_team_import', ?)").run(JSON.stringify({ at: new Date().toISOString(), by: req.user!.name, updated, added, turnedOff }));

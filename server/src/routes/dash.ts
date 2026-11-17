@@ -14,7 +14,7 @@ import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
 import { canInvoice, invoiceUsers } from "./invoices";
 import { canModels } from "./models";
 import { roleNotify, setRoleNotify } from "./attention";
-import { HttpError } from "../shared";
+import { HttpError, centralToday } from "../shared";
 import { ticketPdf } from "../ticketPdf";
 import { entrySnap, logEntryChanges } from "../entryChanges";
 import { addDocRoutes } from "../docFiles";
@@ -677,7 +677,7 @@ dashRouter.put("/employees/:id", wrap((req) => {
   if (typeof b.isn === "string") db.prepare("UPDATE users SET isn = ? WHERE id = ?").run(b.isn.replace(/\s+/g, " ").trim().slice(0, 40) || null, uid); // the OQs page's wins when it has one
   syncIsnQuiet("employee changed");
   if (!!was.active !== !!active) logAccess(c, uid, active ? "Back on as an employee (Employees page)" : "Dismissed (Employees page)", active ? "" : "their login is off too");
-  db.prepare("UPDATE users SET dismissed_at = CASE WHEN active = 0 THEN COALESCE(dismissed_at, date('now')) ELSE NULL END WHERE id = ?").run(uid);
+  db.prepare("UPDATE users SET dismissed_at = CASE WHEN active = 0 THEN COALESCE(dismissed_at, ?) ELSE NULL END WHERE id = ?").run(centralToday(), uid);
   // areas decide what a superintendent sees on the Lineup and Permits, so only an office login (every company) changes them
   if (b.areas !== undefined && c.kind === "admin") {
     const areas = splitAreas(Array.isArray(b.areas) ? b.areas.join(",") : b.areas).join(",");

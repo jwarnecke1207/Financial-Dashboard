@@ -59,7 +59,7 @@ All from this folder in PowerShell, on a PC with the SSH key.
 | Put a change live | `powershell -ExecutionPolicy Bypass -File .\azure\deploy.ps1` (builds, restarts, checks `/health`). Users get a "new version — Refresh" bar within 5 minutes. |
 | Check what's live | `curl https://bobcat-dashboard.southcentralus.cloudapp.azure.com/version` |
 | Set or change a setting/secret | `powershell -ExecutionPolicy Bypass -File .\azure\set-secret.ps1 NAME` (asks with the typing hidden) |
-| Restore a backup zip | `powershell -ExecutionPolicy Bypass -File .\azure\restore.ps1 "path\to\bobcat-dashboard-backup-....zip"` (moves the current data aside, never deletes; everyone signs in again) |
+| Restore a backup zip | `powershell -ExecutionPolicy Bypass -File .\azure\restore.ps1 "path\to\bobcat-dashboard-backup-....zip"` (moves the current data aside, never deletes; everyone signs in again). Uploaded files: a Backups-page zip brings its own; the nightly zip keeps the server's; add `-Files "path\to\Files"` to send up the nightly copy's Files folder (a new VM). Every deploy first copies the database to `/srv/bobcat/predeploy` (last 5 kept) |
 | SSH can't connect | Office IP changed: `az login`, then `.\azure\allow-my-ip.ps1` |
 | Look at the live database (read-only) | `ssh -i ~/.ssh/bobcat_azure bobcat@bobcat-dashboard.southcentralus.cloudapp.azure.com "sudo sqlite3 -readonly /srv/bobcat/data/timeentry.db 'SELECT ...'"` — never `SELECT *` on `users` (password hashes). |
 | Server logs | `ssh ... "sudo docker logs --tail 200 bobcat-app-1"` |

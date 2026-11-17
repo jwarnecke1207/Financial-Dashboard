@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { centralToday } from "./shared";
 
 /*
   Fleet hours and service (routes/fleet.ts). Tenna's Asset Hours List: each asset's hours now, year, make, model, the Tenna tracker on it
@@ -55,7 +56,7 @@ export const isHoursList = (rows: Row[]) => rows.length > 0 && "Fleet No." in ro
 
 /** Load an Asset Hours List (dry: only say what it would do). Assets not on Fleet yet are added. */
 export function importHours(rows: Row[], by: string, dry: boolean, file: string) {
-  const fm = file.match(/(\d{4})-(\d{2})-(\d{2})/), day = fm ? `${fm[1]}-${fm[2]}-${fm[3]}` : new Date().toISOString().slice(0, 10);
+  const fm = file.match(/(\d{4})-(\d{2})-(\d{2})/), day = fm ? `${fm[1]}-${fm[2]}-${fm[3]}` : centralToday();
   const byRef = new Map<string, Row[]>(); for (const r of rows) { const k = str(r["Fleet No."], 40); if (k) (byRef.get(k) ?? byRef.set(k, []).get(k)!).push(r); }
   // the same asset # twice: the row with the most hours
   const pick = new Map<string, Row>(), dupes: string[] = [];
@@ -284,7 +285,7 @@ export const isMilesReport = (rows: Row[]) => rows.length > 0 && "Asset Referenc
 const refOf = (name: string) => { const i = name.indexOf(" - "); return (i > 0 ? name.slice(0, i) : name).trim(); };
 const mdy = (v: unknown) => { const m = str(v).match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); return m ? `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}` : ""; };
 export function importMiles(rows: Row[], by: string, dry: boolean, file: string) {
-  const fm = file.match(/(\d{4})-(\d{2})-(\d{2})/), fallback = fm ? `${fm[1]}-${fm[2]}-${fm[3]}` : new Date().toISOString().slice(0, 10);
+  const fm = file.match(/(\d{4})-(\d{2})-(\d{2})/), fallback = fm ? `${fm[1]}-${fm[2]}-${fm[3]}` : centralToday();
   const pick = new Map<string, Row>();
   for (const r of rows) { const k = refOf(str(r["Asset Reference"], 160)); if (!k) continue; const o = pick.get(k); if (!o || (num(o["Mileage Reading"]) ?? -1) < (num(r["Mileage Reading"]) ?? -1)) pick.set(k, r); }
   const have = new Map((db.prepare("SELECT id, ref, miles FROM fleet_assets").all() as { id: number; ref: string; miles: number | null }[]).map((a) => [a.ref, a]));
@@ -342,7 +343,7 @@ export function setOfficeStatus(id: number, b: { status?: unknown; date?: unknow
   const before = a.office_status || (a.status ? `${a.status} (Tenna)` : "");
   db.exec("BEGIN");
   try {
-    if (st) db.prepare("UPDATE fleet_assets SET office_status = ?, office_status_at = ?, office_status_note = ?, office_status_by = ? WHERE id = ?").run(st, date || new Date().toISOString().slice(0, 10), note || null, by, id);
+    if (st) db.prepare("UPDATE fleet_assets SET office_status = ?, office_status_at = ?, office_status_note = ?, office_status_by = ? WHERE id = ?").run(st, date || centralToday(), note || null, by, id);
     else db.prepare("UPDATE fleet_assets SET office_status = NULL, office_status_at = NULL, office_status_note = NULL, office_status_by = NULL WHERE id = ?").run(id);
     db.prepare("INSERT INTO fleet_status_log (asset_id, before, after, date, note, by) VALUES (?, ?, ?, ?, ?, ?)").run(id, before || null, st || `${a.status || "blank"} (Tenna)`, date || null, note || null, by);
     db.exec("COMMIT");
@@ -381,7 +382,7 @@ export function setOfficeAssign(id: number, emp: unknown, by: string) {
     no = String(u.e); name = u.name;
   }
   const show = (n: string | null, nm: string | null, tn: string | null, tnm: string | null) => n == null ? `${tnm || tn || "nobody"} (Tenna)` : n === "-" ? "Nobody" : `${nm || ""} #${n}`;
-  db.prepare("UPDATE fleet_assets SET office_emp_no = ?, office_emp_name = ?, office_assign_at = ? WHERE id = ?").run(no, name, no ? new Date().toISOString().slice(0, 10) : null, id);
+  db.prepare("UPDATE fleet_assets SET office_emp_no = ?, office_emp_name = ?, office_assign_at = ? WHERE id = ?").run(no, name, no ? centralToday() : null, id);
   logChange(id, "assigned", show(a.office_emp_no, a.office_emp_name, a.emp_no, a.emp_name), show(no, name, a.emp_no, a.emp_name), by);
   return { ok: true };
 }
@@ -456,7 +457,7 @@ function pmPlan(r: Row) {
   };
 }
 export function importPm(rows: Row[], by: string, dry: boolean, file: string) {
-  const fm = file.match(/(\d{4})-(\d{2})-(\d{2})/), day = fm ? `${fm[1]}-${fm[2]}-${fm[3]}` : new Date().toISOString().slice(0, 10);
+  const fm = file.match(/(\d{4})-(\d{2})-(\d{2})/), day = fm ? `${fm[1]}-${fm[2]}-${fm[3]}` : centralToday();
   const plans = new Map<string, { ref: string; r: Row; p: ReturnType<typeof pmPlan> }>();
   for (const r of rows) { const ref = str(r["Fleet No."], 40), p = pmPlan(r); if (!ref || !p.title) continue; plans.set(ref + "|" + p.title, { ref, r, p }); }
   const have = new Set((db.prepare("SELECT ref FROM fleet_assets").all() as { ref: string }[]).map((a) => a.ref));
@@ -537,7 +538,7 @@ function woOf(r: Row) {
   };
 }
 export function importWo(rows: Row[], by: string, dry: boolean, file: string) {
-  const fm = file.match(/(\d{4})-(\d{2})-(\d{2})/), day = fm ? `${fm[1]}-${fm[2]}-${fm[3]}` : new Date().toISOString().slice(0, 10);
+  const fm = file.match(/(\d{4})-(\d{2})-(\d{2})/), day = fm ? `${fm[1]}-${fm[2]}-${fm[3]}` : centralToday();
   const wos = new Map<string, { ref: string; r: Row; w: ReturnType<typeof woOf> }>();
   for (const r of rows) { const ref = str(r["Fleet No."], 40), w = woOf(r); if (ref && w.no) wos.set(w.no, { ref, r, w }); }
   const have = new Set((db.prepare("SELECT ref FROM fleet_assets").all() as { ref: string }[]).map((a) => a.ref));

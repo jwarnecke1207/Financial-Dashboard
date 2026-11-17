@@ -13,7 +13,7 @@ import { db, dataDir } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Level, seesMoney } from "../access";
 import { addrKey, splitAddr, cityName } from "../addr";
 import { fuzzy } from "../fuzzy";
-import { HttpError, addDays } from "../shared";
+import { HttpError, addDays, centralToday } from "../shared";
 import { gmailConfirmed } from "./reports";
 
 /*
@@ -49,7 +49,7 @@ const who = (req: Request, level: Level = "view") => {
 
 const store = path.join(dataDir, "inbox"), jobStore = path.join(dataDir, "job-files");
 const MAX = 25 * 1024 * 1024;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => centralToday();
 const isIso = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const monday = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
 const money = (n: number) => "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

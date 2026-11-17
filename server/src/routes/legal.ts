@@ -3,7 +3,7 @@ import * as XLSX from "xlsx";
 import { db } from "../db";
 import { whoIs, isArchitect, canLegal, legalUsers, setLegalUsers, Who, can } from "../access";
 import { logAccess } from "../accessLog";
-import { HttpError } from "../shared";
+import { HttpError, centralToday } from "../shared";
 import { addDocRoutes, DocError } from "../docFiles";
 import { RULES } from "../rules";
 
@@ -69,7 +69,7 @@ const architect = (req: Request) => { const w = who(req); if (!isArchitect(w.id)
 const str = (v: unknown, n = 400) => { const s = String(v ?? "").trim(); return s ? s.slice(0, n) : null; };
 const ymd = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? "")) ? String(v) : null);
 const int = (v: unknown) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? Math.min(n, 9999) : 0; };
-const today = () => new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10); // (Central, near enough for a date)
+const today = centralToday; // (Central, daylight time too: the check-up, 2026-11-17)
 
 /* ---- companies and OSHA logs: each legal entity keeps its own 300 log. Bobcat Contracting, LLC is Pipeline + Poly Distribution. ---- */
 const SPECIAL = /^(fleet|safety|oqs|legal)$/i;

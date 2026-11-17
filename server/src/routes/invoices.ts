@@ -11,7 +11,7 @@ import { addrKey } from "../addr";
 import { norm, lev } from "../fuzzy";
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
-import { HttpError, LOGO } from "../shared";
+import { HttpError, LOGO, centralToday } from "../shared";
 
 /*
   Invoices (the owner asked 2026-11-06: "build something just for me to see... If i give you the rates that we charge and what is included
@@ -861,7 +861,7 @@ async function syncBilled(id: number, by: string): Promise<{ revenue: boolean; f
     const mon = (s: string) => { const x = new Date(s + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
     const plus = (s: string, n: number) => { const x = new Date(s + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
     if (/^\d{4}-\d{2}-\d{2}$/.test(d.from)) for (let wk = mon(d.from); wk <= (d.to || d.from) && weeks.length < 60; wk = plus(wk, 7)) if (hasTime.get(d.job, wk, plus(wk, 6))) weeks.push(wk);
-    const vals = [d.job, d.invoiceNo, d.invoiceDate || new Date().toISOString().slice(0, 10), total, (d.header.customer || "").split(/\r?\n/)[0].slice(0, 120), d.from, d.to, JSON.stringify(weeks)];
+    const vals = [d.job, d.invoiceNo, d.invoiceDate || centralToday(), total, (d.header.customer || "").split(/\r?\n/)[0].slice(0, 120), d.from, d.to, JSON.stringify(weeks)];
     if (row) db.prepare("UPDATE invoices SET job_number = ?, invoice_no = ?, invoice_date = ?, amount = ?, customer = ?, period_from = ?, period_to = ?, weeks = ?, removed_at = NULL WHERE id = ?").run(...vals, row.id);
     else db.prepare("INSERT INTO invoices (job_number, invoice_no, invoice_date, amount, customer, period_from, period_to, weeks, created_by, draft_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(...vals, by, id);
   } else if (row) db.prepare("UPDATE invoices SET removed_at = datetime('now') WHERE id = ? AND removed_at IS NULL").run(row.id);

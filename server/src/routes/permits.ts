@@ -12,7 +12,7 @@ import { lineupAreas, lineupSeen, lineupCityAreas } from "./lineup";
 import { addrKey, splitAddr, cityName, EXPIRY } from "../addr";
 import { fuzzy, lev } from "../fuzzy";
 import { mapsOn, permitPoints, geocodePermits, tilePass, DATED } from "../maps";
-import { HttpError } from "../shared";
+import { HttpError, centralToday } from "../shared";
 import { recordPdf, mdy } from "../recordPdf";
 import "../permitCo"; // in_co() / cur_co(): each company's own permits
 
@@ -270,7 +270,7 @@ permitsRouter.get("/export", (req, res) => {
     const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = HEADS.map(([k]) => ({ wch: k === "address" ? 34 : k === "notes" || k === "action" || k === "status_note" ? 30 : 13 }));
     XLSX.utils.book_append_sheet(wb, ws, "Permits");
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    res.setHeader("Content-Disposition", `attachment; filename=permits-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    res.setHeader("Content-Disposition", `attachment; filename=permits-${centralToday()}.xlsx`);
     res.send(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer);
   } catch (e) {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
@@ -349,7 +349,7 @@ function readTcp(rows: unknown[][], raws: Raw[], tab: string) {
   for (const r of rows.slice(hi + 1)) {
     const job = at(r, /^job #$/), loc = at(r, /^location/);
     if (!loc || /^dont delete$/i.test(job) || /formula/i.test(loc)) continue;
-    const ref = new Date().toISOString().slice(0, 10), area = (job.match(/-(D\d\d)-/i) || [])[1]?.toUpperCase() ?? "";
+    const ref = centralToday(), area = (job.match(/-(D\d\d)-/i) || [])[1]?.toUpperCase() ?? "";
     const f: Record<string, string> = { address: loc, job_no: job, tcp_closure: at(r, /^closure/), tcp_on: toIso(at(r, /^actual setup/) || at(r, /^scheduled setup/), ref), tcp_off: toIso(at(r, /^actual removal/), ref), contact: at(r, /^field contact/) };
     const note = at(r, /^notes/);
     const raw = toRaw(tab, TABS.length, "tcp", f, { area, list: "", rush: false }); raw.weak = true; if (note) raw.note.push(note); raw.f.tcp_drawn = "Yes"; raws.push(raw); n++;
@@ -477,7 +477,7 @@ permitsRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), 
   const { raws, perTab, fccInfo } = readWorkbook(wb);
   if (!raws.length) throw new HttpError(400, "No tabs with an Address column in that file");
   const fcc = fccNames(raws, fccInfo), seen = lineupSeen(), cityArea = lineupCityAreas(), existing = all(), jobs = cluster(raws, existing);
-  const today = new Date().toISOString().slice(0, 10), old = new Date(Date.now() - 90 * DAY).toISOString().slice(0, 10);
+  const today = centralToday(), old = new Date(Date.now() - 90 * DAY).toISOString().slice(0, 10);
   const plans = jobs.map((c) => ({ c, m: merge(c.rows, fcc, seen.get(c.key)?.area.toUpperCase() ?? "", cityArea) }));
   const fresh = plans.filter((p) => !p.c.db), again = plans.filter((p) => p.c.db);
   const count = (f: (p: (typeof plans)[number]) => boolean) => plans.filter(f).length;
@@ -556,7 +556,7 @@ permitsRouter.get("/search", handle((req) => {
 /** The Permits home screen: counts by stage, and the jobs that need something done (expedite, new requests, old locate tickets,
  *  permits about to expire, the ones assigned to you), in the areas this login sees. */
 export function permitSummary(w: Who) {
-  const A = areasOf(w), today = new Date().toISOString().slice(0, 10);
+  const A = areasOf(w), today = centralToday();
   const add = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const open = (db.prepare("SELECT id, area, list, kind, address, city, fcc, permit_no, submitted, issued, no_permit, locate_no, locate_date, expires, rush, reviewed, assignee, contact, action, req_date, req_by, req_at, need_by FROM permits WHERE in_co(subsidiary_id) AND status = 'open'").all() as unknown as Record<string, any>[])
     .filter((p) => !A || A.has(String(p.area).toUpperCase()));

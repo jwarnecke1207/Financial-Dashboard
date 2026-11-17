@@ -168,6 +168,10 @@ if (process.env.SEED_IMPORT === "1") {
    in the check-up, 2026-11-17: two of them made logins and full admins from a server setting, outside Logins and its history. Logins are
    made on the Logins page; per diem amounts on Payroll settings.) */
 
+/* A background job's promise that fails with nobody catching it would stop the whole server (Node's default); it's written to the log
+   instead, so one bad email, map lookup or phone notification can't take the dashboard down (the check-up, 2026-11-17). */
+process.on("unhandledRejection", (e) => { console.error("A background job failed (the server kept running):", e instanceof Error ? e.stack || e.message : e); });
+
 const PORT = Number(process.env.PORT) || 4000;
 export { app }; // the access tests read every address from it (test/access.test.ts)
 app.listen(PORT, "0.0.0.0", () => {

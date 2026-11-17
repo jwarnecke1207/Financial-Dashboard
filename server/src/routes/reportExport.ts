@@ -1,4 +1,5 @@
 import express, { Request, Response } from "express";
+import { centralToday } from "../shared";
 import fs from "fs";
 import archiver from "archiver";
 import { db } from "../db";
@@ -90,7 +91,7 @@ reportExportRouter.post("/ticket", requireAuth, express.json({ limit: "1mb" }), 
   const from = ymd(req.body?.from), to = ymd(req.body?.to);
   for (const [id, x] of waiting) if (Date.now() - x.at > 10 * 60e3) waiting.delete(id);
   const t = signTicket("reports", w.id, 5);
-  waiting.set(t.id, { uid: w.id, items, name: `Bobcat reports ${from && to ? (from === to ? from : `${from} to ${to}`) : new Date().toISOString().slice(0, 10)}`, at: Date.now() });
+  waiting.set(t.id, { uid: w.id, items, name: `Bobcat reports ${from && to ? (from === to ? from : `${from} to ${to}`) : centralToday()}`, at: Date.now() });
   res.json({ url: "/dash/report-export/zip?t=" + encodeURIComponent(t.token) });
 });
 

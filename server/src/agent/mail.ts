@@ -19,15 +19,28 @@ let running = false;
 async function check() {
   if (running) return; running = true;
   const client = new ImapFlow({ host: process.env.INBOX_IMAP_HOST || "imap.gmail.com", port: 993, secure: true, auth: { user, pass }, logger: false });
+  // a dropped connection is an 'error' event; with nobody listening Node stops the whole server (the check-up, 2026-11-17)
+  client.on("error", (e: Error) => { console.error("Inbox mail connection:", e?.message || e); mailState.lastError = `Gmail connection dropped: ${String(e?.message || e).slice(0, 200)}`; });
+  const skipped: string[] = [];
   try {
     await client.connect();
     const lock = await client.getMailboxLock("INBOX");
     try {
       const uids = (await client.search({ seen: false }, { uid: true })) || [];
       for (const uid of uids.slice(0, 50)) {
-        const m = await client.fetchOne(String(uid), { source: true }, { uid: true });
-        if (!m || !m.source) continue;
-        const mail = await simpleParser(m.source);
+        /* each email on its own (the check-up, 2026-11-17): one that can't be read is set aside (marked read and starred in Gmail, so it
+           stays findable) instead of stopping the check, where it was first in line again every 5 minutes and nothing after it was filed */
+        let mail: Awaited<ReturnType<typeof simpleParser>>;
+        try {
+          const m = await client.fetchOne(String(uid), { source: true }, { uid: true });
+          if (!m || !m.source) continue;
+          mail = await simpleParser(m.source);
+        } catch (e) {
+          console.error("Inbox: couldn't read an email; starred it in Gmail and went on:", (e as Error).message);
+          skipped.push((e as Error).message.slice(0, 80));
+          try { await client.messageFlagsAdd(String(uid), ["\\Seen", "\\Flagged"], { uid: true }); } catch { /* the connection itself is gone: the outer catch says so */ }
+          continue;
+        }
         // the sender's address and the topmost Authentication-Results (Gmail's own check of who really sent it): kept with each PDF too,
         // so a document only files by itself when it came from a listed sender Gmail confirmed (inbox.ts senderHold)
         const ar = mail.headers.get("authentication-results"), auth = String(Array.isArray(ar) ? ar[0] ?? "" : ar ?? "");
@@ -49,7 +62,7 @@ async function check() {
       }
     } finally { lock.release(); }
     await client.logout();
-    mailState.lastError = "";
+    mailState.lastError = skipped.length ? `${skipped.length} email${skipped.length === 1 ? "" : "s"} couldn't be read; ${skipped.length === 1 ? "it's" : "they're"} starred in Gmail (${skipped[0]})` : "";
   } catch (e) {
     /* say what Gmail said, in words (the user saw only "Command failed", 2026-11-09) */
     const x = e as Error & { authenticationFailed?: boolean; serverResponseCode?: string; response?: string; responseText?: string; code?: string };

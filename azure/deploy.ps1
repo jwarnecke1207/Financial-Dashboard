@@ -58,6 +58,16 @@ if ($LASTEXITCODE) { throw 'Copying to the VM failed (if the office internet add
 $remote = @'
 set -e
 cd /srv/bobcat
+# a copy of the database before the new version starts (its start-up changes run on live data; the check-up, 2026-11-17). The last 5
+# are kept in /srv/bobcat/predeploy. To go back: azure/restore.ps1 with a backup, or ask Claude to put a pre-deploy copy back.
+mkdir -p predeploy
+if [ -f data/timeentry.db ]; then
+  copy="predeploy/timeentry-$(date +%Y-%m-%d-%H%M%S).db"
+  sqlite3 data/timeentry.db ".backup '$copy'"
+  [ "$(sqlite3 "$copy" 'PRAGMA quick_check' | head -1)" = ok ] || { echo "The database copy before the deploy didn't check out; nothing was deployed"; exit 1; }
+  echo "Database copied first: /srv/bobcat/$copy ($(du -h "$copy" | cut -f1))"
+  ls -1t predeploy/timeentry-*.db | tail -n +6 | xargs -r rm -f
+fi
 rm -rf app.new && mkdir app.new && tar -xzf /tmp/bobcat-deploy.tgz -C app.new
 rm -rf app.old && { [ -d app ] && mv app app.old || true; } && mv app.new app
 cd app

@@ -1,7 +1,7 @@
 import { db } from "./db";
 import { Who, splitAreas, unlimited } from "./access";
 import { taskData } from "./oqIsn";
-import { addDays } from "./shared";
+import { addDays, centralToday } from "./shared";
 import { RULES } from "./rules";
 
 /*
@@ -111,7 +111,7 @@ export function myPeople(w: Who, areasOf: (w: Who) => Set<string>, crewOf: (uid:
 }
 /** OQs running out (next 7 days) or run out (last 30 days) for the people this login is over */
 export function oqDueFor(w: Who, areasOf: (w: Who) => Set<string>, crewOf: (uid: number) => { id: number }[], given = false): { who: "crew" | "areas" | "both"; people: Due[] } {
-  const d = load(), today = new Date().toISOString().slice(0, 10), from = addDays(today, -30), to = addDays(today, 7);
+  const d = load(), today = centralToday(), from = addDays(today, -30), to = addDays(today, 7);
   const me = myPeople(w, areasOf, crewOf, given), out: Due[] = [], seen = new Set<number>();
   for (const p of d.people) {
     if (!p.uid || !p.active || p.uid === w.id || seen.has(p.uid) || (!p.in_sheet && !p.isnOnly)) continue;

@@ -11,7 +11,7 @@ import { addDocRoutes, DocError } from "../docFiles";
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
 import { canInvoice, billedBoreLogs } from "./invoices";
-import { LOGO } from "../shared";
+import { LOGO, centralToday } from "../shared";
 
 /*
   Bore Logs (the user asked 2026-11-06: "We have a drilling team that inputs logs formatted like this. On Poly Distribution, I would like an
@@ -230,7 +230,7 @@ boreLogsRouter.post("/:id(\\d+)/status", express.json(), handle((req) => {
     if (cur.status !== "submitted" && cur.status !== "approved") throw new DocError(409, "Only a submitted bore log can be sent back");
     const why = String(req.body?.note ?? "").replace(/\s+/g, " ").trim().slice(0, 500);
     db.prepare("UPDATE bore_logs SET status = 'draft', submitted_by = NULL, submitted_at = NULL, approved_by = NULL, approved_at = NULL, sent_back = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(`Sent back by ${w.name} on ${new Date().toISOString().slice(0, 10)}${why ? ": " + why : ""}`, w.name, id);
+      .run(`Sent back by ${w.name} on ${centralToday()}${why ? ": " + why : ""}`, w.name, id);
     fileBoreLogSoon(id, w.name);
     return { ok: true };
   }

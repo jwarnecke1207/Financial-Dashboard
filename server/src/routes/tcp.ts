@@ -4,7 +4,7 @@ import { db } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who, jobAllowed } from "../access";
 import { lineupAreas } from "./lineup";
 import { addrKey, splitAddr } from "../addr";
-import { HttpError } from "../shared";
+import { HttpError, centralToday } from "../shared";
 import { addDocRoutes } from "../docFiles";
 
 /*
@@ -89,7 +89,7 @@ const str = (v: unknown, n = 200) => (v == null ? "" : String(v)).replace(/\s+/g
 const isIso = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 const two = (n: number) => String(n).padStart(2, "0");
 /** the Central date (the office's day) */
-const today = () => new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10);
+const today = centralToday; // (Central, daylight time too: the check-up, 2026-11-17)
 const day = (v: unknown) => { const s = str(v, 10); return isIso(s) ? s : ""; };
 /** a cell to a date: an Excel date number, 10/27/2026, 2026-10-27 */
 function cellDate(v: unknown): string {

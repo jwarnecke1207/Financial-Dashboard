@@ -233,6 +233,9 @@ the technical background for working on the code.
   fallback (full access = Architect) applies only before anyone was ever made the Architect. Inside OQs, Jobs and Employees are view only.
 - Sign-in answers (check-up, 2026-11-17): a made-up username and a wrong password get the same words and the same bcrypt time; 30 wrong
   passwords in 15 minutes from one address (the last X-Forwarded-For entry, Caddy's) make that address wait (routes/auth.ts `ipBlocked`).
+- "Today" on the server is `centralToday()` (shared.ts), never the UTC ISO date, a fixed hour shift or SQLite date('now') (the check-up, 2026-11-17;
+  test/rules.test.ts fails on them). Background jobs: an unhandled promise rejection is logged, not fatal (index.ts); the mail checker
+  listens for connection errors and stars an email it can't read instead of stopping (agent/mail.ts).
 - Spreadsheet downloads: every CSV cell goes through `csvCell()` (index.html, next to `saveBlob`), which defuses cells starting with = + - @.
 - Background jobs (Document Inbox mail, phone notifications, payroll checker, geocoder) start only on the REAL server: `src/primary.ts`
   asks the public address (`/health/self`) for this process's random id; a restored copy hears the live server's id and stays quiet

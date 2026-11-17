@@ -7,7 +7,7 @@ import { whoIs, can, unlimited, deniedMessage, Who, jobAllowed } from "../access
 import { addDocRoutes, DocError } from "../docFiles";
 import { lineupAreas } from "./lineup";
 import { logAccess } from "../accessLog";
-import { HttpError } from "../shared";
+import { HttpError, centralToday } from "../shared";
 import { addrKey, splitAddr, cityName } from "../addr";
 import { PDFDocument } from "pdf-lib";
 import { readLeakSheets, fccOf, notesOf, areaInfo, Leak } from "./leaks";
@@ -287,7 +287,7 @@ jobRequestsRouter.post("/:id(\\d+)/enter", express.json(), handle((req) => {
     if (!job) {
       const lk = r as unknown as { leak_no: string; leak_info: string | null }, notes = lk.leak_info || (lk.leak_no ? `Leak ${lk.leak_no}` : null); // (a leak: its details, like a job made from the leak sheets)
       const id = Number(db.prepare("INSERT INTO jobs (job_number, description, active, subsidiary_id, contract, contact, afe, status, opened, notes) VALUES (?, ?, 1, ?, ?, ?, ?, 'open', ?, ?)")
-        .run(num, str(b.desc, 300) || `${r.address}${r.city ? ` - ${r.city}` : ""}`, r.subsidiary_id, str(b.contract, 80) || null, str(b.contact, 80) || null, str(b.afe, 80) || null, new Date().toISOString().slice(0, 10), notes).lastInsertRowid);
+        .run(num, str(b.desc, 300) || `${r.address}${r.city ? ` - ${r.city}` : ""}`, r.subsidiary_id, str(b.contract, 80) || null, str(b.contact, 80) || null, str(b.afe, 80) || null, centralToday(), notes).lastInsertRowid);
       job = { id, subsidiary_id: r.subsidiary_id };
     }
     copied = copyFiles(r, job.id, w.name, made);

@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { centralToday } from "./shared";
 import { db } from "./db";
 import { signClaims, readClaims } from "./auth";
 import { addrKey } from "./addr";
@@ -102,7 +103,7 @@ function recentJobs() {
 }
 
 /* Today's lineup (Central time): each crew with a street address, where it's working today. */
-export const centralToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+export { centralToday }; // (now in shared.ts)
 type Crew = { lv?: string; foreman?: string; job?: string; address?: string; city?: string; type?: string };
 export function lineupCrews(date = centralToday()) {
   const out: { area: string; lv: string; foreman: string; job: string; address: string; city: string; type: string; key: string }[] = [];

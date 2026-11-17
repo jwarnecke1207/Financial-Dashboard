@@ -7,7 +7,7 @@ import { db, dataDir } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who, seesMoney } from "../access";
 import { fuzzy } from "../fuzzy";
 import { isHoursList, importHours, hoursData, setInterval_, assetHours, addService, removeService, HoursError, isIdleReport, importIdle, idleData, setFuelPrice, isFuelReport, importFuel, fuelData, isMilesReport, importMiles, assetMiles, removePeriod, isPmReport, importPm, isWoReport, importWo, assetWos, setOfficeStatus, statusLog, EMP_NO_SQL, setOfficeYard, setOfficeAssign, fleetPeople } from "../fleetHours";
-import { HttpError } from "../shared";
+import { HttpError, centralToday } from "../shared";
 
 /*
   Fleet assets (the Fleet company's page), loaded from Tenna exports until Tenna's API is connected. Two reports are read:
@@ -141,7 +141,7 @@ export function loadTennaReport(buf: unknown, file: string, by: string, dry: boo
     const ref = refOf(str(r["Asset Reference"])), t = docTitle(r["Registration Title"]), e = when(r["Expiration Date (CST)"]).slice(0, 10), k = ref + "|" + t;
     if (t && e && (!docs.has(k) || docs.get(k)!.expires < e)) docs.set(k, { title: t, expires: e }); // the same document twice: the later date
   }
-  const today = now.slice(0, 10), in30 = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), titles = new Map<string, number>();
+  const today = centralToday(), in30 = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10), titles = new Map<string, number>();
   for (const d of docs.values()) titles.set(d.title, (titles.get(d.title) ?? 0) + 1);
   Object.assign(summary, { documents: docs.size, expired: [...docs.values()].filter((d) => d.expires < today).length, due30: [...docs.values()].filter((d) => d.expires >= today && d.expires <= in30).length, titles: [...titles].sort((a, b) => b[1] - a[1]) });
   if (dry) return { dry: true, ...summary };

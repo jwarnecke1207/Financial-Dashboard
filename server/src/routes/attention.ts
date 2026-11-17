@@ -14,7 +14,7 @@ import { isBoreApprover } from "./boreLogs";
 import { lineupAreas } from "./lineup";
 import { crewOf } from "./oq";
 import { oqDueFor, isSuperRole, isForemanRole } from "../oqDue";
-import { addDays } from "../shared";
+import { addDays, centralToday } from "../shared";
 import { reportsWaiting, mayReports } from "../agent/reports";
 import "../permitCo"; // in_co(): the page's company (mounted behind permitCoScope)
 
@@ -113,7 +113,7 @@ export function newJobsFor(w: Who) {
   return rows.map((r) => ({ ...r, area: jobArea(r.no) })).filter((r) => !A || A.has(r.area));
 }
 const offFor = (w: Who) => { if (!w.full) return new Set<string>(); try { const v = JSON.parse((db.prepare("SELECT att_off AS v FROM users WHERE id = ?").get(w.id) as { v: string | null } | undefined)?.v || "[]"); return new Set<string>(Array.isArray(v) ? v.map(String) : []); } catch { return new Set<string>(); } };
-const iso = () => new Date().toISOString().slice(0, 10);
+const iso = () => centralToday();
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 const fmt = (d: string) => { const [y, m, dd] = d.split("-"); return `${+m}/${+dd}`; };
 

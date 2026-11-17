@@ -4,7 +4,7 @@ import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { lineupAreas } from "./lineup";
 import { permitFileCounts } from "./permits";
 import { addrKey, splitAddr, cityName } from "../addr";
-import { HttpError } from "../shared";
+import { HttpError, centralToday } from "../shared";
 
 /*
   Permit requests: the page where superintendents send in addresses that need a permit. Each address becomes a permit on the
@@ -29,7 +29,7 @@ const who = (req: Request, edit = false): Who => {
 };
 const str = (v: unknown, n = 200) => (v == null ? "" : String(v)).replace(/\s+/g, " ").trim().slice(0, n);
 const isIso = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => centralToday();
 export const REQUEST_TYPES = ["Leak", "Cathodic Protection", "Copper Service", "Valve Maintenance", "Line Verification", "Replace/Retire", "Bore", "Other"];
 
 /** What a superintendent sees of a permit: where it stands, not the office's notes. */

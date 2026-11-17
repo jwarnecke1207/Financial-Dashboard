@@ -3,7 +3,7 @@ import * as XLSX from "xlsx";
 import { db, jobArea } from "../db";
 import { isForemanRole } from "../oqDue";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
-import { HttpError, addDays } from "../shared";
+import { HttpError, addDays, centralToday } from "../shared";
 import { matchName, matchPool, weekLineupCrews } from "./crewLineup";
 import { lineupAreas } from "./lineup";
 import { logAccess } from "../accessLog";
@@ -64,7 +64,7 @@ const crewName = (c: CrewRow | undefined) => (c ? `${c.area} ${c.label}`.trim() 
 const AREA_ORDER = (a: string) => { const m = /^D(\d+)$/i.exec(a); return m ? `0${m[1].padStart(3, "0")}` : `1${a}`; };
 
 /** the current Monday (Central time is close enough for picking the week) */
-const monday = () => { const d = new Date(Date.now() - 6 * 3600e3), k = (d.getUTCDay() + 6) % 7; return addDays(d.toISOString().slice(0, 10), -k); };
+const monday = () => { const t = centralToday(), k = (new Date(t + "T00:00:00Z").getUTCDay() + 6) % 7; return addDays(t, -k); }; // (Central, daylight time too: the check-up, 2026-11-17)
 
 /* People let go come off the board by themselves (the owner, 2026-11-13: "drop fired people automatically"): someone dismissed on Employees
    (users.active = 0) is taken off their crew, kept as a move that can be put back if they come back. */

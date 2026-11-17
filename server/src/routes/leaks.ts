@@ -9,7 +9,7 @@ import { whoIs, can, unlimited, allAreas, Who, jobAllowed } from "../access";
 import { addrKey, cityName } from "../addr";
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
-import { HttpError } from "../shared";
+import { HttpError, centralToday } from "../shared";
 // pdf-parse's index runs a self-test when loaded directly; its library file doesn't
 const pdfParse = require("pdf-parse/lib/pdf-parse.js") as (buf: Buffer, o?: { pagerender?: (p: any) => Promise<string> }) => Promise<{ numpages: number; text: string }>;
 
@@ -282,7 +282,7 @@ leaksRouter.post("/create", express.json({ limit: "2mb" }), handle(async (req) =
     const idx = r.pages.filter((i: number) => i < src.getPageCount()); if (!idx.length) return null;
     const out = await PDFDocument.create(); (await out.copyPages(src, idx)).forEach((p) => out.addPage(p)); return Buffer.from(await out.save());
   }));
-  const made: string[] = [], permits: { job: string; id: number; added: boolean }[] = [], filesDir = path.join(dataDir, "job-files"), today = new Date().toISOString().slice(0, 10);
+  const made: string[] = [], permits: { job: string; id: number; added: boolean }[] = [], filesDir = path.join(dataDir, "job-files"), today = centralToday();
   const findPermit = db.prepare("SELECT id, job_no, leak_no, notes FROM permits WHERE key = ? AND status = 'open' AND subsidiary_id = ? ORDER BY id DESC LIMIT 1"); // that company's (permitCo.ts)
   db.exec("BEGIN");
   try {

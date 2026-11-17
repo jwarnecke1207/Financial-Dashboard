@@ -4,7 +4,7 @@ import { db } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { addrKey, cityName } from "../addr";
 import { mapsOn, lineupPoints, geocodePermits, tilePass } from "../maps";
-import { HttpError, addDays } from "../shared";
+import { HttpError, addDays, centralToday } from "../shared";
 
 /*
   The daily lineup (what the "Distribution Lineup" workbook held). Each day has area sections (D01, D02... with the area's
@@ -492,20 +492,20 @@ const phonesAll = () => Object.fromEntries((db.prepare("SELECT who, phone FROM l
 
 /** A login's areas for other pages (Permits): its job codes, plus the areas it was listed as a superintendent on in the last 30 days. */
 export function lineupAreas(w: Who): Set<string> {
-  const rows = db.prepare("SELECT area, supers FROM lineup_sections WHERE date >= ?").all(addDays(new Date().toISOString().slice(0, 10), -30)) as unknown as { area: string; supers: string }[];
+  const rows = db.prepare("SELECT area, supers FROM lineup_sections WHERE date >= ?").all(addDays(centralToday(), -30)) as unknown as { area: string; supers: string }[];
   return new Set([...w.codes.map((c) => c.toUpperCase()), ...w.areas, ...rows.filter((r) => r.area && (JSON.parse(r.supers) as Super[]).some((p) => isMe(w, p))).map((r) => r.area.toUpperCase())]);
 }
 /** Where each address was last on the lineup (last 90 days): the day, the crew and its area, by street address. */
 export function lineupSeen(): Map<string, { date: string; lv: string; foreman: string; area: string }> {
   const out = new Map<string, { date: string; lv: string; foreman: string; area: string }>();
-  const rows = db.prepare("SELECT date, area, crews FROM lineup_sections WHERE date >= ? ORDER BY date").all(addDays(new Date().toISOString().slice(0, 10), -90)) as unknown as { date: string; area: string; crews: string }[];
+  const rows = db.prepare("SELECT date, area, crews FROM lineup_sections WHERE date >= ? ORDER BY date").all(addDays(centralToday(), -90)) as unknown as { date: string; area: string; crews: string }[];
   for (const r of rows) for (const c of JSON.parse(r.crews) as Crew[]) { const k = addrKey(c.address); if (k && /\d/.test(k)) out.set(k, { date: r.date, lv: c.lv, foreman: c.foreman, area: r.area }); }
   return out;
 }
 /** The area a city's crews are nearly always in on the lineup (at least 3 crews, 75% of them in one area), by city name. */
 export function lineupCityAreas(): Map<string, string> {
   const by = new Map<string, Map<string, number>>();
-  for (const r of db.prepare("SELECT area, crews FROM lineup_sections WHERE area <> '' AND date >= ?").all(addDays(new Date().toISOString().slice(0, 10), -180)) as unknown as { area: string; crews: string }[])
+  for (const r of db.prepare("SELECT area, crews FROM lineup_sections WHERE area <> '' AND date >= ?").all(addDays(centralToday(), -180)) as unknown as { area: string; crews: string }[])
     for (const c of JSON.parse(r.crews) as Crew[]) { const k = cityName(c.city).toLowerCase(); if (!k) continue; const m = by.get(k) ?? by.set(k, new Map()).get(k)!; m.set(r.area.toUpperCase(), (m.get(r.area.toUpperCase()) ?? 0) + 1); }
   const out = new Map<string, string>();
   for (const [c, m] of by) { const tot = [...m.values()].reduce((a, b) => a + b, 0), [a, n] = [...m].sort((x, y) => y[1] - x[1])[0]; if (tot >= 3 && n / tot >= 0.75) out.set(c, a); }

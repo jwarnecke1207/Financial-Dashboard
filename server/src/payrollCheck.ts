@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
 import { db, jobArea } from "./db";
 import { weekData, areaWeek, monday, areasWithTime } from "./routes/approval";
-import { addDays } from "./shared";
+import { addDays, centralToday } from "./shared";
 
 /*
   The payroll week checker (the owner, 2026-11-11: "start on the payroll week checker"): before a superintendent approves an area's week,
@@ -114,7 +114,7 @@ async function readNotes(area: string, week: string, wd: ReturnType<typeof weekD
 /** Last week and this week so far, every area with time */
 export async function checkAllNotes() {
   if (!process.env.ANTHROPIC_API_KEY) return { read: 0 };
-  const today = new Date().toISOString().slice(0, 10); let read = 0;
+  const today = centralToday(); let read = 0;
   for (const week of [monday(addDays(today, -7)), monday(today)]) {
     const wd = weekData(week);
     for (const a of areasWithTime(week)) { try { if (await readNotes(a, week, wd)) read++; } catch (e) { console.error(`Payroll notes ${a} ${week}:`, (e as Error).message); } }

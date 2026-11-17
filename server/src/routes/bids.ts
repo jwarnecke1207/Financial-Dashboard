@@ -10,7 +10,7 @@ import { db, dataDir } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { addDocRoutes, DocError } from "../docFiles";
 import { bidSchedulePdf, BidRow } from "../bidSchedulePdf";
-import { HttpError } from "../shared";
+import { HttpError, centralToday } from "../shared";
 
 /*
   Bids (the owner, 2026-11-10: "for the bid jobs, we are given job packets and a schedule of when the bids are due. Id like to create
@@ -237,7 +237,7 @@ bidsRouter.post("/:id(\\d+)/job", express.json(), handle((req) => {
   const made: string[] = []; let copied = 0;
   try {
     if (!job) job = { id: Number(db.prepare("INSERT INTO jobs (job_number, description, active, subsidiary_id, contract, contact, afe, status, opened) VALUES (?, ?, 1, ?, ?, ?, ?, 'open', ?)")
-      .run(num, str(x.desc, 300) || `BID - ${b.name}`, sid, str(x.contract, 80) || null, str(x.contact, 80) || null, str(x.afe, 80) || null, new Date().toISOString().slice(0, 10)).lastInsertRowid) };
+      .run(num, str(x.desc, 300) || `BID - ${b.name}`, sid, str(x.contract, 80) || null, str(x.contact, 80) || null, str(x.afe, 80) || null, centralToday()).lastInsertRowid) };
     copied = copyFiles(b, job.id, w.name, made);
     db.prepare("UPDATE bids SET status = 'won', low_bidder = CASE WHEN low_bidder = '' THEN 'Bobcat' ELSE low_bidder END, result_at = COALESCE(result_at, datetime('now')), job_id = ?, job_number = ? WHERE id = ?").run(job.id, num, b.id);
     touch(b.id, w.name); event(b.id, w.name, x.link === true ? `Put on existing job ${num}` : `Made job ${num}`, copied ? `${copied} packet file${copied === 1 ? "" : "s"} copied to the job's Files` : null);

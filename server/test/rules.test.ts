@@ -98,5 +98,18 @@ same([RULES.oshaGap({ treatments: ["sutures"], classification: "first_aid" }), R
 // the Safety review on incident reports (Legal step 3, the owner 2026-11-16): fault and DOT are fixed choices
 same([RULES.INC_REVIEW.fault, RULES.INC_REVIEW.dot], [["At-fault", "Non-fault", "Contributory", "Not established", "Not applicable"], ["No", "Yes", "Potential"]], "Safety review: fault and DOT choices");
 
+/* ---- 4. today is Central time (the check-up, 2026-11-17): the server's clock is UTC, so these were TOMORROW from 6 or 7 PM Central on
+   (a fixed 6-hour shift is an hour off in summer). "Today" on the server is shared.ts centralToday(). ---- */
+{
+  const walk = (d: string): string[] => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : e.name.endsWith(".ts") ? [path.join(d, e.name)] : []);
+  const BAD: [RegExp, string][] = [[/new Date\(\)\.toISOString\(\)\.slice\(0, ?10\)/, "UTC date used as today"], [/Date\.now\(\) - [56] \* 3600e3/, "a fixed 5/6-hour shift used as Central time"], [/date\('now'\)/i, "SQLite's UTC date('now') used as today"]];
+  for (const f of walk(path.join(root, "src"))) fs.readFileSync(f, "utf8").split("\n").forEach((line, i) => {
+    for (const [re, why] of BAD) if (re.test(line)) fail(`${path.relative(root, f)}:${i + 1}: ${why}; use centralToday() from shared.ts`);
+  });
+  // and the helper itself: 11:30 PM Central on June 30 (daylight time) and on Dec 31 is still that day
+  const ct = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(iso));
+  same([ct("2026-07-01T04:30:00Z"), ct("2027-01-01T05:30:00Z"), ct("2026-07-01T05:30:00Z")], ["2026-06-30", "2026-12-31", "2026-07-01"], "Central today, evenings and daylight time");
+}
+
 if (fails.length) { console.log(`The rulebook test found ${fails.length} problem${fails.length > 1 ? "s" : ""}:`); for (const f of fails) console.log("- " + f); process.exit(1); }
 console.log("Rulebook: every shared rule is written once (web/rules.js), the page loads it, and the rules give the decided answers.");

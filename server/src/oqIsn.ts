@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { centralToday } from "./shared";
 import { db } from "./db";
 import { norm } from "./fuzzy";
 
@@ -238,7 +239,7 @@ export function setCustomTask(client: unknown, id: unknown, desc: unknown, soc: 
   if (remove === true) { if (!list[t]) throw new TaskError(404, "That task isn't one added here"); delete list[t]; }
   else {
     const d = posStr(desc, 200); if (!d) throw new TaskError(400, "Give the task a description");
-    list[t] = { desc: d, soc: posStr(soc, 10).replace(/^(\d+)\s*(to|:)\s*(\d+)$/i, "$1:$3"), by, at: new Date().toISOString().slice(0, 10) };
+    list[t] = { desc: d, soc: posStr(soc, 10).replace(/^(\d+)\s*(to|:)\s*(\d+)$/i, "$1:$3"), by, at: centralToday() };
   }
   if (!Object.keys(list).length) delete all[c];
   putMeta("oq_custom_tasks", all);
@@ -256,7 +257,7 @@ export function setPersonTasks(client: unknown, pkey: unknown, add: unknown, dro
   if (!db.prepare("SELECT 1 AS x FROM oq_people WHERE pkey = ?").get(k)) throw new TaskError(404, "That person isn't on the OQ tracker");
   const list = (v: unknown) => (Array.isArray(v) ? [...new Set(v.map((x) => posStr(x, 30)).filter(Boolean))].slice(0, 200) : []);
   const all = personTasks(), key = `${c}|${k}`, a = list(add), d = list(drop).filter((x) => !a.includes(x));
-  if (!a.length && !d.length) delete all[key]; else all[key] = { add: a, drop: d, by, at: new Date().toISOString().slice(0, 10) };
+  if (!a.length && !d.length) delete all[key]; else all[key] = { add: a, drop: d, by, at: centralToday() };
   putMeta("oq_person_tasks", all);
   console.log(`OQ person tasks: ${key} +[${a.join(",")}] -[${d.join(",")}] by ${by}`);
   return { ok: true, personTasks: all };
