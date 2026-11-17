@@ -268,6 +268,13 @@ jobRequestsRouter.post("/:id(\\d+)/enter", express.json(), handle((req) => {
   if (!kind && !r.kind) throw new HttpError(400, "Pick the job type");
   if (kind && kind !== r.kind) { db.prepare("UPDATE job_requests SET kind = ? WHERE id = ?").run(kind, r.id); r.kind = kind; }
   const missing = text(b.missing, 1500);
+  /* the leak # shown and typed on Enter job (the owner, 2026-11-17: "still not reading the leak number"): a changed one goes on the request
+     and starts the job's notes in place of the sheet's */
+  const lk0 = r as unknown as { leak_no: string; leak_info: string | null }, leakNo = b.leak_no === undefined ? lk0.leak_no || "" : str(b.leak_no, 30).replace(/\s+/g, "");
+  if (leakNo !== (lk0.leak_no || "")) {
+    const info = lk0.leak_info && lk0.leak_no ? lk0.leak_info.replace(new RegExp(`^Leak ${lk0.leak_no}\\b`), leakNo ? `Leak ${leakNo}` : "Leak") : lk0.leak_info;
+    db.prepare("UPDATE job_requests SET leak_no = ?, leak_info = ? WHERE id = ?").run(leakNo, info, r.id); lk0.leak_no = leakNo; lk0.leak_info = info;
+  }
   let job = db.prepare("SELECT id, subsidiary_id FROM jobs WHERE job_number = ? COLLATE NOCASE").get(num) as { id: number; subsidiary_id: number | null } | undefined;
   if (job && b.link !== true) throw new HttpError(409, `Job ${num} already exists. Tick "Use the existing job" to put this request on it.`);
   if (!job && r.subsidiary_id == null) throw new HttpError(400, "The request has no company; set it first");
@@ -344,12 +351,11 @@ jobRequestsRouter.post("/:id(\\d+)/permit", express.json(), handle((req) => {
 
 /** For Enter job (the owner, 2026-11-17: "recommend the area and next job"): the request's area (else its town's usual area) and the next free
     job number in that area, numbered like the Jobs page's leak sheets (leaks.ts areaInfo: the area's usual prefix, past the numbers in use) */
-function suggestJob(r: { subsidiary_id: number | null } & Record<string, unknown>): { area: string; job: string } | null {
+function suggestJob(r: { subsidiary_id: number | null } & Record<string, unknown>): { area: string; job: string; next: Record<string, string> } | null {
   try {
-    const info = areaInfo(coName(r.subsidiary_id)), area = String(r.area || info.townArea(String(r.city || ""), 3) || "").trim().toUpperCase(); if (!area) return null;
-    const a = info.areas.find((x) => x.area === area); if (!a) return { area, job: "" };
-    const used = new Set(a.taken); let n = a.next; while (used.has(n)) n++;
-    return { area, job: `${a.prefix}-${area}-${String(n).padStart(a.width, "0")}` };
+    const info = areaInfo(coName(r.subsidiary_id)), area = String(r.area || info.townArea(String(r.city || ""), 3) || "").trim().toUpperCase();
+    const next = Object.fromEntries(info.areas.map((a) => { const used = new Set(a.taken); let n = a.next; while (used.has(n)) n++; return [a.area, `${a.prefix}-${a.area}-${String(n).padStart(a.width, "0")}`]; }));
+    return { area, job: next[area] || "", next }; // (next: every area's, so the Enter job form follows its Area box)
   } catch (e) { console.error("job request: next job number", e); return null; }
 }
 

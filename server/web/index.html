@@ -6848,22 +6848,34 @@ MODULES.push({
         return;
       }
       if (a === 'enter') {
-        const descOf = k => [JR_CODE[k], r.address, r.city ? r.city + ', TX' : ''].filter(Boolean).join(' - '), desc = descOf(r.kind);
-        const p = panel(`<h4 style="margin:0 0 6px">Enter the job</h4><div class="small mute" style="margin-bottom:10px">Makes the job in ${esc(r.company || 'its company')} and copies ${r.files.length ? `the ${r.files.length} file${r.files.length === 1 ? '' : 's'}` : 'any files'} into the job's Files. ${esc(r.req_by || 'The requester')} sees it as entered.</div>
-          <form id="jr-nf"><div class="row"><label class="f">Job #<input id="jr-num" required class="mono" placeholder="01-D01-00000" value="${esc(r.suggest?.job || '')}">${r.suggest?.job ? `<span class="small mute" style="font-weight:400">The next number in ${esc(r.suggest.area)}${r.area ? '' : ' (the usual area for ' + esc(r.city || 'its town') + ')'}</span>` : r.suggest?.area ? `<span class="small mute" style="font-weight:400">Area ${esc(r.suggest.area)}: no numbers to go by yet</span>` : ''}</label><label class="f" style="grid-column:span 2">Description<input id="jr-desc" value="${esc(desc)}"></label></div>
-          <div class="row"><label class="f">Job type<select id="jr-kind" required>${r.kind ? '' : '<option value="">Pick the type</option>'}${me.d.kinds.map(k => `<option${k === r.kind ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select></label></div>
-          <div class="row"><label class="f">Contact<input id="jr-contact" value="${esc(r.fcc)}"></label><label class="f">AFE / PO / ref<input id="jr-afe" value="${esc(r.wo)}"></label><label class="f">Contract<input id="jr-contract"></label></div>
+        /* one form (the owner, 2026-11-17: "this is the form i want for the enter job part. I dont want to have to hit edit details"): the request's
+           details (company, type, area, address, city, FCC, work order, leak #) with the job's; Enter job saves the details, then makes the job */
+        const sg = r.suggest || {}, nextOf = area => (sg.next || {})[String(area || '').trim().toUpperCase()] || '';
+        const descOf = v => [JR_CODE[v.kind], v.address, v.city ? v.city + ', TX' : ''].filter(Boolean).join(' - ');
+        const p = panel(`<h4 style="margin:0 0 6px">Enter the job</h4><div class="small mute" style="margin-bottom:10px">Check the details, then Enter job: it saves them, makes the job and copies ${r.files.length ? `the ${r.files.length} file${r.files.length === 1 ? '' : 's'}` : 'any files'} into the job's Files. ${esc(r.req_by || 'The requester')} sees it as entered.</div>
+          <form id="jr-nf" autocomplete="off">${me.fieldsHtml({ ...r, company: r.company || '' })}
+          <div class="row"><label class="f">Job #<input id="jr-num" required class="mono" placeholder="01-D01-00000" value="${esc(sg.job || '')}"><span class="small mute" id="jr-numh" style="font-weight:400"></span></label><label class="f" style="grid-column:span 2">Description<input id="jr-desc"></label></div>
+          <div class="row"><label class="f">Contract <span class="mute">(optional)</span><input id="jr-contract"></label></div>
           <label class="f" style="display:block;margin-bottom:10px">Anything still missing? <span class="mute">(optional)</span><textarea id="jr-emiss" rows="2" placeholder="e.g. Construction order. The job gets its number now; this stays on ${esc(r.req_by || 'their')}'s Home until they send it.">${esc(r.needs_info ? r.missing || '' : '')}</textarea></label>
           <label id="jr-linkl" style="display:none;gap:8px;align-items:center;margin-bottom:10px;font-weight:600;color:var(--warn)"><input type="checkbox" id="jr-link"> That job # already exists: put this request on it (its details stay as they are)</label>
           <button class="btn pri" type="submit">Enter job</button> <button class="btn" type="button" data-jrx>Never mind</button></form>`);
-        const num = $('#jr-num', p), chk = () => { const has = S.JOBS?.has(num.value.trim().toUpperCase()) || S.JOBS?.has(num.value.trim()); $('#jr-linkl', p).style.display = has ? 'flex' : 'none'; };
-        num.oninput = chk; num.focus(); if (num.value) { num.select(); chk(); }
-        let autoDesc = desc; $('#jr-kind', p).onchange = e => { const dd = $('#jr-desc', p); if (dd.value === autoDesc) { autoDesc = descOf(e.target.value); dd.value = autoDesc; } }; // (the description follows the type until it's typed over)
+        const f = $('#jr-nf', p), num = $('#jr-num', p), dd = $('#jr-desc', p), val = () => me.readFields(f);
+        let autoNum = num.value, autoDesc = descOf(val()); dd.value = autoDesc;
+        const chk = () => { const has = S.JOBS?.has(num.value.trim().toUpperCase()) || S.JOBS?.has(num.value.trim()); $('#jr-linkl', p).style.display = has ? 'flex' : 'none'; };
+        const hint = () => { const ar = String(val().area || '').trim().toUpperCase(); $('#jr-numh', p).textContent = num.value && num.value === autoNum ? `The next number in ${ar}` : ar && !nextOf(ar) && !num.value ? `Area ${ar}: no numbers to go by yet` : ''; };
+        // the job # and the description follow the details until they're typed over
+        const follow = () => { const v = val(); if (dd.value === autoDesc) { autoDesc = descOf(v); dd.value = autoDesc; } const n = nextOf(v.area); if (num.value === autoNum && n !== autoNum) { autoNum = n; num.value = n; chk(); } hint(); };
+        f.addEventListener('input', e => { if (e.target === num) { chk(); hint(); } else if (e.target !== dd && e.target.dataset.jf) follow(); });
+        f.addEventListener('change', e => { if (e.target.dataset.jf) follow(); });
+        num.focus(); if (num.value) { num.select(); chk(); } hint();
         $('[data-jrx]', p).onclick = () => { p.innerHTML = ''; };
-        $('#jr-nf', p).onsubmit = async ev => {
-          ev.preventDefault();
-          if (!$('#jr-kind', p).value) return toast('Pick the job type');
-          const body = { kind: $('#jr-kind', p).value, job_number: num.value, desc: $('#jr-desc', p).value, contact: $('#jr-contact', p).value, afe: $('#jr-afe', p).value, contract: $('#jr-contract', p).value, missing: $('#jr-emiss', p).value, link: $('#jr-link', p).checked };
+        f.onsubmit = async ev => {
+          ev.preventDefault(); const v = val();
+          if (!v.kind) return toast('Pick the job type'); if (!String(v.address || '').trim()) return toast('Enter the address');
+          const leak = String(v.leak_no || '').trim(); v.leak_no = r.leak_no || ''; // (a changed leak # goes with Enter job, which also starts the job's notes with it)
+          const was = { company: r.company || '', area: r.area || '', address: r.address || '', city: r.city || '', fcc: r.fcc || '', wo: r.wo || '', work: r.work || '' };
+          if (Object.keys(was).some(k => k in v && String(v[k] ?? '').trim() !== String(was[k]).trim())) { try { await api('/dash/job-requests/' + id, { method: 'PUT', body: v }); } catch (er) { return toast(er.message); } }
+          const body = { leak_no: leak, kind: v.kind, job_number: num.value, desc: dd.value, contact: v.fcc, afe: v.wo, contract: $('#jr-contract', p).value, missing: $('#jr-emiss', p).value, link: $('#jr-link', p).checked };
           let res; try { res = await api(`/dash/job-requests/${id}/enter`, { method: 'POST', body }); } catch (er) { if (/already exists/i.test(er.message)) $('#jr-linkl', p).style.display = 'flex'; return toast(er.message); }
           toast(`Job ${res.job_number} entered${res.files ? ` · ${res.files} file${res.files === 1 ? '' : 's'} put in its Files` : ''}${body.missing.trim() ? ' · waiting on info' : ''}`);
           await reloadLists().catch(() => {}); reload();
