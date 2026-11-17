@@ -1,7 +1,7 @@
 import express, { Router, Request } from "express";
 import { db } from "../db";
 import { findJobs } from "../jobSearch";
-import { whoIs, can, deniedMessage, Who } from "../access";
+import { whoIs, can, deniedMessage, Who, unlimited } from "../access";
 import { JSA_REV, JSA_PERMITS, JSA_HAZARDS, JSA_HAZARD_LIST } from "../jsaForm";
 import { addDocRoutes, DocError } from "../docFiles";
 import { jsaPdf } from "../jsaPdf";
@@ -64,18 +64,26 @@ jsasRouter.get("/:id(\\d+)", handle((req) => {
 /** the blank form, for anyone starting a JSA */
 jsasRouter.get("/form", handle((req) => { anyone(req); return { rev: JSA_REV, permits: JSA_PERMITS, hazards: JSA_HAZARDS }; }));
 
-/** people to pick a crew member or the competent person from (every company): name or employee # */
+/* the job and people pickers on the JSA form (the check-up, 2026-11-17: these answered any signed-in login, for every company): for those who
+   start JSAs or change them, and held to their own company unless they see every company */
+const picker = (req: Request) => {
+  const w = anyone(req); if (!can(w, "jsanew") && !can(w, "jsas", "edit")) throw new DocError(403, "Only foremen and superintendents start JSAs here. Ask an admin if you need to.");
+  return { w, co: unlimited(w) ? null : (w.company ?? w.subsidiaryId ?? -1) };
+};
 jsasRouter.get("/jobs", handle((req) => {
-  anyone(req);
-  return findJobs(str(req.query.q, 80));
+  const { co } = picker(req), list = findJobs(str(req.query.q, 80), co == null ? 12 : 60);
+  if (co == null) return list;
+  const coOf = db.prepare("SELECT subsidiary_id AS s FROM jobs WHERE job_number = ?");
+  return list.filter((j) => (coOf.get(j.job) as { s: number | null } | undefined)?.s === co).slice(0, 12);
 }));
 
+/** people to pick a crew member or the competent person from: name or employee # (own company unless they see every company) */
 jsasRouter.get("/people", handle((req) => {
-  anyone(req);
+  const { co } = picker(req);
   const q = str(req.query.q, 60); if (!q) return [];
   return /^\d+$/.test(q)
-    ? db.prepare("SELECT u.id, u.name, u.external_id AS ext, s.name AS comp, u.active FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL AND u.active = 1 AND u.external_id LIKE ? ORDER BY u.external_id = ? DESC LIMIT 12").all(q + "%", q)
-    : db.prepare("SELECT u.id, u.name, u.external_id AS ext, s.name AS comp, u.active FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL AND u.active = 1 AND u.name LIKE ? ORDER BY u.name LIMIT 12").all(`%${q}%`);
+    ? db.prepare("SELECT u.id, u.name, u.external_id AS ext, s.name AS comp, u.active FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL AND u.active = 1 AND (? IS NULL OR u.subsidiary_id = ?) AND u.external_id LIKE ? ORDER BY u.external_id = ? DESC LIMIT 12").all(co, co, q + "%", q)
+    : db.prepare("SELECT u.id, u.name, u.external_id AS ext, s.name AS comp, u.active FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL AND u.active = 1 AND (? IS NULL OR u.subsidiary_id = ?) AND u.name LIKE ? ORDER BY u.name LIMIT 12").all(co, co, `%${q}%`);
 }));
 
 /** submit a new JSA: the New JSA button (foremen and superintendents), the JSAs page with Change, or full access. Once submitted, only a

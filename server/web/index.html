@@ -526,7 +526,7 @@ const weekStart = s => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDat
 let TODAY_v = '', TODAY_end = 0;
 Object.defineProperty(globalThis, 'TODAY', { get() { if (Date.now() >= TODAY_end) { const d = new Date(); TODAY_v = ymd(d); d.setHours(24, 0, 0, 0); TODAY_end = +d; } return TODAY_v; } });
 const fmtH = n => (Math.round(n * 10) / 10).toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 1});
-const fmtD = s => { if (!s) return '—'; const [y, m, d] = s.split('-'); return `${+m}/${+d}/${y}`; };
+const fmtD = s => { if (!s) return '—'; const t = String(s); if (!/^\d{4}-\d{2}-\d{2}/.test(t)) return esc(t); const [y, m, d] = t.split('-'); return `${+m}/${+d}/${y}`; }; // (anything that isn't a date comes back escaped: the check-up, 2026-11-17)
 const fmt24 = m => m == null ? '' : `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
 const fmtT = m => { if (m == null) return ''; if (m === 1440) return '12:00 AM'; m = m % 1440; return `${(Math.floor(m / 60) % 12) || 12}:${pad(m % 60)} ${m < 720 ? 'AM' : 'PM'}`; };
 const parseT = v => { if (!v) return null; const [h, m] = v.split(':').map(Number); return h * 60 + m; };
@@ -653,6 +653,9 @@ async function reloadLive() {
   const dr = $('#drawer'); if (dr && !dr.contains(document.activeElement) && dr._redraw) dr._redraw();
 }
 /* Saving a file the page made or downloaded: one helper (efficiency audit, 2026-11-10; the same lines were copied into ~25 places). */
+/* one cell of a spreadsheet download (CSV): quoted, and a cell starting with = + - @ that isn't a plain number gets a ' in front, so Excel shows
+   it as text instead of running it as a formula (the check-up, 2026-11-17: a typed note like =HYPERLINK(...) became a live link) */
+const csvCell = v => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t) && !/^[-+]?[\d.,]+%?$/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
 function saveBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 async function reloadAll() { await loadData(); rebuild(); S.view?.update?.(); }
 /* After a small save (a job, a customer, a person's details): fetch only the lists (jobs, people, customers) and rebuild from the time
@@ -1347,7 +1350,7 @@ async function accessCleanupDrawer() {
       if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to put it back'; return; }
       try { const x = await api('/dash/access-cleanup/undo', { method: 'POST', body: {} }); toast(`Put back: ${n(x.people)} ${x.people === 1 ? 'person has' : 'people have'} what they had before.${x.emptyRoles?.length ? ` The roles it made are kept, now empty: ${x.emptyRoles.join(', ')} (delete them on the Roles card if you don't want them).` : ''}`); await reload(true); } catch (er) { toast(er.message); } };
     if ($('#acu-keep', d)) $('#acu-keep', d).onclick = async () => { try { await api('/dash/access-cleanup/keep', { method: 'POST', body: {} }); toast('Kept.'); await reload(); } catch (er) { toast(er.message); } };
-    $('#acu-csv', d).onclick = () => { const qq = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    $('#acu-csv', d).onclick = () => { const qq = csvCell;
       const rows = [['Name', 'Employee #', 'Set up today as', 'Role', 'Moves', 'Whose data', 'Areas', 'Needs a decision', 'Notes'], ...r.people.map(p => [p.name, p.ext, p.today, p.role, p.kind === 'move' ? 'yes' : '', p.reach, p.areas.join(' '), p.decide.join(' | '), p.notes.join('; ')])];
       saveBlob(new Blob(['﻿' + rows.map(x => x.map(qq).join(',')).join('\r\n')], { type: 'text/csv' }), `access-${TODAY}.csv`); };
   };
@@ -2744,7 +2747,7 @@ MODULES.push({
     wireSort($('#jp-crew'), () => this.csort, st => { this.csort = st; this.update(); }, ['hours', 'days', 'entries', 'last'], rowClicks);
     $('#jp-notes').onclick = ev => { if (ev.target.closest('[data-allnotes]')) { this.allNotes = true; this.update(); } };
     $('#jp-csv').onclick = () => {
-      const rows = this.rows(), q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = this.rows(), q = csvCell;
       const csv = ['Date,Employee #,Employee,Rank,Start,End,Block,Hours,Notes,Entered by', ...rows.map(x => [x.d, extOf(x.e), x.en, x.r, fmt24(x.s), fmt24(x.f), x.b || '', x.h, x.n || '', x.eb || ''].map(q).join(','))].join('\r\n');
       saveBlob(new Blob(['﻿' + csv], { type: 'text/csv' }), `${j.id}-time.csv`); toast(`Exported ${rows.length.toLocaleString()} rows`);
     };
@@ -3296,7 +3299,7 @@ function jmList() {
 }
 /** everything on the job's map as one CSV (the weld log, tie-ins...) */
 function jmCsv() {
-  const d = JM.d, q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, nf = id => d.files.filter(f => f.item === id).length;
+  const d = JM.d, q = csvCell, nf = id => d.files.filter(f => f.item === id).length;
   const head = ['Job', 'Kind', 'Type', 'Name / number', 'Station', 'On line', 'Length ft', 'Date', 'Welder', 'Welder employee #', 'Inspection', 'Report #', 'What', 'Size', 'Material', 'Crew', 'Depth', 'Bore log', 'Notes', 'Latitude', 'Longitude', 'Photos', 'Added by', 'Added'];
   const rows = d.items.map(x => { const de = x.details || {}, line = x.kind === 'line', n = line ? null : jmStation(x.coords, x.line_id), b = de.bore_log_id && (d.bores || []).find(r => r.id === de.bore_log_id), p = line ? x.coords[0] : x.coords;
     return [JM.job.id, line ? 'Line' : 'Event', (line ? JM_LINE : JM_EV)[x.type]?.l || x.type, x.label, n ? jmSta(n.along) : '', n ? jmName(n.line) : '', line ? Math.round(jmLen(x.coords)) : '', x.event_date, de.welder, de.welder_emp, de.insp, de.report, de.what, de.size, de.material, de.foreman, de.depth, b ? `${b.log_date} ${b.address || ''}` : de.bore_log_id || '', x.note, p[0], p[1], nf(x.id), x.created_by, String(x.created_at || '').slice(0, 10)].map(q).join(','); });
@@ -3462,7 +3465,7 @@ MODULES.push({
     wireSort($('#cp-jobs'), () => this.jsort, st => { this.jsort = st; this.update(); }, ['hours', 'last', 'people'], rowClicks);
     wireSort($('#cp-people'), () => this.psort, st => { this.psort = st; this.update(); }, ['hours', 'days', 'last'], rowClicks);
     $('#cp-csv').onclick = () => {
-      const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, L = this.jobRows();
+      const q = csvCell, L = this.jobRows();
       saveBlob(new Blob(['\ufeff' + [['Job', 'Description', 'Area / code', 'Status', 'Hours', 'People', 'First worked', 'Last worked'], ...L.map(r => [r.j.id, jobDesc(r.j), r.j.cust, r.j.closed ? 'Closed' : 'Open', Math.round(r.h * 100) / 100, r.p, r.first, r.last])].map(x => x.map(q).join(',')).join('\r\n')], { type: 'text/csv' }), `${(c.name || c.code).replace(/[^A-Za-z0-9]+/g, '-')}-jobs.csv`);
       toast(`Exported ${L.length.toLocaleString()} jobs`);
     };
@@ -3637,7 +3640,7 @@ async function teamRevert(id, btn, after) {
 }
 /* ============ Tiles that open what's behind their number ============ */
 /* tapTile: a tile you can click (data-<attr>="<key>"); with no key it's a plain tile. */
-const tapTile = (attr, key, a, b, c) => key ? `<button class="kpi-tap" data-${attr}="${key}" title="See what's behind this number"><div class="kpi"><span>${a}</span><b>${b}</b>${c != null ? `<i>${c}</i>` : ''}</div></button>`
+const tapTile = (attr, key, a, b, c) => key ? `<button class="kpi-tap" data-${esc(attr)}="${esc(key)}" title="See what's behind this number"><div class="kpi"><span>${a}</span><b>${b}</b>${c != null ? `<i>${c}</i>` : ''}</div></button>`
   : `<div class="kpi"><span>${a}</span><b>${b}</b>${c != null ? `<i>${c}</i>` : ''}</div>`;
 const jobAreaOfNo = j => (String(j || '').split('-')[1] || '').toUpperCase();
 const scrollToEl = sel => { const el = $(sel); if (el) setTimeout(() => el.scrollIntoView({ block: 'start' }), 0); }; // after the page redraws
@@ -3708,7 +3711,7 @@ function drillDrawer(o) {
     if (e.target.closest('[data-plall]')) { e.preventDefault(); const ql = st.q.toLowerCase(); st.d.lines.filter(l => match(l, ql)).forEach(l => st.open.add(keyOf(l))); return draw(); }
     if (e.target.closest('[data-plnone]')) { e.preventDefault(); st.open.clear(); return draw(); }
     if (e.target.closest('[data-plcsv]')) {
-      const qq = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+      const qq = csvCell;
       const rows = [['Date', 'Employee number', 'Employee', 'Job', 'Job description', 'Area', ...(showPay ? ['Pay'] : []), o.whyLabel || 'Why', 'Hours', ...(SPLIT ? ['Per diem', 'Rig'] : ['Amount'])], ...st.d.lines.map(l => [l.date, l.empNo, l.employee, l.job, l.jobDesc, l.area, ...(showPay ? [l.payId] : []), l.why, l.units ?? '', ...(SPLIT ? [l.amount != null && !isRig(l) ? l.amount : '', l.amount != null && isRig(l) ? l.amount : ''] : [l.amount ?? ''])])];
       saveBlob(new Blob(['﻿' + rows.map(r => r.map(qq).join(',')).join('\r\n')], { type: 'text/csv' }), `${o.title}.csv`); return;
     }
@@ -3770,7 +3773,7 @@ function payCompareDrawer(q) {
   d.addEventListener('click', e => {
     const by = e.target.closest('[data-pcby]'); if (by) { st.by = by.dataset.pcby; st.only = 'all'; st.q = ''; return draw(); }
     if (e.target.closest('[data-pccsv]') && st.d) {
-      const qq = v => { const x = String(v ?? ''); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+      const qq = csvCell;
       const P = st.d.prev, C = st.d.cur, b = `${P.from} to ${P.to}`, n = `${C.from} to ${C.to}`;
       const rows = st.by === 'emp'
         ? [['Employee number', 'Employee', `Hours ${b}`, `Hours ${n}`, 'Hours change', `Over 40 ${b}`, `Over 40 ${n}`, `Per diem ${b}`, `Per diem ${n}`, 'Per diem change', `Rig ${b}`, `Rig ${n}`, 'Rig change'], ...st.d.people.map(p => [p.empNo, p.employee, p.h[0], p.h[1], Math.round((p.h[1] - p.h[0]) * 100) / 100, p.ot[0], p.ot[1], p.pd[0], p.pd[1], Math.round((p.pd[1] - p.pd[0]) * 100) / 100, p.rig[0], p.rig[1], Math.round((p.rig[1] - p.rig[0]) * 100) / 100])]
@@ -4256,7 +4259,7 @@ MODULES.push({
     bindDrawer(d); check();
   },
   csv() {
-    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, rows = [['How likely', 'Name', 'Employee #', 'Company', 'Status', 'Hours', 'Maybe the same as', 'Employee #', 'Company', 'Status', 'Hours', 'Why']];
+    const q = csvCell, rows = [['How likely', 'Name', 'Employee #', 'Company', 'Status', 'Hours', 'Maybe the same as', 'Employee #', 'Company', 'Status', 'Hours', 'Why']];
     this.list().forEach(p => rows.push([p.level === 'High' ? 'Likely' : p.level === 'Medium' ? 'Possible' : 'Unlikely', p.a.name, p.a.ext, p.a.comp, p.a.term ? 'Dismissed' : 'Active', +p.hrs[0].toFixed(2), p.b.name, p.b.ext, p.b.comp, p.b.term ? 'Dismissed' : 'Active', +p.hrs[1].toFixed(2), p.why.join('; ')]));
     saveBlob(new Blob(['﻿' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' }), 'possible-duplicate-employees.csv');
   },
@@ -4395,7 +4398,7 @@ MODULES.push({
     $('#ep-pg').onclick = ev => { const b = ev.target.closest('[data-pg]'); if (b) { this.page += +b.dataset.pg; this.update(); } };
     wireSort($('#ep-jobs'), () => this.jsort, st => { this.jsort = st; this.update(); }, ['hours', 'entries', 'last'], rowClicks);
     $('#ep-csv').onclick = () => {
-      const rows = this.rows(), q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = this.rows(), q = csvCell;
       const csv = ['Date,Employee #,Employee,Job,Job Description,Start,End,Block,Hours,Equipment,Notes', ...rows.map(x => [x.d, extOf(x.e), x.en, x.j, jobLabel(x.j), fmt24(x.s), fmt24(x.f), x.b || '', x.h, (x.q || []).join('; '), x.n || ''].map(q).join(','))].join('\r\n');
       saveBlob(new Blob(['﻿' + csv], { type: 'text/csv' }), `${e.name.replace(/[^A-Za-z0-9]+/g, '-')}-time.csv`); toast(`Exported ${rows.length.toLocaleString()} rows`);
     };
@@ -4521,7 +4524,7 @@ MODULES.push({
     if ($('#hdupes')) $('#hdupes').onclick = () => timeDupesDrawer({ from: S.hf.from || addDays(weekStart(TODAY), -7), to: S.hf.to || addDays(weekStart(TODAY), -1) }, () => reloadAll());
     $('#hexp').onclick = async () => {
       const dl = { save: async ({ filename, data }) => { saveBlob(new Blob(['\ufeff' + data], { type: 'text/csv' }), filename); } };
-      const rows = histFilter(), q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const rows = histFilter(), q = csvCell;
       const csv = ['Date,Employee #,Employee,Job,Job Description,Rank,Start,End,Block,Hours,Equipment,Notes', ...rows.map(x => [x.d, extOf(x.e), x.en, x.j, jobLabel(x.j), x.r, fmt24(x.s), fmt24(x.f), x.b || '', x.h, (x.q || []).join('; '), x.n || ''].map(q).join(','))].join('\r\n');
       try { await dl.save({ filename: `time-history-${TODAY}.csv`, data: csv }); toast(`Exported ${rows.length.toLocaleString()} rows`); } catch (e) { if (e.code !== 'declined') toast('Could not export: ' + (e.message || e.code)); }
     };
@@ -5123,7 +5126,7 @@ MODULES.push({
   },
   csv() {
     const r = this.r; if (!r) return;
-    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, rows = [['Crew', 'Time entered by', 'Employee', 'Employee #', 'Rank', 'Days worked', 'Days with crew', 'Hours', 'Jobs']];
+    const q = csvCell, rows = [['Crew', 'Time entered by', 'Employee', 'Employee #', 'Rank', 'Days worked', 'Days with crew', 'Hours', 'Jobs']];
     r.crews.forEach((c, i) => c.members.forEach(m => rows.push([crewName(c), c.lead, m.name, m.ext, m.rank, m.days, m.withCrew, +m.hours.toFixed(2), c.jobs.map(j => j.j).join(' ')])));
     r.drivers.forEach(a => rows.push(['Truck drivers', '', a.name, S.EMPS.get(a.id)?.ext || '', a.rank, a.days, 0, +a.hours.toFixed(2), a.jobs.join(' ')]));
     r.welders.forEach(a => rows.push(['Welders', '', a.name, S.EMPS.get(a.id)?.ext || '', a.rank, a.days, 0, +a.hours.toFixed(2), a.jobs.join(' ')]));
@@ -5889,7 +5892,7 @@ MODULES.push({
       if (e.target.closest('[data-close]')) return closeDrawer();
       const o = e.target.closest('[data-pmcmp]'); if (o) { closeDrawer(); return this.open(+o.dataset.pmcmp); }
       if (e.target.closest('#pm-cmpcsv')) {
-        const q = v => { const t = String(v ?? ''); return /[",\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+        const q = csvCell;
         const rows = [['Which', 'Address', 'City', 'Area', 'Permit #', 'Job #', 'What', 'Dashboard', 'Workbook'],
           ...r.differ.flatMap(x => x.diffs.map(f => ["Don't agree", x.address, x.city, x.area, x.permit_no, x.job_no, f[0], f[1], f[2]])),
           ...r.newer.map(x => ['Workbook only', x.address, x.city, x.area, x.permit_no, x.job_no, 'Status', '', x.status]),
@@ -6159,7 +6162,7 @@ MODULES.push({
   },
   pendingHtml() { return (this.pending || []).map((f, i) => `<span class="pill" style="display:inline-flex;gap:6px;align-items:center;margin:0 6px 6px 0">${IN_PIC.test(f.name) ? '🖼' : '📄'} ${esc(f.name)} <span class="mute">${fmtBytes(f.size)}</span><button class="btn sm" type="button" data-rqfx="${i}" aria-label="Take ${esc(f.name)} off" style="padding:0 6px">×</button></span>`).join(''); },
   rowsHtml() {
-    return this.rows.map((r, i) => `<tr data-rr="${i}"><td style="padding:4px;min-width:230px"><input class="in" data-r="address" value="${esc(r.address)}" placeholder="${i ? '' : 'Street address'}" style="padding:7px 9px;font-weight:600">${r.dup ? `<div class="small" style="color:var(--warn);margin-top:3px">Already on the list: ${esc(PM_STAGE_LABEL[pmStage({ status: 'open', ...r.dup })] || '')}${r.dup.permit_no ? ', permit ' + esc(r.dup.permit_no) : ''}${r.dup.req_by ? `, asked for by ${esc(r.dup.req_by)}` : ''}. Sending it again adds a note to it.</div>` : ''}</td>
+    return this.rows.map((r, i) => `<tr data-rr="${i}"><td style="padding:4px;min-width:230px"><input class="in" data-r="address" value="${esc(r.address)}" placeholder="${i ? '' : 'Street address'}" style="padding:7px 9px;font-weight:600">${r.dup ? `<div class="small" style="color:var(--warn);margin-top:3px">${r.dup.other ? 'Already on the list (another area\'s permit)' : `Already on the list: ${esc(PM_STAGE_LABEL[pmStage({ status: 'open', ...r.dup })] || '')}`}${r.dup.permit_no ? ', permit ' + esc(r.dup.permit_no) : ''}${r.dup.req_by ? `, asked for by ${esc(r.dup.req_by)}` : ''}. Sending it again adds a note to it.</div>` : ''}</td>
       <td style="padding:4px;min-width:130px"><input class="in" data-r="city" value="${esc(r.city)}" style="padding:7px 9px"></td><td style="padding:4px;min-width:110px"><input class="in" data-r="leak" value="${esc(r.leak)}" style="padding:7px 9px"></td>
       <td style="padding:4px;min-width:180px"><input class="in" data-r="notes" value="${esc(r.notes)}" style="padding:7px 9px"></td><td style="padding:4px"><button class="btn sm" type="button" data-rqdel="${i}" aria-label="Remove this address">×</button></td></tr>`).join('');
   },
@@ -6194,7 +6197,7 @@ MODULES.push({
         if (fids.length && rest.length) { try { await api(`/dash/permits/${first}/files/copy`, { method: 'POST', body: { files: fids, to: rest } }); } catch (er) { toast(er.message); } }
         up = ` with ${fids.length === this.pending.length ? '' : fids.length + ' of '}${this.pending.length} file${this.pending.length === 1 ? '' : 's'}`; msg.textContent = '';
       }
-      toast(`Sent ${r.added} request${r.added === 1 ? '' : 's'}${up}${r.already.length ? `; ${r.already.length} already on the list (noted on it)` : ''}`);
+      toast(`Sent ${r.added} request${r.added === 1 ? '' : 's'}${up}${r.already.length ? `; ${r.already.length} already on the list (noted on it)` : ''}${r.others?.length ? `; ${r.others.length} already on another area's list (noted on it)` : ''}`);
       this.pending = []; this.rows = [rqBlank(), rqBlank(), rqBlank()]; Object.assign(this.shared, { fcc: '', job_no: '', need_by: '', tcp: '', rush: false, notes: '' });
       rq.show = 'mine'; await this.load();
     } catch (e) { msg.innerHTML = `<span style="color:var(--bad)">${esc(e.message)}</span>`; b.disabled = false; }
@@ -8079,7 +8082,7 @@ MODULES.push({
         <td class="small mute">${esc(r.how || '')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty" style="margin-top:10px">No time was changed or deleted then.</div>'}`;
   },
   csv() {
-    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const q = csvCell;
     // one row per change, with From and To side by side, the time in Central (the owner, 2026-11-16: "is it easy to read?")
     const when = at => { const d = new Date(String(at).replace(' ', 'T') + 'Z'); return isNaN(d) ? String(at || '') : d.toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'numeric', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(',', ''); };
     const rows = [['When (Central time)', 'Changed by', 'Person', 'Date of the line', 'Job', 'What changed', 'From', 'To', 'How']];
@@ -9247,7 +9250,7 @@ if (!S.navBack) { cf.company = S.company || ''; cf.area = ''; } // back: keep th
     bindDrawer(d);
   },
   exportCsv() {
-    const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, list = sortList(this.filtered(), cf.sort, COST_KEYS);
+    const q = csvCell, list = sortList(this.filtered(), cf.sort, COST_KEYS);
     const csv = ['Job,Description,Company,Manager,Class,Department,State,Status,Counted,Kind,Revenue,Costs,Profit,Margin %,App hours,Last cost update', ...list.map(r => [r[0], r[1], r[12], r[6], r[11], r[8], r[10], r[9] ? 'Inactive' : 'Active', r[15] ? 'Left out' : 'Counted', isOverhead(r) ? 'Overhead' : 'Job', r[3], r[4], r[5], margin(r) == null ? '' : margin(r).toFixed(1), r[13] || '', r[2]].map(q).join(','))].join('\r\n');
     saveBlob(new Blob(['﻿' + csv], { type: 'text/csv' }), `job-costing-${TODAY}.csv`);
     toast(`Exported ${list.length.toLocaleString()} jobs`);
@@ -9434,7 +9437,7 @@ MODULES.push({
       : `<div class="empty">${b.jobs.length ? 'Nothing matches.' : 'No time on any job this week.'}</div>`;
   },
   billingCsv() {
-    const b = this.bill; if (!b) return; const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const b = this.bill; if (!b) return; const q = csvCell;
     const csv = ['Job,Description,Company,Hours,People,Last entry,Invoices,Document Inbox,Billed outside', ...b.jobs.map(j => [j.job, j.descr, j.comp, j.hours, j.people, j.last, j.invoices.map(i => `${i.no || 'no #'} ${INV_ST[i.status]?.[0] || ''} ${invR2(i.total)}`).join('; '), j.inbox.join('; '), j.outside ? 'Yes' : ''].map(q).join(','))].join('\r\n');
     saveBlob(new Blob(['﻿' + csv], { type: 'text/csv' }), `billing-week-${b.week}.csv`);
     toast(`Exported ${b.jobs.length} jobs`);
@@ -10904,7 +10907,7 @@ MODULES.push({
     if ($('#drawer') === d) { const y = d.scrollTop, notes = $('#fl-notes', d)?.value; d.innerHTML = html(); if (notes != null) $('#fl-notes', d).value = notes; d.scrollTop = y; wire(); }
   },
   csv() {
-    const qq = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const qq = csvCell;
     const titles = [...new Set(this.d.docs.map(x => x.title))].sort((a, b) => (b === 'Registration') - (a === 'Registration') || (b === 'Inspection') - (a === 'Inspection') || a.localeCompare(b));
     const rows = [['Asset #', 'Asset', 'Status', 'Designation', 'Category', 'Subcategory 1', 'Subcategory 2', 'Assigned to', 'Employee #', 'Title', 'Assigned since', 'Tenna company', 'Division', 'Department', 'Plate', 'Site', 'Driver', 'Year', 'Make', 'Model', 'Hours', 'Hours From', 'Hours As Of', 'Miles', 'Miles From', 'Miles As Of', 'Yard', 'Tenna Tracker', 'Service Every', 'Service Unit', 'Last Service', 'Next Service At', 'Left', ...titles, 'Notes'],
       ...sortList(this.filtered(), fq.sort, { ref: a => a.ref, name: a => a.name, cat: a => a.category || '', status: a => a.status || '', who: a => sortName(a.who), div: a => a.org_div || '', plate: a => a.plate || '', reg: a => a.reg, insp: a => a.insp, due: a => a.next })
@@ -11508,7 +11511,7 @@ const fleetDocPage = (id, doc, plural, sub, more = {}) => {
       $('#fd-more').innerHTML = list.length > shown.length ? `<div style="text-align:center;margin:10px"><button class="btn" data-more>Show more (${(list.length - shown.length).toLocaleString()} left)</button></div>` : '';
     },
     csv() {
-      const qq = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+      const qq = csvCell;
       const rows = [['Asset #', 'Asset', 'Category', 'Subcategory', 'Assigned to', 'Employee #', 'Tenna company', 'Division', 'Department', 'Plate', doc + ' runs out', 'Days left'],
         ...this.sorted(this.filtered()).map(({ a, exp }) => [a.ref, a.name, a.category, a.sub1, a.who, a.emp_no, a.org_sub, a.org_div, a.org_dept, a.plate, exp, exp ? Math.round((Date.parse(exp) - Date.parse(TODAY)) / 864e5) : ''])];
       saveBlob(new Blob(['﻿' + rows.map(r => r.map(qq).join(',')).join('\r\n')], { type: 'text/csv' }), `${plural.toLowerCase()}-${TODAY}.csv`);
@@ -11684,7 +11687,7 @@ MODULES.push({
     };
   },
   csv() {
-    const qq = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const qq = csvCell;
     const rows = [['Asset #', 'Asset', 'Document', 'Kind', 'State', 'Permit #', 'Max weight / size', 'Runs out', 'Days left', 'Assigned to', 'Employee #', 'Plate', 'Division', 'Copies', 'Notes'],
       ...this.sorted(this.filtered()).map(r => [r.a.ref, r.a.name, r.d.title, r.kind, r.state, r.d.permit_no, r.d.max_weight, r.exp, Math.round((Date.parse(r.exp) - Date.parse(TODAY)) / 864e5), r.a.who, r.a.emp_no, r.a.plate, r.a.org_div, r.files.length, r.d.notes])];
     saveBlob(new Blob(['﻿' + rows.map(x => x.map(qq).join(',')).join('\r\n')], { type: 'text/csv' }), `permits-and-cab-cards-${TODAY}.csv`);
@@ -12149,7 +12152,7 @@ MODULES.push({
     w.document.close();
   },
   csv() {
-    const qq = x => { const s = String(x ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const qq = csvCell;
     const H = [['incident_date', 'Date of incident'], ['incident_time', 'Time'], ['status', 'Status'], ['emp_name', 'Employee'], ['emp_no', 'Employee #'], ['isn_no', 'ISN #'], ['emp_position', 'Position'], ['exp_bobcat', 'With Bobcat'], ['exp_industry', 'Industry'],
       ['job_no', 'Job #'], ['job_name', 'Job name'], ['customer', 'Customer'], ['location', 'Location'], ['county_state', 'County/State'], ['highway', 'Highway'], ['gps', 'GPS'], ['asset_ref', 'Fleet #'], ['classes', 'Indicated'],
       ['medical_needed', 'Medical - employee'], ['ambulance_emp', 'Ambulance - employee'], ['med_3p_vehicle', 'Medical - 3rd party vehicle'], ['med_3p_contractor', 'Medical - 3rd party contractor'], ['medical_where', 'Taken to'],
@@ -12435,7 +12438,7 @@ MODULES.push({
     (async () => { for (const img of [...d.querySelectorAll('img[data-athumb]')].slice(0, 30)) { try { const res = await fetch(`/dash/audits/files/${img.dataset.athumb}?view=1`, { headers: { Authorization: 'Bearer ' + S.token } }); if (res.ok && img.isConnected) img.src = URL.createObjectURL(await res.blob()); } catch { /* the name is still there */ } } })();
   },
   csv() {
-    const qq = x => { const s = String(x ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const qq = csvCell;
     const its = this.d.form.sections.flatMap(s => s.items), lab = { sat: 'SAT', unsat: 'UNSAT', na: 'N/A' };
     const rows = [['Date', 'Job #', 'Location', '3rd party inspector', 'Crew / foreman', 'Foreman emp #', 'Crew size', 'Entity', 'Observed', 'N/A', 'Deviations', 'Life-critical', 'Score', 'Corrected on site', 'Open items', 'Follow-up', 'Job notes', 'Signature', 'Completed', ...its.map(it => (it.lc ? 'LC ' : '') + it.label), 'Comments'],
       ...this.sorted(this.filtered()).map(a => [a.audit_date, a.job_no, a.location, a.inspector, a.crew_foreman, a.foreman_emp_no, a.crew_size, a.entity, a.observed, a.na, a.deviations, a.lc_status, a.score, a.corrected_on_site, a.open_items, a.status, a.job_notes, a.signature, (a.completed_at || '').replace('T', ' '),
@@ -12677,7 +12680,7 @@ MODULES.push({
     (async () => { for (const img of [...d.querySelectorAll('img[data-jthumb]')].slice(0, 30)) { try { const res = await fetch(`/dash/jsas/files/${img.dataset.jthumb}?view=1`, { headers: { Authorization: 'Bearer ' + S.token } }); if (res.ok && img.isConnected) img.src = URL.createObjectURL(await res.blob()); } catch { /* the name is still there */ } } })();
   },
   csv() {
-    const qq = x => { const s = String(x ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const qq = csvCell;
     const hz = this.d.form.hazards.flat();
     const rows = [['Date', 'Job', 'Muster zone', 'Work being performed', 'Wind', 'Temperature', 'Weather', ...this.d.form.permits.map(p => p.label), ...hz.map(h => h.label), 'Tasks', 'Other companies', 'Crew', 'Crew signed', 'Competent person', 'Competent person signed', 'Status'],
       ...this.sorted(this.filtered()).map(j => [j.jsa_date, j.job, j.emz, j.description, [j.wind_speed && j.wind_speed + ' mph', j.wind_dir].filter(Boolean).join(' '), [j.temp_low, j.temp_high].filter(Boolean).join(' - '), j.weather,
@@ -13180,7 +13183,7 @@ MODULES.push({
     });
   },
   csv() {
-    const qq = x => { const s = String(x ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const qq = csvCell;
     const rows = [['Date', 'Foreman', 'Emp #', 'Address', 'City/Town', 'Job #', 'Leak #', 'Project #', 'Bore #', 'Machine', 'Footage', 'Soil', 'Size', 'Rods', 'Deepest (in.)', 'Depths (in.)', 'Print name', 'Title', 'Signed', 'Comments', 'Status'],
       ...this.sorted(this.filtered()).map(b => [b.log_date, b.foreman, b.foreman_emp_no, b.address, b.city, b.job_no, b.leak_no, b.project_no, b.bore_no, b.machine, b.footage, b.soil, b.size, b.rods.length, boreDeep(b) || '',
         b.rods.map(r => r.d).join(' / '), b.print_name, b.title, b.signature ? 'yes' : 'no', b.comments, BL_ST[b.status] || b.status])];
@@ -13490,7 +13493,7 @@ MODULES.push({
     $('#oq-more').innerHTML = rows.length > shown.length ? `<div style="text-align:center;margin:10px"><button class="btn" data-more>Show more (${(rows.length - shown.length).toLocaleString()} left)</button></div>` : '';
   },
   csv() {
-    const qq = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const qq = csvCell;
     const save = (rows, name) => { saveBlob(new Blob(['\ufeff' + rows.map(r => r.map(qq).join(',')).join('\r\n')], { type: 'text/csv' }), name); };
     if (oqq.view === 'tasks' && this.d.T.meta) return save([['Name', 'Emp #', 'Position', 'Company', 'ISN ID', 'Customer', 'Task', 'What', 'SOC', 'Expires', 'Required for their position'],
       ...this.tasksShown(this.taskRows()).map(r => [r.t.name, r.p.emp_no, r.p.title, r.p.company, r.t.ext, r.m.client, r.c, r.m.desc[r.c] || '', r.m.soc?.[r.c] || '', r.x, this.reqOf(r) ? 'yes' : ''])], `oq-tasks-${TODAY}.csv`);
@@ -13686,7 +13689,7 @@ MODULES.push({
       : `<div class="empty">${L.length ? 'Nobody matches.' : 'Nothing on this list yet. Upload the OQ tracker on the OQ Tracker page.'}</div>`;
   },
   csv() {
-    const qq = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const qq = csvCell;
     const { L, needs } = this.rows();
     const rows = ooq.show === 'needs' ? [['Name', 'Emp #', 'Position', 'Company', 'Enterprise OQs Expire', 'Orientation', 'Orientation Expired'], ...needs.map(x => [x.p.name, x.p.emp_no, x.p.title, x.p.company, x.p.enterprise, x.o ? OO_ST[ooWin(x.o)][0] : 'Not on the list', x.o?.data.expires || ''])]
       : [['Name', 'Emp #', 'Status', 'Expires', 'Class Scheduled', 'Class Date', 'Council ID', 'Enterprise OQs', 'Phone', 'Email', 'Notes'], ...L.map(l => [l.name, l.emp_no, OO_ST[ooWin(l)][0], l.data.expires || '', l.data.scheduled ? 'yes' : '', l.data.date || '', l.data.council, l.person?.enterprise || '', l.data.phone, l.data.email, l.data.notes])];

@@ -1,9 +1,9 @@
 import express, { Router, Request, Response } from "express";
 import crypto from "crypto";
 import { db } from "../db";
-import { signToken, verifyPassword, signTicket, readTicket } from "../auth";
+import { signToken, verifyPassword, hashPassword, signTicket, readTicket } from "../auth";
 import { UserRow } from "../types";
-import { seal, unseal, checkCode, newSecret, setupInfo, newBackupCodes, useBackupCode, deviceToken, deviceOk, lockedFor, failed, succeeded, logAttempt, LOCK_MINUTES } from "../mfa";
+import { seal, unseal, checkCode, newSecret, setupInfo, newBackupCodes, useBackupCode, deviceToken, deviceOk, lockedFor, failed, succeeded, logAttempt, LOCK_MINUTES, MAX_TRIES } from "../mfa";
 
 /*
   Sign in, in two steps (src/mfa.ts):
@@ -20,6 +20,16 @@ export const authRouter = Router();
 type U = UserRow & { mfa_on: number; mfa_secret: string | null; mfa_pending: string | null; mfa_last_step: number; mfa_version: number; locked_until: string | null };
 const who = (u: U) => ({ id: u.id, name: u.name, username: u.username, role: u.role, subsidiary_id: u.subsidiary_id });
 const ipOf = (req: Request) => String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+/* Wrong passwords per internet address (the check-up, 2026-11-17): after IP_MAX wrong tries in IP_MINUTES from one address, that address
+   waits, so someone can't lock everyone's login from outside by guessing. The address is the one the HTTPS proxy (Caddy) adds last to
+   X-Forwarded-For, which a browser can't fake. Kept in memory (a restart clears it). The office shares one address, so the limit is generous. */
+const IP_MAX = 30, IP_MINUTES = 15, ipFails = new Map<string, number[]>();
+const realIp = (req: Request) => String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",").pop()!.trim();
+const ipBlocked = (ip: string) => { const t = (ipFails.get(ip) ?? []).filter((x) => x > Date.now() - IP_MINUTES * 60e3); ipFails.set(ip, t); return t.length >= IP_MAX; };
+const ipFailed = (ip: string) => { ipFails.set(ip, [...(ipFails.get(ip) ?? []), Date.now()].slice(-IP_MAX)); if (ipFails.size > 5000) ipFails.clear(); };
+// a made-up username takes as long to answer as a real one (the same bcrypt work), so the timing doesn't tell which usernames exist
+const DUMMY_HASH = hashPassword(crypto.randomBytes(12).toString("hex"));
+const WRONG = `Invalid username or password. After ${MAX_TRIES} wrong tries in a row a login is locked for ${LOCK_MINUTES} minutes.`;
 const clientOf = (req: Request) => (req.headers["x-bobcat-mfa"] === "1" ? "web" : "not the web page");
 const locked = (mins: number) => `Too many wrong tries. This login is locked for ${mins} more minute${mins === 1 ? "" : "s"}; try again then, or ask an admin to unlock it.`;
 const left = (n: number) => (n ? ` ${n} more wrong ${n === 1 ? "try locks" : "tries lock"} this login for ${LOCK_MINUTES} minutes.` : ` This login is now locked for ${LOCK_MINUTES} minutes.`);
@@ -27,15 +37,18 @@ const left = (n: number) => (n ? ` ${n} more wrong ${n === 1 ? "try locks" : "tr
 authRouter.post("/login", async (req, res) => {
   const { username, password } = req.body ?? {};
   if (typeof username !== "string" || typeof password !== "string") return res.status(400).json({ error: "username and password are required" });
-  const name = username.trim(), log = { username: name, ip: ipOf(req), client: clientOf(req) };
+  const name = username.trim(), log = { username: name, ip: ipOf(req), client: clientOf(req) }, ip = realIp(req);
+  if (ipBlocked(ip)) { logAttempt({ ...log, ok: false, what: "too many wrong tries from this address" }); return res.status(429).json({ error: `Too many wrong tries from this network. Wait ${IP_MINUTES} minutes and try again.` }); }
 
   // capitals and stray spaces in the username don't matter; an exact match wins if two logins differ only by case
   const user = db.prepare("SELECT * FROM users WHERE lower(username) = lower(?) ORDER BY (username = ?) DESC, active DESC").get(name, name) as unknown as U | undefined;
   if (user) { const m = lockedFor(user); if (m) { logAttempt({ ...log, userId: user.id, ok: false, what: "locked" }); return res.status(429).json({ error: locked(m) }); } }
   if (!user || !verifyPassword(password, user.password_hash)) {
-    if (!user) { logAttempt({ ...log, ok: false, what: "unknown username" }); return res.status(401).json({ error: "Invalid username or password" }); }
-    const n = failed(user.id); logAttempt({ ...log, userId: user.id, ok: false, what: "wrong password" });
-    return res.status(401).json({ error: "Invalid username or password." + (n <= 2 ? left(n) : "") });
+    // the same answer for a made-up username and a wrong password (the check-up, 2026-11-17: it used to tell them apart)
+    ipFailed(ip);
+    if (!user) { verifyPassword(password, DUMMY_HASH); logAttempt({ ...log, ok: false, what: "unknown username" }); return res.status(401).json({ error: WRONG }); }
+    failed(user.id); logAttempt({ ...log, userId: user.id, ok: false, what: "wrong password" });
+    return res.status(401).json({ error: WRONG });
   }
   // the password was right, so it is safe to say why they cannot get in
   if (!user.active) return res.status(401).json({ error: "This login is turned off. Ask an admin to turn it back on." });

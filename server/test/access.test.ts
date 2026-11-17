@@ -78,6 +78,11 @@ async function seed() {
   user("gone", { name: "Test Gone", role: "admin", active: 0 });
   // an OQ team login that also has Change on Jobs and Employees in its own company (inside OQs it may only look at every company's)
   user("oqEdit", { name: "Test OQ Editor", subsidiary_id: alpha, access: JSON.stringify({ pages: { oq: "edit", jobs: "edit", employees: "edit", overview: "view" }, limit: "company" }) });
+  // Batch B (the check-up, 2026-11-17): an A01 login with Change on Permits (Traffic Control), and a whole-company login with Change on Lineup but no areas
+  user("pmA01", { name: "Test Permits A01", subsidiary_id: alpha, areas: "A01", access: JSON.stringify({ pages: { permits: "edit", overview: "view" }, limit: "company" }) });
+  db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?)").run(ids.pmA01, alpha, JSON.stringify(["A01"]));
+  user("luNoArea", { name: "Test Lineup No Area", subsidiary_id: alpha, access: JSON.stringify({ pages: { lineup: "edit", overview: "view" }, limit: "company" }) });
+  db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?)").run(ids.luNoArea, alpha, JSON.stringify([])); // (held to Alpha, no areas)
   const w200 = user("w200", { name: "Canary Alphaworker", subsidiary_id: alpha, external_id: "E200", mfa_on: 0 });
   const w300 = user("w300", { name: "Canary Areatwo", subsidiary_id: alpha, external_id: "E300", mfa_on: 0 });
   const w400 = user("w400", { name: "Canary Betaworker", subsidiary_id: beta, external_id: "E400", mfa_on: 0 });
@@ -97,6 +102,7 @@ async function seed() {
   time(ids.emp, jA1, "MINE-E100", [8, 8]); time(w200, jA1, "CANARY-OTHERTIME", [7.13, 7.14]); time(w300, jA2, "CANARY-A02-TIME", [6.29, 6.31]); time(w400, jB, "CANARY-BETA-TIME", [5.47, 5.49]);
   const permit = (area: string, addr: string, sid: number) => ins("permits", { key: addr.toLowerCase(), area, kind: "Leak", address: addr, city: "Testville", status: "open", subsidiary_id: sid, req_date: today });
   ids.pA1 = permit("A01", "CANARY-A01-PERMIT 1 First St", alpha); ids.pA2 = permit("A02", "CANARY-A02-PERMIT 2 Second St", alpha); ids.pB = permit("B01", "CANARY-BETA-PERMIT 3 Third St", beta);
+  ids.tA2 = ins("tcp_setups", { area: "A02", job_no: "91-A02-00001", address: "77 Tcp Test Rd", key: "77 tcp test", subsidiary_id: alpha, req_kind: "setup" }); // an A02 traffic-control setup
   ins("job_costs", { project_number: "91-A01-00001", description: "Alpha job", revenue: 987654.32, costs: 876543.21, profit: 111111.11, company: "Alpha Co" });
   ins("per_diem_standing", { user_id: w200, amount: 61.37, always: 1 });
   // the crew board: a crew in A01, A02 and B01, each with its area's made-up worker
@@ -321,6 +327,35 @@ const fail = (s: string) => { fails.push(s); };
       if ((await status(old)) !== 401) fail(`A sign-in made before a ${what} still works`);
       if ((await ask("GET", "/dash/me", key, "")).status !== 200) fail(`A new sign-in after a ${what} doesn't work`);
     }
+  }
+  // Batch B (the check-up, 2026-11-17): area and company limits on Traffic Control, the Lineup, JSA pickers, Permit Requests, 0s; the sign-in answer
+  { const { db } = await import("../src/db");
+    const tcp = () => db.prepare("SELECT removed_at AS r, req_kind AS k FROM tcp_setups WHERE id = ?").get(ids.tA2) as { r: string | null; k: string };
+    await mustRefuse("A01 login (Change on Permits) cancelling an A02 traffic-control setup", "POST", `/dash/tcp/${ids.tA2}/cancel`, "pmA01", "Alpha Co", {});
+    await mustRefuse("A01 login (Change on Permits) clearing an A02 setup's ask", "POST", `/dash/tcp/${ids.tA2}/ask-done`, "pmA01", "Alpha Co", {});
+    { const a = await ask("POST", "/dash/tcp/import?dry=1", "pmA01", "Alpha Co", {}); if (a.status !== 403) fail(`A01 login (Change on Permits) loading the TCP tracker (every area) answered ${a.status}, not 403: ${a.text.slice(0, 100)}`); }
+    { const t = tcp(); if (t.r || t.k !== "setup") fail("A refused Traffic Control change still changed the A02 setup"); }
+    { const a = await ask("GET", "/dash/tcp/job/91-A02-00001", "pmA01", "Alpha Co"); if (/77 Tcp Test/.test(a.text)) fail("A01 login sees an A02 job's traffic control on its job page"); }
+    { const a = await ask("GET", "/dash/tcp", "owner", "Alpha Co"); if (!/77 Tcp Test/.test(a.text)) fail(`The office doesn't see the A02 setup (${a.status}): the Traffic Control checks prove nothing`); }
+    await mustRefuse("A login with no areas adding a Lineup section for an area", "PUT", `/dash/lineup/day/${today}/section/new`, "luNoArea", "Alpha Co", { area: "A02", supers: [], crews: [] });
+    if (db.prepare("SELECT 1 AS x FROM lineup_sections WHERE date = ? AND area = 'A02'").get(today)) fail("A refused Lineup section was still added");
+    for (const p of ["/dash/jsas/jobs?q=CANARY", "/dash/jsas/people?q=Canary"]) { const a = await ask("GET", p, "emp", "Alpha Co"); if (a.status === 200 || /CANARY|Canary/.test(a.text)) fail(`Employee (no JSA access) searched ${p} (${a.status})`); }
+    { const a = await ask("GET", "/dash/jsas/people?q=Canary", "superA", "Alpha Co"); if (a.status !== 200 || /Canary Betaworker/.test(a.text) || !/Canary Alphaworker/.test(a.text)) fail(`JSA people picker for an Alpha superintendent: ${a.status} ${a.text.slice(0, 120)} (should show Alpha's people only)`); }
+    { const a = await ask("GET", "/dash/jsas/jobs?q=CANARY", "superA", "Alpha Co"); if (a.status !== 200 || /CANARY-BETA-JOB/.test(a.text)) fail(`JSA job picker for an Alpha superintendent shows another company's jobs (${a.status})`); }
+    { const a = await ask("POST", "/dash/permit-requests/check", "superA", "Alpha Co", { addresses: ["CANARY-A02-PERMIT 2 Second St"] }); if (a.status !== 200 || /Second St|CANARY|"id"/.test(a.text)) fail(`Permit Requests check showed an A02 permit to an A01 super (${a.status}): ${a.text.slice(0, 120)}`); }
+    { const a = await ask("POST", "/dash/permit-requests", "superA", "Alpha Co", { area: "A01", addresses: [{ address: "CANARY-A02-PERMIT 2 Second St" }] });
+      const p = db.prepare("SELECT req_by_id AS r FROM permits WHERE id = ?").get(ids.pA2) as { r: number | null };
+      if (a.status !== 200) fail(`Permit Requests: an A01 super couldn't send an address (${a.status}): ${a.text.slice(0, 120)}`); else if (p.r === ids.superA) fail("Asking for an A02 address made the A02 permit the A01 super's request"); }
+    db.prepare("INSERT OR IGNORE INTO day_marks (user_id, date, reason, created_by) VALUES (?, ?, 'Off', 'test')").run(ids.w400, today);
+    await mustRefuse("A01 superintendent taking back another company's 0", "DELETE", "/dash/day-marks", "superA", "Alpha Co", { userId: ids.w400, date: today });
+    if (!db.prepare("SELECT 1 AS x FROM day_marks WHERE user_id = ? AND date = ?").get(ids.w400, today)) fail("A refused take-back still removed another company's 0");
+    await ask("POST", "/favorites", "emp", "", { favoriteUserId: ids.owner });
+    { const a = await ask("GET", "/favorites", "emp", ""); if (/"username"|"role"/.test(a.text)) fail("Favorites answer with a login's username or role"); }
+    // the sign-in screen gives the same answer for a made-up username and a real one with a wrong password
+    db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run((await import("../src/auth")).hashPassword("the-right-one"), ids.w300);
+    const login = async (u: string) => { const r = await fetch(BASE + "/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: u, password: "wrong-one" }) }); return `${r.status} ${await r.text()}`; };
+    const real = await login("w300"), fake = await login("nobody-by-this-name");
+    if (real !== fake) fail(`The sign-in screen tells a real username from a made-up one: "${real}" vs "${fake}"`);
   }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);

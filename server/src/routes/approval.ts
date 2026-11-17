@@ -219,6 +219,10 @@ marksRouter.delete("/", express.json(), handle((req) => {
   const w = markWho(req), uid = Number(req.body?.userId), date = String(req.body?.date ?? "");
   if (!Number.isInteger(uid) || !isIso(date)) throw new HttpError(400, "Pick the person and day");
   checkEntryDays(w, [date]);
+  // the same company check as adding a 0 (the check-up, 2026-11-17)
+  const p = db.prepare("SELECT subsidiary_id AS sub FROM users WHERE id = ?").get(uid) as { sub: number | null } | undefined;
+  if (!p) throw new HttpError(404, "That person isn't here");
+  if (!unlimited(w) && w.company != null && p.sub !== w.company) throw new HttpError(403, "You can only take back 0s for people in your company");
   db.prepare("DELETE FROM day_marks WHERE user_id = ? AND date = ?").run(uid, date);
   return { ok: true };
 }));

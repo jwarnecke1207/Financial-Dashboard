@@ -237,7 +237,9 @@ leaksRouter.post("/read", express.raw({ type: () => true, limit: "40mb" }), hand
   if (co && !(db.prepare("SELECT 1 AS x FROM jobs j JOIN subsidiaries s ON s.id = j.subsidiary_id WHERE s.name = ? COLLATE NOCASE LIMIT 1").get(co))) co = ""; // Fleet, Safety, OQs: no jobs of their own
   let info = areaInfo(co); if (co && !info.areas.length && !own) { info = areaInfo(); co = ""; }
   if (own && w.codes.length && !allAreas(w)) info.areas = info.areas.filter((a) => w.codes.includes(a.area)); // held to job codes: only those areas (DRL: all)
-  const permitOf = db.prepare("SELECT id, status, job_no FROM permits WHERE leak_no = ? ORDER BY id DESC LIMIT 1");
+  // that leak's permit, in this login's company unless it sees every company (the check-up, 2026-11-17)
+  const permitCo = unlimited(w) ? null : w.company, permitQ = db.prepare("SELECT id, status, job_no FROM permits WHERE leak_no = ? AND (? IS NULL OR subsidiary_id = ?) ORDER BY id DESC LIMIT 1");
+  const permitOf = { get: (leak: string) => permitQ.get(leak, permitCo, permitCo) };
   // each town's area when it has 3+ jobs there; a town with fewer (or none) gets the area most of this file's other leaks are in (a file of
   // leak sheets is usually one area's), and only when nothing in the file is sure, its own thin guess
   const townOf = (l: Leak) => cityName(l.town) || l.town;

@@ -3,7 +3,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { db, dataDir } from "../db";
-import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
+import { whoIs, can, unlimited, deniedMessage, Who, jobAllowed } from "../access";
 import { addDocRoutes, DocError } from "../docFiles";
 import { lineupAreas } from "./lineup";
 import { logAccess } from "../accessLog";
@@ -277,6 +277,8 @@ jobRequestsRouter.post("/:id(\\d+)/enter", express.json(), handle((req) => {
   }
   let job = db.prepare("SELECT id, subsidiary_id FROM jobs WHERE job_number = ? COLLATE NOCASE").get(num) as { id: number; subsidiary_id: number | null } | undefined;
   if (job && b.link !== true) throw new HttpError(409, `Job ${num} already exists. Tick "Use the existing job" to put this request on it.`);
+  // only a job in the request's own company, and one this login may see (the check-up, 2026-11-17: it could put files on another company's job)
+  if (job && !unlimited(w) && (job.subsidiary_id !== r.subsidiary_id || !jobAllowed(w, job.id))) throw new HttpError(403, `Job ${num} isn't one of this company's jobs you can see. Check the number.`);
   if (!job && r.subsidiary_id == null) throw new HttpError(400, "The request has no company; set it first");
   db.exec("BEGIN IMMEDIATE");
   let copied = 0;

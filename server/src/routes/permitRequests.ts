@@ -64,12 +64,20 @@ permitRequestsRouter.post("/alerts/seen", express.json(), handle((req) => {
   return { ok: true, seen: Number(r.changes) };
 }));
 
+/** may this login follow this permit (see its details, have it counted as their request)? the office, its own areas, or its own request
+    (the check-up, 2026-11-17: asking again for another area's address made it theirs, files included) */
+const mayFollow = (w: Who) => { const A = unlimited(w) ? null : lineupAreas(w); return (p: { area: string; req_by_id: number | null }) => !A || p.req_by_id === w.id || A.has(String(p.area || "").toUpperCase()); };
+
 /** Is there already an open permit at these addresses? (checked as they type) */
 permitRequestsRouter.post("/check", express.json(), handle((req) => {
-  who(req);
+  const w = who(req), mine = mayFollow(w);
   const list = (Array.isArray(req.body?.addresses) ? req.body.addresses : []).slice(0, 200).map((a: unknown) => str(a, 200));
-  const find = db.prepare("SELECT id, address, city, area, submitted, issued, locate_no, permit_no, req_by, req_at FROM permits WHERE in_co(subsidiary_id) AND key = ? AND status = 'open' ORDER BY id DESC LIMIT 1");
-  return list.map((a: string) => { const k = addrKey(splitAddr(a).street); return k && /\d/.test(k) ? find.get(k) ?? null : null; });
+  const find = db.prepare("SELECT id, address, city, area, submitted, issued, locate_no, permit_no, req_by, req_by_id, req_at FROM permits WHERE in_co(subsidiary_id) AND key = ? AND status = 'open' ORDER BY id DESC LIMIT 1");
+  return list.map((a: string) => {
+    const k = addrKey(splitAddr(a).street), p = k && /\d/.test(k) ? (find.get(k) as { area: string; req_by_id: number | null } | undefined) : undefined;
+    if (!p) return null;
+    return mine(p) ? p : { other: 1 }; // another area's permit: only that it's already on the list (the check-up, 2026-11-17)
+  });
 }));
 
 /** Send addresses in. Shared details (area, type, FCC, needed by, expedite, traffic control) apply to every address. */
@@ -84,24 +92,27 @@ permitRequestsRouter.post("/", express.json({ limit: "1mb" }), handle((req) => {
   const rows = (Array.isArray(b.addresses) ? b.addresses : []).slice(0, 200).map((x: any) => ({ address: str(x?.address, 200), city: str(x?.city, 60), leak: str(x?.leak, 40), notes: str(x?.notes, 300) })).filter((x: { address: string }) => x.address);
   if (!rows.length) throw new HttpError(400, "Type at least one address");
   const now = new Date().toISOString(), stamp = `${w.name} ${today()}`;
-  const find = db.prepare("SELECT id, notes, rush FROM permits WHERE in_co(subsidiary_id) AND key = ? AND status = 'open' ORDER BY id DESC LIMIT 1");
+  const find = db.prepare("SELECT id, notes, rush, area, req_by_id FROM permits WHERE in_co(subsidiary_id) AND key = ? AND status = 'open' ORDER BY id DESC LIMIT 1"), mine = mayFollow(w);
+  // another area's permit: the note goes on, but it doesn't become this person's request (and their attachments don't go on it)
+  const noteOnly = db.prepare("UPDATE permits SET notes = ?, rush = MAX(rush, ?), need_by = CASE WHEN need_by = '' THEN ? ELSE need_by END, reviewed = 0, updated_by = ?, updated_at = datetime('now') WHERE id = ?");
   const ins = db.prepare(`INSERT INTO permits (key, area, list, kind, address, city, fcc, job_no, leak_no, req_date, need_by, rush, contact, notes, status, sources, entered_by, updated_by,
     req_by, req_by_id, req_emp, req_at, reviewed, subsidiary_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 'Request', ?, ?, ?, ?, ?, ?, 0, cur_co())`); // in the company the page is in (permitCo.ts)
   // asked for again: noted on it, and if nobody had asked for it through here it shows in this person's requests
   const again = db.prepare(`UPDATE permits SET notes = ?, rush = MAX(rush, ?), need_by = CASE WHEN need_by = '' THEN ? ELSE need_by END, reviewed = 0, updated_by = ?, updated_at = datetime('now'),
     req_by = COALESCE(req_by, ?), req_by_id = COALESCE(req_by_id, ?), req_emp = COALESCE(req_emp, ?), req_at = COALESCE(req_at, ?) WHERE id = ?`);
-  const added: number[] = [], already: { address: string; id: number }[] = [];
+  const added: number[] = [], already: { address: string; id: number }[] = [], others: string[] = [];
   db.exec("BEGIN");
   try {
     for (const r of rows) {
       const sp = splitAddr(r.address), street = sp.street, city = r.city ? cityName(r.city) : sp.city, key = addrKey(street);
       const note = [tcp && `Traffic control needed: ${tcp}`, shared, r.notes].filter(Boolean).join("; ");
-      const old = key && /\d/.test(key) ? (find.get(key) as { id: number; notes: string; rush: number } | undefined) : undefined;
+      const old = key && /\d/.test(key) ? (find.get(key) as { id: number; notes: string; rush: number; area: string; req_by_id: number | null } | undefined) : undefined;
+      if (old && !mine(old)) { noteOnly.run([old.notes, `Requested again by ${stamp}${note ? ": " + note : ""}`].filter(Boolean).join("; ").slice(0, 2000), rush, need, w.name, old.id); others.push(street); continue; }
       if (old) { again.run([old.notes, `Requested again by ${stamp}${note ? ": " + note : ""}`].filter(Boolean).join("; ").slice(0, 2000), rush, need, w.name, w.name, w.id, w.ext || null, now, old.id); already.push({ address: street, id: old.id }); continue; }
       const res = ins.run(key, area, kind === "Bore" ? "Bore" : "", kind === "Bore" ? "" : kind, street, city, fcc, job, r.leak, today(), need, rush, w.name, note, w.name, w.name, w.name, w.id, w.ext || null, now);
       added.push(Number(res.lastInsertRowid));
     }
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
-  return { ok: true, added: added.length, already, ids: [...added, ...already.map((a) => a.id)] }; // ids: where the request's attachments go
+  return { ok: true, added: added.length, already, others, ids: [...added, ...already.map((a) => a.id)] }; // ids: where the request's attachments go
 }));

@@ -218,7 +218,8 @@ lineupRouter.put("/day/:date/section/:sid", express.json({ limit: "1mb" }), hand
   if (!isDate(date)) throw new HttpError(400, "Pick a day");
   const s = cleanSection(req.body), A = areasOf(w, sectionsOf(date)); linkAll([s]);
   const now = new Date().toISOString(); for (const c of s.crews) if (c.sub === "now") { c.sub = now; c.subBy = w.name; }
-  if (!unlimited(w) && A.size && !A.has(s.area)) throw new HttpError(403, `You can only use your own areas (${[...A].join(", ")})`);
+  // (no areas at all = no sections: the check-up, 2026-11-17; a section would otherwise make that area theirs for approvals and time fixes)
+  if (!unlimited(w) && !A.has(s.area)) throw new HttpError(403, A.size ? `You can only use your own areas (${[...A].join(", ")})` : "You have no areas on the Lineup yet. Ask the office to give you your areas.");
   rememberPhones([s], w.name);
   if (sid === "new") {
     keepSelf(w, s);

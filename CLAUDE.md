@@ -231,6 +231,9 @@ the technical background for working on the code.
   `users.tokens_after`; a new way of resetting a password or two-step sign-in must call `endSignIns(uid)`. Only the Architect changes the Architect's
   record, dismisses or moves a full-access login, merges into a full-access record, or moves a username/password in a merge; `isArchitect`'s
   fallback (full access = Architect) applies only before anyone was ever made the Architect. Inside OQs, Jobs and Employees are view only.
+- Sign-in answers (check-up, 2026-11-17): a made-up username and a wrong password get the same words and the same bcrypt time; 30 wrong
+  passwords in 15 minutes from one address (the last X-Forwarded-For entry, Caddy's) make that address wait (routes/auth.ts `ipBlocked`).
+- Spreadsheet downloads: every CSV cell goes through `csvCell()` (index.html, next to `saveBlob`), which defuses cells starting with = + - @.
 - Background jobs (Document Inbox mail, phone notifications, payroll checker, geocoder) start only on the REAL server: `src/primary.ts`
   asks the public address (`/health/self`) for this process's random id; a restored copy hears the live server's id and stays quiet
   (rechecks every 5 min; no answer for 10 min = start anyway). Not in development. New background jobs go inside `whenPrimary` in index.ts.

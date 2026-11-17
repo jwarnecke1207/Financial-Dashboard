@@ -6,7 +6,7 @@ export const favoritesRouter = Router();
 favoritesRouter.get("/", (req, res) => {
   const rows = db
     .prepare(
-      `SELECT u.id, u.name, u.username, u.role, u.active
+      `SELECT u.id, u.name -- (no username or role: the check-up, 2026-11-17; the page only needs the id)
        FROM favorites f
        JOIN users u ON u.id = f.favorite_user_id
        WHERE f.user_id = ?

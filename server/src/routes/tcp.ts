@@ -134,6 +134,13 @@ function shape(s: Setup, t: string, permits: Map<number, { permit_no: string; is
     permit: p ? { id: s.permit_id, no: p.permit_no, issued: !!p.issued, expires: p.expires, status: p.status } : null,
   };
 }
+/** may this login change this setup? its company (in_co, checked by the caller's query), and its areas when held to areas (the check-up, 2026-11-17) */
+const inMyAreas = (w: Who, area: string | null | undefined) => unlimited(w) || !area || lineupAreas(w).has(area.toUpperCase());
+const mustBeMine = (w: Who, id: number) => {
+  const s = db.prepare("SELECT area FROM tcp_setups WHERE in_co(subsidiary_id) AND id = ?").get(id) as { area: string } | undefined;
+  if (!s) throw new HttpError(404, "That setup is no longer here");
+  if (!inMyAreas(w, s.area)) throw new HttpError(403, "That job is outside your areas");
+};
 /** setups this login may see: its company (in_co), and its areas when held to areas */
 function setupsFor(w: Who, where = "", ...args: (string | number)[]) {
   const rows = db.prepare(`SELECT * FROM tcp_setups WHERE in_co(subsidiary_id) AND removed_at IS NULL ${where} ORDER BY id`).all(...args) as unknown as Setup[];
@@ -223,7 +230,8 @@ tcpRouter.get("/job/:no", handle((req) => {
   const no = str(req.params.no, 40), j = db.prepare("SELECT id FROM jobs WHERE job_number = ?").get(no) as { id: number } | undefined;
   if (j && !jobAllowed(w, j.id) && !can(w, "permits")) throw new HttpError(403, "You can't see this job");
   const t = today(), pm = permitMap();
-  const rows = (db.prepare("SELECT * FROM tcp_setups WHERE in_co(subsidiary_id) AND removed_at IS NULL AND job_no = ? COLLATE NOCASE ORDER BY COALESCE(NULLIF(on_date, ''), NULLIF(sched_on, ''), created_at) DESC").all(no) as unknown as Setup[]).map((s) => shape(s, t, pm));
+  const rows = (db.prepare("SELECT * FROM tcp_setups WHERE in_co(subsidiary_id) AND removed_at IS NULL AND job_no = ? COLLATE NOCASE ORDER BY COALESCE(NULLIF(on_date, ''), NULLIF(sched_on, ''), created_at) DESC").all(no) as unknown as Setup[])
+    .filter((s) => (j && jobAllowed(w, j.id)) || inMyAreas(w, s.area) || s.req_by_id === w.id).map((s) => shape(s, t, pm)); // (held to areas: the check-up, 2026-11-17)
   return { setups: rows, ask: can(w, "tcpask"), page: can(w, "permits") };
 }));
 
@@ -253,7 +261,7 @@ tcpRouter.put("/:id(new|\\d+)", express.json(), handle((req) => {
   if (!next.address && !next.job_no) throw new HttpError(400, "Give the street or the job #");
   if (next.on_date && next.off_date && next.off_date < next.on_date) throw new HttpError(400, "It can't come off before it was set up");
   const key = addrKey(next.address), area = areaOf(next.job_no) || (before?.area ?? "");
-  if (!unlimited(w) && area && !lineupAreas(w).has(area)) throw new HttpError(403, "That job is outside your areas");
+  if (!inMyAreas(w, area) || (before && !inMyAreas(w, before.area))) throw new HttpError(403, "That job is outside your areas"); // (the setup's own area too: the check-up, 2026-11-17)
   let req_kind = next.req_kind || "";
   if (req_kind === "setup" && (next.sched_on || next.on_date)) req_kind = "";
   if (req_kind === "removal" && (next.sched_off || next.off_date)) req_kind = "";
@@ -285,7 +293,7 @@ tcpRouter.post("/:id(\\d+)/status", express.json(), handle((req) => {
 }));
 /** Cancel a setup (kept, restorable): ?restore=1 puts it back */
 tcpRouter.post("/:id(\\d+)/cancel", handle((req) => {
-  const w = who(req, true), back = req.query.restore === "1";
+  const w = who(req, true), back = req.query.restore === "1"; mustBeMine(w, Number(req.params.id));
   const r = db.prepare(`UPDATE tcp_setups SET removed_at = ${back ? "NULL" : "datetime('now')"}, removed_by = ?, updated_by = ?, updated_at = datetime('now') WHERE in_co(subsidiary_id) AND id = ?`).run(back ? null : w.name, w.name, Number(req.params.id));
   if (!r.changes) throw new HttpError(404, "That setup is no longer here");
   return { ok: true };
@@ -318,7 +326,7 @@ tcpRouter.post("/ask", express.json(), handle((req) => {
 }));
 /** Jared: done with an ask without planning a date (e.g. not needed) */
 tcpRouter.post("/:id(\\d+)/ask-done", handle((req) => {
-  const w = who(req, true);
+  const w = who(req, true); mustBeMine(w, Number(req.params.id));
   db.prepare("UPDATE tcp_setups SET req_kind = '', updated_by = ?, updated_at = datetime('now') WHERE in_co(subsidiary_id) AND id = ?").run(w.name, Number(req.params.id));
   return { ok: true };
 }));
@@ -341,7 +349,8 @@ function findTable(wb: XLSX.WorkBook, need: RegExp[]) {
 
 /** Jared's TCP Tracker workbook. ?dry=1 only says what it would change. */
 tcpRouter.post("/import", express.raw({ type: () => true, limit: "20mb" }), handle((req) => {
-  const w = who(req, true), dry = req.query.dry === "1", wb = readBook(req);
+  const w = who(req, true); if (!unlimited(w)) throw new HttpError(403, "Loading the TCP tracker changes every area's setups, so it's for the office (a login that sees every area)"); // (the check-up, 2026-11-17)
+  const dry = req.query.dry === "1", wb = readBook(req);
   const T = findTable(wb, [/^job #$/i, /^location/i]); if (!T) throw new HttpError(400, "That isn't the TCP tracker: it needs Job # and Location columns");
   const c = { ok: T.col(/^correct/), job: T.col(/^job #$/), loc: T.col(/^location/), ven: T.col(/^company$/), clo: T.col(/^closure/), son: T.col(/^scheduled setup/), on: T.col(/^actual setup/), soff: T.col(/^scheduled removal/), off: T.col(/^actual removal/), who: T.col(/^field contact/), notes: T.col(/^notes/) };
   const at = (r: unknown[], i: number, n = 200) => (i < 0 ? "" : str(r[i], n));

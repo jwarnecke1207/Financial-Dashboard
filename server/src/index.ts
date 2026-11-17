@@ -52,7 +52,6 @@ import { mapsRouter, startGeocoder } from "./maps";
 import { drawMajorAsBuilt, addMajorConstructionOrder, fileMajorDocs } from "./asbuiltMajor";
 import { db } from "./db";
 import { importSeed } from "./importSeed";
-import { hashPassword } from "./auth";
 
 const app = express();
 /* Security headers on everything the server sends (the security review, 2026-11-06). Pages only run code from this site (the page's own
@@ -165,58 +164,9 @@ if (process.env.SEED_IMPORT === "1") {
   if (!done) importSeed(); else console.log("Dashboard data already imported; skipping.");
 }
 
-// One-time login creation. Set PROVISION_LOGIN to a JSON list of {name, username, password, role}; each login is created
-// only if the username is free (never overwrites), and passwords are never written to the log. Remove the variable afterwards.
-if (process.env.PROVISION_LOGIN) {
-  try {
-    const list = JSON.parse(process.env.PROVISION_LOGIN) as { name: string; username: string; password: string; role: "admin" | "employee" }[];
-    const poly = db.prepare("SELECT id FROM subsidiaries WHERE name = 'Poly Distribution' COLLATE NOCASE").get() as { id: number } | undefined;
-    for (const l of list) {
-      if (!l.name || !l.username || !l.password || l.password.length < 6 || (l.role !== "admin" && l.role !== "employee")) { console.log("Login skipped: missing or invalid details"); continue; }
-      if (db.prepare("SELECT 1 AS x FROM users WHERE username = ?").get(l.username)) { console.log(`Login ${l.username} already exists; left unchanged.`); continue; }
-      db.prepare("INSERT INTO users (name, username, password_hash, role, active, subsidiary_id) VALUES (?, ?, ?, ?, 1, ?)").run(l.name, l.username, hashPassword(l.password), l.role, poly?.id ?? null);
-      console.log(`Login ${l.username} created (${l.role}).`);
-    }
-  } catch { console.log("PROVISION_LOGIN could not be read; nothing created."); }
-}
-
-// One-time standing per diem amounts. Set PROVISION_STANDING to a JSON list of {empNo, amount, always, job}; empNo is the employee
-// number from the time system. Existing standing amounts for those people are replaced. Remove the variable afterwards.
-if (process.env.PROVISION_STANDING) {
-  try {
-    const list = JSON.parse(process.env.PROVISION_STANDING) as { empNo: string; amount: number; always?: boolean; job?: string }[];
-    for (const x of list) {
-      const u = db.prepare("SELECT id FROM users WHERE external_id = ?").get(String(x.empNo)) as { id: number } | undefined;
-      if (!u || !(x.amount > 0)) { console.log(`Standing amount for ${x.empNo} skipped: employee not found or no amount.`); continue; }
-      const job = x.job && db.prepare("SELECT 1 AS y FROM jobs WHERE job_number = ?").get(x.job) ? x.job : null;
-      db.prepare("INSERT INTO per_diem_standing (user_id, amount, always, job_number) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET amount = excluded.amount, always = excluded.always, job_number = excluded.job_number").run(u.id, x.amount, x.always ? 1 : 0, job);
-      console.log(`Standing per diem set for employee ${x.empNo}.`);
-    }
-  } catch { console.log("PROVISION_STANDING could not be read; nothing changed."); }
-}
-
-// One-time welder per diem amount (per day). Remove the variable afterwards.
-if (process.env.PROVISION_WELDER_AMOUNT) {
-  const amount = Number(process.env.PROVISION_WELDER_AMOUNT);
-  if (amount >= 0) {
-    const cur = db.prepare("SELECT value FROM meta WHERE key = 'per_diem_welder'").get() as { value: string } | undefined;
-    const ranks = cur ? (JSON.parse(cur.value) as { ranks: string[] }).ranks : ["WR"];
-    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('per_diem_welder', ?)").run(JSON.stringify({ amount, ranks }));
-    console.log(`Welder per diem set to ${amount} a day.`);
-  }
-}
-
-// One-time: make the listed usernames full admins and remove any company or job-code limits on them (comma separated). Remove the variable afterwards.
-if (process.env.PROVISION_ADMIN) {
-  for (const username of process.env.PROVISION_ADMIN.split(",").map((x) => x.trim()).filter(Boolean)) {
-    const u = db.prepare("SELECT id, role, active FROM users WHERE username = ?").get(username) as { id: number; role: string; active: number } | undefined;
-    if (!u) { console.log(`Admin access: ${username} was not found.`); continue; }
-    const hadLimit = !!db.prepare("SELECT 1 AS x FROM scopes WHERE user_id = ?").get(u.id);
-    db.prepare("DELETE FROM scopes WHERE user_id = ?").run(u.id);
-    db.prepare("UPDATE users SET role = 'admin', active = 1 WHERE id = ?").run(u.id);
-    console.log(`Admin access: ${username} is now a full admin (was ${u.role}${hadLimit ? ", with limits removed" : ""}${u.active ? "" : ", was inactive"}).`);
-  }
-}
+/* (PROVISION_LOGIN, PROVISION_STANDING, PROVISION_WELDER_AMOUNT and PROVISION_ADMIN, one-time switches from the first weeks, were taken out
+   in the check-up, 2026-11-17: two of them made logins and full admins from a server setting, outside Logins and its history. Logins are
+   made on the Logins page; per diem amounts on Payroll settings.) */
 
 const PORT = Number(process.env.PORT) || 4000;
 export { app }; // the access tests read every address from it (test/access.test.ts)
