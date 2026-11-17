@@ -20,11 +20,11 @@ import { RULES } from "./rules";
 */
 export type Level = "view" | "edit";
 export type Limit = "none" | "company" | "own" | "companies";
-export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "permits", "requests", "customers", "costing", "jobfiles", "employees", "import", "inbox", "fleet", "incidents", "audits", "jsas", "oq", "borelogs", "jobmap", "jobrequests", "bids", "money", "boreapprove", "jobenter", "ask", "jsanew", "tcpask", "announce", "asbuilt"] as const;
+export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "lineup", "payroll", "jobs", "permits", "requests", "customers", "costing", "jobfiles", "employees", "import", "inbox", "fleet", "incidents", "audits", "jsas", "oq", "borelogs", "jobmap", "jobrequests", "bids", "money", "boreapprove", "jobenter", "ask", "jsanew", "tcpask", "announce", "asbuilt", "pmareas"] as const;
 export const PAGE_LABEL: Record<string, string> = {
   overview: "Home", entry: "Time Entry", history: "Time History", approval: "Payroll Approval", crews: "Crews", lineup: "Lineup", permits: "Permits", requests: "Permit Requests", jobrequests: "Job Requests", bids: "Bids", payroll: "Payroll", jobs: "Jobs", customers: "Customers",
   costing: "Job Costing", jobfiles: "Job files", employees: "Employees", import: "Import", inbox: "Document Inbox", fleet: "Fleet Assets", incidents: "Incident Reports", audits: "Daily Safety Audits", jsas: "JSAs", oq: "OQs", borelogs: "Bore Logs", jobmap: "Job maps",
-  money: "Money", boreapprove: "Approve bore logs", jobenter: "Enter job requests", ask: "Ask the dashboard", jsanew: "New JSA button", tcpask: "Ask for traffic control", announce: "Send announcements", asbuilt: "Load as-built reports",
+  money: "Money", boreapprove: "Approve bore logs", jobenter: "Enter job requests", ask: "Ask the dashboard", jsanew: "New JSA button", tcpask: "Ask for traffic control", announce: "Send announcements", asbuilt: "Load as-built reports", pmareas: "Permits split by area",
 };
 export const EMPLOYEE_DEFAULT: Record<string, Level> = { entry: "edit", history: "edit" };
 /** Pages the Employee card (everyone with no role) can never give: money, the every-company office pages, and OQs (OQ records for
@@ -464,4 +464,20 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'tcpask_tag'").get()) {
     db.prepare("INSERT INTO access_log (by_name, user_name, what, detail) VALUES ('Dashboard update', '', ?, ?)").run(`Role changed: ${p.name}`, "Ask for traffic control: added (foremen and superintendents ask for TCP setups and removals)");
   }
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('tcpask_tag', datetime('now'))").run();
+}
+/* 2026-11-17 (the owner: the Permits list broken up by area is for the people entering permits and "the Safety/OQ"; "adjust these easily in the
+   logins page"): the switch "Permits split by area" (pmareas). Given once to every role that changes Permits and isn't a superintendent or foreman
+   role, and to the Safety/OQ role(s); switched on or off for any role on Logins (a role's Extras). Full access always has it. */
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'pmareas_tag'").get()) {
+  const rows = db.prepare("SELECT id, name, access FROM access_positions").all() as { id: number; name: string; access: string }[], got: string[] = [];
+  for (const p of rows) {
+    let a: { pages?: Record<string, string> }; try { a = JSON.parse(p.access); } catch { continue; }
+    const n = p.name.toLowerCase(), team = a.pages?.permits === "edit" && !/superintendent|foreman/.test(n), safetyOq = /safety/.test(n) && /\boq/.test(n);
+    if (!team && !safetyOq) continue;
+    a.pages = { ...(a.pages ?? {}), pmareas: "view" }; got.push(p.name);
+    db.prepare("UPDATE access_positions SET access = ? WHERE id = ?").run(JSON.stringify(a), p.id);
+    db.prepare("INSERT INTO access_log (by_name, user_name, what, detail) VALUES ('Dashboard update', '', ?, ?)").run(`Role changed: ${p.name}`, "Permits split by area: added (the Permits list broken up by area, for the people entering permits and Safety/OQ)");
+  }
+  console.log(`Permits split by area: given to ${got.length ? got.join(", ") : "no role"}`);
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('pmareas_tag', datetime('now'))").run();
 }

@@ -5627,8 +5627,8 @@ MODULES.push({
     if (!this.d || !$('#pm-t')) return;
     this.drawRush(); this.drawNewReq();
     document.querySelectorAll('#body [data-pv]').forEach(b => b.classList.toggle('pri', b.dataset.pv === pq.view));
-    /* the area headings are for the people entering permits (Change on Permits, every area), not superintendents (the owner, 2026-11-17) */
-    const byArea = !!this.d.edit && !this.d.mine;
+    /* the area headings: the people entering permits and Safety/OQ, not superintendents (the owner, 2026-11-17) */
+    const byArea = may('pmareas'); // (a switch on the role: Logins > the role's Extras; the owner, 2026-11-17)
     const base = this.filtered(), cnt = new Map(); base.forEach(p => { const s = pmStage(p); cnt.set(s, (cnt.get(s) || 0) + 1); });
     $('#pm-stages').innerHTML = PM_STAGES.filter(([k]) => cnt.get(k)).map(([k, l]) => `<button class="btn sm${pq.stage === k ? ' pri' : ''}" data-pst="${k}">${l} <b>${cnt.get(k).toLocaleString()}</b></button>`).join('');
     const list = sortList(base.filter(p => !pq.stage || pmStage(p) === pq.stage), pq.sort, {
@@ -7874,12 +7874,12 @@ const ACCESS_PAGES = [
   { id: 'requests', g: 'Jobs', label: 'Permit Requests', edit: 'send in addresses for permits' },
   { id: 'bids', g: 'Jobs', label: 'Bids', note: 'needs the Money tag too (bid prices)', edit: 'add bids and their packets, read packets with Claude, turn bids in and mark them won or lost (making the job from a won bid is for the office)' },
   { id: 'jobrequests', g: 'Jobs', label: 'Job Requests', edit: 'send in new jobs with their files (the office, with full access and Change on Jobs or the Enter job requests tag, enters them or sends them back as Missing Info)' },
-  { id: 'ask', g: 'Time', label: 'Ask the dashboard', edit: '', note: 'questions in plain words, answered from the data this login already sees (no Money tag: no dollars); uses the AI key, a small cost per question' },
-  { id: 'tcpask', g: 'Jobs', label: 'Ask for traffic control', edit: '', note: 'a tag: ask Jared for a TCP setup or removal from a job page (foremen and superintendents)' },
-  { id: 'announce', g: 'Time', label: 'Send announcements', edit: '', note: 'a tag: write announcements to everyone, or to companies, areas or roles (they also go to phones with notifications on), and see who has read them' },
-  { id: 'asbuilt', g: 'Jobs', label: 'Load as-built reports', edit: '', note: 'a tag: the Load as-built reports button on Jobs (read WDR reports and draw them on the jobs this login sees), without Change on Job maps (everyone above a foreman)' },
-  { id: 'jsanew', g: 'Safety', label: 'New JSA button', edit: '', note: 'a tag: the + New JSA button on Choose a company and in the sidebar (foremen and superintendents)' },
-  { id: 'jobenter', g: 'Jobs', label: 'Enter job requests', edit: '', note: 'a tag (with Change on Job Requests): see every job request in the company, enter them as jobs (their files go to the job\'s Files), mark Missing Info and send them to Permits' },
+  { id: 'ask', sw: 1, g: 'Time', label: 'Ask the dashboard', edit: '', note: 'questions in plain words, answered from the data this login already sees (no Money tag: no dollars); uses the AI key, a small cost per question' },
+  { id: 'tcpask', sw: 1, g: 'Jobs', label: 'Ask for traffic control', edit: '', note: 'a tag: ask Jared for a TCP setup or removal from a job page (foremen and superintendents)' },
+  { id: 'announce', sw: 1, g: 'Time', label: 'Send announcements', edit: '', note: 'a tag: write announcements to everyone, or to companies, areas or roles (they also go to phones with notifications on), and see who has read them' },
+  { id: 'asbuilt', sw: 1, g: 'Jobs', label: 'Load as-built reports', edit: '', note: 'a tag: the Load as-built reports button on Jobs (read WDR reports and draw them on the jobs this login sees), without Change on Job maps (everyone above a foreman)' },
+  { id: 'jsanew', sw: 1, g: 'Safety', label: 'New JSA button', edit: '', note: 'a tag: the + New JSA button on Choose a company and in the sidebar (foremen and superintendents)' },
+  { id: 'jobenter', sw: 1, g: 'Jobs', label: 'Enter job requests', edit: '', note: 'a tag (with Change on Job Requests): see every job request in the company, enter them as jobs (their files go to the job\'s Files), mark Missing Info and send them to Permits' },
   { id: 'borelogs', g: 'Jobs', label: 'Bore Logs', edit: 'fill in, save and submit bore logs', note: 'Poly Distribution' },
   { id: 'customers', g: 'Jobs', label: 'Customers', edit: 'edit customer details' },
   { id: 'costing', g: 'Jobs', label: 'Job Costing', edit: 'leave jobs out (and upload the report: every company only)', note: 'company by company: a login limited to a company sees only its jobs' },
@@ -7893,7 +7893,8 @@ const ACCESS_PAGES = [
   { id: 'audits', g: 'Safety', label: 'Daily Safety Audits', edit: 'fill in and change audits, close follow-up, and add their photos and documents' },
   { id: 'jsas', g: 'Safety', label: 'JSAs', edit: 'fill in and sign JSAs, void them, and add their photos and documents' },
   { id: 'oq', g: 'OQs', label: 'OQs', edit: 'upload the OQ tracker workbook and ISN exports, set the Matrix roles', note: 'every OQ page, everyone\'s OQs' },
-  { id: 'boreapprove', g: 'Jobs', label: 'Approve bore logs', edit: '', note: 'a tag: approve, change, void and send back submitted bore logs (with Change on Bore Logs); the Bore Superintendent role has it' },
+  { id: 'boreapprove', sw: 1, g: 'Jobs', label: 'Approve bore logs', edit: '', note: 'a tag: approve, change, void and send back submitted bore logs (with Change on Bore Logs); the Bore Superintendent role has it' },
+  { id: 'pmareas', g: 'Jobs', label: 'Permits split by area', sw: 'The Permits list broken up by area, a heading for each (with Permits; for the people entering permits)', edit: '' },
   { id: 'money', g: 'Money', label: 'Money', edit: '', note: 'costs, revenue, pay amounts and rates, per diem, invoice and bid amounts, fuel cost: off for everyone but full access unless ticked' },
 ];
 /** Sees money anywhere (costs, pay, invoices, bid amounts): full access, or a role with the Money tag (server: access.ts seesMoney) */
@@ -8093,8 +8094,11 @@ function pageRows(pages, mva, mvaId, notify) {
   const row = p => `<tr><td>${esc(p.label)}${p.note ? ` <span class="mute small">(${esc(p.note)})</span>` : ''}</td><td style="text-align:center"><input type="checkbox" data-pv="${p.id}" ${pages[p.id] ? 'checked' : ''} aria-label="View ${esc(p.label)}"></td>
     <td style="text-align:center">${p.edit ? `<input type="checkbox" data-pe="${p.id}" ${pages[p.id] === 'edit' ? 'checked' : ''} aria-label="Change ${esc(p.label)}">` : '<span class="mute small">—</span>'}</td>${ncell(p)}<td class="mute small">${esc(p.edit)}</td></tr>`;
   const mvaRow = `<tr><td colspan="${cols}" style="padding:2px 0 8px 22px"><label style="display:flex;gap:8px;align-items:center" class="small"><input type="checkbox" id="${mvaId}" ${mva ? 'checked' : ''}> <span><b>Only motor vehicle accidents (MVA)</b> <span class="mute">on Incident Reports, in every company: no injuries, drug tests or discipline</span></span></label></td></tr>`;
-  let g = '';
-  return `<div class="tablewrap"><table><thead><tr><th>Page</th><th style="text-align:center">View</th><th style="text-align:center">Change</th>${nc ? '<th style="text-align:center" title="Their Home\'s Needs your attention lines for this page (and phone notifications)">Notifications</th>' : ''}<th>Change lets them</th></tr></thead><tbody>${ACCESS_PAGES.map(p => (p.g !== g ? `<tr><td colspan="${cols}" style="padding-top:10px"><b class="small" style="letter-spacing:.08em;text-transform:uppercase">${esc(g = p.g)}</b></td></tr>` : '') + row(p) + (p.id === 'incidents' ? mvaRow : '')).join('')}</tbody></table></div>`;
+  let g = ''; const SW = ACCESS_PAGES.filter(p => p.sw);
+  const swText = p => { if (p.sw !== 1) return p.sw; const m = String(p.note || '').match(/^a tag(?: \((.*?)\))?:\s*([\s\S]*)$/); const t = m ? m[2] + (m[1] ? ` (${m[1]})` : '') : p.note || ''; return t.charAt(0).toUpperCase() + t.slice(1); };
+  /* Extras (the owner, 2026-11-17: the Logins page is "too complicated"): the on/off switches for a role in plain words, apart from the page table */
+  const swList = SW.length ? `<h4 style="margin:14px 0 6px">Extras <span class="small mute" style="font-weight:400">· on or off for everyone in this role</span></h4><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px">${SW.map(p => `<label class="card" style="margin:0;padding:10px 12px;display:flex;gap:10px;align-items:flex-start;cursor:pointer"><input type="checkbox" data-pv="${p.id}" ${pages[p.id] ? 'checked' : ''} style="margin-top:3px"><span><b>${esc(p.label)}</b><br><span class="small mute">${esc(swText(p))}</span></span></label>`).join('')}</div>` : '';
+  return `<div class="tablewrap"><table><thead><tr><th>Page</th><th style="text-align:center">View</th><th style="text-align:center">Change</th>${nc ? '<th style="text-align:center" title="Their Home\'s Needs your attention lines for this page (and phone notifications)">Notifications</th>' : ''}<th>Change lets them</th></tr></thead><tbody>${ACCESS_PAGES.filter(p => !p.sw).map(p => (p.g !== g ? `<tr><td colspan="${cols}" style="padding-top:10px"><b class="small" style="letter-spacing:.08em;text-transform:uppercase">${esc(g = p.g)}</b></td></tr>` : '') + row(p) + (p.id === 'incidents' ? mvaRow : '')).join('')}</tbody></table></div>${swList}`;
 }
 const readPages = root => { const pages = {}; ACCESS_PAGES.forEach(p => { const v = root.querySelector(`[data-pv="${p.id}"]`), e = root.querySelector(`[data-pe="${p.id}"]`); if (e && e.checked) pages[p.id] = 'edit'; else if (v && v.checked) pages[p.id] = 'view'; }); return pages; };
 /* Change includes View; no View, no Change. Notifications open the page, so they need View too */
