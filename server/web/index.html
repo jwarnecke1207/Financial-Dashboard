@@ -5124,7 +5124,7 @@ const LU_TYPES = ['MH', 'BID', 'PF', 'RATE', 'H'];
 /* a crew is followed from day to day by its LV #, or with no LV # by its foreman's employee # (or name) */
 const luKey = c => c.lv ? String(c.lv).toUpperCase().replace(/\s+/g, '') : c.emp ? 'e:' + c.emp : c.foreman ? 'f:' + String(c.foreman).toLowerCase() : '';
 const LU_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-let lq = { date: '', tab: 'day', area: '', q: '', on: '' };
+let lq = { date: '', tab: 'day', area: '', q: '', on: '', dayArea: '' };
 MODULES.push({
   id: 'lineup', label: 'Lineup', title: 'Lineup', sub: "Where each crew is working today. Superintendents fill in their own areas every morning: each crew's LV # and foreman are in place; add the address, leak and project (or press ↺ to bring them from the day before), then Submit each row.",
   mount(root) {
@@ -5226,7 +5226,7 @@ MODULES.push({
       return;
     }
     el.innerHTML = (edit && d.missing?.length ? `<div class="notice small" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span>Not started yet: <b>${d.missing.map(esc).join(', ')}</b>.</span><button class="btn pri sm" data-lstart>Start the other areas</button><span class="mute">Brings in their crews, with their jobs and addresses, from ${d.prev?.[0] ? fmtD(d.prev[0]) : 'the last lineup'}; the areas already here stay as they are.</span></div>` : '')
-      + '<div id="lu-sum"></div>' + d.sections.map((s, i) => this.sectionHtml(s, i)).join('') + (edit ? '<button class="btn" data-ladd style="margin-top:4px">+ Add an area</button>' : '');
+      + '<div id="lu-sum"></div>' + this.sectionsHtml(d) + (edit ? '<button class="btn" data-ladd style="margin-top:4px">+ Add an area</button>' : '');
     this.drawSum();
   },
   /* what differs from the crew's day before (the user, 2026-11-09: "Make a row highlighted if it is different than the day before in any
@@ -5252,6 +5252,18 @@ MODULES.push({
     const el = $('#lu-sum'); if (!el) return; const secs = this.day.sections, has = c => c.lv || c.foreman;
     const rows = secs.flatMap(s => s.crews.filter(has)), done = rows.filter(c => c.sub && c.sub !== 'now').length, left = secs.map(s => ({ s, n: s.crews.filter(c => has(c) && !(c.sub && c.sub !== 'now')).length })).filter(x => x.n);
     el.innerHTML = rows.length ? `<div class="notice small" style="margin-bottom:12px${left.length ? '' : ';border-color:var(--good)'}"><b>${done} of ${rows.length}</b> crews submitted${left.length ? ` · still to submit: ${left.map(x => `${esc(x.s.area || 'no area')}${x.s.supers.some(p => p.name) ? ' ' + esc(x.s.supers.map(p => p.name).filter(Boolean).join(' & ')) : ''} (${x.n})`).join(', ')}` : ' · all done'}</div>` : '';
+  },
+  /* Lineup split by area (a switch on the role: Logins > Extras; the owner, 2026-11-17: "it's kind of hard to read"): the areas in order, each
+     under its own heading, and a button per area to show only that one (the others are hidden, not removed, so their changes still save) */
+  sectionsHtml(d) {
+    if (!may('lusplit')) return d.sections.map((s, i) => this.sectionHtml(s, i)).join('');
+    const key = s => String(s.area || '').trim().toUpperCase(), by = new Map();
+    d.sections.forEach((s, i) => { const k = key(s); (by.get(k) || by.set(k, []).get(k)).push(i); });
+    const areas = [...by.keys()].sort((a, b) => !a ? 1 : !b ? -1 : a < b ? -1 : a > b ? 1 : 0), pick = areas.includes(lq.dayArea) ? lq.dayArea : '';
+    const has = c => c.lv || c.foreman, tot = k => { const cs = by.get(k).flatMap(i => d.sections[i].crews.filter(has)); return { n: cs.length, done: cs.filter(c => c.sub && c.sub !== 'now').length }; };
+    const bar = areas.length > 1 ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px"><button type="button" class="btn sm${pick ? '' : ' pri'}" data-luar="">Every area</button>${areas.map(k => { const t = tot(k); return `<button type="button" class="btn sm${pick === k ? ' pri' : ''}" data-luar="${esc(k)}">${esc(k || 'No area')} <span class="mute">${t.done}/${t.n}</span></button>`; }).join('')}</div>` : '';
+    return bar + areas.map(k => { const t = tot(k), sup = [...new Set(by.get(k).flatMap(i => d.sections[i].supers.map(p => p.name).filter(Boolean)))];
+      return `<div data-luarea="${esc(k)}"${pick && k && k !== pick ? ' hidden' : ''}><div style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin:6px 0 8px;padding:8px 12px;border-radius:var(--r-sm);background:var(--panel2);border-left:4px solid ${areaColor(k)}"><b style="font-size:20px">${esc(k || 'No area')}</b><span class="small mute">${sup.length ? esc(sup.join(' & ')) + ' · ' : ''}${t.done} of ${t.n} submitted</span></div>${by.get(k).map(i => this.sectionHtml(d.sections[i], i)).join('')}</div>`; }).join('');
   },
   sectionHtml(s, i) {
     const ok = this.canArea(s.area, s), dis = ok ? '' : ' disabled', inp = (f, v, w, extra = '') => `<input class="in" data-f="${f}" value="${esc(v || '')}"${f === 'lv' ? ' style="font-weight:700"' : f === 'foreman' ? ' style="font-weight:600"' : ''}${dis}${extra}>`;
@@ -5327,6 +5339,8 @@ MODULES.push({
       const g = t.closest('[data-ctog]'); if (g) { lq.copen ||= new Set(); const k = g.dataset.ctog; lq.copen.has(k) ? lq.copen.delete(k) : lq.copen.add(k); this.drawCal(true); }
       return;
     }
+    const ab = t.closest('#lu-body [data-luar]'); // (Lineup split by area: show one area, or every area)
+    if (ab) { lq.dayArea = ab.dataset.luar; document.querySelectorAll('#lu-body [data-luarea]').forEach(g => { g.hidden = !!lq.dayArea && !!g.dataset.luarea && g.dataset.luarea !== lq.dayArea; }); document.querySelectorAll('#lu-body [data-luar]').forEach(b => b.classList.toggle('pri', b.dataset.luar === lq.dayArea)); return; }
     const selTr = t.closest('#lu-body [data-sec] .lu-crew[data-r]');
     if (selTr) { this.sel = `${lq.date}:${selTr.closest('[data-sec]').dataset.sec}:${selTr.dataset.r}`; document.querySelectorAll('#lu-body .lu-crew.lu-sel').forEach(x => x !== selTr && x.classList.remove('lu-sel')); selTr.classList.add('lu-sel'); }
     if ((t.closest('[data-lstart]') || t.closest('[data-lcopy]')) && this.timers.size) await this.saveAll(); // (the day is loaded again after these)
@@ -7894,6 +7908,7 @@ const ACCESS_PAGES = [
   { id: 'jsas', g: 'Safety', label: 'JSAs', edit: 'fill in and sign JSAs, void them, and add their photos and documents' },
   { id: 'oq', g: 'OQs', label: 'OQs', edit: 'upload the OQ tracker workbook and ISN exports, set the Matrix roles', note: 'every OQ page, everyone\'s OQs' },
   { id: 'boreapprove', sw: 1, g: 'Jobs', label: 'Approve bore logs', edit: '', note: 'a tag: approve, change, void and send back submitted bore logs (with Change on Bore Logs); the Bore Superintendent role has it' },
+  { id: 'lusplit', g: 'Time', label: 'Lineup split by area', sw: 'The daily Lineup broken up by area: a heading for each area and a button to show one area at a time (with Lineup)', edit: '' },
   { id: 'pmareas', g: 'Jobs', label: 'Permits split by area', sw: 'The Permits list broken up by area, a heading for each (with Permits; for the people entering permits)', edit: '' },
   { id: 'money', g: 'Money', label: 'Money', edit: '', note: 'costs, revenue, pay amounts and rates, per diem, invoice and bid amounts, fuel cost: off for everyone but full access unless ticked' },
 ];
