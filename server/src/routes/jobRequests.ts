@@ -166,7 +166,7 @@ jobRequestsRouter.get("/:id(\\d+)", handle((req) => {
   const files = db.prepare("SELECT id, name, size, uploaded_by, uploaded_at, job_file_id FROM job_request_files WHERE request_id = ? AND removed_at IS NULL ORDER BY id").all(r.id);
   const events = db.prepare("SELECT at, by, what, note FROM job_request_events WHERE request_id = ? ORDER BY id").all(r.id);
   const ed = can(w, "jobrequests", "edit") && open(r) && (off || r.req_by_id === w.id);
-  return { ...r, files, events, office: off, canEdit: ed, canFiles: ed, mineReq: r.req_by_id === w.id };
+  return { ...r, files, events, office: off, canEdit: ed, canFiles: ed, mineReq: r.req_by_id === w.id, suggest: off && r.status === "new" ? suggestJob(r) : null };
 }));
 
 /** Send a new request (its files are uploaded right after, to /:id/files) */
@@ -342,6 +342,17 @@ jobRequestsRouter.post("/:id(\\d+)/permit", express.json(), handle((req) => {
   return { ok: true, permit_id: pid, again, files: n };
 }));
 
+/** For Enter job (the owner, 2026-11-17: "recommend the area and next job"): the request's area (else its town's usual area) and the next free
+    job number in that area, numbered like the Jobs page's leak sheets (leaks.ts areaInfo: the area's usual prefix, past the numbers in use) */
+function suggestJob(r: { subsidiary_id: number | null } & Record<string, unknown>): { area: string; job: string } | null {
+  try {
+    const info = areaInfo(coName(r.subsidiary_id)), area = String(r.area || info.townArea(String(r.city || ""), 3) || "").trim().toUpperCase(); if (!area) return null;
+    const a = info.areas.find((x) => x.area === area); if (!a) return { area, job: "" };
+    const used = new Set(a.taken); let n = a.next; while (used.has(n)) n++;
+    return { area, job: `${a.prefix}-${area}-${String(n).padStart(a.width, "0")}` };
+  } catch (e) { console.error("job request: next job number", e); return null; }
+}
+
 /* ---- leak sheets ---- */
 type FoundLeak = { leakNo: string; address: string; city: string; fcc: string; info: string; area: string; pages: number[]; pic: boolean; already: string; fileId?: number };
 /** the leaks in a PDF, ready for a request: the area from the town (that company's jobs), and anything already made for that leak */
@@ -350,11 +361,14 @@ async function leaksIn(buf: Buffer, co: string, notId = 0): Promise<{ leaks: Fou
   let info: ReturnType<typeof areaInfo> | null = null; try { info = areaInfo(co); } catch (e) { console.error("job request leak areas", e); }
   const req = db.prepare("SELECT id FROM job_requests WHERE leak_no = ? AND status <> 'cancelled' AND id <> ? ORDER BY id DESC LIMIT 1");
   const job = db.prepare("SELECT job_number AS n FROM jobs WHERE notes LIKE ? ORDER BY id DESC LIMIT 1");
-  return { pics, leaks: leaks.map((l: Leak & { pic?: boolean }) => {
+  const out = leaks.map((l: Leak & { pic?: boolean }) => {
     const city = cityName(l.town) || l.town, r = req.get(l.leakNo, notId) as { id: number } | undefined, j = job.get(`Leak ${l.leakNo}%`) as { n: string } | undefined;
     return { leakNo: l.leakNo, address: l.address, city, fcc: fccOf(l.repairTech), info: notesOf(l), area: info?.townArea(city, 3) || "", pages: l.pages, pic: !!l.pic,
       already: j ? `job ${j.n}` : r ? `job request #${r.id}` : "" };
-  }) };
+  });
+  const cnt = new Map<string, number>(); for (const l of out) if (l.area) cnt.set(l.area, (cnt.get(l.area) ?? 0) + 1);
+  const most = [...cnt].sort((x, y) => y[1] - x[1])[0]?.[0] ?? ""; if (most) for (const l of out) if (!l.area) l.area = most; // (the file's majority, like the Jobs page)
+  return { pics, leaks: out };
 }
 const coName = (sid: number | null) => sid == null ? "" : ((db.prepare("SELECT name FROM subsidiaries WHERE id = ?").get(sid) as { name: string } | undefined)?.name ?? "");
 const pageCo = (req: Request) => { try { return decodeURIComponent(String(req.headers["x-bobcat-company"] || "")).slice(0, 80); } catch { return ""; } };
