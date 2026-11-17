@@ -68,17 +68,19 @@ if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'time_changes_2026'").get()
 }
 
 export const timeChangesRouter = Router();
+const TZ = "America/Chicago"; // (the day a change was made, where the company works)
 const ymd = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? "")) ? String(v) : "");
 /** the changes made in the dates (Central time): edits and deletes, newest first */
 timeChangesRouter.get("/", (req, res) => {
   try {
     const w = whoIs(req.user!.id); if (!w?.full) throw new HttpError(403, "Time changes are for full-access logins");
     const from = ymd(req.query.from), to = ymd(req.query.to); if (!from || !to) throw new HttpError(400, "Pick the from and to dates");
-    const day = "substr(datetime(at, '-6 hours'), 1, 10) BETWEEN ? AND ?"; // (Central standard time; close enough for a day)
-    const edits = (db.prepare(`SELECT id, entry_id AS entry, at, by_name AS by, how, emp_id AS empId, emp, date, job, changes FROM time_entry_changes WHERE ${day} ORDER BY at DESC, id DESC LIMIT 5000`).all(from, to) as Record<string, any>[])
-      .map((r) => ({ ...r, kind: "edit", changes: JSON.parse(r.changes || "[]") }));
-    const dels = (db.prepare(`SELECT id, entry_id AS entry, deleted_at AS at, deleted_by AS by, snapshot FROM deleted_entries WHERE substr(datetime(deleted_at, '-6 hours'), 1, 10) BETWEEN ? AND ? ORDER BY deleted_at DESC LIMIT 5000`).all(from, to) as Record<string, any>[])
-      .map((r) => {
+    // the day in Central time, daylight time too (2026-11-17: a fixed -6 hours put late-night changes on the wrong day): a day either side, then filtered
+    const ct = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }), inDays = (at: unknown) => { const t = new Date(String(at).replace(" ", "T") + "Z"), d = isNaN(+t) ? String(at).slice(0, 10) : ct.format(t); return d >= from && d <= to; };
+    const edits = (db.prepare(`SELECT id, entry_id AS entry, at, by_name AS by, how, emp_id AS empId, emp, date, job, changes FROM time_entry_changes WHERE substr(at, 1, 10) BETWEEN date(?, '-1 day') AND date(?, '+1 day') ORDER BY at DESC, id DESC LIMIT 5000`).all(from, to) as Record<string, any>[])
+      .filter((r) => inDays(r.at)).map((r) => ({ ...r, kind: "edit", changes: JSON.parse(r.changes || "[]") }));
+    const dels = (db.prepare(`SELECT id, entry_id AS entry, deleted_at AS at, deleted_by AS by, snapshot FROM deleted_entries WHERE substr(deleted_at, 1, 10) BETWEEN date(?, '-1 day') AND date(?, '+1 day') ORDER BY deleted_at DESC LIMIT 5000`).all(from, to) as Record<string, any>[])
+      .filter((r) => inDays(r.at)).map((r) => {
         let s: Record<string, any> = {}; try { s = JSON.parse(r.snapshot || "{}"); } catch { /* none */ }
         const by = String(r.by || ""), how = /\(([^)]+)\)\s*$/.exec(by)?.[1];
         return { id: r.id, entry: r.entry, at: r.at, by: by.replace(/\s*\([^)]*\)\s*$/, ""), how: how ? `Deleted: ${how}` : "Deleted", empId: s.user_id ?? null, emp: s.employee ?? null, date: s.date ?? null, job: s.job ?? null, kind: "delete",
