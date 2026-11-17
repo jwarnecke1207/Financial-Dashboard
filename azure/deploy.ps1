@@ -5,8 +5,10 @@
   restarts the dashboard, and checks it answers. The data on the VM (/srv/bobcat/data) is never touched.
   -SkipTests: leave out the access and Money tests (the owner, 2026-11-12: not for a change like renaming a menu item). Run them
   for anything that touches who sees what: pages, data, logins, the server's routes.
+  -SkipGitCheck: leave out the check against GitHub and the live version (below); only when GitHub can't be reached and you are sure
+  nothing newer is out there.
 #>
-param([switch]$SkipTests)
+param([switch]$SkipTests, [switch]$SkipGitCheck)
 $ErrorActionPreference = 'Continue'  # not Stop: Windows PowerShell turns ssh's harmless warnings into errors; each step checks its own result
 $root = Split-Path $PSScriptRoot -Parent
 $c = Get-Content (Join-Path $PSScriptRoot 'vm.json') -Raw -ErrorAction Stop | ConvertFrom-Json
@@ -23,6 +25,30 @@ function Invoke-Remote([string]$script) {
   $rc = $LASTEXITCODE
   Remove-Item $tmp -Force -ErrorAction SilentlyContinue
   return $rc
+}
+
+# Nothing older goes live over something newer (the owner, 2026-11-17: a deploy from a copy that didn't have another session's Bids change
+# put the old Bids page back for 10 minutes). Before anything else: (1) GitHub has no changes this copy lacks; (2) the version now live,
+# written on the VM by the last deploy (/srv/bobcat/deployed-commit: commit, clean/uncommitted, the folder it came from), is in this copy,
+# and if it went live with changes that were never committed, it came from this same folder.
+$head = (& git -C $root rev-parse HEAD 2>$null)
+$shipped = '-- server Dockerfile .dockerignore azure/compose.yaml'  # what a deploy sends (azure/Caddyfile is made here)
+if ($SkipGitCheck) { Write-Host 'Check against GitHub and the live version skipped (-SkipGitCheck).' -ForegroundColor Yellow } else {
+  $branch = (& git -C $root rev-parse --abbrev-ref HEAD 2>$null)
+  & git -C $root fetch -q origin 2>$null
+  if ($LASTEXITCODE) { throw 'Could not reach GitHub to check for newer changes, so nothing was deployed. Try again; if GitHub is down and you are sure nothing newer is out there, add -SkipGitCheck.' }
+  $ahead = @(& git -C $root log --oneline "HEAD..origin/$branch" 2>$null)
+  if ($ahead.Count) {
+    $ahead | ForEach-Object { Write-Host ('  ' + $_.Substring(0, [Math]::Min(150, $_.Length))) }
+    throw "GitHub has $($ahead.Count) change(s) this copy doesn't (above), so nothing was deployed: they would come off the live site. Run 'git pull' here first, then deploy again."
+  }
+  $rec = @(& ssh @sshOpt $target 'cat /srv/bobcat/deployed-commit 2>/dev/null')
+  if ($rec.Count -ge 1 -and $rec[0].Trim()) {
+    $live = $rec[0].Trim(); $liveState = if ($rec.Count -ge 2) { $rec[1].Trim() } else { '' }; $liveFrom = if ($rec.Count -ge 3) { $rec[2].Trim() } else { '' }
+    & git -C $root merge-base --is-ancestor $live HEAD 2>$null
+    if ($LASTEXITCODE) { throw "The live site runs a version ($($live.Substring(0, 7))) that isn't in this copy: it was deployed from another copy. Bring those changes in here (git pull, or ask whoever deployed it to push), then deploy again." }
+    if ($liveState -eq 'uncommitted' -and $liveFrom -ne $root) { throw "The live site has changes that were never saved to git, deployed from another folder ($liveFrom). Commit and push them there, pull here, then deploy again." }
+  } else { Write-Host 'No record of the live version yet: this deploy writes the first one.' }
 }
 
 # Caddy serves every address in vm.json (the Azure name, and the company address once it's pointed here)
@@ -82,6 +108,13 @@ echo "The dashboard didn't come up; last log lines:"; docker compose -f azure/co
 '@
 $rc = Invoke-Remote $remote
 if ($rc) { throw 'Deploy failed (see above)' }
+# what is live now, for the next deploy's check (above)
+$dirty = @(Invoke-Expression "git -C `"$root`" status --porcelain $shipped" 2>$null).Count -gt 0
+$note = "$head`n$(if ($dirty) { 'uncommitted' } else { 'clean' })`n$root`n"
+$b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($note))
+& ssh @sshOpt $target "echo $b64 | base64 -d | sudo tee /srv/bobcat/deployed-commit >/dev/null"
+if ($LASTEXITCODE) { Write-Host 'Could not write down the live version on the VM (the next deploy will say there is no record).' -ForegroundColor Yellow }
+if ($dirty) { Write-Host 'Changes that are not committed went live: commit and push them so the next deploy (from any copy) keeps them.' -ForegroundColor Yellow }
 Remove-Item $tar -Force
 foreach ($a in $c.addresses) {
   try { $h = Invoke-RestMethod -Uri "https://$a/health" -TimeoutSec 60 -UseBasicParsing; Write-Host "https://$a/health -> ok=$($h.ok)" -ForegroundColor Green }

@@ -13,6 +13,10 @@ Only after the owner said **"go"** in their own message for these changes. The g
    what (wording, a menu name, colours, layout); anything touching the server, pages' data, access or logins runs them (owner, 2026-11-12).
    The Stop hook runs the code checks, but run them now if code changed since: `cd server && npx tsc --noEmit`, and
    `node --check` on the largest `<script>` of `server/web/index.html`.
+   **Bring in everything that's live first.** Other sessions deploy from other copies. deploy.ps1 stops if GitHub has changes this copy
+   lacks, or if the live version (written on the VM in /srv/bobcat/deployed-commit by each deploy) isn't in this copy (owner, 2026-11-17,
+   after two deploys took another session's change off the site). When it stops: `git pull --rebase` (commit your own work first), re-run
+   the checks, deploy again. Never use `-SkipGitCheck` unless GitHub itself is down and the owner agrees. Push right after every deploy.
 2. **Deploy** with the PowerShell tool (not Bash: Git Bash's tar reads `C:` as a remote host):
    `Set-Location "<project folder>"; powershell -ExecutionPolicy Bypass -File .\azure\deploy.ps1`
    It must end with `Dashboard is up` and `/health -> ok=True`. If it errors, read the error and run it once more; don't
