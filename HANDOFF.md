@@ -258,7 +258,7 @@ invoices.ts; each added once and logged)
   the day's work plan); job details (project manager, superintendent, customer rep/inspector, bid items with unit prices, location/county/permits);
   its invoices (percent complete, time and materials, lump-sum milestones).
 
-**Projects** (Pipeline, owner 2026-11-17; menu Jobs → Projects; `routes/projects.ts`)
+**Project Management** (Pipeline, owner 2026-11-17; menu Jobs → Project Management, renamed from Projects the same day: on Pipeline jobs and projects are the same thing; `routes/projects.ts`)
 - Pipeline jobs are big projects (miles, months). A job becomes a project with **+ New project** (or "Track as a project" on a Pipeline job's
   page): start date, target finish, route length, its **steps** (typed per project, no default list, each with planned feet and, for Money
   logins, a dollar amount) and **milestones** (target date, done date).

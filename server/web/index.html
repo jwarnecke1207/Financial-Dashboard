@@ -7940,7 +7940,7 @@ const ACCESS_PAGES = [
   { id: 'asbuilt', sw: 1, g: 'Jobs', label: 'Load as-built reports', edit: '', note: 'a tag: the Load as-built reports button on Jobs (read WDR reports and draw them on the jobs this login sees), without Change on Job maps (everyone above a foreman)' },
   { id: 'jsanew', sw: 1, g: 'Safety', label: 'New JSA button', edit: '', note: 'a tag: the + New JSA button on Choose a company and in the sidebar (foremen and superintendents)' },
   { id: 'jobenter', sw: 1, g: 'Jobs', label: 'Enter job requests', edit: '', note: 'a tag (with Change on Job Requests): see every job request in the company, enter them as jobs (their files go to the job\'s Files), mark Missing Info and send them to Permits' },
-  { id: 'projects', g: 'Jobs', label: 'Projects', edit: 'set projects up (dates, steps with planned feet, milestones) and fix the footage anyone entered; with the Money tag also step amounts and change orders', note: 'Pipeline' },
+  { id: 'projects', g: 'Jobs', label: 'Project Management', edit: 'set projects up (dates, steps with planned feet, milestones) and fix the footage anyone entered; with the Money tag also step amounts and change orders', note: 'Pipeline' },
   { id: 'projfeet', sw: 1, g: 'Jobs', label: 'Enter project footage', edit: '', note: 'a tag (with Projects): enter the feet their crew did on each step each day, inside the Time Entry window for foremen; the Foreman role has it' },
   { id: 'borelogs', g: 'Jobs', label: 'Bore Logs', edit: 'fill in, save and submit bore logs', note: 'Poly Distribution' },
   { id: 'customers', g: 'Jobs', label: 'Customers', edit: 'edit customer details' },
@@ -14915,7 +14915,7 @@ async function pjJobCard(j) {
   if (open) $('#jp-pjopen').onclick = () => openProject(j.dbId);
 }
 MODULES.push({
-  id: 'projects', cos: ['Pipeline'], label: 'Projects', title: 'Projects', sub: 'Pipeline projects: feet done on each step against the plan, where each should be by today, and its milestones.',
+  id: 'projects', cos: ['Pipeline'], label: 'Project Management', title: 'Project Management', sub: 'Pipeline projects: feet done on each step against the plan, where each should be by today, and its milestones.',
   mount(root) {
     this.open = PJ.want != null ? PJ.want : S.navBack ? (this.open ?? null) : null; PJ.want = null; this.root = root;
     root.innerHTML = '<div class="empty small">Loading…</div>';

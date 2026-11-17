@@ -24,7 +24,7 @@ export const PAGE_IDS = ["overview", "entry", "history", "approval", "crews", "l
 export const PAGE_LABEL: Record<string, string> = {
   overview: "Home", entry: "Time Entry", history: "Time History", approval: "Payroll Approval", crews: "Crews", lineup: "Lineup", permits: "Permits", requests: "Permit Requests", jobrequests: "Job Requests", bids: "Bids", payroll: "Payroll", jobs: "Jobs", customers: "Customers",
   costing: "Job Costing", jobfiles: "Job files", employees: "Employees", import: "Import", inbox: "Document Inbox", fleet: "Fleet Assets", incidents: "Incident Reports", audits: "Daily Safety Audits", jsas: "JSAs", oq: "OQs", borelogs: "Bore Logs", jobmap: "Job maps",
-  money: "Money", boreapprove: "Approve bore logs", jobenter: "Enter job requests", ask: "Ask the dashboard", jsanew: "New JSA button", tcpask: "Ask for traffic control", announce: "Send announcements", asbuilt: "Load as-built reports", pmareas: "Permits split by area", lusplit: "Lineup split by area", projects: "Projects", projfeet: "Enter project footage",
+  money: "Money", boreapprove: "Approve bore logs", jobenter: "Enter job requests", ask: "Ask the dashboard", jsanew: "New JSA button", tcpask: "Ask for traffic control", announce: "Send announcements", asbuilt: "Load as-built reports", pmareas: "Permits split by area", lusplit: "Lineup split by area", projects: "Project Management", projfeet: "Enter project footage",
 };
 export const EMPLOYEE_DEFAULT: Record<string, Level> = { entry: "edit", history: "edit" };
 /** Pages the Employee card (everyone with no role) can never give: money, the every-company office pages, and OQs (OQ records for
