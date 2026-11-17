@@ -46,7 +46,7 @@ import { jobMapsRouter } from "./routes/jobMaps";
 import { invoicesRouter } from "./routes/invoices";
 import { leaksRouter } from "./routes/leaks";
 import { oqRouter } from "./routes/oq";
-import { modelsRouter } from "./routes/models";
+import { modelsRouter, modelView } from "./routes/models";
 import { legalRouter } from "./routes/legal";
 import { mapsRouter, startGeocoder } from "./maps";
 import { drawMajorAsBuilt, addMajorConstructionOrder, fileMajorDocs } from "./asbuiltMajor";
@@ -58,12 +58,17 @@ const app = express();
    this site inside another one. File downloads set their own stricter policy, which replaces this one. On the live server, browsers are
    also told to always use HTTPS. Cross-site requests aren't allowed (no CORS headers): only this site's own pages talk to it. */
 const LIVE = process.env.NODE_ENV === "production";
-const CSP = [
-  "default-src 'self'", "script-src 'self' 'unsafe-inline'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+/* Scripts (the check-up, 2026-11-17): only this site's files and the page's own inline script, named by its sha256 below (worked out from
+   index.html at start), no 'unsafe-inline'. So even if some text slipped through unescaped one day, a script hidden in it wouldn't run.
+   A new inline <script> in index.html is picked up by itself; inline handlers (onclick="...") don't run: set them from the script. */
+let scriptHashes: string[] = [];
+const cspOf = () => [
+  "default-src 'self'", `script-src 'self'${scriptHashes.map((h) => ` 'sha256-${h}'`).join("")}`, "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com", "img-src 'self' data: blob:", "media-src 'self' blob:", "connect-src 'self'",
   "frame-src 'self' blob:", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'none'",
   ...(LIVE ? ["upgrade-insecure-requests"] : []),
 ].join("; ");
+let CSP = cspOf();
 app.use((_req, res, next) => {
   res.setHeader("Content-Security-Policy", CSP);
   res.setHeader("X-Frame-Options", "DENY");
@@ -135,6 +140,7 @@ app.use("/dash/bore-logs", requireAuth, boreLogsRouter); // the drilling team's 
 app.use("/dash/leaks", requireAuth, leaksRouter); // Atmos leak sheets to jobs (office)
 app.use("/dash/pin", requireAuth, pinsRouter); // page PINs: choose, type, the Architect resets (routes/pins.ts)
 app.use("/dash/legal", requireAuth, needPin("legal"), legalRouter); // Legal: injury rates (OSHA 300) and corrective actions (the Architect and the logins given it: access.ts canLegal)
+app.get("/model-view/:id/:t", modelView); // a model's own page in its sandboxed frame, by a 30-minute ticket (models.ts; the check-up, 2026-11-17)
 app.use("/dash/models", requireAuth, modelsRouter); // 3D job models (the Architect and the logins in meta model_users)
 app.use("/dash/oq", requireAuth, oqRouter); // the OQ tracker (admins only for now)
 app.use("/dash", requireAuth, dashRouter);
@@ -147,6 +153,9 @@ if (fs.existsSync(publicDir)) {
   const indexFile = path.join(publicDir, "index.html"), raw = fs.readFileSync(indexFile, "utf8");
   const rulebook = fs.readFileSync(path.join(publicDir, "rules.js"), "utf8"); // the shared rules the page loads (web/rules.js): a change to them is a new version too
   const version = crypto.createHash("sha1").update(raw).update(rulebook).digest("hex").slice(0, 12), page = raw.replace("__BOBCAT_VERSION__", version);
+  // the page's own inline scripts, as the browser reads them (line breaks as LF), for the security policy above
+  scriptHashes = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => crypto.createHash("sha256").update(m[1].replace(/\r\n?/g, "\n")).digest("base64"));
+  CSP = cspOf();
   app.get("/version", (_req, res) => { res.set("Cache-Control", "no-store"); res.json({ v: version }); });
   const sendPage = (_req: express.Request, res: express.Response) => { res.set({ "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", ETag: `"${version}"` }); res.send(page); };
   app.get(["/", "/index.html"], sendPage);

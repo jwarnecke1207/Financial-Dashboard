@@ -649,6 +649,16 @@ async function reloadLive() {
 /* one cell of a spreadsheet download (CSV): quoted, and a cell starting with = + - @ that isn't a plain number gets a ' in front, so Excel shows
    it as text instead of running it as a formula (the check-up, 2026-11-17: a typed note like =HYPERLINK(...) became a live link) */
 const csvCell = v => { let t = String(v ?? ''); if (/^[=+\-@\t\r]/.test(t) && !/^[-+]?[\d.,]+%?$/.test(t)) t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+/* Print a window the page just wrote: the page itself calls print once its pictures have loaded (the check-up, 2026-11-17: the page's
+   security policy no longer lets a script written into another window run, so the window can't print itself). */
+function printWhenReady(w) {
+  const go = () => { try { w.focus(); w.print(); } catch { /* closed */ } };
+  const imgs = [...w.document.images].filter(i => !i.complete);
+  if (!imgs.length) return setTimeout(go, 50);
+  let left = imgs.length; const one = () => { if (--left === 0) go(); };
+  imgs.forEach(i => { i.addEventListener('load', one, { once: true }); i.addEventListener('error', one, { once: true }); });
+  setTimeout(() => { if (left > 0) { left = 0; go(); } }, 5000);
+}
 function saveBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); }
 async function reloadAll() { await loadData(); rebuild(); S.view?.update?.(); }
 /* After a small save (a job, a customer, a person's details): fetch only the lists (jobs, people, customers) and rebuild from the time
@@ -12107,8 +12117,8 @@ MODULES.push({
       ${h('Product Release Information')}${line('Was There a Product Release', tri('product_release', false))}${line('Line Marked', tri('line_marked', false))}${line('Depth of Cover', r.cover_depth ? v(r.cover_depth) + ' ft' : '')}${line('Diameter of Pipe', v(r.pipe_diameter))}${line('Depth of Pipe', v(r.pipe_depth))}${line('Was it Located and Marked', tri('located_marked', false))}${line('How Long was the Release', v(r.release_duration))}${line('Dig Method', `${box(r.dig_method === 'soft')} Soft Dig &nbsp; ${box(r.dig_method === 'mechanical')} Mechanical`)}
       ${third('tp_', '3rd Party Vehicle Information', 'Vehicle')}${third('tc_', '3rd Party Contractor Information', 'Contractor')}
       ${r.follow_up ? `${h('Safety Department Follow-up')}<p class="desc">${v(r.follow_up)}</p>` : ''}
-      <script>window.onload=()=>window.print()<\/script></body></html>`);
-    w.document.close();
+      </body></html>`);
+    w.document.close(); printWhenReady(w);
   },
   csv() {
     const qq = csvCell;
@@ -14734,9 +14744,10 @@ MODULES.push({
     if (M3D.open !== id) return;
     M3D.pass = m.pass;
     const th = document.documentElement.dataset.theme; // the dashboard's Light/Dark goes into the model
-    const html = th ? m.html.replace(/<html\b([^>]*)>/i, (all, rest) => `<html${rest.replace(/\sdata-theme="[^"]*"/, '')} data-theme="${th}">`) : m.html;
     root.innerHTML = '<iframe class="m3-frame" sandbox="allow-scripts" allow="fullscreen" referrerpolicy="no-referrer"></iframe>';
-    const f = root.querySelector('iframe'); f.title = m.title; M3D.frame = f; f.srcdoc = html;
+    /* the model from its own address (the server's /model-view, with its own security policy: the dashboard's no longer runs inline scripts,
+       and a frame written from the page would inherit it; the check-up, 2026-11-17). Still sandboxed: no access to the dashboard. */
+    const f = root.querySelector('iframe'); f.title = m.title; M3D.frame = f; f.src = m.view + (th ? '?theme=' + encodeURIComponent(th) : '');
   },
 });
 const RAIL_GROUPS = [
@@ -14939,7 +14950,7 @@ function showBackupCodes(d, username) {
   $('#b-ok').onchange = e => { $('#b-go').disabled = !e.target.checked; };
   $('#b-copy').onclick = async () => { try { await navigator.clipboard.writeText(list); toast('Copied'); } catch { toast('Select the codes and copy them.'); } };
   $('#b-dl').onclick = () => { saveBlob(new Blob([`Bobcat Dashboard backup codes for ${username}\r\nEach works once.\r\n\r\n${d.backupCodes.join('\r\n')}\r\n`], { type: 'text/plain' }), 'bobcat-backup-codes.txt'); };
-  $('#b-print').onclick = () => { const w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups to print'); w.document.write(`<pre style="font:16px monospace">Bobcat Dashboard backup codes for ${esc(username)}\nEach works once.\n\n${esc(list)}</pre><script>window.onload=()=>window.print()<\/script>`); w.document.close(); };
+  $('#b-print').onclick = () => { const w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups to print'); w.document.write(`<pre style="font:16px monospace">Bobcat Dashboard backup codes for ${esc(username)}\nEach works once.\n\n${esc(list)}</pre>`); w.document.close(); printWhenReady(w); };
   $('#b-go').onclick = () => signedIn(d, username);
 }
 /* the open expedite permits this login can see: counted in the menu and shown first on the Overview and Permits pages */

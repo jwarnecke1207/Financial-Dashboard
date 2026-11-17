@@ -388,10 +388,46 @@ const fail = (s: string) => { fails.push(s); };
     const a = await ask("PUT", "/dash/invoices/rates", "owner", "", { rates: { fy: 2027, mhStd: 99.5 } });
     const yrs = JSON.parse((db.prepare("SELECT value FROM meta WHERE key = 'invoice_rates_years'").get() as { value: string } | undefined)?.value || "{}");
     if (a.status !== 200 || yrs["2026"]?.mhStd !== 89.25 || JSON.parse(a.text).rates?.mhStd !== 99.5) fail(`Invoice rates: a new fiscal year didn't keep the year before's rates (${a.status}): ${JSON.stringify(yrs).slice(0, 120)}`); }
+  // the page's security policy (the check-up, 2026-11-17): scripts only from the site and the page's own inline script by its hash, never
+  // 'unsafe-inline'; a 3D model's own address needs its ticket
+  { const r = await fetch(BASE + "/"), html = await r.text(), csp = r.headers.get("content-security-policy") || "";
+    const scriptSrc = /script-src ([^;]*)/.exec(csp)?.[1] || "", crypto = await import("crypto");
+    const want = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${crypto.createHash("sha256").update(m[1]).digest("base64")}'`);
+    if (/unsafe-inline/.test(scriptSrc)) fail(`The page's policy still lets any inline script run: ${scriptSrc.slice(0, 120)}`);
+    if (!want.length || !want.every((h) => scriptSrc.includes(h))) fail(`The page's own inline script isn't allowed by the policy (it wouldn't run): ${scriptSrc.slice(0, 160)}`);
+    const v = await fetch(BASE + `/model-view/${ids.model}/not-a-ticket`); if (v.status < 400 || /CANARY-MODEL/.test(await v.text())) fail(`A 3D model's page opened without a ticket (${v.status})`);
+    const other = await fetch(BASE + `/model-view/${ids.model}/${(await import("../src/auth")).signTicket(`model:${ids.model}`, ids.admin2, 5).token}`); if (other.status < 400) fail(`A 3D model's page opened for a login not given RoboBid (${other.status})`); }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);
   const jobAfter = (await import("../src/db")).db.prepare("SELECT description FROM jobs WHERE id = ?").get(ids.jA1) as { description: string };
   if (jobAfter.description !== "CANARY-A01-JOB 100 Main St") fail("A refused change still changed the job");
+
+  /* The page itself starts without a script error (the check-up, 2026-11-17: a line used the permit rule before the page had set it up, and the
+     page stopped on "Loading" for everyone; these tests only asked the server). The page is loaded in a simulated browser (jsdom), signed in
+     as full access, and opens a company's Home; any error its script throws fails the deploy. */
+  { const { JSDOM, VirtualConsole, ResourceLoader } = await import("jsdom");
+    const errs: string[] = [], vc = new VirtualConsole();
+    vc.on("jsdomError", (e: Error) => { if (!/Not implemented|Could not load (link|img)/i.test(e.message)) errs.push(e.message + (e.stack ? " " + String((e as { detail?: unknown }).detail ?? "").slice(0, 200) : "")); });
+    class SiteOnly extends ResourceLoader { fetch(url: string, o: Parameters<ResourceLoader["fetch"]>[1]) { return url.startsWith(BASE) ? super.fetch(url, o) : null; } } // (no Google Fonts from a test)
+    const dom = await JSDOM.fromURL(BASE + "/", { runScripts: "dangerously", resources: new SiteOnly(), pretendToBeVisual: true, virtualConsole: vc,
+      beforeParse(win: any) {
+        win.localStorage.setItem("bobcat-token", tok("admin2"));
+        win.fetch = (u: string, o: RequestInit) => fetch(new URL(String(u), BASE), o);
+        win.matchMedia = win.matchMedia || (() => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+        win.CSS = win.CSS || { escape: (v: string) => String(v).replace(/[^a-zA-Z0-9_-]/g, (c) => "\\" + c), supports: () => false }; // (not in jsdom; every browser has it)
+        for (const k of ["ResizeObserver", "IntersectionObserver", "MutationObserver"]) if (!win[k]) win[k] = class { observe() {} unobserve() {} disconnect() {} };
+        win.addEventListener("error", (e: { message?: string }) => errs.push(String(e.message)));
+        win.addEventListener("unhandledrejection", (e: { reason?: { message?: string } }) => errs.push("unhandled: " + String(e.reason?.message ?? e.reason)));
+      } });
+    const win = dom.window as any, wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const shown = () => { const b = win.document.body?.cloneNode(true); if (!b) return ""; b.querySelectorAll("script, style").forEach((x: any) => x.remove()); return String(b.textContent || "").replace(/\s+/g, " "); }; // what's on screen, not the script's own text
+    for (let i = 0; i < 40 && !/Choose a company|Needs your attention/.test(shown()); i++) await wait(250);
+    if (!/Choose a company|Needs your attention/.test(shown())) fail(`The page didn't get past loading in a browser: ${shown().slice(0, 160)}`);
+    const co = [...win.document.querySelectorAll("button, [data-co], .co-card, a")].find((b: any) => /Alpha Co/.test(b.textContent || ""));
+    if (co) { co.click(); for (let i = 0; i < 40 && !/Needs your attention|Hours this week/.test(shown()); i++) await wait(250); if (!/Needs your attention|Hours this week/.test(shown())) fail(`A company's Home didn't open in a browser: ${shown().slice(0, 160)}`); }
+    else fail(`The page in a browser has no company to open: ${shown().slice(0, 160)}`);
+    if (errs.length) fail(`The page's script failed in a browser: ${errs.slice(0, 3).join(" | ").slice(0, 400)}`);
+    win.close(); }
 
   if (fails.length) say(`\nThe server's own messages:\n${serverLog.slice(-40).join("\n")}`);
   say(fails.length ? `\n${fails.length} problem${fails.length === 1 ? "" : "s"}:\n- ${fails.join("\n- ")}` : "All access and Money checks passed.");

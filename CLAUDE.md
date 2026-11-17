@@ -226,6 +226,11 @@ the technical background for working on the code.
 - Security headers are set for every response in `server/src/index.ts` (Content-Security-Policy, no framing, nosniff, HSTS on
   the live server). The page may only load from this site plus Google Fonts: a new outside script, style, font, image or
   API call must be added to the CSP there or the browser blocks it. No CORS (only the site's own pages call the server).
+- Scripts (check-up, 2026-11-17): the policy allows this site's files and index.html's inline `<script>` by its sha256 (worked out at start,
+  index.ts `scriptHashes`), never 'unsafe-inline': no inline handlers (`onclick="..."`), no `<script>` written into another window (print with
+  `printWhenReady(w)`). A 3D model is shown from `/model-view/<id>/<ticket>` (models.ts `modelView`, its own policy), not srcdoc.
+- The deploy test loads the page in a simulated browser (jsdom, test/access.test.ts end): signed in, Choose a company, a company's Home; any
+  script error fails the deploy (2026-11-17: a const used before its line stopped the live page on "Loading").
 - The server refuses to start in production without its own `JWT_SECRET` (auth.ts); never set it to the dev key.
 - Sign-ins end at once (check-up, 2026-11-17): `requireAuth` refuses a login that's turned off, dismissed or merged away, and a sign-in older than
   `users.tokens_after`; a new way of resetting a password or two-step sign-in must call `endSignIns(uid)`. Only the Architect changes the Architect's

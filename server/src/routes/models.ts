@@ -1,4 +1,5 @@
-import express, { Router, Request } from "express";
+import express, { Router, Request, Response } from "express";
+import { signTicket, readTicket } from "../auth";
 import fs from "fs";
 import path from "path";
 import { db } from "../db";
@@ -84,15 +85,35 @@ modelsRouter.get("/", handle((req) => {
   return { models: rows, architect: isArchitect(w.id) };
 }));
 
-/** one model, ready to show: its own three.js script tags (any CDN) swapped for the dashboard's copy */
-modelsRouter.get("/:id(\\d+)", handle((req) => {
-  const w = who(req);
-  const m = db.prepare("SELECT id, title, html, kind, spec FROM models_3d WHERE id = ? AND removed_at IS NULL").get(Number(req.params.id)) as { id: number; title: string; html: string; kind: string; spec: string | null } | undefined;
+/** one model's page, ready to show: its own three.js script tags (any CDN) swapped for the dashboard's copy */
+function modelPage(id: number) {
+  const m = db.prepare("SELECT id, title, html, kind, spec FROM models_3d WHERE id = ? AND removed_at IS NULL").get(id) as { id: number; title: string; html: string; kind: string; spec: string | null } | undefined;
   if (!m) throw new HttpError(404, "That model isn't here any more.");
   let html = (m.kind === "built" ? builtPage(m.id, m.spec) : m.html).replace(/<script\b[^>]*\bsrc=["'][^"']*(three(\.min)?\.js|OrbitControls\.js)["'][^>]*>\s*<\/script>/gi, "");
   html = html.replace(/<script>/i, threeInline() + "\n<script>");
-  return { id: m.id, title: m.title, html, pass: mapsOn() ? tilePass(w.id) : null }; // pass: Azure Maps satellite pictures, laid on the model by the page
+  return { m, html };
+}
+/* The model is shown from its own address, /model-view/<id>/<ticket>, not written into the page (the check-up, 2026-11-17: the dashboard's
+   security policy no longer runs inline scripts, and a model is all inline scripts). The ticket is the viewer's, for that model, 30 minutes;
+   the frame stays sandboxed (no access to the dashboard or its sign-in), and the model page gets its own policy: its scripts, nothing fetched. */
+modelsRouter.get("/:id(\\d+)", handle((req) => {
+  const w = who(req), { m, html } = modelPage(Number(req.params.id));
+  return { id: m.id, title: m.title, html, view: `/model-view/${m.id}/${signTicket(`model:${m.id}`, w.id, 30).token}`, pass: mapsOn() ? tilePass(w.id) : null }; // pass: Azure Maps satellite pictures, laid on the model by the page
 }));
+export function modelView(req: Request, res: Response) {
+  const id = Number(req.params.id), t = readTicket(String(req.params.t || ""), `model:${id}`);
+  const page = (status: number, text: string) => res.status(status).type("text/plain").send(text);
+  if (!t || !Number.isInteger(id)) return page(401, "This model link ran out. Open the model again from RoboBid.");
+  if (!canModels(t.uid) || !whoIs(t.uid)) return page(403, "3D models is only for the logins the owner gave it to.");
+  let html: string; try { html = modelPage(id).html; } catch { return page(404, "That model isn't here any more."); }
+  const theme = req.query.theme === "dark" || req.query.theme === "light" ? String(req.query.theme) : ""; // the dashboard's Light/Dark goes into the model
+  if (theme) html = html.replace(/<html\b([^>]*)>/i, (_all, rest: string) => `<html${rest.replace(/\sdata-theme="[^"]*"/, "")} data-theme="${theme}">`);
+  res.set({
+    "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; worker-src blob:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'",
+    "X-Frame-Options": "SAMEORIGIN", "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+  });
+  res.type("html").send(html);
+}
 
 modelsRouter.post("/", express.json({ limit: "12mb" }), handle((req) => {
   const w = architect(req);
