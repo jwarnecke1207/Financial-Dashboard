@@ -569,9 +569,9 @@ export function permitSummary(w: Who) {
     open: open.length, stages, done7, today,
     rush: pick((p) => !!p.rush, (a, b) => String(a.req_date).localeCompare(String(b.req_date)), 6),
     newReq: can(w, "permits", "edit") ? pick((p) => !p.reviewed, (a, b) => String(a.req_at || "").localeCompare(String(b.req_at || ""))) : { count: 0, list: [] },
-    staleLocates: pick((p) => stage(p) === "ready" && !!p.locate_date && p.locate_date < add(today, -14), (a, b) => String(a.locate_date).localeCompare(String(b.locate_date)), 8),
-    expiring: pick((p) => !!p.expires && p.expires <= add(today, 14), (a, b) => String(a.expires).localeCompare(String(b.expires)), 8),
-    expSoon: open.filter((p) => !!p.expires && p.expires >= today && p.expires <= add(today, 14)).length, // not yet expired (Home's "Needs your attention")
+    staleLocates: pick((p) => stage(p) === "ready" && RULES.permitLocateOld({ ...p, status: "open" }, today), (a, b) => String(a.locate_date).localeCompare(String(b.locate_date)), 8),
+    expiring: pick((p) => RULES.permitExpiring({ ...p, status: "open" }, today), (a, b) => String(a.expires).localeCompare(String(b.expires)), 8),
+    expSoon: open.filter((p) => !!p.expires && p.expires >= today && RULES.permitExpiring({ ...p, status: "open" }, today)).length, // not yet expired (Home's "Needs your attention")
     waitingLong: pick((p) => stage(p) === "city" && !!p.req_date && p.req_date < add(today, -21), (a, b) => String(a.req_date).localeCompare(String(b.req_date)), 8),
     mine: pick((p) => { const a = String(p.assignee || "").toLowerCase(); return !!a && (a === me || a === first); }, (a, b) => Number(b.rush) - Number(a.rush) || String(a.req_date).localeCompare(String(b.req_date)), 20),
   };

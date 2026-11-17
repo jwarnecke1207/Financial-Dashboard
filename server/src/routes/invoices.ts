@@ -11,7 +11,7 @@ import { addrKey } from "../addr";
 import { norm, lev } from "../fuzzy";
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
-import { HttpError, LOGO, centralToday } from "../shared";
+import { HttpError, LOGO, centralToday, addDays, mondayOf } from "../shared";
 
 /*
   Invoices (the owner asked 2026-11-06: "build something just for me to see... If i give you the rates that we charge and what is included
@@ -80,6 +80,7 @@ const who = (req: Request) => {
 /* ---- rates (the FY 2026 Atmos rate sheets; Atmos's year runs Oct 1 – Sep 30). Changed on the page; kept in meta invoice_rates ---- */
 const DEFAULT_RATES = {
   label: "FY 2026 Atmos rate sheets (Oct 1, 2025 – Sep 30, 2026)",
+  fy: 2026, // the fiscal year these rates are for (FY 2026 = Oct 1, 2025 – Sep 30, 2026)
   customer: "Atmos Energy Corporation\nAttn: Accounts Payable\nPO Box 650205\nDallas, TX 75265-0205",
   agreement: "CW2227484", coordinator: "Melissia Marshall", taskRequest: "MM-26-0151",
   mhStd: 89.25, mhOt: 108.25, stdHours: 50, // Man Hour: first 50 hours of the work week, then the after-50 / holiday rate
@@ -96,7 +97,17 @@ const DEFAULT_RATES = {
   co3Prem: 412.97, co3Ot: 292.39, coWdPrem: 267.55, coWdOt: 180.87, coDumpPrem: 135.33, coDumpOt: 96.26, coExtraX: 2.5,
 };
 type Rates = typeof DEFAULT_RATES;
-const rates = (): Rates => { try { return { ...DEFAULT_RATES, ...JSON.parse(meta("invoice_rates") || "{}") }; } catch { return DEFAULT_RATES; } };
+const ratesNow = (): Rates => { try { return { ...DEFAULT_RATES, ...JSON.parse(meta("invoice_rates") || "{}") }; } catch { return DEFAULT_RATES; } };
+/* Rates by fiscal year (the check-up, 2026-11-17: one undated set meant typing next year's rates would re-price a new draft for an older
+   period). Saving rates with a new fiscal year keeps the old year's set in meta invoice_rates_years; an invoice is priced with the set of
+   the year its dates fall in (Atmos's year: Oct 1 - Sep 30), else the current set. */
+const fyOf = (date: string) => { const y = Number(date.slice(0, 4)), m = Number(date.slice(5, 7)); return m >= 10 ? y + 1 : y; };
+const ratesYears = (): Record<string, Rates> => { try { return JSON.parse(meta("invoice_rates_years") || "{}"); } catch { return {}; } };
+const rates = (date?: string): Rates => {
+  const cur = ratesNow(); if (!date || !/^\d{4}-\d{2}/.test(date)) return cur;
+  const fy = fyOf(date); if (fy === Number(cur.fy)) return cur;
+  const old = ratesYears()[fy]; return old ? { ...DEFAULT_RATES, ...old } : cur;
+};
 
 /* ---- which files go behind which kind of invoice (the owner, 2026-11-09: "i also need to be able to set which files automatically get attached
    for which invoices"). Each file kept for invoices (task requests...) and each type of job file is ticked for Man hour / Call out / Unit
@@ -130,7 +141,7 @@ invoicesRouter.put("/attach", express.json(), handle((req) => {
   setMeta("invoice_attach", { standing: standingR, types }); return { ok: true, attach: attachRules() };
 }));
 invoicesRouter.put("/rates", express.json(), handle((req) => {
-  const w = who(req), b = req.body?.rates ?? {}, cur = rates(), out: Record<string, unknown> = { ...cur };
+  const w = who(req), b = req.body?.rates ?? {}, cur = ratesNow(), out: Record<string, unknown> = { ...cur };
   const num = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n >= 0 && n < 100000 ? Math.round(n * 100) / 100 : undefined; };
   for (const k of Object.keys(DEFAULT_RATES) as (keyof Rates)[]) {
     const d = DEFAULT_RATES[k], v = b[k]; if (v === undefined) continue;
@@ -140,6 +151,8 @@ invoicesRouter.put("/rates", express.json(), handle((req) => {
     else if (v && typeof v === "object") { const o: Record<string, number> = {}; for (const [s, r] of Object.entries(v)) { const n = num(r); if (/^\d{1,2}$/.test(s) && n !== undefined) o[s] = n; } out[k] = o; }
   }
   const changed = (Object.keys(out) as (keyof Rates)[]).filter((k) => JSON.stringify(out[k]) !== JSON.stringify(cur[k]));
+  // a new fiscal year: the year before keeps its own rates for invoices dated in it
+  if (Number(out.fy) !== Number(cur.fy) && Number(cur.fy) > 2000) { const yrs = ratesYears(); if (!yrs[String(cur.fy)]) { yrs[String(cur.fy)] = cur; setMeta("invoice_rates_years", yrs); } }
   setMeta("invoice_rates", out);
   if (changed.length) logAccess({ id: w.id, name: w.name }, null, "Invoice rates changed", changed.map((k) => `${k}: ${JSON.stringify(cur[k])} → ${JSON.stringify(out[k])}`).join("; "));
   return { ok: true, rates: out };
@@ -164,8 +177,7 @@ invoicesRouter.delete("/files/:id(\\d+)", handle((req) => {
 
 /* ---- building a draft from the time ---- */
 const iso = (d: Date) => d.toISOString().slice(0, 10);
-const addDays = (s: string, n: number) => { const d = new Date(s + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return iso(d); };
-const monday = (s: string) => { const d = new Date(s + "T00:00:00Z"), k = (d.getUTCDay() + 6) % 7; return addDays(s, -k); };
+const monday = mondayOf; // (shared.ts, like addDays)
 const CAT: Record<string, string> = { FOR: "Foreman", SL: "Skilled Labor", SKLDLAB: "Skilled Labor", OP: "Operator", LAB: "General Labor", GL: "General Labor", LABOR: "General Labor", WR: "Welder", WH: "Welder Helper", TD: "Truck Driver", DRIVER: "Driver", DUMP: "Dump Truck Driver", SUPERINTENDENT: "Superintendent", SUPT: "Superintendent", STRBOSS: "Straw Boss" };
 const catOf = (code: string | null) => { const c = String(code || "").trim().toUpperCase(); return CAT[c] || c || ""; };
 const isWelder = (code: string | null) => String(code || "").trim().toUpperCase() === "WR";
@@ -240,7 +252,7 @@ function buildUnit(ticketId: number) {
   const t = db.prepare("SELECT id, job_id, date, start_min, end_min, crew, data FROM tickets WHERE id = ?").get(ticketId) as unknown as TicketRow | undefined;
   if (!t) throw new HttpError(404, "Field ticket not found");
   const j = db.prepare("SELECT job_number FROM jobs WHERE id = ?").get(t.job_id) as { job_number: string } | undefined; if (!j) throw new HttpError(404, "Job not found");
-  const v = tVals(t), R = rates(), base = buildDraft(j.job_number, t.date, t.date, "manhour"), H = { ...base.header };
+  const v = tVals(t), R = rates(t.date), base = buildDraft(j.job_number, t.date, t.date, "manhour"), H = { ...base.header };
   if (v.address) { H.project = String(v.address).trim(); }
   if (v.leakNo) H.leak = String(v.leakNo).trim();
   if (v.fccName) H.contact = String(v.fccName).trim();
@@ -314,7 +326,7 @@ const coLabor = (d: Record<string, any>) => ((d.sections || []) as CoSection[]).
 function buildDraft(jn: string, from: string, to: string, kindIn = "") {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to < from) throw new HttpError(400, "Pick the billing period");
   if ((Date.parse(to) - Date.parse(from)) / 864e5 > 31) throw new HttpError(400, "A billing period can be up to a month");
-  const R = rates(), j = jobRow(jn), hol = new Set(R.holidays);
+  const R = rates(from), j = jobRow(jn), hol = new Set(R.holidays);
   const days: string[] = []; for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
   type E = { id: number; u: number; job_id: number; date: string; s: string; f: string; h: number; rank: string | null; notes: string | null; tk: number | null };
   let mine = db.prepare("SELECT te.id, te.user_id AS u, te.job_id, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, te.rank, te.notes, te.ticket_id AS tk FROM time_entries te WHERE te.job_id = ? AND te.date BETWEEN ? AND ? ORDER BY te.date, te.start_time").all(j.id, from, to) as unknown as E[];
@@ -387,7 +399,7 @@ function buildDraft(jn: string, from: string, to: string, kindIn = "") {
    the first 50 hours of each person's Monday–Sunday week (their time on other jobs that week counts first, in time order), holidays OT.
    Only the invoice changes; nobody's time or pay does. What was typed on a crew row (category, rates, per diem) stays. ---- */
 function crewFromLines(d: { job: string; from: string; to: string; days: string[]; kind: string; crew: any[]; details: { u: number; date: string; ext: string; name: string; title: string; s: string; f: string; h: number }[] }) {
-  const R = rates(), hol = new Set(R.holidays), j = jobRow(d.job), drill = drillers(), user = db.prepare("SELECT name, external_id AS ext, rank FROM users WHERE id = ?");
+  const R = rates(d.from), hol = new Set(R.holidays), j = jobRow(d.job), drill = drillers(), user = db.prepare("SELECT name, external_id AS ext, rank FROM users WHERE id = ?");
   // lines saved before the employee's id was kept on them: matched by employee number, then by name
   const byExt = db.prepare("SELECT id FROM users WHERE external_id = ? ORDER BY active DESC LIMIT 1"), byName = db.prepare("SELECT id FROM users WHERE lower(name) = lower(?) ORDER BY active DESC LIMIT 1");
   const us = d.details.map((e) => e.u || (e.ext ? (byExt.get(e.ext) as { id: number } | undefined)?.id : 0) || (e.name ? (byName.get(e.name) as { id: number } | undefined)?.id : 0) || 0);
@@ -505,7 +517,7 @@ function drillers() {
 /** a job's bore logs, each with its priced line and the invoices that bill it */
 function boreList(jn: string, exceptInvoice = 0) {
   const R = rates(), logs = boreLogsOn(jn), billed = billedBoreLogs(exceptInvoice), single = logs.length === 1;
-  return logs.map((b) => ({ id: b.id, date: b.log_date, boreNo: b.bore_no || "", address: [b.address, b.city].filter(Boolean).join(", "), footage: b.footage || "", size: b.size || "", soil: b.soil || "", foreman: b.foreman || "", status: b.status, line: boreLine(b, single, R), billed: billed.get(b.id) || [] }));
+  return logs.map((b) => ({ id: b.id, date: b.log_date, boreNo: b.bore_no || "", address: [b.address, b.city].filter(Boolean).join(", "), footage: b.footage || "", size: b.size || "", soil: b.soil || "", foreman: b.foreman || "", status: b.status, line: boreLine(b, single, b.log_date ? rates(b.log_date) : R), billed: billed.get(b.id) || [] }));
 }
 const jobFilesOf = (jn: string) => { const j = db.prepare("SELECT id FROM jobs WHERE job_number = ? COLLATE NOCASE").get(jn) as { id: number } | undefined; return j ? db.prepare("SELECT id, name, category, description, size, bore_log_id AS bore FROM job_files WHERE job_id = ? AND removed_at IS NULL AND invoice_id IS NULL ORDER BY id DESC").all(j.id) : []; };
 
@@ -762,7 +774,7 @@ invoicesRouter.get("/tickets", handle((req) => {
   who(req); const jn = String(req.query.job || ""), from = String(req.query.from || ""), to = String(req.query.to || "");
   const j = db.prepare("SELECT id FROM jobs WHERE job_number = ? COLLATE NOCASE").get(jn) as { id: number } | undefined; if (!j) return { tickets: [] };
   const tb = tbMap(), billed = billedTickets();
-  return { tickets: ticketsOn(j.id, from, to).map((t) => { const v = tVals(t), rep = unitLines(v, rates()).filter((l) => l.grp === "rep" && l.qty).map((l) => `${l.desc} ${l.qty}`);
+  return { tickets: ticketsOn(j.id, from, to).map((t) => { const v = tVals(t), rep = unitLines(v, rates(t.date)).filter((l) => l.grp === "rep" && l.qty).map((l) => `${l.desc} ${l.qty}`);
     return { id: t.id, date: t.date, address: v.address || "", foreman: v.foreman || "", leakNo: v.leakNo || "", ticked: v.unitRates === "yes", review: tb[String(t.id)] || "", unit: isUnitTicket(t, tb), rep, downtime: dtHours(v), invoices: billed.get(t.id) || [] }; }) };
 }));
 invoicesRouter.post("/tickets/:id(\\d+)/billing", express.json(), handle((req) => {
@@ -858,8 +870,7 @@ async function syncBilled(id: number, by: string): Promise<{ revenue: boolean; f
   const row = db.prepare("SELECT id FROM invoices WHERE draft_id = ?").get(id) as { id: number } | undefined;
   if (on) {
     const hasTime = db.prepare("SELECT 1 AS x FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE j.job_number = ? AND te.date BETWEEN ? AND ? LIMIT 1"), weeks: string[] = [];
-    const mon = (s: string) => { const x = new Date(s + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
-    const plus = (s: string, n: number) => { const x = new Date(s + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    const mon = mondayOf, plus = addDays;
     if (/^\d{4}-\d{2}-\d{2}$/.test(d.from)) for (let wk = mon(d.from); wk <= (d.to || d.from) && weeks.length < 60; wk = plus(wk, 7)) if (hasTime.get(d.job, wk, plus(wk, 6))) weeks.push(wk);
     const vals = [d.job, d.invoiceNo, d.invoiceDate || centralToday(), total, (d.header.customer || "").split(/\r?\n/)[0].slice(0, 120), d.from, d.to, JSON.stringify(weeks)];
     if (row) db.prepare("UPDATE invoices SET job_number = ?, invoice_no = ?, invoice_date = ?, amount = ?, customer = ?, period_from = ?, period_to = ?, weeks = ?, removed_at = NULL WHERE id = ?").run(...vals, row.id);

@@ -57,7 +57,13 @@ try {
   $got = 0; $gotBytes = 0; $failed = 0
   foreach ($f in $list.files) {
     $dest = Join-Path $filesDir ($f.rel -replace '/', '\')
-    if ((Test-Path -LiteralPath $dest) -and (Get-Item -LiteralPath $dest).Length -eq [int64]$f.size) { continue }
+    # the same size AND copied after the server's file last changed: nothing new (the check-up, 2026-11-17: a bore log PDF rebuilt at the
+    # same size was never copied again when only the size was compared)
+    if (Test-Path -LiteralPath $dest) {
+      $have = Get-Item -LiteralPath $dest
+      $changed = if ($f.mtime) { [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$f.mtime).UtcDateTime } else { [datetime]::MinValue }
+      if ($have.Length -eq [int64]$f.size -and $have.LastWriteTimeUtc -ge $changed) { continue }
+    }
     New-Item -ItemType Directory -Force (Split-Path $dest) | Out-Null
     try {
       Invoke-WebRequest -Uri ($cfg.site + '/backup/file?rel=' + [uri]::EscapeDataString($f.rel)) -Headers @{ 'X-Backup-Key' = $key } -OutFile ($dest + '.partial') -UseBasicParsing -TimeoutSec 3600

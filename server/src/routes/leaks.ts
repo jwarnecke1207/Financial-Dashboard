@@ -195,7 +195,7 @@ leaksRouter.get("/timing", handle((req) => {
       (SELECT MIN(t.date) FROM time_entries t WHERE t.job_id = j.id) AS first, (SELECT MAX(t.date) FROM time_entries t WHERE t.job_id = j.id) AS last,
       (SELECT ROUND(SUM(t.hours), 2) FROM time_entries t WHERE t.job_id = j.id) AS hours
     FROM jobs j LEFT JOIN subsidiaries s ON s.id = j.subsidiary_id WHERE j.notes LIKE 'Leak %found %'${one ? " AND j.id = ?" : ""} ORDER BY j.id DESC`).all(...(one ? [one] : [])) as { id: number; job: string; descr: string; notes: string; made: string; comp: string | null; active: number; done: string | null; doneBy: string | null; sheet: string | null; first: string | null; last: string | null; hours: number | null }[];
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+  const today = centralToday();
   const out = [];
   for (const r of rows) {
     if (!jobAllowed(w, r.id)) continue;

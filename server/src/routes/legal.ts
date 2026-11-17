@@ -414,6 +414,25 @@ legalRouter.post("/cas/:id(\\d+)/restore", handle((req) => {
    Upload = a preview (nothing saved); Load = add the ones not loaded before (matched by the workbook's Ref). Facts only. ---- */
 const rawBody = express.raw({ type: "application/octet-stream", limit: "30mb" });
 const cell = (v: unknown) => (v == null ? "" : String(v).trim());
+/* Columns by heading (the check-up, 2026-11-17: the safety workbook was read by column position, so one inserted column put values in the wrong
+   boxes, and "fill blanks only" made them stick). The first load remembers each tab's headings at the columns read (meta legal_wb_heads);
+   later loads follow a heading that moved (said in the preview) and refuse a tab whose heading is gone, instead of reading the wrong column. */
+const colLetter = (i: number) => (i >= 26 ? String.fromCharCode(64 + Math.floor(i / 26)) : "") + String.fromCharCode(65 + (i % 26));
+function layout(tab: string, head: unknown[], used: number[], moved: string[]) {
+  const all = (() => { try { return JSON.parse((db.prepare("SELECT value FROM meta WHERE key = 'legal_wb_heads'").get() as { value: string } | undefined)?.value || "{}"); } catch { return {}; } })() as Record<string, Record<string, string>>;
+  const norm = (v: unknown) => cell(v).replace(/\s+/g, " ").toLowerCase(), have = (head ?? []).map(norm), at = new Map<number, number>(); // (compared without case; kept as written)
+  const known = all[tab];
+  if (!known) { // first time: these positions are the ones the reader was built on; remember their headings
+    all[tab] = Object.fromEntries(used.map((i) => [i, cell(head?.[i])]));
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legal_wb_heads', ?)").run(JSON.stringify(all));
+  } else for (const i of used) {
+    const want = norm(known[i]); if (!want || have[i] === want) continue;
+    const js = have.flatMap((h, j) => (h === want ? [j] : []));
+    if (js.length !== 1) throw new HttpError(400, `The "${tab}" tab has no "${known[i]}" column any more (it was column ${colLetter(i)})${js.length > 1 ? ", or has it twice" : ""}. Put the heading back as it was, or ask for the reader to be updated.`);
+    at.set(i, js[0]); moved.push(`${tab}: "${known[i]}" is now column ${colLetter(js[0])} (was ${colLetter(i)})`);
+  }
+  return (i: number) => at.get(i) ?? i;
+}
 const dateOf = (v: unknown): string | null => {
   if (typeof v === "number" && v > 20000 && v < 80000) { const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${String(d.m).padStart(2, "0")}-${String(d.d).padStart(2, "0")}` : null; }
   const s = cell(v); if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
@@ -462,18 +481,19 @@ type RegRow = { ref: string; date: string; emp: string; ext: string | null; job:
   cause: string; fault: string | null; faultNote: string | null; third: string | null; test: string | null; testWhy: string | null; dot: string | null; police: string | null; release: string | null; evidence: string | null };
 const lastName = (s: string) => normName(s).split(" ").filter((x) => x.length > 1).pop() ?? "";
 const jobKey = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-function regRows(rows: unknown[][]): RegRow[] {
-  const h = rows.findIndex((r) => cell(r?.[0]) === "Ref" && /incident date/i.test(cell(r?.[1]))); if (h < 0) return [];
+function regRows(rows: unknown[][], moved: string[] = []): RegRow[] {
+  const h = rows.findIndex((r) => cell(r?.[0]) === "Ref" && (r ?? []).some((v) => /incident date/i.test(cell(v)))); if (h < 0) return [];
+  const C = layout("Incident Register", rows[h], [1, 2, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 19, 22, 23, 25], moved);
   const yn = (v: string) => (/^yes/i.test(v) ? "yes" : /^no\b/i.test(v) ? "no" : /^n\/?a$/i.test(v) ? "na" : null);
   const out: RegRow[] = [];
   for (const r of rows.slice(h + 1)) {
-    const ref = cell(r?.[0]), date = dateOf(r?.[1]); if (!ref || !date || /void/i.test(cell(r[2]) + cell(r[11]))) continue;
-    const f = cell(r[13]), fault = /^at-fault/i.test(f) ? "At-fault" : /^non-fault/i.test(f) ? "Non-fault" : /^contributory/i.test(f) ? "Contributory" : /undetermined|not established/i.test(f) ? "Not established" : /^n\/a/i.test(f) ? "Not applicable" : null;
-    const dv = cell(r[25]), division = /distribution/i.test(dv) ? "Distribution (Poly)" : /pipeline/i.test(dv) ? "Pipeline" : /west/i.test(dv) ? "West Texas" : /crane/i.test(dv) ? "Crane" : /hydro/i.test(dv) ? "Hydro X" : /e&i/i.test(dv) ? "E&I" : /facilit/i.test(dv) ? "Facilities" : null;
-    const d = cell(r[18]), t = cell(r[15]), ev = cell(r[23]), pol = cell(r[19]), rel = cell(r[22]);
-    out.push({ ref, date, emp: cell(r[5]).replace(/\s+\d{3,5}$/, ""), ext: /\b(\d{3,5})\b/.exec(cell(r[6]))?.[1] ?? null, job: cell(r[9]), client: cell(r[8]), location: cell(r[10]), division,
-      eventType: cell(r[11]), cause: cell(r[12]), fault, faultNote: fault && f.toLowerCase() !== fault.toLowerCase() ? f.slice(0, 1000) : null, third: yn(cell(r[14])),
-      test: /^yes/i.test(t) ? "yes" : /^no$/i.test(t) ? "no" : /^n\/a$/i.test(t) ? "na" : null, testWhy: cell(r[16]) || null,
+    const ref = cell(r?.[C(0)]), date = dateOf(r?.[C(1)]); if (!ref || !date || /void/i.test(cell(r[C(2)]) + cell(r[C(11)]))) continue;
+    const f = cell(r[C(13)]), fault = /^at-fault/i.test(f) ? "At-fault" : /^non-fault/i.test(f) ? "Non-fault" : /^contributory/i.test(f) ? "Contributory" : /undetermined|not established/i.test(f) ? "Not established" : /^n\/a/i.test(f) ? "Not applicable" : null;
+    const dv = cell(r[C(25)]), division = /distribution/i.test(dv) ? "Distribution (Poly)" : /pipeline/i.test(dv) ? "Pipeline" : /west/i.test(dv) ? "West Texas" : /crane/i.test(dv) ? "Crane" : /hydro/i.test(dv) ? "Hydro X" : /e&i/i.test(dv) ? "E&I" : /facilit/i.test(dv) ? "Facilities" : null;
+    const d = cell(r[C(18)]), t = cell(r[C(15)]), ev = cell(r[C(23)]), pol = cell(r[C(19)]), rel = cell(r[C(22)]);
+    out.push({ ref, date, emp: cell(r[C(5)]).replace(/\s+\d{3,5}$/, ""), ext: /\b(\d{3,5})\b/.exec(cell(r[C(6)]))?.[1] ?? null, job: cell(r[C(9)]), client: cell(r[C(8)]), location: cell(r[C(10)]), division,
+      eventType: cell(r[C(11)]), cause: cell(r[C(12)]), fault, faultNote: fault && f.toLowerCase() !== fault.toLowerCase() ? f.slice(0, 1000) : null, third: yn(cell(r[C(14)])),
+      test: /^yes/i.test(t) ? "yes" : /^no$/i.test(t) ? "no" : /^n\/a$/i.test(t) ? "na" : null, testWhy: cell(r[C(16)]) || null,
       dot: /^yes/i.test(d) ? "Yes" : /potential/i.test(d) ? "Potential" : /^no$/i.test(d) ? "No" : null, police: pol && !/^(none|n\/a|not recorded)/i.test(pol) ? pol.slice(0, 200) : null,
       release: /^yes/i.test(rel) ? "yes" : /^no\b/i.test(rel) ? "no" : null, evidence: ev && !/^(none|to confirm)/i.test(ev) ? ev.slice(0, 1000) : null });
   }
@@ -523,44 +543,44 @@ legalRouter.post("/import", rawBody, handle((req) => {
   const ir = sheetRows(wb, "Recordable vs Non-Recordable"), cr = sheetRows(wb, "Register Corrective Actions"), hr = sheetRows(wb, "Input-Lagging"), rr = sheetRows(wb, "Incident Register");
   if (!ir && !cr && !hr && !rr) throw new HttpError(400, "This doesn't look like the safety workbook: it has no \"Recordable vs Non-Recordable\" or \"Register Corrective Actions\" tab.");
   const coName = new Map(companies().map((c) => [c.id, c.name]));
-  const injuries: Record<string, unknown>[] = [], cas: Record<string, unknown>[] = [];
+  const injuries: Record<string, unknown>[] = [], cas: Record<string, unknown>[] = [], moved: string[] = [];
   if (ir) {
-    const h = ir.findIndex((r) => cell(r?.[0]) === "Ref" && /injury/i.test(cell(r?.[4])));
+    const h = ir.findIndex((r) => cell(r?.[0]) === "Ref" && (r ?? []).some((v) => /injury/i.test(cell(v)))), C = h < 0 ? (i: number) => i : layout("Recordable vs Non-Recordable", ir[h], [1, 2, 3, 4, 5, 7], moved);
     for (const r of h < 0 ? [] : ir.slice(h + 1)) {
-      const ref = cell(r?.[0]); if (!ref || /^totals?$/i.test(ref)) { if (!ref) continue; break; }
-      const d = dateOf(r[1]); if (!d) continue;
-      const e = findEmp(cell(r[3])), what = cell(r[4]), src = `Workbook Ref ${ref}`, c = coFor(cell(r[2]), "", e.user?.c ?? null);
+      const ref = cell(r?.[C(0)]); if (!ref || /^totals?$/i.test(ref)) { if (!ref) continue; break; }
+      const d = dateOf(r[C(1)]); if (!d) continue;
+      const e = findEmp(cell(r[C(3)])), what = cell(r[C(4)]), src = `Workbook Ref ${ref}`, c = coFor(cell(r[C(2)]), "", e.user?.c ?? null);
       const join = sameCase({ user_id: e.user?.id ?? null, emp_name: e.user ? e.user.name : e.name, case_date: d }, (x) => /^Workbook /.test(String(x.source_ref || "")));
       injuries.push({ join: join ? { id: join.id, from: join.source_ref, decided: !!join.classification } : null, ref: src, case_date: d, subsidiary_id: c, company: c ? coName.get(c) : null, emp_name: e.user ? e.user.name : e.name, emp_ext: e.ext, user_id: e.user?.id ?? null,
-        what, treatments: treatOf(what), classification: classOf(cell(r[5])), reportedAs: cell(r[5]), decided_note: [cell(r[5]) && `Reported as: ${cell(r[5])}`, cell(r[7]) && `Rule basis (workbook): ${cell(r[7])}`].filter(Boolean).join("\n"),
+        what, treatments: treatOf(what), classification: classOf(cell(r[C(5)])), reportedAs: cell(r[C(5)]), decided_note: [cell(r[C(5)]) && `Reported as: ${cell(r[C(5)])}`, cell(r[C(7)]) && `Rule basis (workbook): ${cell(r[C(7)])}`].filter(Boolean).join("\n"),
         loaded: !!db.prepare("SELECT 1 AS x FROM legal_injuries WHERE source_ref = ?").get(src) });
     }
   }
   if (cr) {
-    const h = cr.findIndex((r) => cell(r?.[0]) === "CA Ref");
+    const h = cr.findIndex((r) => cell(r?.[0]) === "CA Ref"), C = h < 0 ? (i: number) => i : layout("Register Corrective Actions", cr[h], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], moved);
     for (const r of h < 0 ? [] : cr.slice(h + 1)) {
-      const ref = cell(r?.[0]); if (!/^\d+$/.test(ref) || !cell(r[9])) continue;
-      const e = findEmp(cell(r[6])), src = `Workbook CA ${ref}`, c = coFor(cell(r[4]), cell(r[5]), e.user?.c ?? null), v = cell(r[14]).toLowerCase(), ev = cell(r[13]);
-      cas.push({ ref: src, source_type: cell(r[1]) || null, source_ref: cell(r[2]) || null, event_date: dateOf(r[3]), subsidiary_id: c, company: c ? coName.get(c) : null,
-        who: cell(r[6]) || null, emp_ext: cell(r[7]).split("/")[0].trim() || null, action_type: cell(r[8]) || null, action: cell(r[9]), owner: /not assigned/i.test(cell(r[10])) ? null : cell(r[10]) || null,
-        due_date: dateOf(r[11]), done_date: dateOf(r[12]), evidence: /^none/i.test(ev) ? null : ev || null, verified: /verified/.test(v) ? "verified" : /evidenced/.test(v) ? "evidenced" : "asserted",
+      const ref = cell(r?.[C(0)]); if (!/^\d+$/.test(ref) || !cell(r[C(9)])) continue;
+      const e = findEmp(cell(r[C(6)])), src = `Workbook CA ${ref}`, c = coFor(cell(r[C(4)]), cell(r[C(5)]), e.user?.c ?? null), v = cell(r[C(14)]).toLowerCase(), ev = cell(r[C(13)]);
+      cas.push({ ref: src, source_type: cell(r[C(1)]) || null, source_ref: cell(r[C(2)]) || null, event_date: dateOf(r[C(3)]), subsidiary_id: c, company: c ? coName.get(c) : null,
+        who: cell(r[C(6)]) || null, emp_ext: cell(r[C(7)]).split("/")[0].trim() || null, action_type: cell(r[C(8)]) || null, action: cell(r[C(9)]), owner: /not assigned/i.test(cell(r[C(10)])) ? null : cell(r[C(10)]) || null,
+        due_date: dateOf(r[C(11)]), done_date: dateOf(r[C(12)]), evidence: /^none/i.test(ev) ? null : ev || null, verified: /verified/.test(v) ? "verified" : /evidenced/.test(v) ? "evidenced" : "asserted",
         loaded: !!db.prepare("SELECT 1 AS x FROM legal_cas WHERE wb_ref = ?").get(src) });
     }
   }
   // the official monthly hours by OSHA log (Input-Lagging: Month Ending, Operating Group, Man-Hours Worked)
   const hours: { log: string; name: string; m: string; hours: number; now: number | null }[] = [];
   if (hr) {
-    const h = hr.findIndex((r) => /month ending/i.test(cell(r?.[0])) && /man-hours/i.test(cell(r?.[6]))), names = new Map(logsOf().map((l) => [l.log, l.name]));
+    const h = hr.findIndex((r) => /month ending/i.test(cell(r?.[0])) && (r ?? []).some((v) => /man-hours/i.test(cell(v)))), names = new Map(logsOf().map((l) => [l.log, l.name])), C = h < 0 ? (i: number) => i : layout("Input-Lagging", hr[h], [2, 6], moved);
     const logOf = (g: string) => (/crane/i.test(g) ? "crane" : /hydro/i.test(g) ? "hydrox" : /electrical|e&i/i.test(g) ? "ei" : /bobcat contracting/i.test(g) ? "contracting" : "");
     for (const r of h < 0 ? [] : hr.slice(h + 1)) {
-      const d = dateOf(r?.[0]), log = logOf(cell(r?.[2])), n = typeof r?.[6] === "number" ? r[6] : Number(cell(r?.[6]).replace(/,/g, ""));
+      const d = dateOf(r?.[C(0)]), log = logOf(cell(r?.[C(2)])), v6 = r?.[C(6)], n = typeof v6 === "number" ? v6 : Number(cell(v6).replace(/,/g, ""));
       if (!d || !log || !names.has(log) || !(n > 0)) continue;
       const m = d.slice(0, 7), now = (db.prepare("SELECT hours FROM legal_hours WHERE log = ? AND month = ?").get(log, m) as { hours: number } | undefined)?.hours ?? null;
       hours.push({ log, name: names.get(log)!, m, hours: Math.round(n), now });
     }
   }
-  const register = rr ? regMatch(regRows(rr)) : [];
-  return { injuries, cas, hours, register };
+  const register = rr ? regMatch(regRows(rr, moved)) : [];
+  return { injuries, cas, hours, register, moved };
 }));
 legalRouter.post("/import/apply", handle((req) => {
   const w = who(req);

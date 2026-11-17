@@ -5,7 +5,7 @@ import { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
 import { db } from "../db";
 import { whoIs, can, unlimited, seesMoney, jobAllowed, allAreas, deniedMessage, Who } from "../access";
 import { lineupAreas } from "../routes/lineup";
-import { HttpError } from "../shared";
+import { HttpError, mondayOf } from "../shared";
 
 /*
   Ask the dashboard (the agents review, item 5; the owner, 2026-11-12: "ask the dashboard"). A person types a question in plain words
@@ -88,7 +88,7 @@ export function askLookups(w: Who, used: string[]) { // (exported for the tests)
         if (!own) { let ok = okJob.get(r.jid); if (ok === undefined) { ok = jobAllowed(w, r.jid); okJob.set(r.jid, ok); } if (!ok) return false; }
         return (!job || r.n.toUpperCase() === job) && (!area || areaOf(r.n, r.cust) === area) && (!emp || `${r.name} ${r.ext}`.toLowerCase().includes(emp));
       });
-      const monday = (d: string) => { const x = new Date(d + "T00:00:00Z"); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
+      const monday = mondayOf;
       const key = (r: (typeof keep)[number]) => i.group_by === "job" ? r.n : i.group_by === "employee" ? `${r.name}${r.ext ? " #" + r.ext : ""}` : i.group_by === "area" ? areaOf(r.n, r.cust) : i.group_by === "week" ? "week of " + monday(r.date) : r.date;
       const m = new Map<string, { hours: number; entries: number; people: Set<number> }>();
       for (const r of keep) { const k = key(r), g = m.get(k) ?? { hours: 0, entries: 0, people: new Set<number>() }; g.hours += r.h; g.entries++; g.people.add(r.uid); m.set(k, g); }

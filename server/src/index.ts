@@ -51,7 +51,6 @@ import { legalRouter } from "./routes/legal";
 import { mapsRouter, startGeocoder } from "./maps";
 import { drawMajorAsBuilt, addMajorConstructionOrder, fileMajorDocs } from "./asbuiltMajor";
 import { db } from "./db";
-import { importSeed } from "./importSeed";
 
 const app = express();
 /* Security headers on everything the server sends (the security review, 2026-11-06). Pages only run code from this site (the page's own
@@ -157,13 +156,7 @@ if (fs.existsSync(publicDir)) {
   app.get("*", sendPage);
 }
 
-// One-time data load for the web dashboard (set SEED_IMPORT=1 on the first deploy). It backs the database up,
-// replaces jobs and time entries, keeps every login, and never runs twice.
-if (process.env.SEED_IMPORT === "1") {
-  const done = db.prepare("SELECT value FROM meta WHERE key = 'seed_imported'").get();
-  if (!done) importSeed(); else console.log("Dashboard data already imported; skipping.");
-}
-
+/* (SEED_IMPORT, the first deploy's one-time data load from server/seed, was taken out in the check-up, 2026-11-17: a load for the first deploy only.) */
 /* (PROVISION_LOGIN, PROVISION_STANDING, PROVISION_WELDER_AMOUNT and PROVISION_ADMIN, one-time switches from the first weeks, were taken out
    in the check-up, 2026-11-17: two of them made logins and full admins from a server setting, outside Logins and its history. Logins are
    made on the Logins page; per diem amounts on Payroll settings.) */

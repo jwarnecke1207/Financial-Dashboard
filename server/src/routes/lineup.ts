@@ -4,7 +4,7 @@ import { db } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { addrKey, cityName } from "../addr";
 import { mapsOn, lineupPoints, geocodePermits, tilePass } from "../maps";
-import { HttpError, addDays, centralToday } from "../shared";
+import { HttpError, addDays, centralToday, mondayOf } from "../shared";
 
 /*
   The daily lineup (what the "Distribution Lineup" workbook held). Each day has area sections (D01, D02... with the area's
@@ -50,7 +50,7 @@ const sees = (w: Who, s: { area: string }, areas: Set<string>) => mine(w, s, are
 /** A new section a superintendent adds lists them. */
 const keepSelf = (w: Who, s: { supers: Super[] }) => { if (!unlimited(w) && !s.supers.some((p) => isMe(w, p))) s.supers.unshift({ name: w.name, cell: "", emp: w.ext }); };
 const isDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
-const monday = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); return addDays(iso, -((d.getUTCDay() + 6) % 7)); };
+const monday = mondayOf;
 const str = (v: unknown, n = 200) => (v == null ? "" : String(v)).replace(/\s+/g, " ").trim().slice(0, n);
 
 export const CREW_FIELDS = ["lv", "foreman", "cell", "job", "type", "wtype", "address", "city", "size", "leak", "proj", "fcc", "start", "comp", "tieIn", "desc", "date", "newLeak"] as const;

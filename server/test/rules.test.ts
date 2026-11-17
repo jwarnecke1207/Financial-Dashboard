@@ -30,6 +30,8 @@ const TELLTALE: [string, RegExp][] = [
   ["the field ticket form (TICKET_FORM)", /k:\s*['"]calledOffTime['"]/],
   ["OSHA recordable treatments (OSHA_TREATMENTS)", /k:\s*['"]sutures['"]/],
   ["incident Safety review choices (INC_REVIEW)", /['"]Probe Rod Contact['"]/],
+  ["permit locate over 14 days (permitLocateOld)", /locate_date\s*<\s*\w+\(\s*\w+\s*,\s*-\s*(14|R\.PERMIT_WARN_DAYS)\s*\)/],
+  ["permit expiring within 14 days (permitExpiring)", /expires\s*<=\s*\w+\(\s*\w+\s*,\s*(14|R\.PERMIT_WARN_DAYS)\s*\)/],
 ];
 const files: string[] = [path.join(root, "web", "index.html")];
 const walk = (d: string) => { for (const f of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, f.name); if (f.isDirectory()) walk(p); else if (/\.(ts|js)$/.test(f.name)) files.push(p); } };
@@ -97,6 +99,10 @@ same(RULES.oshaRule({}).says, "", "nothing known: no answer");
 same([RULES.oshaGap({ treatments: ["sutures"], classification: "first_aid" }), RULES.oshaGap({ treatments: ["sutures"], classification: "other" }), RULES.oshaGap({ treatments: ["sutures"], classification: "not_work" }), RULES.oshaGap({ treatments: ["tetanus"], classification: "first_aid" })], [true, false, false, false], "the gap: rule says recordable, marked first aid");
 // the Safety review on incident reports (Legal step 3, the owner 2026-11-16): fault and DOT are fixed choices
 same([RULES.INC_REVIEW.fault, RULES.INC_REVIEW.dot], [["At-fault", "Non-fault", "Contributory", "Not established", "Not applicable"], ["No", "Yes", "Potential"]], "Safety review: fault and DOT choices");
+
+// permits that need a look (the check-up, 2026-11-17, moved here from the page and the server): 14 days either way
+same([RULES.permitLocateOld({ status: "open", locate_date: "2026-11-02" }, "2026-11-17"), RULES.permitLocateOld({ status: "open", locate_date: "2026-11-03" }, "2026-11-17"), RULES.permitLocateOld({ status: "done", locate_date: "2026-10-01" }, "2026-11-17")], [true, false, false], "permit locate over 14 days old");
+same([RULES.permitExpiring({ status: "open", expires: "2026-12-01" }, "2026-11-17"), RULES.permitExpiring({ status: "open", expires: "2026-12-02" }, "2026-11-17"), RULES.permitExpiring({ status: "open", expires: "2026-11-01" }, "2026-11-17")], [true, false, true], "permit expires within 14 days (or has)");
 
 /* ---- 4. today is Central time (the check-up, 2026-11-17): the server's clock is UTC, so these were TOMORROW from 6 or 7 PM Central on
    (a fixed 6-hour shift is an hour off in summer). "Today" on the server is shared.ts centralToday(). ---- */

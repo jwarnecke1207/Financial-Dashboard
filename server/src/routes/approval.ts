@@ -4,7 +4,7 @@ import { db, jobArea, liveRev, histRev } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who, splitAreas, seesMoney } from "../access";
 import { lineupAreas } from "./lineup";
 import { payFor } from "./payroll";
-import { HttpError, addDays, centralToday } from "../shared";
+import { HttpError, addDays, centralToday, mondayOf } from "../shared";
 import { checkEntryDays } from "../entryWindow";
 import { weekChecks } from "../payrollCheck";
 import { payTabber, ATM, PAY_TAB_FROM } from "../payTab";
@@ -35,7 +35,7 @@ const who = (req: Request, edit = false): Who => {
   return w;
 };
 const isIso = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
-export const monday = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); return addDays(iso, -((d.getUTCDay() + 6) % 7)); };
+export const monday = mondayOf;
 const today = () => centralToday();
 export const REASONS = ["Off", "Rain day", "Sick", "No show", "Vacation", "Holiday", "Other"];
 

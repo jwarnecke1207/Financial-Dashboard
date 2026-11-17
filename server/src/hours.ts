@@ -9,14 +9,6 @@ function toHhMm(minutes: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
-// start/end are "HH:MM" 24-hour strings. Returns hours as a number rounded to 2 decimals.
-export function computeHours(startTime: string, endTime: string): number {
-  const diff = toMinutes(endTime) - toMinutes(startTime);
-  if (diff <= 0) {
-    throw new Error("End time must be after start time");
-  }
-  return Math.round((diff / 60) * 100) / 100;
-}
 
 // Billing splits every day into three blocks - 7:00 AM-7:00 PM, 7:00 PM-12:00 AM, and
 // 12:00 AM-7:00 AM. An entry spanning more than one block is split into one segment per

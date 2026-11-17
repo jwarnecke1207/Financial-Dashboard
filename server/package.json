@@ -7,17 +7,10 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
-    "seed": "tsx src/seed.ts",
-    "import-jobs": "tsx src/importJobs.ts",
-    "import-employees": "tsx src/importEmployees.ts",
-    "import-time-entries": "tsx src/importTimeEntries.ts",
-    "import-seed": "tsx src/importSeed.ts",
     "test:access": "tsx test/rules.test.ts && tsx test/access.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",
-    "@types/pdfkit": "^0.17.6",
-    "@types/qrcode": "^1.5.5",
     "archiver": "^7.0.1",
     "bcryptjs": "^2.4.3",
     "compression": "^1.7.4",
@@ -44,6 +37,8 @@
     "@types/mailparser": "^3.9.0",
     "@types/node": "^22.10.0",
     "@types/pdf-parse": "^1.1.5",
+    "@types/pdfkit": "^0.17.6",
+    "@types/qrcode": "^1.5.5",
     "tsx": "^4.19.1",
     "typescript": "^5.5.4"
   },

@@ -48,7 +48,6 @@ nav.rail button.grp .car{display:inline-block;font-size:10px;transition:transfor
 nav.rail button.grp[aria-expanded="true"] .car{transform:rotate(90deg)}
 nav.rail button.grp.cur{opacity:1;color:var(--rail-active-ink);background:var(--rail-active)}
 .rail .gi{display:flex;flex-direction:column;gap:3px}
-.rail .rail-h{font:700 10.5px var(--f-body);letter-spacing:.12em;text-transform:uppercase;color:var(--rail-ink);opacity:.7;padding:12px 12px 4px}
 .rail .gi[hidden]{display:none}
 nav.rail .gi button{padding-left:24px}
 .rail .archive{color:var(--rail-ink)}
@@ -265,12 +264,10 @@ mark.lc-chg{background:color-mix(in srgb,#f59f00 45%,transparent);color:inherit;
 .ta-bar{display:flex;justify-content:flex-end;margin:-10px 0 4px}.ta-bar button{font-size:12px;padding:2px 9px;background:none;border:0;color:var(--mute);cursor:pointer;border-radius:6px}.ta-bar button:hover{color:var(--ink);background:var(--panel2)}
 .ta-list{list-style:none;margin:10px 0;padding:0}.ta-list li{display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:6px;background:var(--panel)}.ta-list li.off{opacity:.55}.ta-list li.drag-over{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}.ta-list .h{cursor:grab;color:var(--mute);user-select:none}
 .own-drop.drag .bl-dz,#bl-page.drag .bl-dz{border-color:var(--accent);background:var(--accent-soft);color:inherit;padding:34px 14px;font-weight:700}
-.att-tile .att-head{margin-bottom:4px}.att-tile .att-sum{margin:0}.att-tile .tablewrap.att,.att-tile .ht-fill{flex:1;min-height:0;max-height:none;overflow:auto}
+.att-tile .att-head{margin-bottom:4px}.att-tile .tablewrap.att,.att-tile .ht-fill{flex:1;min-height:0;max-height:none;overflow:auto}
 .home-arranging .att-tile>*{pointer-events:none}
 .atta table{width:100%}.atta th,.atta td{padding:7px 10px;white-space:nowrap}.atta td:first-child{width:30%}
 .ht-mapbox{flex:1;min-height:120px;border-radius:var(--r-sm);border:1px solid var(--line);position:relative;z-index:0;background:#e9eef2}
-.ht-x{position:absolute;top:6px;right:8px;font-size:14px;line-height:1;padding:4px 6px;border-radius:6px;color:var(--mute);background:var(--panel2);cursor:pointer}
-.ht-x:hover,.ht-x:focus-visible{color:var(--accent-text,var(--accent))}
 @media (max-width:520px){.kpis>[style*="span 2"]{grid-column:auto!important}}
 .map-full{position:fixed!important;inset:0;margin:0!important;z-index:56!important;height:100vh!important;height:100dvh!important;border-radius:0!important;border:0!important}
 .jm-map{height:min(560px,62vh);border-radius:var(--r-sm);border:1px solid var(--line);position:relative;z-index:0;background:#e9eef2;margin-top:8px}
@@ -304,7 +301,7 @@ body:has(.map-full) .scrim{z-index:57}body:has(.map-full) .drawer{z-index:58}
 .map-fs{display:flex;align-items:center;gap:6px;font:600 13px var(--f-body,Arial);padding:6px 10px;background:#fff;color:#222;border:0;cursor:pointer}
 .hlp{display:inline-block;position:relative;width:14px;height:14px;margin-left:5px;border-radius:50%;border:1px solid currentColor;opacity:.5;vertical-align:-1px;cursor:help;font-style:normal;flex:none}.hlp::before{content:'i';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:700 9px/1 system-ui,sans-serif}[data-help]:hover>.hlp{opacity:.9}@media (pointer:coarse){.hlp{width:17px;height:17px}.hlp::before{font-size:11px}}
 #hlp-tip{position:fixed;z-index:10000;background:var(--ink);color:var(--bg);padding:8px 11px;border-radius:8px;font:500 12.5px/1.45 system-ui,sans-serif;text-transform:none;letter-spacing:0;box-shadow:var(--shadow);pointer-events:none}
-.lh-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-top:14px}.lh-ch{height:190px;display:flex;flex-direction:column;margin-top:10px;overflow:auto}
+.lh-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-top:14px}
 #fv{position:fixed;inset:0;z-index:9000;background:#121212;color:#f4f3ef;display:flex;flex-direction:column}#fv .btn{background:#2a2a2a;color:#f4f3ef;border-color:#555}
 .fv-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px}.fv-name{display:flex;gap:6px;align-items:center;flex:1 1 260px;min-width:0}.fv-name input{flex:1;min-width:0;background:#1d1d1d;color:#fff;border:1px solid #555;border-radius:6px;padding:6px 8px}.fv-title{flex:1 1 200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fv-main{flex:1;min-height:0;display:flex;align-items:stretch;gap:6px;padding:0 6px}#fv-body{flex:1;min-width:0;display:flex;align-items:center;justify-content:center}#fv-body img,#fv-body video{max-width:100%;max-height:100%;object-fit:contain}#fv-body iframe{width:100%;height:100%;border:0;background:#fff;border-radius:6px}
@@ -423,10 +420,6 @@ nav.rail button.switch{border:1px solid var(--rail-line);margin-bottom:12px;colo
 nav.rail button.switch:hover{border-color:var(--accent)}
 .att-head{display:flex;gap:12px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px}
 .att-ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.att-sum{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
-.att-chip{background:var(--panel2);border-radius:20px;padding:5px 14px;font-size:13px;color:var(--mute);font-weight:600}
-.att-chip b{color:var(--ink);font-size:15px;margin-right:2px;font-variant-numeric:tabular-nums}
-.att-chip.good b{color:var(--good)} .att-chip.bad b{color:var(--bad)} .att-chip.warn b{color:var(--warn)}
 .tablewrap.att{max-height:560px;overflow:auto;box-shadow:none}
 .att th small{display:block;font-weight:500;color:var(--mute);font-size:11px}
 .att th.we,.att td.c-we{background:var(--panel2)}
@@ -460,8 +453,6 @@ th.sortable:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .hc-val{font-variant-numeric:tabular-nums;color:var(--mute);white-space:nowrap;text-align:right;font-size:12px;min-width:64px}
 .clegend{display:flex;gap:14px;font-size:12px;color:var(--mute);margin-bottom:6px}
 .clegend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px}
-.donutwrap{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
-.dstats{font-size:14px}.dstats b{font:800 22px var(--f-display);font-variant-numeric:tabular-nums}
 table.cal td.num{min-width:58px;padding:7px 8px;text-align:center}
 table.cal th.num{text-align:center;padding:10px 8px}
 table.cal td.c-ok{color:var(--ink);font-weight:600}
@@ -529,7 +520,6 @@ const fmtH = n => (Math.round(n * 10) / 10).toLocaleString(undefined, {minimumFr
 const fmtD = s => { if (!s) return '—'; const t = String(s); if (!/^\d{4}-\d{2}-\d{2}/.test(t)) return esc(t); const [y, m, d] = t.split('-'); return `${+m}/${+d}/${y}`; }; // (anything that isn't a date comes back escaped: the check-up, 2026-11-17)
 const fmt24 = m => m == null ? '' : `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
 const fmtT = m => { if (m == null) return ''; if (m === 1440) return '12:00 AM'; m = m % 1440; return `${(Math.floor(m / 60) % 12) || 12}:${pad(m % 60)} ${m < 720 ? 'AM' : 'PM'}`; };
-const parseT = v => { if (!v) return null; const [h, m] = v.split(':').map(Number); return h * 60 + m; };
 const key = s => String(s).replace(/[^A-Za-z0-9_\-.~:@+]/g, '_').slice(0, 190);
 const custCode = id => { const p = String(id).split('-'); return p.length >= 3 && /^\d+$/.test(p[0]) ? p[1] : p[0]; };
 /* A field that used to save the moment it changed gets its own Save and Cancel beside it instead (the owner, 2026-11-13: "make the save
@@ -754,7 +744,6 @@ let COMPANIES = ['Pipeline', 'Electrical & Instrumentation', 'Crane', 'Poly Dist
 const addr = b => [b.address, b.city].filter(Boolean).join(', ');
 const jobLabel = id => { const j = S.JOBS.get(id); return j && j.desc ? j.desc : ''; };
 const sum = (arr, f = x => x.h) => arr.reduce((a, x) => a + f(x), 0);
-const rankLabel = r => r || '—';
 
 /* ============ Leak sheets to jobs (Jobs page, office): the server reads the Atmos leak sheets (routes/leaks.ts); this is the review
    list: each leak with its area, a suggested job number (the next in that area, counting the ones above it), its company, and
@@ -909,19 +898,6 @@ function searchEmps(q) {
 }
 
 /* ============ charts ============ */
-function dayChart(days) {
-  const W = 720, H = 190, L = 34, B = 22, T = 8, R = 6;
-  const max = Math.max(10, ...days.map(d => d.h)), step = max > 400 ? 200 : max > 200 ? 100 : max > 100 ? 50 : 20, top = Math.ceil(max / step) * step;
-  const bw = (W - L - R) / days.length, y = v => T + (H - T - B) * (1 - v / top);
-  let g = '';
-  for (let v = 0; v <= top; v += step) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
-  days.forEach((d, i) => {
-    const x = L + i * bw, wk = [0, 6].includes(new Date(d.d + 'T00:00:00').getDay());
-    g += `<rect x="${x + 1.5}" y="${y(d.h)}" width="${Math.max(2, bw - 3)}" height="${H - B - y(d.h)}" rx="3" fill="${wk ? 'var(--bar-mute)' : 'var(--bar)'}"><title>${fmtD(d.d)}: ${fmtH(d.h)} hrs</title></rect>`;
-    if (i % 7 === 0 || i === days.length - 1) g += `<text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle">${+d.d.slice(5, 7)}/${+d.d.slice(8)}</text>`;
-  });
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Hours per day, last 30 days">${g}</svg>`;
-}
 function hbars(items) {
   const m = Math.max(1, ...items.map(i => i.v));
   return items.map(i => `<div class="hbar"><div class="t" style="--w:${(i.v / m * 100).toFixed(1)}%" title="${esc(i.title || i.label)}">${i.html ?? esc(i.label)}</div><div class="num">${fmtH(i.v)}</div></div>`).join('') || '<div class="empty">Nothing in this period.</div>';
@@ -1866,7 +1842,7 @@ const HT_LIST = {
   pm_need: htPm(p => p.status === 'open' && pmStage(p) === 'need'), pm_city: htPm(p => p.status === 'open' && pmStage(p) === 'city'),
   pm_locates: htPm(p => p.status === 'open' && pmStage(p) === 'locates'), pm_ready: htPm(p => p.status === 'open' && pmStage(p) === 'ready'),
   pm_done7: htPm(p => p.status === 'done' && String(p.done_at || '').slice(0, 10) >= addDays(TODAY, -7)),
-  pm_stale: htPm(p => pmStage(p) === 'ready' && pmLocOld(p)), pm_exp: htPm(p => p.status === 'open' && p.expires && p.expires <= addDays(TODAY, 14)), pm_mine: htPm(p => p.status === 'open' && htMe(p)),
+  pm_stale: htPm(p => pmStage(p) === 'ready' && pmLocOld(p)), pm_exp: htPm(pmExp), pm_mine: htPm(p => p.status === 'open' && htMe(p)),
   rq_need: htRq(p => p.status === 'open' && pmStage(p) === 'need'), rq_city: htRq(p => p.status === 'open' && pmStage(p) === 'city'),
   rq_locates: htRq(p => p.status === 'open' && pmStage(p) === 'locates'), rq_ready: htRq(p => p.status === 'open' && pmStage(p) === 'ready'), rq_mine: htRq((p, d) => p.req_by_id === d.me && p.status === 'open'),
   lu_crews: { src: 'lu', head: ['Crew', 'Address', ''], rows: d => htCrews(d) }, lu_left: { src: 'lu', head: ['Crew', 'Address', ''], rows: d => htCrews(d, true) },
@@ -3632,7 +3608,7 @@ function timeLastHtml(h) {
 async function timeRevert(id, btn, after) {
   if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'Click again: take that import back out'; btn.classList.add('danger'); return; }
   btn.disabled = true;
-  try { const r = await api('/dash/import/time-revert/' + id, { method: 'POST', body: {} }); toast(`Reverted: ${r.deleted.toLocaleString()} entries taken out${r.movedBack ? `, ${r.movedBack} moved back` : ''}${r.notes ? `, ${r.notes} job notes removed` : ''}${r.turnedOff ? `, ${r.turnedOff} people it added turned off` : ''}`); await reloadAll(); after && after(); }
+  try { const r = await api('/dash/import/time-revert/' + id, { method: 'POST', body: {} }); toast(`Reverted: ${r.deleted.toLocaleString()} entries taken out${r.movedBack ? `, ${r.movedBack} moved back` : ''}${r.notes ? `, ${r.notes} job notes removed` : ''}${r.turnedOff ? `, ${r.turnedOff} people it added turned off` : ''}${r.notBack?.length ? `. ${r.notBack.length} replaced entr${r.notBack.length === 1 ? 'y' : 'ies'} couldn't be put back (${r.notBack.slice(0, 3).join(', ')}${r.notBack.length > 3 ? '…' : ''}): look in Time changes` : ''}`); await reloadAll(); after && after(); }
   catch (e) { toast(e.message); btn.disabled = false; }
 }
 async function teamRevert(id, btn, after) {
@@ -5538,8 +5514,7 @@ const PM_STAGES = RULES.PERMIT_STAGES; // (the rulebook: the steps' words, also 
 const PM_STAGE_LABEL = Object.fromEntries(PM_STAGES);
 const pmStage = p => RULES.permitStage(p); // the rulebook (rules.js): the same steps as the server's
 const pmAreaKey = p => String(p.area || '').trim().toUpperCase() || '~'; // the Permits list's area headings (no area last)
-const pmLocOld = p => p.status === 'open' && !!p.locate_date && p.locate_date < addDays(TODAY, -14);
-const pmExp = p => p.status === 'open' && !!p.expires && p.expires <= addDays(TODAY, 14);
+const pmLocOld = p => RULES.permitLocateOld(p, TODAY), pmExp = p => RULES.permitExpiring(p, TODAY); // the rulebook (web/rules.js)
 const pmFlags = p => [p.rush && 'Expedite', pmExp(p) && (p.expires < TODAY ? 'Permit expired' : 'Permit expires soon'), pmLocOld(p) && pmStage(p) === 'ready' && 'Locate over 14 days old'].filter(Boolean);
 const pmMd = s => s ? `${+s.slice(5, 7)}/${+s.slice(8)}/${s.slice(2, 4)}` : '';
 let pq = { view: 'open', q: '', area: '', list: '', kind: '', fcc: '', stage: '', sort: { key: 'req_date', dir: 'desc' }, shown: 200, mode: 'list' };
@@ -8514,7 +8489,6 @@ MODULES.push({
     const c = posCombine([p], area.company || this.formCo);
     return { ...pm, ...home, ...grants, full: false, positions: [p.id], pages: c.pages, limit: c.limit, companies: c.companies, mva: c.mva, ...area };
   },
-  chosenPos() { const v = $('#l-role')?.value; const p = v && posById(v); return p ? [p] : []; },
   accessChange(e) {
     const t = e.target;
     if (t.id === 'l-role') { if ($('#l-pco')) { this.formCo = $('#l-pco').value; this.formCodes = $('#l-pcodes').value; } $('#l-rolebox').innerHTML = this.roleBox(t.value); return; }
@@ -8676,15 +8650,6 @@ function pairBars(items, ca, cb) {
   return items.map(i => `<div class="hc-row pair"${i.go ? ` data-cgo="${esc(i.go)}" role="button" tabindex="0"` : ''} title="${esc(i.label + (i.go ? ' · tap to see these jobs' : ''))}"><div class="hc-label">${esc(i.label)}</div><div><div class="hc-track"><div class="hc-fill" style="width:${(i.a / max * 100).toFixed(1)}%;background:${ca}"></div></div><div class="hc-track" style="margin-top:3px"><div class="hc-fill" style="width:${(Math.max(0, i.b) / max * 100).toFixed(1)}%;background:${cb}"></div></div></div><div class="hc-val">${esc(i.text)}</div></div>`).join('');
 }
 /* one bar per row, or stacked parts [{v, c}] */
-function stackBars(items) {
-  if (!items.length) return '';
-  const max = Math.max(1e-9, ...items.map(i => sum(i.parts, p => p.v)));
-  return items.map(i => `<div class="hc-row" title="${esc(i.label)}"><div class="hc-label">${esc(i.label)}${i.sub ? `<small>${esc(i.sub)}</small>` : ''}</div><div class="hc-track">${(() => { let x = 0; return i.parts.map(p => { const w = Math.max(0, p.v) / max * 100, el = `<div class="hc-fill" style="left:${x.toFixed(1)}%;width:${w.toFixed(1)}%;background:${p.c}"></div>`; x += w; return el; }).join(''); })()}</div><div class="hc-val">${esc(i.text)}</div></div>`).join('');
-}
-function donut(pct, centre, sub) {
-  const r = 46, c = 2 * Math.PI * r, d = Math.max(0, Math.min(100, pct)) / 100 * c;
-  return `<div class="donut"><svg viewBox="0 0 120 120" width="140" height="140" role="img" aria-label="${esc(centre + ' ' + sub)}"><circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--panel2)" stroke-width="14"/><circle cx="60" cy="60" r="${r}" fill="none" stroke="var(--good)" stroke-width="14" stroke-linecap="round" stroke-dasharray="${d.toFixed(1)} ${(c - d).toFixed(1)}" transform="rotate(-90 60 60)"/><text x="60" y="63" text-anchor="middle" style="font:800 22px var(--f-display);fill:var(--ink)">${esc(centre)}</text><text x="60" y="80" text-anchor="middle" style="font:600 9px var(--f-body);fill:var(--mute)">${esc(sub)}</text></svg></div>`;
-}
 const GOLD = 'var(--bar)', INKISH = 'color-mix(in srgb, var(--ink) 45%, transparent)';
 function costCharts(list) {
   if (!list.length) return '';
@@ -8701,14 +8666,6 @@ function costCharts(list) {
     cbox('Revenue vs costs by class', 'How each way of billing is performing. Tap one to see its jobs.', legend([[GOLD, 'Revenue'], [INKISH, 'Costs']]) + pairBars(cls, GOLD, INKISH)) +
     cbox('Best and worst jobs', 'Five most profitable and the biggest losses. Tap one to open it.', divBars([...best.map(jobItem), ...worst.map(jobItem)])) +
     cbox('Margin by project manager', 'Profit as a share of revenue, top managers by revenue. Tap one to see their jobs.', divBars(pm));
-}
-function billCharts(wk, nr) {
-  const billed = wk.filter(r => r[6]).length, pct = wk.length ? billed / wk.length * 100 : 0, hrsBilled = sum(wk.filter(r => r[6]), r => r[3]), hrsAll = sum(wk, r => r[3]);
-  const byArea = [...groupBy(wk, r => custCode(r[0]).toUpperCase())].map(([k, rs]) => { const b = rs.filter(r => r[6]).length; return { label: k, parts: [{ v: b, c: 'var(--good)' }, { v: rs.length - b, c: GOLD }], total: rs.length, text: `${b}/${rs.length}` }; }).sort((a, b) => b.total - a.total).slice(0, 10);
-  const nrArea = [...groupBy(nr, r => custCode(r[0]).toUpperCase())].map(([k, rs]) => ({ label: k, parts: [{ v: sum(rs, r => r[3]), c: GOLD }], total: sum(rs, r => r[3]), text: `${money(sum(rs, r => r[3]))} · ${rs.length}` })).sort((a, b) => b.total - a.total).slice(0, 8);
-  return cbox('Billing progress', 'Jobs billed for this week.', wk.length ? `<div class="donutwrap">${donut(pct, Math.round(pct) + '%', 'billed')}<div class="dstats"><div><b>${billed}</b> of ${wk.length} jobs billed</div><div class="mute small">${fmtH(hrsBilled)} of ${fmtH(hrsAll)} hours</div><div style="margin-top:8px"><b>${wk.length - billed}</b> still to bill</div></div></div>` : '') +
-    cbox('Jobs to bill by area', 'Billed (green) and still open (gold).', legend([['var(--good)', 'Billed'], [GOLD, 'To bill']]) + stackBars(byArea)) +
-    cbox('Costs with no revenue, by area', 'Where unbilled costs are sitting.', stackBars(nrArea));
 }
 
 /* ============ MODULE: Ask the dashboard (agents review item 5, 2026-11-12; server: agent/ask.ts). A question in plain words, answered by
@@ -9283,11 +9240,9 @@ const invCoSec = x => (x.rows || []).reduce((t, r) => t + invCoRow(r), 0) + invN
 const INV_ST = { draft: ['Needs review', 'warn'], approved: ['Approved', 'info'], sent: ['Sent', 'sent'], paid: ['Paid', 'on'] };
 const invStPill = st => { const [w, c] = INV_ST[st] || INV_ST.draft; return `<span class="pill ${c}">${w}</span>`; };
 const invAt = v => v ? new Date(String(v).replace(' ', 'T') + (/Z|[+-]\d\d:?\d\d$/.test(v) ? '' : 'Z')).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
-const INV_CO = /call\s*-?\s*out|grade\s*-?\s*1\b/i; // call-out / Grade 1 jobs get the CALL OUT invoice (the owner, 2026-11-09)
 const invGet = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
 const invSet = (o, p, v) => { const ks = p.split('.'), last = ks.pop(); const t = ks.reduce((a, k) => a[k], o); t[last] = v; };
 const invDay = s => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(s + 'T00:00:00Z').getUTCDay()];
-const invTime = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? fmtT(+m[1] * 60 + +m[2]) : (t || ''); };
 MODULES.push({
   id: 'invoices', label: 'Invoices', title: 'Invoices', sub: 'Build Atmos invoices from the time on a job, then review, approve, send and track them. Only the logins the owner gave it to can see this page.',
   mount(root) {
@@ -9995,7 +9950,8 @@ async function invRates() {
     ['Grade 1 premium call out', [['co3Prem', '3-man crew, premium'], ['co3Ot', '3-man crew, OT'], ['coWdPrem', 'Welder & machine, premium'], ['coWdOt', 'Welder & machine, OT'], ['coDumpPrem', 'Dump truck & driver, premium'], ['coDumpOt', 'Dump truck & driver, OT'], ['coExtraX', 'Additional labor = standard rate x']]]];
   const sizes = ['2', '3', '4', '6', '8', '10', '12'];
   const html = () => `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3 style="margin:0">Rates and attachments</h3><div class="small mute">${esc(R.label)}. Changes are kept in the log.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
-    <div class="row" style="margin-top:10px"><label class="f" style="flex:2 1 260px">Rate sheets<input data-r="label" value="${esc(R.label)}"></label></div>
+    <div class="row" style="margin-top:10px"><label class="f" style="flex:2 1 260px">Rate sheets<input data-r="label" value="${esc(R.label)}"></label><label class="f" style="flex:0 1 150px">Fiscal year<input data-r="fy" value="${esc(String(R.fy ?? ''))}" inputmode="numeric"></label></div>
+    <div class="small mute">When next year's rate sheets come, change the fiscal year to it along with the rates: the year before keeps its own rates for invoices dated in it (Oct 1 to Sep 30).</div>
     <div class="row"><label class="f" style="flex:2 1 260px">Customer (bill to)<textarea data-r="customer" rows="4">${esc(R.customer)}</textarea></label><label class="f" style="flex:2 1 260px">Holidays (billed at the after-50 rate; dates like 2026-12-25, comma between)<input data-r="holidays" value="${esc((R.holidays || []).join(', '))}"></label></div>
     ${F.map(([t, fs]) => `<div class="small" style="font-weight:700;margin:12px 0 4px">${esc(t)}</div><div class="row">${fs.map(([k, l]) => `<label class="f">${esc(l)}<input data-r="${k}" value="${esc(String(R[k] ?? ''))}" inputmode="decimal"></label>`).join('')}</div>`).join('')}
     <div class="small" style="font-weight:700;margin:12px 0 4px">Poly bore per foot (a job with a single bore of 50 ft or less is paid double)</div>
@@ -13819,16 +13775,12 @@ const oqRoleOf = (d, m, p) => RULES.oqRoleOf(d.T, m, p);
    position counts for Atmos alone (and the Poly tab's Fusion column): their next expiration, the 30/60/90 counts, missing required tasks
    and the customer pages leave every other customer out. Their other dates still show on their record, marked not counted. */
 const oqPolyOnly = RULES.oqPolyOnly, oqCustOk = RULES.oqCustOk; // the rulebook (rules.js)
-/** a position's required tasks at a customer: the ones ticked for it on the OQ Matrix, else its Matrix role's (custom: ticked) */
-const oqPosKey = RULES.oqPosKey;
 /* Company and rank (the user asked 2026-11-05: General Labor, Skilled Labor, Operator and Foreman in each company; pick company, then rank,
    then tick the required tasks). Company: theirs in Employees (not there: the Poly list is Poly Distribution, else Pipeline). Rank: Employees'
    rank code where it's set (Poly's LAB, SL, OP, FOR, WR...), else read from their position. */
-const OQ_RANK_CODE = RULES.OQ_RANK_CODE;
 const OQ_RANKS = RULES.OQ_RANKS;
 const oqCo = RULES.oqCo;
 const oqRank = RULES.oqRank;
-const oqRankKey = RULES.oqRankKey;
 /** what a person must hold for a customer: their rank's (or position's) list, with their own added and taken-off tasks (their OQ panel) */
 const oqReqFor = (d, m, p) => RULES.oqReqFor(d.T, m, p);
 /** what a person's rank (or position) requires, without their own changes (the OQ Matrix uses this) */
@@ -14370,7 +14322,7 @@ async function lgUpload(file, after) {
   const RG = r.register || [], rMatch = RG.filter(x => !x.loaded && x.match), rNew = RG.filter(x => !x.loaded && !x.match), rDone = RG.filter(x => x.loaded).length;
   const rgRow = x => `${fmtD(x.row.date)} · ${esc(x.row.emp || '')} · ${esc(x.row.eventType || '')}${x.row.cause ? ` (${esc(x.row.cause)})` : ''}${x.row.fault ? ` · ${esc(x.row.fault)}` : ''}`;
   const hBy = [...new Set(hNew.map(x => x.name))].map(n => { const L = hNew.filter(x => x.name === n).map(x => x.m).sort(); return `${esc(n)}: ${L.length} month${L.length === 1 ? '' : 's'} (${fmtD(L[0] + '-01').replace(/\/1\//, '/')} to ${fmtD(L[L.length - 1] + '-01').replace(/\/1\//, '/')})`; });
-  d.innerHTML = `<h2>The safety workbook</h2><div class="csub">Nothing is saved until you press Load. Cases and actions loaded before (the same workbook Ref) are left as they are. Only facts come in: the workbook's analyst notes stay in the workbook.</div>
+  d.innerHTML = `<h2>The safety workbook</h2><div class="csub">Nothing is saved until you press Load. Cases and actions loaded before (the same workbook Ref) are left as they are. Only facts come in: the workbook's analyst notes stay in the workbook.</div>${(r.moved || []).length ? `<div class="notice" style="margin-top:8px">Columns that moved since the workbook was last read (followed by their heading): ${r.moved.map(esc).join('; ')}</div>` : ''}
     <h3 style="margin-top:14px">Injury cases: ${ni} new${r.injuries.length - ni ? `, ${r.injuries.length - ni} already here` : ''}</h3>
     ${r.injuries.length ? `<div class="tablewrap"><table><thead><tr><th></th><th>Date</th><th>Employee</th><th>Company</th><th>Marked as</th><th>The rule says</th></tr></thead><tbody>${r.injuries.map((x, i) => { const rule = RULES.oshaRule(x);
       return `<tr${x.loaded ? ' style="opacity:.5"' : ''}><td><input type="checkbox" data-lgi="${i}"${x.loaded ? ' disabled' : ' checked'}></td><td class="small" style="white-space:nowrap">${fmtD(x.case_date)}</td><td>${esc(x.emp_name || '')}${x.user_id ? '' : ' <span class="small mute">(not matched to a login)</span>'}${x.join && !x.loaded ? `<div class="small mute">Joins the case already made from ${esc(x.join.from || 'the dashboard')}${x.join.decided ? ' (its OSHA column stays)' : ''}</div>` : ''}</td>

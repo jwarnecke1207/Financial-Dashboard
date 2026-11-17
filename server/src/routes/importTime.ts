@@ -747,7 +747,7 @@ importTimeRouter.post("/time-revert/:id", handle((req) => {
   if (t.reverted_at) throw new HttpError(409, "That import was already reverted");
   if (db.prepare("SELECT 1 AS x FROM time_imports WHERE id > ? AND reverted_at IS NULL").get(id)) throw new HttpError(409, "Revert the newer import first (imports are reverted newest first)");
   const s = JSON.parse(t.snapshot) as { added: number[]; moved: [number, number][]; notes: number[]; users: number[]; replaced?: number[] };
-  let deleted = 0, movedBack = 0, notes = 0, off = 0, putBack = 0;
+  let deleted = 0, movedBack = 0, notes = 0, off = 0, putBack = 0, already = 0; const notBack: string[] = [];
   db.exec("BEGIN IMMEDIATE");
   try {
     const get = db.prepare("SELECT te.*, u.name AS employee, j.job_number AS job FROM time_entries te JOIN users u ON u.id = te.user_id JOIN jobs j ON j.id = te.job_id WHERE te.id = ?");
@@ -765,7 +765,9 @@ importTimeRouter.post("/time-revert/:id", handle((req) => {
       const d = snapOf.get(eid) as { id: number; snapshot: string } | undefined; if (!d) continue;
       const o = JSON.parse(d.snapshot) as Record<string, unknown>, keys = Object.keys(o).filter((k) => teCols.has(k));
       try { db.prepare(`INSERT INTO time_entries (${keys.join(", ")}) VALUES (${keys.map(() => "?").join(", ")})`).run(...(keys.map((k) => o[k]) as (string | number | null)[])); db.prepare("UPDATE deleted_entries SET restored_at = datetime('now'), restored_by = ? WHERE id = ?").run(`${w.name} (revert import)`, d.id); putBack++; }
-      catch { /* entered again since */ }
+      catch (e) { // the same line entered again since (the dedupe index): fine; anything else is said, not hidden (the check-up, 2026-11-17)
+        if (/UNIQUE constraint/i.test((e as Error).message)) already++; else { notBack.push(`${o.date ?? "?"} entry ${eid}`); console.error("Undoing an import: couldn't put back entry", eid, (e as Error).message); }
+      }
     }
     for (const [eid, from] of s.moved) { try { movedBack += Number(db.prepare("UPDATE time_entries SET user_id = ? WHERE id = ?").run(from, eid).changes); } catch { /* the namesake has that entry again */ } }
     for (const nid of s.notes) notes += Number(db.prepare("DELETE FROM entry_notes WHERE id = ?").run(nid).changes);
@@ -773,7 +775,7 @@ importTimeRouter.post("/time-revert/:id", handle((req) => {
     db.prepare("UPDATE time_imports SET reverted_at = datetime('now'), reverted_by = ? WHERE id = ?").run(w.name, id);
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
-  return { ok: true, deleted, movedBack, notes, turnedOff: off, putBack };
+  return { ok: true, deleted, movedBack, notes, turnedOff: off, putBack, already, notBack };
 }));
 
 /** The current team as a file in the same layout the importer reads: change what you need and import it back. */

@@ -63,8 +63,6 @@ function noteChecks(area: string, week: string, wd: ReturnType<typeof weekData>)
   if (!row || row.hash !== noteEntries(area, wd).hash) return []; // not read yet, or the notes changed since: read again tonight
   try { return JSON.parse(row.findings) as Check[]; } catch { return []; }
 }
-/** What would be sent to Claude for an area's week (people as codes), for checking the checker */
-export const noteLinesFor = (area: string, week: string) => noteEntries(area, weekData(week)).list.map((e) => `${e.ref} | ${e.uid ? "person" : "crew: " + e.crew} | ${e.date} | ${e.s}–${e.f} | ${e.jn} | ${String(e.note).slice(0, 70)}`);
 /** Everything to check for an area's week: the rules, and what the overnight read of the notes found */
 export function weekChecks(area: string, week: string, wd = weekData(week), x = areaWeek(area, week, wd)): Check[] {
   return [...ruleChecks(area, wd, x), ...noteChecks(area, week, wd)];
@@ -125,7 +123,7 @@ export async function checkAllNotes() {
 /** Overnight: once a day at 2 AM Central (and once soon after the first start, so there's something the first morning) */
 export function startPayrollChecker() {
   if (!process.env.ANTHROPIC_API_KEY) { console.log("Payroll week checker: rules only (no ANTHROPIC_API_KEY for reading the notes)"); return; }
-  const day = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+  const day = centralToday;
   const hour = () => Number(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", hourCycle: "h23" }).format(new Date()));
   let busy = false;
   const run = async () => { if (busy) return; busy = true; try { const r = await checkAllNotes(); db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('payroll_notes_day', ?)").run(day()); console.log(`Payroll week checker: read the notes of ${r.read} area-weeks`); } finally { busy = false; } };

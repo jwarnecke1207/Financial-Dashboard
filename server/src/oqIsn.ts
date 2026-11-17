@@ -181,15 +181,6 @@ export function taskData() {
 function metaJson<T>(key: string, empty: T): T { try { return JSON.parse((db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string } | undefined)?.value || "") as T; } catch { return empty; } }
 const putMeta = (key: string, v: unknown) => db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, JSON.stringify(v));
 const posStr = (v: unknown, n = 160) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n);
-export function setPosTasks(client: unknown, list: unknown, title: unknown, tasks: unknown) {
-  const c = posStr(client, 60), l = posStr(list, 10), t = posStr(title);
-  if (!c || !/^(Bobcat|Poly)$/.test(l)) throw new TaskError(400, "Pick the customer and position");
-  const all = metaJson<Record<string, string[]>>("oq_pos_tasks", {}), key = `${c}|${l}|${t}`;
-  if (tasks == null) delete all[key];
-  else { if (!Array.isArray(tasks)) throw new TaskError(400, "Tick the tasks"); all[key] = [...new Set(tasks.map((x) => posStr(x, 30)).filter(Boolean))].slice(0, 300); }
-  putMeta("oq_pos_tasks", all);
-  return { ok: true, posTasks: all };
-}
 /* Required tasks by company and rank (the user asked 2026-11-05: "General Labor, Skilled Labor, Operator and Foreman in each of the
    companies... company, then rank, then the required tasks"). oq_rank_tasks {"<customer>|<company>|<rank>": [task ids]}; it wins over a
    position's ticks and its Matrix role. */

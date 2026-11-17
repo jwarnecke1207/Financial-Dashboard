@@ -8,7 +8,7 @@ import { approvedKeys, monday, weekData } from "./approval";
 import { payTabber } from "../payTab";
 import { whoIs, can, unlimited, deniedMessage, splitAreas, allAreas, seesMoney } from "../access";
 import { lineupAreas } from "./lineup";
-import { HttpError } from "../shared";
+import { HttpError, mondayOf, addDays, centralToday } from "../shared";
 /** An employee search that names one person by number: "4865", or a name with the number after it ("Juan Garcia #4865"). */
 const exactNo = (q: string) => (q.match(/^\s*(\d+)\s*$/) || q.match(/#\s*([a-z0-9-]+)\s*$/i) || [])[1] ?? "";
 
@@ -139,8 +139,8 @@ const ROWS_SQL = `SELECT te.id AS id, te.date, te.start_time AS s, te.end_time A
   The overtime is charged to the job each hour was worked on.
   Only hours that pass the report's filters are shown, but the whole week is used to decide which hours are overtime.
 */
-const MONDAY = (iso: string) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return d.toISOString().slice(0, 10); };
-const ADD_DAYS = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const MONDAY = mondayOf;
+const ADD_DAYS = addDays;
 function overtimeCalc(all: RowT[], keepKeys: Set<string>) {
   interface Sg { date: string; k: number; empNo: string; employee: string; job: string; jobDesc: string; area: string; min: number; g1: boolean; reg: number; ot: number; dt: number; g: number }
   const weeks = new Map<string, Sg[]>();
@@ -697,7 +697,7 @@ payrollRouter.patch("/entries/:id", fixGuard((req, fx) => {
   if (req.body?.date != null && req.body.date !== "") {
     const d = String(req.body.date);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d + "T00:00:00Z"))) throw new HttpError(400, "Pick a date");
-    const todayCT = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());
+    const todayCT = centralToday();
     if (d > todayCT) throw new HttpError(400, "The date can't be in the future");
     date = d;
   }

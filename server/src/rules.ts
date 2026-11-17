@@ -21,6 +21,9 @@ export type Rules = {
   ticketLines: (v: Record<string, unknown>) => { g: string; rows: [string, string][] }[];
   permitStage: (p: { status?: string; locate_no?: unknown; no_permit?: unknown; submitted?: unknown; issued?: unknown }) => "done" | "cancelled" | "locates" | "ready" | "need" | "city";
   PERMIT_STAGES: [string, string][];
+  PERMIT_WARN_DAYS: number;
+  permitLocateOld: (p: { status?: string; locate_date?: string | null }, today: string) => boolean;
+  permitExpiring: (p: { status?: string; expires?: string | null }, today: string) => boolean;
   combinePositions: (ps: Pos[], ownCo: number | null) => { pages: Record<string, Level>; limit: string; companies?: number[]; mva?: true; wholeCo?: true };
   OQ_CUST: [string, string][];
   OQ_CLIENT_COL: Record<string, string>;

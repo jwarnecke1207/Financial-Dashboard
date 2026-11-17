@@ -276,6 +276,19 @@ const fail = (s: string) => { fails.push(s); };
     const m = await ask("GET", "/dash/me", "emp", ""); if (!(JSON.parse(m.text).companies || []).includes("Legal")) fail("A login given Legal doesn't see Legal on Choose a company");
     db.prepare("DELETE FROM meta WHERE key = 'legal_users'").run(); }
 
+  // the safety workbook is read by heading (the check-up, 2026-11-17): the first load remembers the headings; a column moved is followed; a
+  // heading gone is refused instead of reading the wrong column
+  { const XLSX = await import("xlsx"), pass = await pinOf("owner");
+    const book = (head: string[], row: unknown[]) => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([head, row]), "Recordable vs Non-Recordable"); return XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer; };
+    const load = async (buf: Buffer) => { const r = await fetch(BASE + "/dash/legal/import", { method: "POST", headers: { Authorization: "Bearer " + tok("owner"), "X-Bobcat-Company": "Legal", "X-Bobcat-Pin": pass, "Content-Type": "application/octet-stream" }, body: new Uint8Array(buf) }); return { status: r.status, j: await r.json() as { injuries?: { emp_name: string; what: string }[]; moved?: string[]; error?: string } }; };
+    const H = ["Ref", "Date", "Company", "Employee", "Injury", "Reported as", "Lost days", "Rule basis"];
+    const a = await load(book(H, [1, "2026-03-04", "Alpha Co", "Pat Example", "cut finger, sutures", "Recordable", 0, "sutures"]));
+    if (a.status !== 200 || a.j.injuries?.[0]?.emp_name !== "Pat Example") fail(`Safety workbook first load didn't read the case (${a.status}): ${JSON.stringify(a.j).slice(0, 160)}`);
+    const b = await load(book([...H.slice(0, 2), "Notes", ...H.slice(2)], [1, "2026-03-04", "a note", "Alpha Co", "Pat Example", "cut finger, sutures", "Recordable", 0, "sutures"]));
+    if (b.status !== 200 || b.j.injuries?.[0]?.emp_name !== "Pat Example" || !/cut finger/.test(b.j.injuries?.[0]?.what || "") || !(b.j.moved || []).length) fail(`Safety workbook with a column inserted wasn't followed by heading (${b.status}): ${JSON.stringify(b.j).slice(0, 200)}`);
+    const c = await load(book(H.map((x) => (x === "Employee" ? "Worker" : x)), [1, "2026-03-04", "Alpha Co", "Pat Example", "cut finger", "Recordable", 0, ""]));
+    if (c.status !== 400 || !/Employee/.test(c.j.error || "")) fail(`Safety workbook with a heading gone wasn't refused (${c.status}): ${JSON.stringify(c.j).slice(0, 160)}`);
+  }
   // the org chart (dash.ts /org, access.ts reportsReach; the owner 2026-11-16): the Architect's only; a boss sees the areas of the people under
   // them (shown first by /org/check, then saved); nobody else gains anything; a loop (a boss under their own people) is refused
   await mustRefuse("Full access (not the Architect) opening the org chart", "GET", "/dash/org", "admin2", "", undefined);
@@ -370,6 +383,11 @@ const fail = (s: string) => { fails.push(s); };
       ["SELECT id FROM deleted_entries WHERE deleted_at >= '2026-11-01' AND deleted_at < '2026-11-03'", "idx_deleted_entries_at"], ["SELECT COUNT(*) FROM time_entries WHERE edit_review = 'pending'", "idx_time_entries_review"]])
       if (!plan(sql).includes(idx)) fail(`The database doesn't use ${idx} for: ${sql} (${plan(sql)})`);
   }
+  // invoice rates by fiscal year (the check-up, 2026-11-17): saving next year's rates keeps the year before's for invoices dated in it
+  { const { db } = await import("../src/db"); db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('invoice_users', ?)").run(JSON.stringify([ids.owner]));
+    const a = await ask("PUT", "/dash/invoices/rates", "owner", "", { rates: { fy: 2027, mhStd: 99.5 } });
+    const yrs = JSON.parse((db.prepare("SELECT value FROM meta WHERE key = 'invoice_rates_years'").get() as { value: string } | undefined)?.value || "{}");
+    if (a.status !== 200 || yrs["2026"]?.mhStd !== 89.25 || JSON.parse(a.text).rates?.mhStd !== 99.5) fail(`Invoice rates: a new fiscal year didn't keep the year before's rates (${a.status}): ${JSON.stringify(yrs).slice(0, 120)}`); }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);
   const jobAfter = (await import("../src/db")).db.prepare("SELECT description FROM jobs WHERE id = ?").get(ids.jA1) as { description: string };

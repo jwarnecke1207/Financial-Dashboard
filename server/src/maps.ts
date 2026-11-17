@@ -37,7 +37,7 @@ mapsRouter.get("/tile/:style/:z(\\d+)/:x(\\d+)/:y(\\d+)", async (req, res) => {
   const set = STYLES[req.params.style]; const z = Number(req.params.z), x = Number(req.params.x), y = Number(req.params.y);
   if (!set || !mapsOn() || z > 20 || x >= 2 ** z || y >= 2 ** z) return res.status(404).end();
   try {
-    const r = await fetch(`${API}/map/tile?api-version=2024-04-01&tilesetId=${set}&zoom=${z}&x=${x}&y=${y}&tileSize=256&language=en-US&view=Auto`, { headers: { "subscription-key": KEY() } });
+    const r = await fetch(`${API}/map/tile?api-version=2024-04-01&tilesetId=${set}&zoom=${z}&x=${x}&y=${y}&tileSize=256&language=en-US&view=Auto`, { headers: { "subscription-key": KEY() }, signal: AbortSignal.timeout(15000) }); // (a hung call can't hold the map lookups: the check-up, 2026-11-17)
     if (!r.ok) return res.status(r.status === 404 ? 404 : 502).end();
     res.setHeader("Content-Type", r.headers.get("content-type") || "image/png");
     res.setHeader("Cache-Control", "private, max-age=86400");
@@ -54,7 +54,7 @@ type Found = { lat: number; lon: number; exact: boolean; found: string } | null;
 export async function lookUp(params: Record<string, string>): Promise<Found> {
   // a typed address ("query", for jobs) can't be sent with the structured parts, so it's kept to this part of the country with bbox instead
   const q = new URLSearchParams({ "api-version": "2023-06-01", top: "1", ...(params.query ? { bbox: `${AREA.w},${AREA.s},${AREA.e},${AREA.n}` } : { countryRegion: "US" }), ...params });
-  const r = await fetch(`${API}/geocode?${q}`, { headers: { "subscription-key": KEY() } });
+  const r = await fetch(`${API}/geocode?${q}`, { headers: { "subscription-key": KEY() }, signal: AbortSignal.timeout(15000) }); // (a hung call can't hold the map lookups: the check-up, 2026-11-17)
   if (r.status === 401 || r.status === 403) throw Object.assign(new Error("Azure Maps turned the key down"), { stop: 6 * 3600e3 });
   if (r.status === 429) throw Object.assign(new Error("Azure Maps asked to slow down"), { stop: 15 * 60e3 });
   if (r.status === 400) { const e = ((await r.json().catch(() => ({}))) as { error?: { message?: string } }).error?.message || ""; throw Object.assign(new Error(`Azure Maps turned one address down (${e.slice(0, 160)})`), { one: true }); }

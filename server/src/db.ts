@@ -740,7 +740,6 @@ db.exec(`CREATE TABLE IF NOT EXISTS access_positions (
   sort INTEGER NOT NULL DEFAULT 0,
   updated_by TEXT, updated_at TEXT NOT NULL DEFAULT (datetime('now'))
 )`);
-addColumn("users", "access_pos", "INTEGER");
 db.exec(`CREATE TABLE IF NOT EXISTS user_positions (
   user_id INTEGER NOT NULL REFERENCES users(id),
   pos_id INTEGER NOT NULL REFERENCES access_positions(id),

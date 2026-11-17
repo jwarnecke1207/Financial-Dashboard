@@ -25,8 +25,6 @@ export const TIERS = ["own", "crew", "area", "company", "all"] as const;
 export type Tier = (typeof TIERS)[number];
 export const TIER_LABEL: Record<Tier, string> = { own: "Only their own time", crew: "Only their own crew", area: "Only their own area", company: "Only their own company", all: "All companies" };
 export type Acts = { v?: true; e?: true; a?: true };
-/** Pages with a sign-off step: the Approve box shows only on these */
-export const APPROVE_PAGES = ["approval", "borelogs"];
 /** The pages in the grid (Money is its own box; approving bore logs is the Approve box on Bore Logs) */
 export const GRID_PAGES = PAGE_IDS.filter((p) => p !== "money" && p !== "boreapprove") as string[];
 export type ExtraCo = { c: number; acts: Acts; mine: boolean; pages: Record<string, Acts> };

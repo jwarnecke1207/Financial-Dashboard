@@ -84,8 +84,6 @@ const readJobProfit = (buf: unknown) => {
 export const isJobProfit = (buf: unknown) => { try { readJobProfit(buf); return true; } catch { return false; } };
 /** How many rows a Job Profit report file has, before any are skipped (NetSuite's emails stop at 10,000) */
 export const jobProfitRows = (buf: unknown) => readJobProfit(buf).rows.length;
-/** How many projects a Job Profit report file has (the same rows the loader takes) */
-export const jobProfitProjects = (buf: unknown) => { const { rows, col } = readJobProfit(buf); return new Set(rows.map((r) => text(col(r, "project number"))).filter((n) => n && !/total/i.test(n))).size; };
 /** How many projects the last Job Profit report loaded had (a much smaller emailed one waits for a person) */
 export const jobProfitCount = () => (db.prepare("SELECT COUNT(*) AS n FROM job_costs").get() as { n: number }).n;
 /** Load the NetSuite Job Profit report: Job Costing's Upload, or one emailed to the Document Inbox (agent/reports.ts). It updates the

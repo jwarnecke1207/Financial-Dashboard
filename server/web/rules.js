@@ -14,6 +14,13 @@
     : !p.locate_no && p.no_permit ? 'locates' : p.no_permit ? 'ready'
     : !p.submitted && !p.issued ? 'need' : !p.issued ? 'city' : !p.locate_no ? 'locates' : 'ready';
 
+  /* ---- Permits that need a look (the check-up, 2026-11-17: written on the page and the server both): an open permit whose locate is more
+     than 14 days old (stale before work starts), and one that expires within 14 days or already has. today = the office's day, YYYY-MM-DD. ---- */
+  R.PERMIT_WARN_DAYS = 14;
+  const dayPlus = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  R.permitLocateOld = (p, today) => p.status === 'open' && !!p.locate_date && p.locate_date < dayPlus(today, -R.PERMIT_WARN_DAYS);
+  R.permitExpiring = (p, today) => p.status === 'open' && !!p.expires && p.expires <= dayPlus(today, R.PERMIT_WARN_DAYS);
+
   /* ---- Positions together (Logins): every page any gives (Change over View); the widest whose-data (every company > some companies >
      their company > their own time); "some companies" with a company position also gets their own company (ownCo); MVA only when every
      position with Incident Reports has it; held to their company only by "Only their own company" boxes = their whole employee company. ---- */

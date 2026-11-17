@@ -65,7 +65,7 @@ the technical background for working on the code.
 - Speed (owner, 2026-11-13): picking a company downloads the time history once per device: `/dash/data ?tv=` (db.ts `histRev`, triggers on
   imported time, entry_notes, day_marks, jobs, users) answers `keep` when the page's copy (IndexedDB `bobcat-hist`, `HC` in index.html, per login/company/
   archive) is still right; sign-out wipes it. A new table that feeds `time`/`notes`/`marks` needs a hist_rev trigger too. Home tiles ask for slim answers: `/dash/permits/map?open=1` (open permits' dot info + rulebook step) and `/dash/bore-logs?lite=1` (no rods); keep new Home tiles slim too.
-- Shared helpers (don't copy them into new files): server `src/shared.ts` (`HttpError`, `addDays`, `LOGO` for PDFs),
+- Shared helpers (don't copy them into new files): server `src/shared.ts` (`HttpError`, `addDays`, `mondayOf`, `centralToday`, `LOGO` for PDFs),
   `src/fuzzy.ts` (`lev`, `fuzzy`, `norm`); front end `saveBlob(blob, name)` to save a file. Small saves call `reloadLists()`,
   imports/merges/deletes `reloadAll()`. Payroll builds are reused 20 s (`forgetPayroll` on every write, index.ts).
 - Money (owner rule, 2026-11-11): any dollar amount (costs, pay, rates, per diem, invoices, bid prices, fuel cost) is only for full
@@ -239,6 +239,9 @@ the technical background for working on the code.
 - "Today" on the server is `centralToday()` (shared.ts), never the UTC ISO date, a fixed hour shift or SQLite date('now') (the check-up, 2026-11-17;
   test/rules.test.ts fails on them). Background jobs: an unhandled promise rejection is logged, not fatal (index.ts); the mail checker
   listens for connection errors and stars an email it can't read instead of stopping (agent/mail.ts).
+- Safety workbook (Legal's loader, check-up 2026-11-17): read by heading, not position. `layout()` in legal.ts remembers each tab's headings at
+  the columns read the first time (meta `legal_wb_heads`), follows a heading that moved (said in the preview) and refuses a tab whose heading is gone.
+- Invoice rates are per fiscal year (Oct 1 - Sep 30): `rates(date)` in invoices.ts; saving a new `fy` keeps the old set in meta `invoice_rates_years`.
 - Spreadsheet downloads: every CSV cell goes through `csvCell()` (index.html, next to `saveBlob`), which defuses cells starting with = + - @.
 - Background jobs (Document Inbox mail, phone notifications, payroll checker, geocoder) start only on the REAL server: `src/primary.ts`
   asks the public address (`/health/self`) for this process's random id; a restored copy hears the live server's id and stays quiet

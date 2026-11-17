@@ -4,7 +4,6 @@ const N_ = F_ / (2 - F_), AA = A_ / (1 + N_) * (1 + N_ * N_ / 4 + N_ ** 4 / 64),
 const AL = [N_ / 2 - 2 * N_ * N_ / 3 + 5 * N_ ** 3 / 16, 13 * N_ * N_ / 48 - 3 * N_ ** 3 / 5, 61 * N_ ** 3 / 240];
 
 export const zoneOf = (lon: number) => Math.floor((lon + 180) / 6) + 1;
-export const epsgOf = (zone: number) => 26900 + zone; // NAD83 / UTM zone N
 
 export function toUtm(lat: number, lon: number, zone: number): [number, number] {
   const phi = lat * Math.PI / 180, lam = lon * Math.PI / 180 - (-183 + 6 * zone) * Math.PI / 180;

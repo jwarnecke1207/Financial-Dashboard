@@ -146,7 +146,7 @@ authRouter.get("/microsoft/callback", async (req, res) => {
   if (!started || state !== cookieOf(req, "bobcat_ms") || Date.now() - started.at > 10 * 60e3) return fail("That sign-in took too long or was started in another browser. Try again.");
   try {
     const r = await fetch(`https://login.microsoftonline.com/${encodeURIComponent(m.tenant)}/oauth2/v2.0/token`, { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ client_id: m.client, client_secret: m.secret, grant_type: "authorization_code", code: String(req.query.code || ""), redirect_uri: m.redirect, code_verifier: started.verifier }) });
+      body: new URLSearchParams({ client_id: m.client, client_secret: m.secret, grant_type: "authorization_code", code: String(req.query.code || ""), redirect_uri: m.redirect, code_verifier: started.verifier }), signal: AbortSignal.timeout(20000) }); // (no endless wait: the check-up, 2026-11-17)
     const j = await r.json() as { id_token?: string; error?: string; error_description?: string };
     if (!r.ok || !j.id_token) { console.error("Microsoft sign-in: token exchange failed", j.error, String(j.error_description || "").slice(0, 160)); return fail("Microsoft couldn't sign you in. Try again; if it keeps happening, tell the office.", `token exchange failed (${j.error || r.status})`); }
     // the ID token came straight from Microsoft over HTTPS for this app's code and secret; its fields are still checked
