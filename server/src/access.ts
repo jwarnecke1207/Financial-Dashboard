@@ -158,8 +158,15 @@ export const reportsUnder = (uid: number): number[] => (db.prepare(`WITH RECURSI
     UNION SELECT o.user_id FROM org_reports o JOIN sub ON o.boss_id = sub.id)
   SELECT sub.id FROM sub JOIN users u ON u.id = sub.id WHERE u.active = 1 AND u.merged_into IS NULL`).all(uid) as { id: number }[]).map((r) => r.id).filter((id) => id !== uid);
 /** what the people under a boss add to what the boss sees (null: nothing, or the boss isn't held to a company) */
+const reachMemo = new Map<string, { at: number; r: { areas: string[]; wholeCo: boolean } | null }>();
+/** forget the remembered reach (dash.ts: org chart changes and access changes; otherwise it's kept 20 s) */
+export const forgetReach = () => reachMemo.clear();
 export function reportsReach(w: Who): { areas: string[]; wholeCo: boolean } | null {
   if (w.full || w.limit !== "company" || w.company == null) return null;
+  const k = `${w.id}:${w.company}`, m = reachMemo.get(k); if (m && Date.now() - m.at < 20e3) return m.r; // (review 2026-11-17: whoIs runs it on every call)
+  const r = reachOf(w); if (reachMemo.size > 2000) reachMemo.clear(); reachMemo.set(k, { at: Date.now(), r }); return r;
+}
+function reachOf(w: Who): { areas: string[]; wholeCo: boolean } | null {
   const ids = reportsUnder(w.id); if (!ids.length) return null;
   const areas = new Set<string>(); let wholeCo = false;
   for (const id of ids) {

@@ -140,7 +140,7 @@ lineupRouter.get("/day/:date", handle((req) => {
   for (const v of Object.values(prior)) freshNames([{ supers: [], crews: [v.crew] }], P);
   if (!unlimited(w)) { const keys = new Set(sections.flatMap((s) => s.crews.map(crewKey))); for (const k of Object.keys(prior)) if (!keys.has(k)) delete prior[k]; }
   // the login's areas on the last lineup that this day doesn't have yet (someone else started first: Start the other areas)
-  const have = new Set(day.map((s) => String(s.area).toUpperCase())), lastDay = latestByArea(date, P), LA = areasOf(w, lastDay); // (each area's own latest day)
+  const have = new Set(day.map((s) => String(s.area).toUpperCase())), lastDay = day.length ? latestByArea(date, P) : [], LA = areasOf(w, lastDay); // (each area's own latest day; only needed when the day has started)
   const missing = day.length ? [...new Set(lastDay.filter((s) => mine(w, s, LA) && !have.has(String(s.area).toUpperCase())).map((s) => s.area))] : [];
   return { date, sections, prev, prior, codes: unlimited(w) ? null : w.codes, me: w.name, all: unlimited(w), missing, phones: phonesAll() };
 }));

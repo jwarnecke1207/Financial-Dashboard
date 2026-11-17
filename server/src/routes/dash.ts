@@ -21,6 +21,7 @@ import { addDocRoutes } from "../docFiles";
 import { syncIsnQuiet } from "../isnSync";
 import { checkEntryDays, timeHeld } from "../entryWindow";
 import { markEdited, baseOf } from "../editReview";
+import { forgetReach } from "../access";
 
 /*
   API behind the web dashboard. Every request is scoped on the server by the caller's data limit (see access.ts):
@@ -419,12 +420,15 @@ dashRouter.post("/entries/update", wrap((req) => {
   const c = ctxOf(req); needPage(c, "history", "edit"); const ids = idList(req.body?.ids);
   ownEditable(c, ids);
   const { date, jobNumber, notes, equipment } = req.body ?? {};
-  if (typeof date === "string" && date) checkEntryDays(c.w, [date]);
+  // foremen: a closed week can't be changed (the entries' own dates) or moved into (the new date) (review 2026-11-17: only the new date was checked)
+  const curDates = (db.prepare(`SELECT date FROM time_entries WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as unknown as { date: string }[]).map((r) => r.date);
+  checkEntryDays(c.w, [...curDates, typeof date === "string" && date ? date : null]);
   /* Every change keeps a record, the same as a Payroll correction (efficiency audit, 2026-11-10): the first date, job, start, end and hours
      stay in the orig_ columns, and who changed it and when in edited_by / edited_at. Payroll's look-up shows "Edited by ... (was ...)". */
   const sets: string[] = []; const vals: (string | number)[] = [];
   if (typeof date === "string" && date) { sets.push("orig_date = CASE WHEN ? <> date THEN COALESCE(orig_date, date) ELSE orig_date END", "date = ?"); vals.push(date, date); }
-  if (typeof jobNumber === "string" && jobNumber) { const jid = jobForWrite(c, jobNumber).id; sets.push("orig_job_id = CASE WHEN ? <> job_id THEN COALESCE(orig_job_id, job_id) ELSE orig_job_id END", "job_id = ?"); vals.push(jid, jid); }
+  let newJob: number | null = null;
+  if (typeof jobNumber === "string" && jobNumber) { const jid = jobForWrite(c, jobNumber).id; newJob = jid; sets.push("orig_job_id = CASE WHEN ? <> job_id THEN COALESCE(orig_job_id, job_id) ELSE orig_job_id END", "job_id = ?"); vals.push(jid, jid); }
   if (typeof notes === "string" && notes.trim()) { sets.push("notes = ?"); vals.push(notes.trim()); }
   if (sets.length || (Array.isArray(equipment) && equipment.length)) { sets.push("orig_start = COALESCE(orig_start, start_time)", "orig_end = COALESCE(orig_end, end_time)", "orig_hours = COALESCE(orig_hours, hours)", "edited_by = ?", "edited_at = datetime('now')"); vals.push(c.name || ""); }
   let eqIds: number[] | null = null;
@@ -438,7 +442,9 @@ dashRouter.post("/entries/update", wrap((req) => {
     const before = baseOf(ids), snap = entrySnap(ids); // what payroll's Deny goes back to; what the Time changes report compares
     if (sets.length) db.prepare(`UPDATE time_entries SET ${sets.join(", ")} WHERE id IN (${ids.map(() => "?").join(",")})`).run(...vals, ...ids);
     if (eqIds) { clearEq(ids); const link = db.prepare("INSERT INTO time_entry_equipment (time_entry_id, equipment_id) VALUES (?, ?)"); for (const id of ids) for (const e of eqIds) link.run(id, e); }
-    if ((typeof date === "string" && date) || (typeof jobNumber === "string" && jobNumber)) markEdited(ids, c.w, before); // a date or job change: payroll reviews it (editReview.ts)
+    // a date or job that really changed: payroll reviews it (editReview.ts); the same date or job typed again isn't an edit (review 2026-11-17)
+    const moved = ids.filter((id) => { const b = before.get(id); return !!b && ((typeof date === "string" && !!date && b.date !== date) || (newJob != null && b.job_id !== newJob)); });
+    if (moved.length) markEdited(moved, c.w, before);
     logEntryChanges(snap, { id: c.id, name: c.name || "" }, "Edited (Time History)"); // the Time changes report (entryChanges.ts)
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); if (String((e as Error).message).includes("UNIQUE")) throw new HttpError(409, "That change would duplicate an existing entry"); throw e; }
@@ -1304,6 +1310,7 @@ function toEmployee(uid: number, pm?: boolean) {
   if (pm !== undefined) db.prepare("UPDATE users SET position = ? WHERE id = ?").run(pm ? "PM" : null, uid);
 }
 function applyAccess(uid: number, v: ReturnType<typeof accessBody>) {
+  forgetReach(); // (a boss's reach includes this person's areas)
   if (v.home !== undefined) db.prepare("UPDATE users SET home = ? WHERE id = ?").run(v.home, uid);
   if (v.full) {
     // full access in some companies only: their grants in the other companies stay; full access everywhere needs none
@@ -1533,6 +1540,7 @@ function orgBody(b: any): OrgChange {
 }
 /** make the changes (inside the caller's transaction); refuses a loop (someone under themselves) and changing your own title */
 function orgApply(c: Ctx, ch: OrgChange, log: boolean) {
+  forgetReach();
   for (const t of ch.titles) {
     if (t.id === c.id) throw new HttpError(400, "You can't change your own title here.");
     const before = log ? accessSnap(t.id) : null, copy = log ? accessCopy(t.id) : null;
@@ -1591,16 +1599,16 @@ dashRouter.get("/org", wrap((req) => {
 dashRouter.post("/org/check", wrap((req) => {
   const c = ctxOf(req); needArchitect(c);
   const ch = orgBody(req.body), ids = [...new Set([...orgPeopleIds(), ...ch.moves.map((m) => m.id), ...ch.titles.map((t) => t.id)])];
-  const before = orgSnapAll(ids);
+  forgetReach(); const before = orgSnapAll(ids);
   db.exec("BEGIN");
   try { orgApply(c, ch, false); return { changes: orgDiff(before, orgSnapAll(ids)) }; }
   catch (e) { if (e instanceof HttpError) return { changes: [], error: e.message }; throw e; }
-  finally { db.exec("ROLLBACK"); }
+  finally { db.exec("ROLLBACK"); forgetReach(); }
 }));
 dashRouter.post("/org/save", wrap((req) => {
   const c = ctxOf(req); needArchitect(c);
   const ch = orgBody(req.body), ids = [...new Set([...orgPeopleIds(), ...ch.moves.map((m) => m.id), ...ch.titles.map((t) => t.id)])];
-  const before = orgSnapAll(ids);
+  forgetReach(); const before = orgSnapAll(ids);
   db.exec("BEGIN");
   try {
     orgApply(c, ch, true);
@@ -1608,7 +1616,7 @@ dashRouter.post("/org/save", wrap((req) => {
     for (const x of changes) { const sees = x.lines.find((l) => l.startsWith("Sees: ")); if (sees && !titled.has(x.id)) logAccess(c, x.id, "Org chart", `${sees} (from the people under them on the org chart)`); }
     db.exec("COMMIT");
     return { ok: true, changes };
-  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  } catch (e) { db.exec("ROLLBACK"); throw e; } finally { forgetReach(); }
 }));
 
 /** Pick your own Home screen. */

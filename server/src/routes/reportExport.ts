@@ -71,8 +71,12 @@ reportExportRouter.get("/list", requireAuth, (req, res) => {
   const from = ymd(req.query.from), to = ymd(req.query.to); if (!from || !to) return res.status(400).json({ error: "Pick the from and to dates" });
   const by = req.query.by === "date" ? "date" : "added";
   const kinds = String(req.query.kinds || "bore,ticket,incident,audit,jsa,permit").split(",").filter(isKind);
-  const col = by === "date" ? "date" : "substr(datetime(added, '-6 hours'), 1, 10)"; // (Central standard time; close enough for a day)
-  const rows = kinds.flatMap((k) => db.prepare(`SELECT * FROM (${KINDS[k].sql}) WHERE ${col} BETWEEN ? AND ? ORDER BY ${by === "date" ? "date" : "added"}, id LIMIT 3000`).all(from, to));
+  // by added: the day in Central time, daylight time included (review 2026-11-17: a fixed -6 hours put late-night reports on the wrong day)
+  const ct = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }), dayOf = (added: string) => { const t = new Date(String(added).replace(" ", "T") + "Z"); return isNaN(+t) ? String(added).slice(0, 10) : ct.format(t); };
+  const rows = by === "date"
+    ? kinds.flatMap((k) => db.prepare(`SELECT * FROM (${KINDS[k].sql}) WHERE date BETWEEN ? AND ? ORDER BY date, id LIMIT 3000`).all(from, to))
+    : kinds.flatMap((k) => (db.prepare(`SELECT * FROM (${KINDS[k].sql}) WHERE substr(added, 1, 10) BETWEEN date(?, '-1 day') AND date(?, '+1 day') ORDER BY added, id LIMIT 3000`).all(from, to) as { added: string }[])
+      .filter((r) => { const d = dayOf(r.added); return d >= from && d <= to; }));
   res.json({ rows, by, from, to });
 });
 

@@ -112,7 +112,7 @@ export async function placeHand(r: HandRead, look = lookUp): Promise<{ items: Ha
   let A: End | null = null, B: End | null = null;
   const corner = async (cross: string) => { if (!cross.trim()) return null; const f = await look({ query: `${street} & ${cross}, ${town ? town + ", " : ""}TX` }); return f && f.exact ? f : null; };
   const [ca, cb] = [await corner(r.start_cross), await corner(r.end_cross)];
-  if (ca && cb) { A = { at: [ca.lat, ca.lon] as LL, st: lo, what: `${street} & ${r.start_cross}` }; B = { at: [cb.lat, cb.lon] as LL, st: hi, what: `${street} & ${r.end_cross}` }; }
+  if (ca && cb && hi - lo >= 50) { A = { at: [ca.lat, ca.lon] as LL, st: lo, what: `${street} & ${r.start_cross}` }; B = { at: [cb.lat, cb.lon] as LL, st: hi, what: `${street} & ${r.end_cross}` }; }
   else {
     const houses = r.points.filter((p) => /^\d+[a-z]?$/i.test(p.house.trim()) && Number.isFinite(stFt(p.st))).sort((x, y) => stFt(x.st) - stFt(y.st));
     const tryHouse = async (p: HandPoint) => { const f = await look({ addressLine: `${p.house.trim()} ${street}`, ...city }); return f && f.exact ? { at: [f.lat, f.lon] as LL, st: stFt(p.st), what: `${p.house.trim()} ${street}` } : null; };
@@ -133,7 +133,7 @@ export async function placeHand(r: HandRead, look = lookUp): Promise<{ items: Ha
   const items: HandItem[] = [], size = r.main_size.trim(), mat = r.main_material.trim();
   r.mains.forEach((m, i) => { const a = stFt(m.from), b = stFt(m.to); if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) { skipped.push(`Main ${m.label || i + 1}: no stations`); return; }
     items.push({ tmp: `m${i}`, kind: "line", type: "pipe", coords: [at(a), at(b)], label: `${m.label || "New main"} (${m.from} to ${m.to})`, note: [src, m.note, r.min_cover && `Minimum cover ${r.min_cover}.`].filter(Boolean).join("\n"), details: { size, material: mat } }); });
-  if (!r.mains.length) items.push({ tmp: "m0", kind: "line", type: "pipe", coords: [at(lo), at(hi)], label: `New main (${r.mains.length ? "" : "from the stations "}${Math.round(lo)} to ${Math.round(hi)} ft)`, note: src, details: { size, material: mat } });
+  if (!r.mains.length) items.push({ tmp: "m0", kind: "line", type: "pipe", coords: [at(lo), at(hi)], label: `New main (from the stations ${Math.round(lo)} to ${Math.round(hi)} ft)`, note: src, details: { size, material: mat } });
   r.bores.forEach((b, i) => { const a = stFt(b.from), c = stFt(b.to); if (!Number.isFinite(a) || !Number.isFinite(c) || a === c) { skipped.push(`Bore ${b.label || i + 1}: no SOB/EOB stations`); return; }
     const t = `b${i}`, lab = `${b.label || `Bore ${i + 1}`} · ${b.from} to ${b.to}`;
     items.push({ tmp: t, kind: "line", type: "bore", coords: [at(a), at(c)], label: lab, note: `${src} About ${Math.abs(Math.round(c - a))} ft.`, details: { size, material: mat } });
