@@ -131,8 +131,10 @@ function withGrants(w: Who): Who {
    users.architect, set by code only (dash.ts, one time: the owner's login), so nobody can hand it to themselves or anyone else from the page. */
 export const isArchitect = (uid: number): boolean => {
   if (db.prepare("SELECT 1 AS x FROM users WHERE id = ? AND architect = 1 AND active = 1 AND COALESCE(login_off, 0) = 0 AND merged_into IS NULL").get(uid)) return true;
-  // safety net: with no Architect at all, full access keeps Logins, so nobody is ever locked out of it
-  return !db.prepare("SELECT 1 AS x FROM users WHERE architect = 1 AND active = 1 AND COALESCE(login_off, 0) = 0 AND merged_into IS NULL").get() && !!whoIs(uid)?.full;
+  /* safety net for a brand-new dashboard only: before any login has ever been made the Architect, full access keeps Logins. Once there is
+     one, a dismissed or turned-off Architect does NOT hand Logins to every full-access login (the check-up, 2026-11-17: switching the
+     owner off would otherwise make everyone the Architect); putting the Architect back is a code change. */
+  return !db.prepare("SELECT 1 AS x FROM users WHERE architect = 1").get() && !!whoIs(uid)?.full;
 };
 
 /* Legal (the owner, 2026-11-16: "a new subsidiary called legal that has all of the stuff that safety currently has plus this stuff ...
@@ -186,7 +188,8 @@ export function whoIs(userId: number): Who | null {
   const w0 = whoIsSaved(userId), w = w0 && !w0.full ? withGrants(withReports(w0)) : w0;
   if (w && !w.full && w.pages.entry) { const r = entryRollout(); if (r.paused && !r.keep.includes(w.id)) { const { entry: _e, ...rest } = w.pages; w.pages = rest; } }
   if (w && !w.full && w.pages.oq && /^oqs$/i.test(requestCo.getStore() || "")) {
-    w.pages = Object.fromEntries(Object.entries(w.pages).filter(([k]) => OQ_REACH.includes(k)));
+    // every company, but Jobs and Employees only to look at (the check-up, 2026-11-17: Change carried over made it an office login everywhere)
+    w.pages = Object.fromEntries(Object.entries(w.pages).filter(([k]) => OQ_REACH.includes(k)).map(([k, v]) => [k, k === "jobs" || k === "employees" ? "view" : v])) as Record<string, Level>;
     w.limit = "none"; w.company = null; w.codes = []; delete w.allowed; delete w.mvaOnly;
   }
   if (w && !w.full && /^legal$/i.test(requestCo.getStore() || "") && legalUsers().includes(w.id) && pinUnlocked(w.id)) { // (the Architect is full access already; only with their PIN typed: routes/pins.ts)

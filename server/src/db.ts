@@ -729,6 +729,7 @@ addColumn("users", "login_off_by", "TEXT");
 addColumn("users", "login_off_at", "TEXT");
 addColumn("users", "ms_only", "INTEGER NOT NULL DEFAULT 0");
 addColumn("users", "architect", "INTEGER NOT NULL DEFAULT 0"); // the Architect: the only login that opens Logins (access.ts isArchitect); set by code only
+addColumn("users", "tokens_after", "INTEGER"); // sign-ins made before this (unix seconds) no longer work: set on a password or two-step reset (auth.ts endSignIns)
 // Positions (access.ts, the Logins page): page boxes shared by everyone in the position; user_positions are the ones a login is in
 // (one or more). users.access_pos held a single one before 2026-11-04 and is no longer used.
 db.exec(`CREATE TABLE IF NOT EXISTS access_positions (

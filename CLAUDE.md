@@ -227,6 +227,10 @@ the technical background for working on the code.
   the live server). The page may only load from this site plus Google Fonts: a new outside script, style, font, image or
   API call must be added to the CSP there or the browser blocks it. No CORS (only the site's own pages call the server).
 - The server refuses to start in production without its own `JWT_SECRET` (auth.ts); never set it to the dev key.
+- Sign-ins end at once (check-up, 2026-11-17): `requireAuth` refuses a login that's turned off, dismissed or merged away, and a sign-in older than
+  `users.tokens_after`; a new way of resetting a password or two-step sign-in must call `endSignIns(uid)`. Only the Architect changes the Architect's
+  record, dismisses or moves a full-access login, merges into a full-access record, or moves a username/password in a merge; `isArchitect`'s
+  fallback (full access = Architect) applies only before anyone was ever made the Architect. Inside OQs, Jobs and Employees are view only.
 - Background jobs (Document Inbox mail, phone notifications, payroll checker, geocoder) start only on the REAL server: `src/primary.ts`
   asks the public address (`/health/self`) for this process's random id; a restored copy hears the live server's id and stays quiet
   (rechecks every 5 min; no answer for 10 min = start anyway). Not in development. New background jobs go inside `whenPrimary` in index.ts.

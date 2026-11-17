@@ -3,7 +3,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { db, dataDir, customerChain, liveRev, histRev } from "../db";
-import { hashPassword, verifyPassword } from "../auth";
+import { hashPassword, verifyPassword, endSignIns } from "../auth";
 import { lockedFor, logAttempt } from "../mfa";
 import { uniqueUsername } from "../usernames";
 import { splitIntoBillingSegments } from "../hours";
@@ -653,8 +653,12 @@ dashRouter.get("/employees/:id/fleet", wrap((req) => {
 dashRouter.put("/employees/:id", wrap((req) => {
   const c = ctxOf(req); needPage(c, "employees", "edit");
   const uid = Number(req.params.id), b = req.body ?? {};
-  const u = db.prepare("SELECT id, subsidiary_id AS sub, merged_into AS merged FROM users WHERE id = ?").get(uid) as { id: number; sub: number | null; merged: number | null } | undefined;
+  const u = db.prepare("SELECT id, subsidiary_id AS sub, merged_into AS merged, role, architect, active FROM users WHERE id = ?").get(uid) as { id: number; sub: number | null; merged: number | null; role: string; architect: number; active: number } | undefined;
   if (!u || u.merged) throw new HttpError(404, "Employee not found");
+  /* the check-up (2026-11-17): only the Architect changes the Architect's record, or dismisses / moves a full-access login (anyone else
+     could otherwise switch the owner off, or take a full-access login away from its company) */
+  const arch = isArchitect(c.id);
+  if (u.architect && !arch && uid !== c.id) throw new HttpError(403, "Only the Architect changes the Architect's record");
   const name = typeof b.name === "string" ? b.name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
   if (!name) throw new HttpError(400, "A name is required");
   const sub = db.prepare("SELECT id FROM subsidiaries WHERE name = ? COLLATE NOCASE").get(String(b.company ?? "")) as { id: number } | undefined;
@@ -665,6 +669,8 @@ dashRouter.put("/employees/:id", wrap((req) => {
   const start = typeof b.start === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.start) ? b.start : null;
   const active = b.active === false ? 0 : 1;
   if (!active && uid === c.id) throw new HttpError(400, "You cannot mark yourself dismissed");
+  if (u.role === "admin" && !arch && uid !== c.id && (active !== u.active || sub.id !== u.sub))
+    throw new HttpError(403, "This is a full-access login: only the Architect dismisses it or moves it to another company");
   const rank = typeof b.rank === "string" ? b.rank.trim().toUpperCase().slice(0, 30) || null : null;
   const was = db.prepare("SELECT active, areas FROM users WHERE id = ?").get(uid) as { active: number; areas: string | null };
   db.prepare("UPDATE users SET name = ?, external_id = ?, subsidiary_id = ?, rank = ?, start_date = ?, active = ? WHERE id = ?").run(name, ext || null, sub.id, rank, start, active, uid);
@@ -764,13 +770,19 @@ dashRouter.post("/employees/merge", wrap((req) => {
   if (c.kind !== "admin") throw new HttpError(403, "Merging needs a login that sees every company");
   const keep = Number(req.body?.keep), drop = Number(req.body?.remove), useName = req.body?.name === "remove" ? "remove" : "keep", useLogin = req.body?.login === "remove" ? "remove" : "keep";
   if (!Number.isInteger(keep) || !Number.isInteger(drop) || keep === drop) throw new HttpError(400, "Pick the two records");
-  type U = { id: number; name: string; ext: string | null; rank: string | null; start: string | null; sub: number | null; role: string; merged: number | null; username: string; active: number };
-  const get = (id: number) => db.prepare("SELECT id, name, external_id AS ext, rank, start_date AS start, subsidiary_id AS sub, role, merged_into AS merged, username, active FROM users WHERE id = ?").get(id) as U | undefined;
+  type U = { id: number; name: string; ext: string | null; rank: string | null; start: string | null; sub: number | null; role: string; merged: number | null; username: string; active: number; architect: number };
+  const get = (id: number) => db.prepare("SELECT id, name, external_id AS ext, rank, start_date AS start, subsidiary_id AS sub, role, merged_into AS merged, username, active, architect FROM users WHERE id = ?").get(id) as U | undefined;
   const K = get(keep), R = get(drop);
   if (!K || !R) throw new HttpError(404, "Employee not found");
   if (K.merged || R.merged) throw new HttpError(400, "One of these was already merged");
   if (R.role === "admin") throw new HttpError(400, `${R.name} has a full-access login. Keep that record instead, or change its access on the Logins page first.`);
   if (drop === c.id) throw new HttpError(400, "You cannot merge away your own login");
+  /* the check-up (2026-11-17): a merge that moves a username and password changes how someone signs in, and merging into a full-access
+     record touches a login only the Architect manages, so both are the Architect's (anyone else could give a known password to an admin) */
+  if (!isArchitect(c.id)) {
+    if (K.role === "admin" || K.architect) throw new HttpError(403, `${K.name} has a full-access login. Only the Architect merges records into it.`);
+    if (useLogin === "remove") throw new HttpError(403, `Taking ${R.name}'s login (username and password) is the Architect's to do. Keep ${K.name}'s login, or ask the Architect to merge.`);
+  }
   /* Taking the removed record's login also takes its role and pages: that is an access change, so only the Architect (the owner,
      like on Logins); anyone else can merge only when it leaves the kept record's access as it is. */
   const before = accessSnap(keep), theirs = accessSnap(drop), keptCopy = accessCopy(keep); // (the home screen doesn't move over)
@@ -837,6 +849,7 @@ const loginRank = (u: string | null) => (!u || /^emp[0-9a-f]+x*$/.test(u) || u.i
 dashRouter.post("/employees/merge-login-fix", wrap((req) => {
   const c = ctxOf(req); needPage(c, "employees", "edit");
   if (c.kind !== "admin") throw new HttpError(403, "This needs a login that sees every company");
+  if (!isArchitect(c.id)) throw new HttpError(403, "Moving usernames and passwords between records is the Architect's to do"); // (the check-up, 2026-11-17)
   const rows = db.prepare(
     `SELECT m.kept, m.removed, k.name, k.username AS ku, k.role AS kr, k.access AS ka, r.username AS ru, r.password_hash AS rh, r.access AS ra
      FROM employee_merges m JOIN users k ON k.id = m.kept JOIN users r ON r.id = m.removed WHERE k.merged_into IS NULL AND r.merged_into = m.kept`
@@ -1729,6 +1742,7 @@ dashRouter.post("/logins/:id/password", wrap((req) => {
   if (supplied && supplied.length < 6) throw new HttpError(400, "A password needs at least 6 characters");
   const password = supplied || crypto.randomBytes(6).toString("base64url");
   db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hashPassword(password), uid);
+  endSignIns(uid); // anyone already signed in as them is signed out (the check-up, 2026-11-17)
   logAccess(c, uid, "Password reset", supplied ? "set to one typed by the admin" : "a new one made up");
   return { username: u.username, password };
 }));
@@ -1746,6 +1760,7 @@ dashRouter.post("/logins/:id/mfa-reset", wrap((req) => {
   const c = ctxOf(req); needArchitect(c);
   const r = db.prepare("UPDATE users SET mfa_on = 0, mfa_secret = NULL, mfa_pending = NULL, mfa_backup_hashes = NULL, mfa_last_step = 0, mfa_version = mfa_version + 1 WHERE id = ?").run(Number(req.params.id));
   if (!r.changes) throw new HttpError(404, "User not found");
+  endSignIns(Number(req.params.id)); // a lost or stolen phone: its sign-ins end too (the check-up, 2026-11-17)
   const u = db.prepare("SELECT username FROM users WHERE id = ?").get(Number(req.params.id)) as { username: string };
   logAttempt({ username: u.username, userId: Number(req.params.id), ok: true, what: `MFA reset by ${c.name}` });
   logAccess(c, Number(req.params.id), "Two-step sign-in reset", "they set it up again at their next sign-in");

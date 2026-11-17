@@ -42,7 +42,7 @@ const LOGINS: L[] = [
   { key: "betaOnly", label: "Beta company only (many pages, no Money)", forbid: [...MONEY, ...ALPHA, "LEGAL"], mustSee: ["BETA JOB", "BETA TIME"], cos: ["", "Alpha Co", "Beta Co", "OQs"] },
   { key: "emp", label: "Employee (own time only)", forbid: [...MONEY, "3D MODEL", "OTHER PERSON'S TIME (A01)", "A02 TIME", "BETA TIME", "A01 PERMIT", "A02 PERMIT", "BETA PERMIT", "A02 CREW", "BETA CREW", "LEGAL"], cos: ["", "Alpha Co", "Beta Co", "Legal"] },
   { key: "off", label: "Turned-off login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA, "LEGAL"], cos: [""], out: true },
-  { key: "gone", label: "Inactive login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA, "LEGAL"], cos: [""] },
+  { key: "gone", label: "Inactive login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA, "LEGAL"], cos: [""], out: true }, // (dismissed = signed out at once, the check-up 2026-11-17)
 ];
 /* Answers that are right even though a marker shows (each with the reason). [login key, address start, marker] */
 const EXPECT: [string, string, string][] = [];
@@ -76,6 +76,8 @@ async function seed() {
   user("emp", { name: "Test Employee", subsidiary_id: alpha, external_id: "E100" });
   user("off", { name: "Test Off", role: "admin", login_off: 1 });
   user("gone", { name: "Test Gone", role: "admin", active: 0 });
+  // an OQ team login that also has Change on Jobs and Employees in its own company (inside OQs it may only look at every company's)
+  user("oqEdit", { name: "Test OQ Editor", subsidiary_id: alpha, access: JSON.stringify({ pages: { oq: "edit", jobs: "edit", employees: "edit", overview: "view" }, limit: "company" }) });
   const w200 = user("w200", { name: "Canary Alphaworker", subsidiary_id: alpha, external_id: "E200", mfa_on: 0 });
   const w300 = user("w300", { name: "Canary Areatwo", subsidiary_id: alpha, external_id: "E300", mfa_on: 0 });
   const w400 = user("w400", { name: "Canary Betaworker", subsidiary_id: beta, external_id: "E400", mfa_on: 0 });
@@ -287,6 +289,39 @@ const fail = (s: string) => { fails.push(s); };
     await ask("POST", "/dash/org/save", "owner", "", { moves: [{ id: ids.w300, boss: null }] });
     if (await sees("superA")) fail("Org chart: taking someone off the chart didn't take their area away from the boss");
     db.prepare("UPDATE users SET areas = '' WHERE id = ?").run(ids.w300); }
+  // the check-up (2026-11-17, Batch A): full access can't dismiss or take over the Architect or another full-access login; a merge that
+  // moves a username and password is the Architect's; inside OQs an OQ login only looks at Jobs and Employees; a reset ends old sign-ins
+  { const { db } = await import("../src/db");
+    const rec = (id: number) => db.prepare("SELECT active, password_hash AS h, username, merged_into AS m FROM users WHERE id = ?").get(id) as { active: number; h: string; username: string; m: number | null };
+    const own0 = rec(ids.owner), off0 = rec(ids.off), w2 = rec(ids.w200);
+    await mustRefuse("Full access (not the Architect) dismissing the Architect", "PUT", `/dash/employees/${ids.owner}`, "admin2", "", { name: "Test Owner", company: "Alpha Co", active: false });
+    await mustRefuse("Full access (not the Architect) dismissing another full-access login", "PUT", `/dash/employees/${ids.off}`, "admin2", "", { name: "Test Off", company: "Alpha Co", active: false });
+    await mustRefuse("Full access (not the Architect) merging someone into the Architect", "POST", "/dash/employees/merge", "admin2", "", { keep: ids.owner, remove: ids.w200, login: "remove" });
+    await mustRefuse("Full access (not the Architect) moving a login (username and password) in a merge", "POST", "/dash/employees/merge", "admin2", "", { keep: ids.w300, remove: ids.w200, login: "remove" });
+    await mustRefuse("Full access (not the Architect) moving logins after merges", "POST", "/dash/employees/merge-login-fix", "admin2", "", {});
+    const own1 = rec(ids.owner), off1 = rec(ids.off), w2b = rec(ids.w200);
+    if (own1.active !== own0.active || own1.h !== own0.h || own1.username !== own0.username) fail("A refused change still changed the Architect's login");
+    if (off1.active !== off0.active) fail("A refused change still dismissed a full-access login");
+    if (w2b.m !== w2.m) fail("A refused merge still merged");
+    if (!(await ask("GET", "/dash/me", "admin2", "")).text.includes('"architect":false')) fail("Full access (not the Architect) is treated as the Architect");
+    const jobB = () => (db.prepare("SELECT description AS d FROM jobs WHERE id = ?").get(ids.jB) as { d: string }).d, jb0 = jobB();
+    await mustRefuse("OQ login (Change on Jobs at home) changing another company's job from inside OQs", "PUT", "/dash/jobs/92-B01-00001", "oqEdit", "OQs", { description: "changed from OQs" });
+    await mustRefuse("OQ login (Change on Employees at home) changing another company's person from inside OQs", "PUT", `/dash/employees/${ids.w400}`, "oqEdit", "OQs", { name: "Changed From OQs", company: "Beta Co" });
+    await mustRefuse("OQ login closing another company's job from inside OQs", "POST", "/dash/jobs-close", "oqEdit", "OQs", { jobs: ["92-B01-00001"] });
+    if (jobB() !== jb0) fail("A refused change from inside OQs still changed the job");
+    if (/Changed From OQs/.test((db.prepare("SELECT name FROM users WHERE id = ?").get(ids.w400) as { name: string }).name)) fail("A refused change from inside OQs still changed the person");
+    { const a = await ask("GET", "/dash/data", "oqEdit", "OQs"); if (a.status !== 200 || !/CANARY-BETA-JOB/.test(a.text)) fail(`Inside OQs the OQ login no longer sees every company's jobs (${a.status}): the OQs checks prove nothing`); }
+    // a sign-in made before a password reset or a two-step reset stops working; a new one works
+    const before = (key: string) => jwt.sign({ id: ids[key], name: key, username: key, role: "employee", amr: "mfa", iat: Math.floor(Date.now() / 1000) - 60 }, "dev-only-secret-change-me");
+    const status = async (t: string) => (await fetch(BASE + "/dash/me", { headers: { Authorization: "Bearer " + t } })).status;
+    for (const [key, p, what] of [["emp", "password", "password reset"], ["foremanA", "mfa-reset", "two-step reset"]]) {
+      const old = before(key);
+      if ((await status(old)) !== 200) { fail(`${key}'s earlier sign-in didn't work before the ${what} (the check proves nothing)`); continue; }
+      const r = await ask("POST", `/dash/logins/${ids[key]}/${p}`, "owner", "", {}); if (r.status !== 200) { fail(`The Architect's ${what} failed (${r.status})`); continue; }
+      if ((await status(old)) !== 401) fail(`A sign-in made before a ${what} still works`);
+      if ((await ask("GET", "/dash/me", key, "")).status !== 200) fail(`A new sign-in after a ${what} doesn't work`);
+    }
+  }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);
   const jobAfter = (await import("../src/db")).db.prepare("SELECT description FROM jobs WHERE id = ?").get(ids.jA1) as { description: string };
