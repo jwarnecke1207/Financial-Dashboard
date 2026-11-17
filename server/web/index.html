@@ -1842,7 +1842,7 @@ const HT_LIST = {
   pm_need: htPm(p => p.status === 'open' && pmStage(p) === 'need'), pm_city: htPm(p => p.status === 'open' && pmStage(p) === 'city'),
   pm_locates: htPm(p => p.status === 'open' && pmStage(p) === 'locates'), pm_ready: htPm(p => p.status === 'open' && pmStage(p) === 'ready'),
   pm_done7: htPm(p => p.status === 'done' && String(p.done_at || '').slice(0, 10) >= addDays(TODAY, -7)),
-  pm_stale: htPm(p => pmStage(p) === 'ready' && pmLocOld(p)), pm_exp: htPm(pmExp), pm_mine: htPm(p => p.status === 'open' && htMe(p)),
+  pm_stale: htPm(p => pmStage(p) === 'ready' && pmLocOld(p)), pm_exp: htPm(p => pmExp(p)), pm_mine: htPm(p => p.status === 'open' && htMe(p)),
   rq_need: htRq(p => p.status === 'open' && pmStage(p) === 'need'), rq_city: htRq(p => p.status === 'open' && pmStage(p) === 'city'),
   rq_locates: htRq(p => p.status === 'open' && pmStage(p) === 'locates'), rq_ready: htRq(p => p.status === 'open' && pmStage(p) === 'ready'), rq_mine: htRq((p, d) => p.req_by_id === d.me && p.status === 'open'),
   lu_crews: { src: 'lu', head: ['Crew', 'Address', ''], rows: d => htCrews(d) }, lu_left: { src: 'lu', head: ['Crew', 'Address', ''], rows: d => htCrews(d, true) },
