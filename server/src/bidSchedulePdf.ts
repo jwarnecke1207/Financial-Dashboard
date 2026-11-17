@@ -6,7 +6,7 @@ import { addDays, LOGO } from "./shared";
 /*
   Upcoming bids on one page (the owner, 2026-11-10: "i just want a one page print out of upcoming bids"). Letter, landscape: the open bids
   due from today on, soonest first, in bands (this week, next week, later). Each row: due day and time (and the pre-bid), job and work,
-  scope / prints in hand, location, analyst, start / in service, soil type, materials provided (Yes = the customer supplies). The type gets smaller to fit everything on the
+  scope / prints in hand, location, analyst, start / in service, soil type, Bobcat provides materials (Yes / No). The type gets smaller to fit everything on the
   page; if it still can't, the last line says how many more are on the dashboard.
 */
 const INK = "#14172b", MUTE = "#5b6170", LINE = "#d0d5dd", HEAD = "#1f2a44", BAND = "#dce4f2", RED = "#b42318", GREEN = "#1e7b3a", AMBER = "#9a5b00";
@@ -39,7 +39,7 @@ export function bidSchedulePdf(rows: BidRow[], today: string, printedAt: string)
     { h: "Analyst", w: 86, v: (b) => b.analyst },
     { h: "Start / in service", w: 80, v: (b) => b.dates },
     { h: "Soil", w: 40, v: (b) => b.soil },
-    { h: "Materials provided", w: 92, v: (b) => (b.materials === "Y" ? "Yes" : b.materials === "N" ? "No" : "") },
+    { h: "Bobcat provides materials", w: 92, v: (b) => (b.materials === "Y" ? "Yes" : b.materials === "N" ? "No" : "") },
   ];
 
   /* the biggest type that fits everything on the page (down to 6.5 pt); past that, as many rows as fit */

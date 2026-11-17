@@ -16,7 +16,7 @@ import { HttpError, centralToday } from "../shared";
   Bids (the owner, 2026-11-10: "for the bid jobs, we are given job packets and a schedule of when the bids are due. Id like to create
   something for these guys that uses this kind of schedule"). Replaces the Bid Schedule workbook (Active / Submitted Jobs / Old tabs).
   - The board: bids by due date (this week, next week, later) and the pre-bids, with the workbook's columns: bid date and time, job name,
-    work, scope and prints in hand, location, Atmos project analyst, start / in-service, soil type (Dirt / Rock), materials provided (Yes = the customer supplies).
+    work, scope and prints in hand, location, Atmos project analyst, start / in-service, soil type (Dirt / Rock), Bobcat provides materials (Yes / No).
   - Each bid keeps its job packet (bid_files, dropped on it). Claude can read a packet (scope of work, prints) and fill in the bid:
     POST /read (files sent with the request, nothing kept) and POST /:id/read (the files already on the bid).
   - After it's turned in: our price, then won or lost with the low bidder and their price; a won bid becomes a job (its packet copied
@@ -61,9 +61,19 @@ db.exec(`
 try { db.exec("ALTER TABLE bids ADD COLUMN workup_at TEXT"); } catch { /* there already */ }
 try { db.exec("ALTER TABLE bids ADD COLUMN workup_by TEXT"); } catch { /* there already */ }
 /* Soil type and Materials provided (the owner, 2026-11-17: in place of Drill bid and Estimator, which are no longer shown or typed; what was
-   saved in them stays in the table). soil: '' (not said), Dirt or Rock. materials: '' (not said), Y = the customer supplies the materials, N = we do. */
+   saved in them stays in the table). soil: '' (not said), Dirt or Rock. materials: '' (not said), Y / N.
+   Then (owner, same day): the box is "Bobcat provides materials": Y = Bobcat supplies them, N = the customer does. The answers saved
+   under the first wording (Y = customer) are swapped once (meta bids_materials_bobcat), so each bid keeps what it meant. */
 try { db.exec("ALTER TABLE bids ADD COLUMN soil TEXT NOT NULL DEFAULT ''"); } catch { /* there already */ }
 try { db.exec("ALTER TABLE bids ADD COLUMN materials TEXT NOT NULL DEFAULT ''"); } catch { /* there already */ }
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'bids_materials_bobcat'").get()) {
+  db.exec("BEGIN");
+  try {
+    const n = Number(db.prepare("UPDATE bids SET materials = CASE materials WHEN 'Y' THEN 'N' ELSE 'Y' END WHERE materials IN ('Y', 'N')").run().changes);
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('bids_materials_bobcat', ?)").run(JSON.stringify({ at: new Date().toISOString(), swapped: n }));
+    db.exec("COMMIT"); console.log(`Bids: ${n} Materials answers swapped to the new wording (Bobcat provides materials)`);
+  } catch (e) { db.exec("ROLLBACK"); console.error("Bids: the Materials answers were not swapped", e); }
+}
 
 /* Nothing from before 7/4/2025 (the owner, 2026-11-10: "anything before 7/4/2025 deleted. I dont need it and dont need a record of it. It was an
    accident"): the bids due before then, and the Old tab's rows with no date (all 2022-23), are erased for good once (their packet files, history
@@ -122,7 +132,7 @@ function fields(b: Record<string, unknown>) {
   for (const k of ["bid_date", "prebid_date"]) if (b[k] !== undefined) o[k] = isoDay(b[k]);
   for (const k of ["has_scope", "has_prints"]) if (b[k] !== undefined) o[k] = b[k] ? 1 : 0;
   if (b.soil !== undefined) { const v = str(b.soil, 10); if (v && !SOILS.includes(v)) throw new HttpError(400, "Soil type is Dirt or Rock"); o.soil = v; }
-  if (b.materials !== undefined) { const v = str(b.materials, 1).toUpperCase(); if (v && v !== "Y" && v !== "N") throw new HttpError(400, "Materials provided is Yes or No"); o.materials = v; }
+  if (b.materials !== undefined) { const v = str(b.materials, 1).toUpperCase(); if (v && v !== "Y" && v !== "N") throw new HttpError(400, "Bobcat provides materials is Yes or No"); o.materials = v; }
   if (o.name !== undefined && !o.name) throw new HttpError(400, "The bid needs a job name");
   return o;
 }
