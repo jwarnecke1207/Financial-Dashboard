@@ -520,7 +520,11 @@ const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const addDays = (s, n) => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() + n); return ymd(d); };
 const weekStart = s => { const d = new Date(s + 'T00:00:00'); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return ymd(d); };
-const TODAY = ymd(new Date());
+/* TODAY is today's date, worked out fresh after midnight: a page (or a phone's Home Screen app) left open overnight kept yesterday's date
+   for the Home map, today's lineup tiles, Time Entry... (the owner, 2026-11-17: "the lineup map is showing everyone although there is only
+   one area in right now"). Kept until the next midnight so it costs nothing in loops. */
+let TODAY_v = '', TODAY_end = 0;
+Object.defineProperty(globalThis, 'TODAY', { get() { if (Date.now() >= TODAY_end) { const d = new Date(); TODAY_v = ymd(d); d.setHours(24, 0, 0, 0); TODAY_end = +d; } return TODAY_v; } });
 const fmtH = n => (Math.round(n * 10) / 10).toLocaleString(undefined, {minimumFractionDigits: 0, maximumFractionDigits: 1});
 const fmtD = s => { if (!s) return '—'; const [y, m, d] = s.split('-'); return `${+m}/${+d}/${y}`; };
 const fmt24 = m => m == null ? '' : `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
@@ -557,7 +561,7 @@ const S = {
   route: 'overview', view: null,
   hf: { from: '', to: '', emp: '', job: '', rank: '', fresh: 1 },
   jobQ: { q: '', status: 'open', page: 0, comp: '', areas: '', from: '', to: '', emp: '', kind: '', more: false }, jobSort: { key: 'id', dir: 'asc' }, empSort: { key: 'name', dir: 'asc' }, custQ: '', empQ: '',
-  crew: [], entryDate: TODAY, favs: new Set(), sel: new Set(), isAdmin: false, company: null, chosen: false,
+  crew: [], entryDate: TODAY, entryOn: TODAY, favs: new Set(), sel: new Set(), isAdmin: false, company: null, chosen: false,
   previewing: false, myScope: null, attWeek: null, attMiss: false, useArchive: lsGet('bobcat-archive', false),
 };
 
@@ -2350,6 +2354,8 @@ MODULES.push({
       $('#t-zero').hidden = !z; $('#t-hrs').hidden = z; $('#t-jobf').hidden = z; $('#t-job').required = !z; $('#t-notes').required = !z; $('#t-save').textContent = z ? 'Save 0 hrs' : 'Save time'; };
     root.querySelectorAll('[data-tmode]').forEach(b => b.onclick = () => setMode(b.dataset.tmode)); setMode(S.tmode || 'hours');
     const dt = $('#t-date');
+    if (S.entryOn && S.entryOn !== TODAY && S.entryDate === S.entryOn) S.entryDate = TODAY; // (left open overnight on yesterday's today)
+    S.entryOn = TODAY;
     /* foremen: this week, and last week until 9 AM Central Monday (the rulebook's entryWindow; the server checks it too) */
     if (S.entryHeld) {
       const ct = { timeZone: 'America/Chicago' }, now = new Date(), win = RULES.entryWindow(new Intl.DateTimeFormat('en-CA', ct).format(now), Number(new Intl.DateTimeFormat('en-US', { ...ct, hour: 'numeric', hourCycle: 'h23' }).format(now)));
@@ -5118,11 +5124,12 @@ const LU_TYPES = ['MH', 'BID', 'PF', 'RATE', 'H'];
 /* a crew is followed from day to day by its LV #, or with no LV # by its foreman's employee # (or name) */
 const luKey = c => c.lv ? String(c.lv).toUpperCase().replace(/\s+/g, '') : c.emp ? 'e:' + c.emp : c.foreman ? 'f:' + String(c.foreman).toLowerCase() : '';
 const LU_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-let lq = { date: '', tab: 'day', area: '', q: '' };
+let lq = { date: '', tab: 'day', area: '', q: '', on: '' };
 MODULES.push({
   id: 'lineup', label: 'Lineup', title: 'Lineup', sub: "Where each crew is working today. Superintendents fill in their own areas every morning: each crew's LV # and foreman are in place; add the address, leak and project (or press ↺ to bring them from the day before), then Submit each row.",
   mount(root) {
-    if (!lq.date) lq.date = TODAY;
+    if (!lq.date || (lq.on && lq.on !== TODAY && lq.date === lq.on)) lq.date = TODAY; // (left on yesterday's today: today)
+    lq.on = TODAY;
     const imp = may('lineup', 'edit') && S.unlimited;
     $('#head-actions').innerHTML = `<button class="btn" id="lu-xl">Download week (Excel)</button>${imp ? ' <input type="file" id="lu-file" accept=".xlsx,.xls" hidden><button class="btn" id="lu-imp" title="The Daily Crew Line-Up workbook">Upload</button>' : ''}`;
     root.innerHTML = `<div class="bar"><button class="btn" id="lu-prev" title="Day before">←</button><label class="f" style="flex:0 1 180px">Day<input type="date" id="lu-date"></label><button class="btn" id="lu-next" title="Next day">→</button><button class="btn" id="lu-today">Today</button>

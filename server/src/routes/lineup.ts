@@ -1,5 +1,4 @@
 import express, { Router, Request } from "express";
-import { isSuperRole } from "../oqDue";
 import * as XLSX from "xlsx";
 import { db } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
@@ -44,9 +43,10 @@ const isMe = (w: Who, p: Super) => (p.emp && w.ext ? p.emp === w.ext : sameName(
 const areasOf = (w: Who, secs: { area: string; supers: Super[] }[]) => new Set([...w.codes.map((c) => c.toUpperCase()), ...w.areas, ...secs.filter((s) => s.supers.some((p) => isMe(w, p))).map((s) => String(s.area).toUpperCase())]);
 /** A section is this login's when its area is one of the login's areas. A login that sees every company has them all. */
 const mine = (w: Who, s: { area: string }, areas: Set<string>) => unlimited(w) || areas.has(String(s.area).toUpperCase());
-/** Seeing a section (the owner, 2026-11-16: "every superintendent needs to see everyone on the lineup"): a superintendent sees every area;
-    changing one is still only their own (mine). */
-const sees = (w: Who, s: { area: string }, areas: Set<string>) => mine(w, s, areas) || isSuperRole(w);
+/** Seeing a section = their own areas only (the owner, 2026-11-17: "I only want them seeing their own area"; this undoes 2026-11-16's
+    "every superintendent needs to see everyone on the lineup", asked the morning D01 was missing: that was the Saturday problem, fixed in
+    latestByArea). Day, Map and Calendar all use it; a login that sees every company still sees every area. */
+const sees = (w: Who, s: { area: string }, areas: Set<string>) => mine(w, s, areas);
 /** A new section a superintendent adds lists them. */
 const keepSelf = (w: Who, s: { supers: Super[] }) => { if (!unlimited(w) && !s.supers.some((p) => isMe(w, p))) s.supers.unshift({ name: w.name, cell: "", emp: w.ext }); };
 const isDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
