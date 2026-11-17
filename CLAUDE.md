@@ -300,3 +300,5 @@ the technical background for working on the code.
   Give pdf-parse a plain Uint8Array copy, never a Node Buffer (leaks.ts `pagesOf`): a Buffer can sit inside a shared memory block and break the read.
 - Deploy: `powershell -ExecutionPolicy Bypass -File .\azure\deploy.ps1`, then check `/version` and grep the live HTML for
   the change.
+  It stops first if GitHub has changes this copy lacks, or if the live version (`/srv/bobcat/deployed-commit` on the VM, written by every
+  deploy: commit, clean/uncommitted, folder) isn't in this copy (owner, 2026-11-17): pull, re-check, deploy again, and push right after.
