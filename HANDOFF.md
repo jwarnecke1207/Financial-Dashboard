@@ -118,6 +118,9 @@ These are choices the company made. Keep them unless someone decides otherwise.
   (7 PM–7 AM on Grade 1 jobs).
 - Welders get the welder per diem **on top of** the town/area per diem every day they work.
 - Salaried people are not on Payroll Approval and their hours are left out of the hourly time file.
+- Borrowed workers (owner, 2026-11-17): from the week of 11/9, someone whose company on Employees isn't Poly Distribution and who works a
+  Poly area job (D04, FTW, ATM...) goes on their own area's / company's review (e.g. PIPELINE), not Poly's; Payroll's tabs follow it.
+  The job's page still shows their time. The rule is `server/src/payTab.ts` (OWN_CO_FROM). People with no company stay on the job's area.
 - Payroll Approval on a phone (≤ 640 px): one card per person, Mon–Sun in seven boxes (Miss = enter a 0), tap for the time
   lines as a list with Edit. Computers keep the table.
 - Payroll Approval drop-down: anyone with change access there can **Edit** a time line (date, job, start, end, hours; first date kept in orig_date, re-imports skip moved entries); a limited login only on

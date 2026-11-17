@@ -7,7 +7,7 @@ import { payFor } from "./payroll";
 import { HttpError, addDays, centralToday, mondayOf } from "../shared";
 import { checkEntryDays } from "../entryWindow";
 import { weekChecks } from "../payrollCheck";
-import { payTabber, ATM, PAY_TAB_FROM } from "../payTab";
+import { payTabber, ATM, PAY_TAB_FROM, OWN_CO_FROM } from "../payTab";
 
 /*
   Payroll approval. Every weekday, everyone expected in an area has either time or a 0 ("didn't work", with a reason) that their
@@ -54,7 +54,8 @@ export function weekData(week: string) {
   const people = new Map((db.prepare("SELECT id, name, external_id AS ext, rank, areas, active, role, salaried FROM users WHERE merged_into IS NULL").all() as unknown as Person[]).map((p) => [p.id, p]));
   // home area from the 4 weeks before, for people with no assigned area (someone who hasn't worked in a month isn't expected)
   const byArea = new Map<number, Map<string, number>>(), since = addDays(week, -28);
-  for (const e of all) if (e.date < week && e.date >= since) { const m = byArea.get(e.uid) ?? byArea.set(e.uid, new Map()).get(e.uid)!; m.set(e.area!, (m.get(e.area!) ?? 0) + e.h); }
+  // (the 4 weeks' time sorted by this week's rule, so someone from another company who worked a Poly job isn't expected on Poly's review: payTab.ts)
+  for (const e of all) if (e.date < week && e.date >= since) { const m = byArea.get(e.uid) ?? byArea.set(e.uid, new Map()).get(e.uid)!, a = week >= OWN_CO_FROM ? tb.forId(e.uid, jobArea(e.jn), week) : e.area!; m.set(a, (m.get(a) ?? 0) + e.h); }
   const homes = new Map<number, string>(); for (const [uid, m] of byArea) homes.set(uid, [...m].sort((a, b) => b[1] - a[1])[0][0]);
   const marks = new Map((db.prepare("SELECT user_id AS uid, date, reason, created_by AS by FROM day_marks WHERE date BETWEEN ? AND ?").all(week, end) as unknown as { uid: number; date: string; reason: string; by: string }[]).map((m) => [m.uid + "|" + m.date, m]));
   // worked out once for the week, not again for every area (efficiency audit, 2026-11-10)
