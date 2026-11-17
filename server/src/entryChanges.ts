@@ -77,9 +77,9 @@ timeChangesRouter.get("/", (req, res) => {
     const from = ymd(req.query.from), to = ymd(req.query.to); if (!from || !to) throw new HttpError(400, "Pick the from and to dates");
     // the day in Central time, daylight time too (2026-11-17: a fixed -6 hours put late-night changes on the wrong day): a day either side, then filtered
     const ct = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }), inDays = (at: unknown) => { const t = new Date(String(at).replace(" ", "T") + "Z"), d = isNaN(+t) ? String(at).slice(0, 10) : ct.format(t); return d >= from && d <= to; };
-    const edits = (db.prepare(`SELECT id, entry_id AS entry, at, by_name AS by, how, emp_id AS empId, emp, date, job, changes FROM time_entry_changes WHERE substr(at, 1, 10) BETWEEN date(?, '-1 day') AND date(?, '+1 day') ORDER BY at DESC, id DESC LIMIT 5000`).all(from, to) as Record<string, any>[])
+    const edits = (db.prepare(`SELECT id, entry_id AS entry, at, by_name AS by, how, emp_id AS empId, emp, date, job, changes FROM time_entry_changes WHERE at >= date(?, '-1 day') AND at < date(?, '+2 day') ORDER BY at DESC, id DESC LIMIT 5000`).all(from, to) as Record<string, any>[])
       .filter((r) => inDays(r.at)).map((r) => ({ ...r, kind: "edit", changes: JSON.parse(r.changes || "[]") }));
-    const dels = (db.prepare(`SELECT id, entry_id AS entry, deleted_at AS at, deleted_by AS by, snapshot FROM deleted_entries WHERE substr(deleted_at, 1, 10) BETWEEN date(?, '-1 day') AND date(?, '+1 day') ORDER BY deleted_at DESC LIMIT 5000`).all(from, to) as Record<string, any>[])
+    const dels = (db.prepare(`SELECT id, entry_id AS entry, deleted_at AS at, deleted_by AS by, snapshot FROM deleted_entries WHERE deleted_at >= date(?, '-1 day') AND deleted_at < date(?, '+2 day') ORDER BY deleted_at DESC LIMIT 5000`).all(from, to) as Record<string, any>[])
       .filter((r) => inDays(r.at)).map((r) => {
         let s: Record<string, any> = {}; try { s = JSON.parse(r.snapshot || "{}"); } catch { /* none */ }
         const by = String(r.by || ""), how = /\(([^)]+)\)\s*$/.exec(by)?.[1];

@@ -357,6 +357,19 @@ const fail = (s: string) => { fails.push(s); };
     const real = await login("w300"), fake = await login("nobody-by-this-name");
     if (real !== fake) fail(`The sign-in screen tells a real username from a made-up one: "${real}" vs "${fake}"`);
   }
+  // Batch D (the check-up, 2026-11-17): the 30-second check sends only the last 6 weeks of typed time; the slow look-ups use their indexes
+  { const { db } = await import("../src/db"), { addDays } = await import("../src/shared");
+    const typed = (date: string, h: number) => db.prepare("INSERT INTO time_entries (user_id, job_id, date, start_time, end_time, hours, created_by) VALUES (?, ?, ?, '05:00', '06:00', ?, ?)").run(ids.w200, ids.jA1, date, h, ids.owner);
+    typed(addDays(today, -60), 2.71); typed(today, 2.72);
+    const win = await ask("GET", "/dash/live?win=1", "owner", "Alpha Co"), all = await ask("GET", "/dash/live", "owner", "Alpha Co");
+    const w = JSON.parse(win.text), a = JSON.parse(all.text);
+    if (!w.from || !w.live?.some((r: { h: number }) => r.h === 2.72) || w.live.some((r: { h: number }) => r.h === 2.71)) fail(`The 30-second check (win=1) didn't send just the recent typed time: ${win.text.slice(0, 160)}`);
+    if (a.from || !a.live?.some((r: { h: number }) => r.h === 2.71)) fail("Without win=1 the live check no longer sends every typed line (older pages need it)");
+    const plan = (sql: string) => (db.prepare("EXPLAIN QUERY PLAN " + sql).all() as { detail: string }[]).map((r) => r.detail).join("; ");
+    for (const [sql, idx] of [["SELECT 1 FROM time_entries WHERE ticket_id = 5", "idx_time_entries_ticket"], ["SELECT id FROM deleted_entries WHERE entry_id = 5", "idx_deleted_entries_entry"],
+      ["SELECT id FROM deleted_entries WHERE deleted_at >= '2026-11-01' AND deleted_at < '2026-11-03'", "idx_deleted_entries_at"], ["SELECT COUNT(*) FROM time_entries WHERE edit_review = 'pending'", "idx_time_entries_review"]])
+      if (!plan(sql).includes(idx)) fail(`The database doesn't use ${idx} for: ${sql} (${plan(sql)})`);
+  }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);
   const jobAfter = (await import("../src/db")).db.prepare("SELECT description FROM jobs WHERE id = ?").get(ids.jA1) as { description: string };

@@ -233,6 +233,9 @@ the technical background for working on the code.
   fallback (full access = Architect) applies only before anyone was ever made the Architect. Inside OQs, Jobs and Employees are view only.
 - Sign-in answers (check-up, 2026-11-17): a made-up username and a wrong password get the same words and the same bcrypt time; 30 wrong
   passwords in 15 minutes from one address (the last X-Forwarded-For entry, Caddy's) make that address wait (routes/auth.ts `ipBlocked`).
+- Speed (check-up, 2026-11-17): the time history starts at `archiveBefore()` (dash.ts: the first of the month 15 months back, never before
+  2026-01-01; part of the cached copy's `tv`); the page's 30-second check asks `/dash/live?win=1` and gets only the last 6 weeks of typed time
+  (`from`), keeping the older lines it has; Needs your attention reuses a week's numbers 20 s (`weekDataSoon`, forgotten on every save, like Payroll).
 - "Today" on the server is `centralToday()` (shared.ts), never the UTC ISO date, a fixed hour shift or SQLite date('now') (the check-up, 2026-11-17;
   test/rules.test.ts fails on them). Background jobs: an unhandled promise rejection is logged, not fatal (index.ts); the mail checker
   listens for connection errors and stars an email it can't read instead of stopping (agent/mail.ts).

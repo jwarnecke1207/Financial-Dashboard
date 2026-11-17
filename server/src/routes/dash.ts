@@ -14,7 +14,7 @@ import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
 import { canInvoice, invoiceUsers } from "./invoices";
 import { canModels } from "./models";
 import { roleNotify, setRoleNotify } from "./attention";
-import { HttpError, centralToday } from "../shared";
+import { HttpError, centralToday, addDays } from "../shared";
 import { ticketPdf } from "../ticketPdf";
 import { entrySnap, logEntryChanges } from "../entryChanges";
 import { addDocRoutes } from "../docFiles";
@@ -32,7 +32,9 @@ import { forgetReach } from "../access";
 */
 export const dashRouter = Router();
 
-const ARCHIVE_BEFORE = "2026-01-01";
+/* Time older than this is the archive (the page loads it only when asked): the first of the month 15 months back, never before
+   2026-01-01 (the check-up, 2026-11-17: it was fixed at 2026-01-01, so every first load would carry more years of time as they pass). */
+const archiveBefore = () => { const [y, m] = centralToday().split("-").map(Number), k = y * 12 + (m - 1) - 15, d = `${Math.floor(k / 12)}-${String((k % 12) + 1).padStart(2, "0")}-01`; return d > "2026-01-01" ? d : "2026-01-01"; };
 const ticketRequired = ["workType", "foreman", "supervisor", "address", "projectNo", "fccName", "third"];
 
 type Kind = "admin" | "super" | "employee";
@@ -134,9 +136,10 @@ const equipmentNamesFor = (ids: number[]) => {
   return m;
 };
 
-function liveEntries(c: Ctx, companyId: number | null, jobIds: Set<number> | null, keep: (jid: number, uid: number) => boolean = () => true) {
+function liveEntries(c: Ctx, companyId: number | null, jobIds: Set<number> | null, keep: (jid: number, uid: number) => boolean = () => true, from = "") {
   const where: string[] = ["te.source IS NULL"];
-  const params: Record<string, number> = {};
+  const params: Record<string, number | string> = {};
+  if (from) { where.push("te.date >= @from"); params.from = from; } // only the recent weeks (the 30-second check, /live)
   if (c.kind === "employee") { where.push("(te.user_id = @me OR te.created_by = @me)"); params.me = c.id; }
   else if (companyId != null) { where.push("COALESCE(j.subsidiary_id, u.subsidiary_id) = @cid"); params.cid = companyId; }
   const rows = db.prepare(
@@ -185,7 +188,7 @@ dashRouter.get("/me", wrap((req) => {
     scope: c.kind === "super" ? { company: own[0]?.name ?? null, codes: c.codes ? [...c.codes] : [] } : null,
     company: c.w.full ? null : (list.find((x) => x.id === c.scopeCompany) ?? list.find((x) => x.id === c.w.subsidiaryId) ?? list[0])?.name ?? null, // (their own company before the first one alphabetically)
     multi: !c.w.full && list.length > 1, // more than one company: the Choose a company screen with just theirs (one company: straight in)
-    equipment, archiveBefore: ARCHIVE_BEFORE,
+    equipment, archiveBefore: archiveBefore(),
   };
 }));
 
@@ -207,7 +210,7 @@ dashRouter.get("/data", wrap((req) => {
   const timeOk = (jid: number, uid: number) => !ts || ts.codes.has(codeOf.get(jid) || "") || ts.people.has(uid); // DRL: its areas' jobs and its people
   /* the page's own copy of the time history is still right (same version, same login, same company and reach): don't send it again
      (the owner, 2026-11-13: faster on phones). Not for a login held to some people's time (ts): its notes follow the live time. */
-  const tv = !light && !ts ? crypto.createHash("sha1").update([histRev(), c.id, companyId ?? "all", archive ? 1 : 0, c.kind, can(c.w, "history", "edit") ? 1 : 0, jobs.map((j) => j.id).join(",")].join("|")).digest("hex").slice(0, 20) : "";
+  const tv = !light && !ts ? crypto.createHash("sha1").update([histRev(), archiveBefore(), c.id, companyId ?? "all", archive ? 1 : 0, c.kind, can(c.w, "history", "edit") ? 1 : 0, jobs.map((j) => j.id).join(",")].join("|")).digest("hex").slice(0, 20) : "";
   const keep = !!tv && req.query.tv === tv;
   const users = db.prepare(
     `SELECT u.id, u.name, u.username, u.active, u.rank, u.role, u.start_date AS start, u.external_id AS ext, u.areas, u.dismissed_at AS dis, u.salaried AS sal, u.isn, s.name AS comp FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id
@@ -221,7 +224,7 @@ dashRouter.get("/data", wrap((req) => {
        FROM time_entries te JOIN users us ON us.id = te.user_id JOIN jobs jb ON jb.id = te.job_id
        WHERE te.source = 'import' AND (@arch = 1 OR te.date >= @before) AND (@cid IS NULL OR COALESCE(jb.subsidiary_id, us.subsidiary_id) = @cid)
        ORDER BY te.date`
-    ).all({ arch: archive ? 1 : 0, before: ARCHIVE_BEFORE, cid: companyId }) as unknown as { date: string; u: number; j: number; rank: string | null; s: string; f: string; h: number; id: number; eb: string | null }[];
+    ).all({ arch: archive ? 1 : 0, before: archiveBefore(), cid: companyId }) as unknown as { date: string; u: number; j: number; rank: string | null; s: string; f: string; h: number; id: number; eb: string | null }[];
     // admins also get the entry id (the 8th value) so imported rows can be deleted; the 9th is who typed the time in
     time = rows.filter((r) => jobIds.has(r.j) && timeOk(r.j, r.u)).map((r) => [r.date, r.u, r.j, r.rank || "", mins(r.s), mins(r.f), r.h, c.kind === "admin" && can(c.w, "history", "edit") ? r.id : 0, r.eb || ""]);
   }
@@ -229,8 +232,8 @@ dashRouter.get("/data", wrap((req) => {
   // job notes that came with imported time files, and the first day imported notes were on record (imported entries from then on are expected to have notes)
   let notes: unknown[] = [];
   if (c.kind !== "employee" && !light && !keep) {
-    const nr = db.prepare("SELECT n.id, n.job_id AS j, n.date, n.week_of AS wk, n.start_time AS s, n.end_time AS f, n.notes AS t, n.created_by AS cb FROM entry_notes n WHERE (@arch = 1 OR n.date >= @before)")
-      .all({ arch: archive ? 1 : 0, before: ARCHIVE_BEFORE }) as unknown as { id: number; j: number; date: string; wk: string | null; s: string | null; f: string | null; t: string; cb: string | null }[];
+    const nr = db.prepare("SELECT n.id, n.job_id AS j, n.date, n.week_of AS wk, n.start_time AS s, n.end_time AS f, n.notes AS t, n.created_by AS cb FROM entry_notes n LEFT JOIN jobs jb ON jb.id = n.job_id WHERE (@arch = 1 OR n.date >= @before) AND (@cid IS NULL OR jb.subsidiary_id IS NULL OR jb.subsidiary_id = @cid)")
+      .all({ arch: archive ? 1 : 0, before: archiveBefore(), cid: companyId }) as unknown as { id: number; j: number; date: string; wk: string | null; s: string | null; f: string | null; t: string; cb: string | null }[];
     notes = nr.filter((n) => jobIds.has(n.j)).map((n) => [n.id, n.j, n.date, n.wk || "", n.s != null ? mins(n.s) : null, n.f != null ? mins(n.f) : null, n.t, n.cb || ""]);
   }
   const ns = db.prepare("SELECT MIN(date) AS d FROM entry_notes").get() as { d: string | null };
@@ -266,12 +269,12 @@ dashRouter.get("/data", wrap((req) => {
   let marks: unknown[] = [];
   if (c.kind !== "employee" && !light && !keep) {
     const ids = ts ? new Set([...ts.people, ...referenced]) : new Set(users.map((u) => u.id)); // DRL: the 0s of its own people and of anyone whose time it sees
-    marks = (db.prepare("SELECT user_id AS u, date, reason, created_by AS by FROM day_marks WHERE (@arch = 1 OR date >= @before)").all({ arch: archive ? 1 : 0, before: ARCHIVE_BEFORE }) as unknown as { u: number; date: string; reason: string; by: string | null }[])
+    marks = (db.prepare("SELECT user_id AS u, date, reason, created_by AS by FROM day_marks WHERE (@arch = 1 OR date >= @before)").all({ arch: archive ? 1 : 0, before: archiveBefore() }) as unknown as { u: number; date: string; reason: string; by: string | null }[])
       .filter((m) => ids.has(m.u)).map((m) => [m.u, m.date, m.reason, m.by || ""]);
   }
 
   return {
-    archiveBefore: ARCHIVE_BEFORE, liveRev: rev,
+    archiveBefore: archiveBefore(), liveRev: rev,
     emps: users.map((u) => [u.id, u.name, u.comp || "", u.active ? 0 : 1, u.rank || "", c.w.full ? u.username : "", u.start || "", u.ext || "", c.w.full && u.role === "admin" ? 1 : 0, u.areas || "", u.dis || "", u.sal ? 1 : 0, u.isn || ""]),
     // created: the real date from the jobs file (opened), and the day the dashboard got the job unless it came in with a whole list at once
     // (a day 200+ jobs were added is a list load, not when those jobs were made)
@@ -288,7 +291,10 @@ dashRouter.get("/live", wrap((req) => {
   const companyId = companyFilter(c, req.query.company);
   const vj = visibleJobs(c, companyId), jobIds = new Set(vj.map((j) => j.id)), codeOf = new Map(vj.map((j) => [j.id, custCode(j.job_number, j.cust)]));
   const ts = c.time;
-  return { v, live: liveEntries(c, companyId, jobIds, (jid, uid) => !ts || ts.codes.has(codeOf.get(jid) || "") || ts.people.has(uid)) };
+  /* win=1 (the page from 2026-11-17 on): only the last 6 weeks of typed time; the page keeps the older lines it already has (the check-up:
+     every save made every open page download every typed line ever, every 30 seconds). A full reload still sends them all. */
+  const from = req.query.win === "1" ? addDays(centralToday(), -42) : "";
+  return { v, from: from || undefined, live: liveEntries(c, companyId, jobIds, (jid, uid) => !ts || ts.codes.has(codeOf.get(jid) || "") || ts.people.has(uid), from) };
 }));
 
 // ---------- time entries ----------

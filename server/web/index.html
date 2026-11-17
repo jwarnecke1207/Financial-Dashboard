@@ -643,13 +643,16 @@ async function loadData() {
 }
 async function reloadLive() {
   if (!S.chosen || !S.hist) return;
-  const q = new URLSearchParams(); if (S.company) q.set('company', S.company); if (S.liveRev) q.set('v', S.liveRev);
+  const q = new URLSearchParams(); if (S.company) q.set('company', S.company); if (S.liveRev) q.set('v', S.liveRev); q.set('win', '1');
   const d = await api('/dash/live?' + q);
   /* no time changed anywhere: nothing to rebuild (efficiency audit, 2026-11-10). The page is still redrawn every 5 minutes so tiles fed by
      other things (permits, requests, bids) stay current. */
   if (d.same) { if (Date.now() - (S.liveDrawn || 0) > 300000) { S.liveDrawn = Date.now(); S.view?.update?.(); } return; }
   S.liveRev = d.v || null; S.liveDrawn = Date.now();
-  S.dbTime = d.live || []; rebuild(); S.view?.update?.();
+  /* d.from: the server sent only the lines from that day on; the older ones the page has stay (the check-up, 2026-11-17) */
+  if (d.from) { const fresh = d.live || [], ids = new Set(fresh.map(r => r.id)); S.dbTime = [...(S.dbTime || []).filter(r => r.date < d.from && !ids.has(r.id)), ...fresh]; }
+  else S.dbTime = d.live || [];
+  rebuild(); S.view?.update?.();
   const dr = $('#drawer'); if (dr && !dr.contains(document.activeElement) && dr._redraw) dr._redraw();
 }
 /* Saving a file the page made or downloaded: one helper (efficiency audit, 2026-11-10; the same lines were copied into ~25 places). */
@@ -4576,7 +4579,7 @@ document.addEventListener('change', e => {
   try { if (P) P.update(); else if (S.view) go(S.view.id, true); } catch { /* the next draw uses it */ }
   toast(NAME_BY === 'last' ? 'Names sort by last name' : 'Names sort by first name');
 });
-const archBox = () => `<label class="archive"><input type="checkbox" class="arch-cb" ${S.useArchive ? 'checked' : ''}> Include archive (entries before ${esc(S.archiveBefore.slice(0, 4))} and dismissed employees)</label>`;
+const archBox = () => `<label class="archive"><input type="checkbox" class="arch-cb" ${S.useArchive ? 'checked' : ''}> Include archive (entries before ${fmtD(S.archiveBefore)} and dismissed employees)</label>`;
 async function setArchive(on) {
   S.useArchive = on; lsSet('bobcat-archive', on);
   document.querySelectorAll('.arch-cb').forEach(c => c.checked = on);

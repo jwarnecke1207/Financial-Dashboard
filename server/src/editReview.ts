@@ -18,6 +18,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS entry_edit_reviews (
   before TEXT, after TEXT
 )`);
 for (const c of ["edit_review TEXT", "edit_review_by TEXT", "edit_review_at TEXT", "review_base TEXT"]) { try { db.exec(`ALTER TABLE time_entries ADD COLUMN ${c}`); } catch { /* there already */ } }
+// the lines waiting for payroll, counted on every Needs-your-attention load: only reviewed lines are in it (the check-up, 2026-11-17)
+db.exec("CREATE INDEX IF NOT EXISTS idx_time_entries_review ON time_entries(edit_review, edited_at) WHERE edit_review IS NOT NULL");
 
 /** the person doing payroll: change access to Payroll, every company */
 export const reviewsPay = (w: Who | null | undefined) => !!w && can(w, "payroll", "edit") && unlimited(w);

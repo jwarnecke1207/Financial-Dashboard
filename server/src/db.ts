@@ -923,6 +923,13 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_time_entries_job_date ON time_entries(job_id, date);
   CREATE INDEX IF NOT EXISTS idx_time_entries_user_date ON time_entries(user_id, date);
 `);
+/* Look-ups that read the whole table every time (the check-up, 2026-11-17): time by field ticket (Download reports, ticket access) and the
+   kept copies of deleted time by entry and by day (undoing an import, the duplicate-time finder, Time changes). */
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_time_entries_ticket ON time_entries(ticket_id) WHERE ticket_id IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS idx_deleted_entries_entry ON deleted_entries(entry_id);
+  CREATE INDEX IF NOT EXISTS idx_deleted_entries_at ON deleted_entries(deleted_at);
+`);
 
 /* The live-time version: a number that goes up whenever time entered on the dashboard changes (an entry, its equipment, or a job or
    person that decides who sees it). Open pages check it every 30 seconds and download the time again only when it moved

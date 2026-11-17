@@ -1,6 +1,6 @@
 import express, { Router, Request } from "express";
 import crypto from "crypto";
-import { db, jobArea } from "../db";
+import { db, jobArea, liveRev, histRev } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who, splitAreas, seesMoney } from "../access";
 import { lineupAreas } from "./lineup";
 import { payFor } from "./payroll";
@@ -148,10 +148,20 @@ function withLines(cur: ReturnType<typeof areaWeek>, wd: ReturnType<typeof weekD
 }
 export const areasWithTime = (week: string) => { const tb = payTabber(); return [...new Set((db.prepare("SELECT DISTINCT te.user_id AS uid, j.job_number AS jn FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.date BETWEEN ? AND ?").all(week, addDays(week, 6)) as unknown as { uid: number; jn: string }[]).map((r) => tb.forId(r.uid, jobArea(r.jn), week)))].sort(); };
 
+/* The same week read again and again by Needs your attention (every Home load, and every approver in turn for phone notifications):
+   reused for 20 seconds while no time, 0 or person changed, and forgotten on every save (index.ts), like Payroll (the check-up, 2026-11-17). */
+const weekCache = new Map<string, { at: number; wd: ReturnType<typeof weekData> }>();
+export const forgetWeeks = () => weekCache.clear();
+const weekDataSoon = (week: string) => {
+  const k = `${week}|${liveRev()}|${histRev()}`, hit = weekCache.get(k);
+  if (hit && Date.now() - hit.at < 20e3) return hit.wd;
+  if (weekCache.size > 20) weekCache.clear();
+  const wd = weekData(week); weekCache.set(k, { at: Date.now(), wd }); return wd;
+};
 /** Last week's areas for this login (its own areas, or every area with time): which aren't approved yet and how many days are missing.
     For Home's "Needs your attention" (2026-11-11). */
 export function approvalNeeds(w: Who) {
-  const week = monday(addDays(today(), -7)), A = areasFor(w), wd = weekData(week);
+  const week = monday(addDays(today(), -7)), A = areasFor(w), wd = weekDataSoon(week);
   const list = (A ? [...A] : areasWithTime(week)).sort().map((a) => { const x = areaWeek(a, week, wd), ap = approvalOf(a, week, x.fp, wd); return { area: a, people: x.rows.length, hours: x.hours, missing: x.missing, approved: !!ap?.valid, changed: !!ap && !ap.valid }; })
     .filter((x) => x.people || x.hours);
   const open = list.filter((x) => !x.approved);

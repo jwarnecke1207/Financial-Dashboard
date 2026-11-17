@@ -32,7 +32,7 @@ import { startPayrollChecker } from "./payrollCheck";
 import { notifyRouter } from "./routes/notify";
 import { startAttentionPush } from "./routes/attention";
 import { addSelfCheck, whenPrimary } from "./primary";
-import { approvalRouter, marksRouter } from "./routes/approval";
+import { approvalRouter, marksRouter, forgetWeeks } from "./routes/approval";
 import { backupRouter } from "./routes/backup";
 import { reportExportRouter } from "./routes/reportExport";
 import { timeChangesRouter } from "./entryChanges";
@@ -79,7 +79,7 @@ app.use(compression());
 const jsonBody = express.json({ limit: "10mb" }); // a JSA with its drawn signatures runs to a few hundred KB
 app.use((req, res, next) => (req.path === "/dash/bids/read" ? next() : jsonBody(req, res, next))); // a bid packet to read can be bigger: bids.ts reads its own body (45 MB)
 // a payroll build is reused for a few seconds (payroll.ts); any change anywhere (every request that isn't a read) throws them away
-app.use((req, _res, next) => { if (req.method !== "GET" && req.method !== "HEAD") forgetPayroll(); next(); });
+app.use((req, _res, next) => { if (req.method !== "GET" && req.method !== "HEAD") { forgetPayroll(); forgetWeeks(); } next(); });
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
 addSelfCheck(app); // "am I the real server?" (primary.ts)
