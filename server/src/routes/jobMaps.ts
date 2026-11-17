@@ -9,6 +9,8 @@ import { addDocRoutes, DocError } from "../docFiles";
 import { logAccess } from "../accessLog";
 import { mapsOn, jobPoints, jobPlace, lookUpJob, tilePass } from "../maps";
 import { ownBoreLogsOnly } from "./boreLogs";
+import { HttpError } from "../shared";
+import { readHand, placeHand, HandRead, HandItem } from "../asbuiltRead";
 
 /*
   Job maps (the user asked 2026-11-06: "We do large projects where drawing on top of a map would be very useful. Along with drawing the route
@@ -302,7 +304,7 @@ const wdrWho = (req: Request) => {
 };
 const asyncHandle = (fn: (req: Request) => Promise<unknown>) => (req: Request, res: any) => {
   fn(req).then((r) => res.json(r)).catch((e) => {
-    if (e instanceof DocError) return res.status(e.status).json({ error: e.message });
+    if (e instanceof DocError || e instanceof HttpError) return res.status(e.status).json({ error: e.message });
     if (e instanceof Error && /WDR|PDF|Invalid|password/i.test(e.message)) return res.status(400).json({ error: /WDR/.test(e.message) ? e.message : "That file couldn't be read as a PDF" });
     console.error(e); res.status(500).json({ error: "Server error" });
   });
@@ -352,6 +354,72 @@ jobMapsRouter.post("/wdr/draw", express.raw({ type: () => true, limit: "60mb" })
     db.prepare("INSERT INTO job_map_files (item_id, name, stored, size, uploaded_by) VALUES (?, ?, ?, ?, ?)").run(holder, name, stored, buf.length, by);
     db.exec("COMMIT");
     return { ok: true, lines: lines.length, events: p.items.length - lines.length, replaced, skipped: p.skipped };
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+}));
+
+/* ---- hand-drawn as-builts (the owner, 2026-11-17: "build option 2"; asbuiltRead.ts): a PDF that isn't a WDR export is read by Claude,
+   shown first (what it read, where it goes, the jobs it looks like), then drawn on the job picked. Drawing the same file again on that job
+   replaces what it drew before; hand drawing and WDR drawings stay. ---- */
+function handMatches(r: HandRead, who: Who) {
+  const core = normAddr(r.street).trim().split(" ").filter((t) => t && !GENERIC.has(t)), town = normAddr(r.town).trim(); if (!core.length) return [];
+  const houses = [...new Set(r.points.map((p) => p.house.trim().toLowerCase()).filter((h) => /^\d+[a-z]?$/.test(h)))];
+  const ref = (x: unknown) => String(x || "").replace(/\s+/g, "").toUpperCase(), refs = [r.co_no, r.project_no].map(ref).filter(Boolean);
+  const jobs = db.prepare("SELECT id, job_number, description, contract, afe, status, closed_at FROM jobs").all() as { id: number; job_number: string; description: string; contract: string | null; afe: string | null; status: string | null; closed_at: string | null }[];
+  const out: { id: number; job_number: string; description: string; score: number; why: string; closed: boolean }[] = [];
+  for (const j of jobs) {
+    const d = normAddr(j.description); if (!core.every((t) => d.includes(` ${t} `))) continue;
+    let score = 1, why = "street";
+    if (houses.some((h) => d.includes(` ${h} `))) { score = 3; why = "service address"; }
+    if (town && d.includes(` ${town} `)) score += 1;
+    if (refs.length && [j.contract, j.afe].map(ref).some((x) => x && refs.includes(x))) { score += 2; why += " and construction order"; }
+    if (!jobAllowed(who, j.id)) continue;
+    out.push({ id: j.id, job_number: j.job_number, description: j.description, score, why, closed: !!j.closed_at || j.status === "closed" });
+  }
+  return out.sort((a, b) => b.score - a.score || Number(a.closed) - Number(b.closed)).slice(0, 6);
+}
+const handSrc = (key: string) => `asbuilt:hand:${key}`;
+/** read a hand-drawn as-built: what it holds, where it would go, and the jobs it looks like (nothing is drawn) */
+jobMapsRouter.post("/asbuilt/read", express.raw({ type: () => true, limit: "60mb" }), asyncHandle(async (req) => {
+  const who = wdrWho(req), { key, read } = await readHand(pdfBody(req));
+  if (!read.is_asbuilt) throw new DocError(422, "That doesn't look like an as-built drawing.");
+  let plan: Awaited<ReturnType<typeof placeHand>> | null = null, placeErr = "";
+  try { plan = await placeHand(read); } catch (e) { if (e instanceof HttpError) placeErr = e.message; else throw e; }
+  const done = (db.prepare("SELECT DISTINCT j.job_number AS n FROM job_map_items i JOIN jobs j ON j.id = i.job_id WHERE i.src = ? AND i.removed_at IS NULL").all(handSrc(key)) as { n: string }[]).map((d) => d.n);
+  const n = (f: (x: HandItem) => boolean) => (plan ? plan.items.filter(f).length : 0);
+  return { hand: true, title: read.title, street: read.street, town: read.town, co: read.co_no, project: read.project_no, ends: [read.start_cross, read.end_cross].filter(Boolean),
+    draws: { pipes: n((x) => x.kind === "line" && x.type === "pipe"), bores: n((x) => x.kind === "line" && x.type === "bore"), services: n((x) => x.kind === "event" && /^Service tee/.test(x.label)),
+      fittings: n((x) => x.kind === "event" && ["fitting", "valve", "tiein", "weld"].includes(x.type) && !/^Service tee/.test(x.label)), old: n((x) => x.type === "other") },
+    how: plan?.how || "", warn: plan?.warn || [], placeErr, skipped: plan?.skipped || [], unsure: read.unsure, already: done, matches: handMatches(read, who) };
+}));
+/** draw a hand-drawn as-built on a job (?job=<job id>&name=<file name>); the read is reused (no second charge) */
+jobMapsRouter.post("/asbuilt/draw", express.raw({ type: () => true, limit: "60mb" }), asyncHandle(async (req) => {
+  const jobId = Number(req.query.job); if (!Number.isInteger(jobId) || jobId <= 0) throw new DocError(400, "Pick the job");
+  const w0 = who(req, jobId, true, true), buf = pdfBody(req);
+  if (!db.prepare("SELECT 1 AS x FROM jobs WHERE id = ?").get(jobId)) throw new DocError(404, "Job not found");
+  const { key, read } = await readHand(buf), p = await placeHand(read), src = handSrc(key);
+  if (!p.items.length) throw new DocError(400, "Nothing on that drawing could be placed");
+  const by = `${w0.name} (as-built drawing)`, ids = new Map<string, number>(), lines = p.items.filter((x) => x.kind === "line");
+  db.exec("BEGIN");
+  try {
+    const replaced = Number(db.prepare("UPDATE job_map_items SET removed_at = datetime('now'), removed_by = 'Replaced by a newer load of the same as-built', removed_with = NULL WHERE job_id = ? AND src = ? AND removed_at IS NULL").run(jobId, src).changes);
+    const ins = db.prepare("INSERT INTO job_map_items (job_id, kind, type, coords, label, event_date, note, details, line_id, src, src_ref, created_by, created_by_id) VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)");
+    for (const x of [...lines, ...p.items.filter((x) => x.kind === "event")]) {
+      let line: number | null = x.line ? ids.get(x.line) ?? null : null;
+      if (x.kind === "event" && line == null) { // a fitting sits on the main it's on (within 30 ft)
+        let best: { tmp: string; dist: number } | null = null;
+        for (const l of lines) { if (l.type === "other") continue; const h = nearOn(x.coords as number[], l.coords as number[][]); if (h && (!best || h.dist < best.dist)) best = { tmp: l.tmp, dist: h.dist }; }
+        if (best && best.dist <= 30) line = ids.get(best.tmp) ?? null;
+      }
+      const r = ins.run(jobId, x.kind, x.type, JSON.stringify(x.coords), x.label || null, x.note || null, JSON.stringify(x.details), line, src, x.tmp, by, w0.id);
+      ids.set(x.tmp, Number(r.lastInsertRowid));
+    }
+    // the drawing itself goes with the first line
+    const holder = ids.get((lines[0] || p.items[0]).tmp)!, stored = crypto.randomUUID(), dir = path.join(dataDir, "job-map-files", String(holder));
+    fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, stored), buf);
+    const name = (String(req.query.name || "").replace(/[\\/\u0000-\u001f]/g, " ").trim() || `As-built ${read.street || ""}.pdf`).slice(0, 150);
+    db.prepare("INSERT INTO job_map_files (item_id, name, stored, size, uploaded_by) VALUES (?, ?, ?, ?, ?)").run(holder, name, stored, buf.length, by);
+    db.exec("COMMIT");
+    return { ok: true, lines: lines.length, events: p.items.length - lines.length, replaced, skipped: p.skipped, warn: p.warn };
   } catch (e) { db.exec("ROLLBACK"); throw e; }
 }));
 

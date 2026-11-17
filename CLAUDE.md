@@ -33,7 +33,10 @@ the technical background for working on the code.
   `boreLogs.ts`: `fileBoreLog(id, by)` keeps one PDF per bore log in its job's `job_files` (`bore_log_id`, category "Bore log";
   form + photos + scanned PDF pages via pdf-lib), called after every save/status/document change (`addDocRoutes` `after`).
   `src/wdr.ts` reads exported Atmos WDR as-built PDFs (pdf-parse with a spacing-aware pagerender); `/dash/job-map/wdr/read`
-  and `/wdr/draw` match and draw them (`wdrPlan`, `wdrMatches`); front end `wdrDrawer()`.
+  and `/wdr/draw` match and draw them (`wdrPlan`, `wdrMatches`); front end `wdrDrawer()`. Hand-drawn (scanned) as-builts (owner, 2026-11-17): a PDF that isn't a WDR export goes to `/asbuilt/read` and `/asbuilt/draw`
+  (`src/asbuiltRead.ts`: Claude Opus 5.5 reads street, cross streets, stations, mains, bores, services, fittings, old main; `placeHand` lays them
+  along the street between the cross streets with Azure Maps, else two houses with stations; about 10-30 cents a read, kept 2 h by file hash so
+  Draw doesn't pay again; src `asbuilt:hand:<hash>`).
 - `server/src/permitCo.ts` — permits per company: SQL functions `in_co(subsidiary_id)` / `cur_co()`; every permits query
   must use `in_co(subsidiary_id)` and inserts set `subsidiary_id`.
   Compare with the workbook (owner, 2026-11-16): `POST /dash/permits/compare`, any login with the Permits page, read only, held to its areas

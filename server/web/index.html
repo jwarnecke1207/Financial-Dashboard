@@ -3310,15 +3310,17 @@ function wdrDrawer(fixed) {
   const rows = []; let busy = false;
   const jobOpts = `<datalist id="wdr-jobs">${[...S.JOBS.values()].filter(j => j.dbId).slice(0, 4000).map(j => `<option value="${esc(j.id)}">${esc(j.desc || '')}</option>`).join('')}</datalist>`;
   const dr = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Load as-built reports</h3><div class="mute small">The WDR reports exported as PDFs. Each one is matched to its job by the service address in it, then its bore path, pipe, fittings and welds are drawn on that job's map from the report's GPS.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
-    <label class="btn" style="margin:14px 0 4px;display:inline-flex">＋ Choose WDR PDFs<input type="file" id="wdr-f" multiple accept=".pdf,application/pdf" hidden></label>
-    <div class="small mute">Pick as many as you like. Loading a report again (an updated export) replaces what it drew before; anything drawn by hand stays.</div>
+    <label class="btn" style="margin:14px 0 4px;display:inline-flex">＋ Choose as-built PDFs<input type="file" id="wdr-f" multiple accept=".pdf,application/pdf" hidden></label>
+    <div class="small mute">Pick as many as you like. Loading a report again (an updated export) replaces what it drew before; anything drawn by hand stays.
+      <b>Hand-drawn as-builts</b> (scans) are read too: Claude reads the stations, bores, services and fittings and they're laid along the street between its cross streets. That takes about a minute and costs a little each (about 10-30 cents); check where it landed after.</div>
     <div id="wdr-rows" style="margin-top:14px;display:flex;flex-direction:column;gap:10px"></div>${jobOpts}
     <div id="wdr-go" style="margin-top:14px"></div>`);
   const jobBy = num => S.JOBS.get(num);
   const draw = () => {
     $('#wdr-rows', dr).innerHTML = rows.map((r, i) => {
       if (r.err) return `<div class="card" style="padding:10px 12px"><b>${esc(r.file.name)}</b><div class="small" style="color:var(--bad,#c0392b)">${esc(r.err)}</div></div>`;
-      if (!r.info) return `<div class="card" style="padding:10px 12px"><b>${esc(r.file.name)}</b><div class="small mute">Reading…</div></div>`;
+      if (!r.info) return `<div class="card" style="padding:10px 12px"><b>${esc(r.file.name)}</b><div class="small mute">${r.hand ? 'Not a WDR export: reading it as a hand-drawn as-built (about a minute)…' : 'Reading…'}</div></div>`;
+      if (r.info.hand) return handCard(r, i);
       const d = r.info, w = d.draws, what = [w.bores && `${w.bores} bore${w.bores > 1 ? 's' : ''}`, w.pipes && `${w.pipes} pipe${w.pipes > 1 ? 's' : ''}`, w.casing && `${w.casing} casing`, w.fittings && `${w.fittings} fitting${w.fittings > 1 ? 's' : ''}`, w.welds && `${w.welds} weld${w.welds > 1 ? 's' : ''}`].filter(Boolean).join(', ') || 'nothing with GPS';
       const opts = d.matches.map(m => `<option value="${esc(m.job_number)}"${r.job === m.job_number ? ' selected' : ''}>${esc(m.job_number)} · ${esc(m.description)}${m.closed ? ' (closed)' : ''}</option>`).join('');
       const other = r.job && !d.matches.some(m => m.job_number === r.job);
@@ -3337,14 +3339,32 @@ function wdrDrawer(fixed) {
     $('#wdr-go', dr).innerHTML = rows.length ? `<button class="btn pri" id="wdr-draw"${todo && !busy ? '' : ' disabled'}>${busy ? 'Drawing…' : `Draw ${todo || ''} on the job map${todo === 1 ? '' : 's'}`}</button>` : '';
     if ($('#wdr-draw', dr)) $('#wdr-draw', dr).onclick = go;
   };
+  /* a hand-drawn as-built (the owner, 2026-11-17: "build option 2"): read by Claude, placed along the street; shown before it's drawn */
+  const handCard = (r, i) => {
+    const d = r.info, w = d.draws, what = [w.pipes && `${w.pipes} main${w.pipes > 1 ? 's' : ''}`, w.bores && `${w.bores} bore${w.bores > 1 ? 's' : ''}`, w.services && `${w.services} service tee${w.services > 1 ? 's' : ''}`, w.fittings && `${w.fittings} fitting${w.fittings > 1 ? 's' : ''}`, w.old && 'the old main'].filter(Boolean).join(', ') || 'nothing it can place';
+    const opts = d.matches.map(m => `<option value="${esc(m.job_number)}"${r.job === m.job_number ? ' selected' : ''}>${esc(m.job_number)} · ${esc(m.description)}${m.closed ? ' (closed)' : ''}</option>`).join('');
+    const other = r.job && !d.matches.some(m => m.job_number === r.job);
+    return `<div class="card" style="padding:10px 12px" data-wr="${i}"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>Hand-drawn as-built · ${esc(d.street || d.title || r.file.name)}${d.town ? ', ' + esc(d.town) : ''}</b><span class="small mute">${[d.co && 'CO ' + d.co, d.project && 'project ' + d.project].filter(Boolean).map(esc).join(' · ')}</span></div>
+      <div class="small mute">${esc(r.file.name)}${d.ends.length ? ` · between ${esc(d.ends.join(' and '))}` : ''}</div>
+      ${d.placeErr ? `<div class="small" style="margin-top:4px;color:var(--bad,#c0392b)">${esc(d.placeErr)}</div>` : `<div class="small" style="margin-top:4px">Draws: ${esc(what)}${d.how ? ` <span class="mute">· ${esc(d.how)}</span>` : ''}</div>`}
+      ${d.warn.map(x => `<div class="small" style="margin-top:4px;color:var(--warn)">${esc(x)}</div>`).join('')}
+      ${d.unsure.length ? `<details class="small" style="margin-top:4px"><summary>Hard to read (${d.unsure.length})</summary>${d.unsure.map(x => `<div>· ${esc(x)}</div>`).join('')}</details>` : ''}
+      ${d.skipped.length ? `<div class="small mute" style="margin-top:4px">Not drawn: ${esc(d.skipped.join('; '))}</div>` : ''}
+      ${d.already.length ? `<div class="small" style="margin-top:4px;color:var(--warn)">Already drawn on ${esc(d.already.join(', '))}: drawing it there again replaces it.</div>` : ''}
+      ${d.placeErr ? '' : r.done ? `<div class="small" style="margin-top:6px;color:var(--good)">✓ ${esc(r.done)} <a href="#" class="btn sm" data-wopen="${esc(r.job)}">Open the job</a></div>` : `<div class="row" style="margin-top:8px;align-items:end">
+        <label class="f" style="flex:3 1 260px">Job<select data-wjob="${i}"><option value="">${d.matches.length ? 'Don\'t draw this one' : 'No job matched: pick one →'}</option>${opts}${other ? `<option value="${esc(r.job)}" selected>${esc(r.job)} · ${esc(jobBy(r.job)?.desc || '')}</option>` : ''}</select></label>
+        <label class="f" style="flex:2 1 160px">Or type a job #<input data-wtype="${i}" list="wdr-jobs" placeholder="01-D01-00042"></label></div>
+        ${!d.matches.length ? '<div class="small mute">No job has this street in its description.</div>' : ''}${fixed && r.job !== fixed.id ? `<div class="small" style="color:var(--warn)">This drawing doesn't look like it's for ${esc(fixed.id)}.</div>` : ''}`}
+      ${r.fail ? `<div class="small" style="color:var(--bad,#c0392b)">${esc(r.fail)}</div>` : ''}</div>`;
+  };
   const go = async () => {
     busy = true; draw();
     for (const r of rows.filter(x => x.info && x.job && !x.done)) {
       const j = jobBy(r.job); if (!j?.dbId) { r.fail = 'That job number isn\'t in the list'; continue; }
       try {
-        const res = await fetch(`/dash/job-map/wdr/draw?job=${j.dbId}&name=${encodeURIComponent(r.file.name)}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/pdf', 'X-Bobcat-Company': S.company || '' }, body: r.file });
+        const res = await fetch(`/dash/job-map/${r.info.hand ? 'asbuilt' : 'wdr'}/draw?job=${j.dbId}&name=${encodeURIComponent(r.file.name)}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/pdf', 'X-Bobcat-Company': S.company || '' }, body: r.file });
         const d = await res.json().catch(() => ({})); if (!res.ok) throw new Error(d.error || 'Could not draw it');
-        r.done = `Drawn on ${r.job}: ${d.lines} line${d.lines === 1 ? '' : 's'} and ${d.events} event${d.events === 1 ? '' : 's'}${d.replaced ? ` (replaced ${d.replaced} from the earlier load)` : ''}`; r.fail = '';
+        r.done = `Drawn on ${r.job}: ${d.lines} line${d.lines === 1 ? '' : 's'} and ${d.events} event${d.events === 1 ? '' : 's'}${d.replaced ? ` (replaced ${d.replaced} from the earlier load)` : ''}${r.info.hand ? '. Check where it landed and move anything that\'s off.' : ''}`; r.fail = '';
       } catch (e) { r.fail = e.message; }
       draw();
     }
@@ -3356,8 +3376,10 @@ function wdrDrawer(fixed) {
     for (const f of fs) {
       const r = { file: f }; rows.push(r); draw();
       try {
-        const res = await fetch('/dash/job-map/wdr/read', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/pdf', 'X-Bobcat-Company': S.company || '' }, body: f });
-        const d = await res.json().catch(() => ({})); if (!res.ok) throw new Error(d.error || 'Could not read it');
+        const post = url => fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/pdf', 'X-Bobcat-Company': S.company || '' }, body: f });
+        let res = await post('/dash/job-map/wdr/read'), d = await res.json().catch(() => ({}));
+        if (!res.ok && /isn't an exported WDR|couldn't be read as a PDF/i.test(d.error || '')) { r.hand = true; draw(); res = await post('/dash/job-map/asbuilt/read'); d = await res.json().catch(() => ({})); } // (a hand-drawn one)
+        if (!res.ok) throw new Error(d.error || 'Could not read it');
         r.info = d; const sure = d.matches[0] && (d.matches.length === 1 || d.matches[0].score > d.matches[1].score);
         r.job = fixed ? fixed.id : sure ? d.matches[0].job_number : '';
       } catch (er) { r.err = er.message; }
