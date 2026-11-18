@@ -5,6 +5,8 @@ import path from "path";
 import { db, dataDir } from "../db";
 import { whoIs, can, jobAllowed, deniedMessage, Level, Who, seesMoney } from "../access";
 import { HttpError } from "../shared";
+import { addStreamSource, streamLink } from "../docFiles";
+import { kickVideos } from "../videoCopy";
 
 /*
   Files kept with a job (invoices, contracts, permits, photos...). Logins with Job files access (change access to upload or remove), on jobs inside their company and job codes.
@@ -75,6 +77,7 @@ jobFilesRouter.post("/:jobId", express.raw({ type: () => true, limit: MAX_BYTES 
     fs.writeFileSync(path.join(dir, stored), buf);
     const r = db.prepare("INSERT INTO job_files (job_id, name, stored, category, description, size, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?)").run(jobId, name, stored, category, description, buf.length, req.user!.name);
     res.json({ ok: true, id: Number(r.lastInsertRowid) });
+    kickVideos(); // (a video: its playable copy, videoCopy.ts)
   } catch (e) { fail(res, e); }
 });
 
@@ -92,6 +95,18 @@ jobFilesRouter.get("/file/:id", (req, res) => {
     res.setHeader("Content-Length", String(f.size));
     res.setHeader("Content-Disposition", `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
     fs.createReadStream(p).pipe(res);
+  } catch (e) { fail(res, e); }
+});
+
+/* A job file played or downloaded straight from the server (the owner, 2026-11-18: "do the same for job files", after Bids' videos): the same
+   checks as opening it (Job files, the job, the file's own kind), then a 4-hour link for that file and login (docFiles.ts fileStream) */
+addStreamSource("job-files", "job_files", "job_id");
+jobFilesRouter.get("/file/:id/link", (req, res) => {
+  try {
+    const w = needAdmin(req, jobOfFile(Number(req.params.id)));
+    const f = db.prepare("SELECT id, name, size, category, bore_log_id, invoice_id FROM job_files WHERE id = ? AND removed_at IS NULL").get(Number(req.params.id)) as { id: number; name: string; size: number; category: string; bore_log_id: number | null; invoice_id: number | null } | undefined;
+    if (!f || !fileOk(w, f)) throw new HttpError(404, "File not found");
+    res.json({ url: streamLink("job-files", f.id, req.user!.id), name: f.name, size: f.size });
   } catch (e) { fail(res, e); }
 });
 

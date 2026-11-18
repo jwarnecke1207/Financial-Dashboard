@@ -160,7 +160,11 @@ the technical background for working on the code.
   Traffic Control setups (`tcp_files`, tcp.ts `tcpFileWho`: add = change on Permits or the ask tag, remove = change on Permits). Reuse it.
   Videos and big files (owner, 2026-11-18): `GET base/files/:id/link` (same checks as opening it) gives `/file-stream/<folder>/<id>/<ticket>`
   (docFiles.ts `fileStream`, 4 hours, that file + login, Range requests, `?dl=1` downloads); the page's `docLink`/`docSave`, and `fileViewer`'s
-  `link` option, play videos and download from it instead of pulling the whole file into the page. Used on Bids so far.
+  `link` option, play videos and download from it instead of pulling the whole file into the page. Used on Bids and job files (jobFiles.ts
+  `/file/:id/link`, its own checks, then `streamLink`; another table registers with `addStreamSource`).
+  Videos that won't play in every browser (owner, 2026-11-18: a 5.3K H.265 drone video on a bid): `src/videoCopy.ts` looks at each video once with
+  ffmpeg (in the Dockerfile) and makes a 1080p H.264 copy `<stored>.web.mp4` (column `web_copy`: "-" plays as is, "!" failed); View plays the copy,
+  Download the original. One at a time, lowest priority, 2 threads; kicked by uploads and every 30 min (whenPrimary `startVideoCopies`).
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).

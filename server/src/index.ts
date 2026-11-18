@@ -51,6 +51,7 @@ import { leaksRouter } from "./routes/leaks";
 import { oqRouter } from "./routes/oq";
 import { modelsRouter, modelView } from "./routes/models";
 import { fileStream } from "./docFiles";
+import { startVideoCopies } from "./videoCopy";
 import { legalRouter } from "./routes/legal";
 import { mapsRouter, startGeocoder } from "./maps";
 import { drawMajorAsBuilt, addMajorConstructionOrder, fileMajorDocs } from "./asbuiltMajor";
@@ -131,7 +132,7 @@ app.use("/dash/inbox", requireAuth, requireMoney, inboxRouter);
 app.use("/dash/ask", requireAuth, askRouter); // Ask the dashboard (agent/ask.ts): each look-up checks the asker's own access
 app.use("/dash/approval", requireAuth, approvalRouter);
 app.use("/dash/day-marks", requireAuth, marksRouter);
-if (!readOnly) whenPrimary(() => { resumePending(); startMailAgent(); startPayrollChecker(); startAttentionPush(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); }); // only on the real server, not a restored copy (primary.ts) // the Major St. as-built on its job's map, once (2026-11-10)
+if (!readOnly) whenPrimary(() => { resumePending(); startVideoCopies(); startMailAgent(); startPayrollChecker(); startAttentionPush(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); }); // only on the real server, not a restored copy (primary.ts) // the Major St. as-built on its job's map, once (2026-11-10)
 app.use("/dash/payroll", requireAuth, payrollRouter);
 app.use("/dash/time-dupes", requireAuth, timeDupesRouter);
 app.use("/dash/fleet", requireAuth, fleetRouter);

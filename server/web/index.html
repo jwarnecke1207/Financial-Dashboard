@@ -3124,13 +3124,18 @@ MODULES.push({
     this.sel = new Set();
     $('#jf-list').onclick = async e => {
       const files = this.files || [], edit = may('jobfiles', 'edit');
-      if (fileSelClick(e, files, this.sel, { redraw: () => this.drawFiles(j), rename: l => this.renameFiles(j, l, true), view: start => fileViewer({ files, start, url: id => `/dash/job-files/file/${id}?view=1`,
+      if (fileSelClick(e, files, this.sel, { redraw: () => this.drawFiles(j), rename: l => this.renameFiles(j, l, true), view: start => fileViewer({ files, start, url: id => `/dash/job-files/file/${id}?view=1`, link: (id, dl) => docLink('/dash/job-files', id, dl, 'file'),
         rename: edit ? async (id, name) => (await api('/dash/job-files/file/' + id, { method: 'PUT', body: { name } })).name : null, onClose: ch => ch && this.loadFiles(j) }) })) return;
       const b = e.target.closest('[data-fid]'); if (!b) return;
       if (b.dataset.act === 'ren') { const f = files.find(x => String(x.id) === b.dataset.fid); if (f) this.renameFiles(j, [f]); return; } const id = b.dataset.fid, act = b.dataset.act, f = (this.files || []).find(x => String(x.id) === id);
       if (act === 'rm') {
         if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again to remove'; return; }
         try { const r = await fetch('/dash/job-files/file/' + id, { method: 'DELETE', headers: { Authorization: 'Bearer ' + S.token } }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Could not remove'); toast('File removed'); this.loadFiles(j); } catch (er) { toast(er.message); }
+        return;
+      }
+      if (act === 'dl' || (act === 'view' && isVideo(f?.name))) { // (a video, and every download: straight from the server, not through the page)
+        const w = act === 'view' ? window.open('', '_blank') : null;
+        try { const u = await docLink('/dash/job-files', id, act === 'dl', 'file'); if (w) w.location = u; else docSave(u, f ? f.name : 'file'); } catch (er) { if (w) w.close(); toast(er.message); }
         return;
       }
       const w = act === 'view' ? window.open('', '_blank') : null;
@@ -3157,7 +3162,7 @@ MODULES.push({
   drawFiles(j) {
     const el = $('#jf-list'); if (!el) return; const edit = may('jobfiles', 'edit'), sel = this.sel || (this.sel = new Set());
     for (const id of [...sel]) if (!this.files.some(y => y.id === id)) sel.delete(id);
-    const viewable = n => /\.(pdf|png|jpe?g|gif|webp)$/i.test(n), ticks = edit && this.files.length > 1;
+    const viewable = n => /\.(pdf|png|jpe?g|gif|webp)$/i.test(n) || isVideo(n), ticks = edit && this.files.length > 1;
     el.innerHTML = this.files.length ? `${fileSelBar(this.files, sel, edit)}<table><thead><tr>${ticks ? '<th></th>' : ''}<th>File</th><th>Type</th><th>Description</th><th class="num">Size</th><th>Added</th><th></th></tr></thead><tbody>${this.files.map(f => `<tr>${ticks ? fileSelCell(f, sel) : ''}<td>${fileViewLink(f)}</td><td class="small">${esc(f.category)}</td><td class="small">${esc(f.description || '')}</td><td class="num small">${fileSize(f.size)}</td><td class="small">${fmtD((f.at || '').slice(0, 10))}<div class="mute">${esc(f.by || '')}</div></td>
       <td class="num" style="white-space:nowrap">${viewable(f.name) ? `<button class="btn sm" data-fid="${f.id}" data-act="view">View</button> ` : ''}<button class="btn sm" data-fid="${f.id}" data-act="dl">Download</button>${may('jobfiles', 'edit') ? ` <button class="btn sm" data-fid="${f.id}" data-act="ren">Rename</button>` : ''} <button class="btn sm danger" data-fid="${f.id}" data-act="rm">Remove</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No files yet.</div>';
   }
@@ -6280,7 +6285,7 @@ function renameFilesBox(el, list, o) {
    Back / Next (arrow keys, a swipe on a phone), the list of names along the bottom to jump, Download, and the name to change while looking. */
 /** a record's file as a streaming address (docFiles.ts GET <base>/files/:id/link -> /file-stream/..., good 4 hours): videos play in pieces,
    downloads go straight to the browser's downloads (nothing held in the page) */
-async function docLink(base, id, dl) { const r = await api(`${base}/files/${id}/link`); return r.url + (dl ? '?dl=1' : ''); }
+async function docLink(base, id, dl, mid = 'files') { const r = await api(`${base}/${mid}/${id}/link`); return r.url + (dl ? '?dl=1' : ''); } // (job files: mid 'file')
 function docSave(url, name) { const a = document.createElement('a'); a.href = url; a.download = name || 'file'; document.body.append(a); a.click(); a.remove(); }
 const isVideo = n => /\.(mp4|mov|m4v|webm)$/i.test(n || '');
 function fileViewer(o) {
@@ -6308,7 +6313,7 @@ function fileViewer(o) {
     if (at !== i) return; // (moved on while it loaded)
     body.innerHTML = k === 'img' ? `<img src="${u}" alt="${esc(f.name)}">` : k === 'vid' ? `<video src="${u}" controls playsinline></video>` : `<iframe src="${u}" title="${esc(f.name)}"></iframe>`;
     const img = body.querySelector('img'); if (img) img.onerror = () => { body.innerHTML = '<div class="fv-msg">This browser can\'t show this picture (iPhone photos open on an iPhone or Mac).<br><button class="btn" type="button" data-fv="dl">Download it</button></div>'; };
-    const vid = body.querySelector('video'); if (vid) vid.onerror = () => { body.innerHTML = '<div class="fv-msg">This browser can\'t play this video (iPhone videos often play only on an iPhone or Mac).<br><button class="btn" type="button" data-fv="dl">Download it</button></div>'; };
+    const vid = body.querySelector('video'); if (vid) vid.onerror = () => { body.innerHTML = '<div class="fv-msg">This browser can\'t play this video. If it was just added, the dashboard is still making a copy that plays everywhere: try again in a few minutes, or download it.<br><button class="btn" type="button" data-fv="dl">Download it</button></div>'; };
     const nx = files[i + 1]; if (nx && kind(nx.name) && !(o.link && kind(nx.name) === 'vid')) blobOf(nx).catch(() => {}); // (the next one ready; a video plays from the server)
   };
   const go = d => { const j = i + d; if (j < 0 || j >= files.length) return; i = j; show(); };

@@ -434,6 +434,16 @@ const fail = (s: string) => { fails.push(s); };
         const part = await fetch(BASE + url, { headers: { Range: "bytes=0-5" } }); const pt = await part.text();
         if (part.status !== 206 || pt !== "CANARY" || part.headers.get("content-range") !== `bytes 0-5/${body.length}`) fail(`A file's link doesn't play in pieces (${part.status} ${part.headers.get("content-range")} "${pt}")`);
         const dl = await fetch(BASE + url + "?dl=1"); if (!/^attachment/.test(dl.headers.get("content-disposition") || "")) fail("A file's link with ?dl=1 doesn't download");
+        // a video's copy that plays everywhere (videoCopy.ts): View plays the copy, Download still gives the original
+        { const { db } = await import("../src/db"), path = await import("path"), fsm = await import("fs");
+          const row = db.prepare("SELECT stored FROM bid_files WHERE id = ?").get(fid) as { stored: string };
+          fsm.writeFileSync(path.join(dir, "bid-files", String(bid), `${row.stored}.web.mp4`), "CANARY-WEBCOPY playable");
+          db.prepare("UPDATE bid_files SET web_copy = ? WHERE id = ?").run(`${row.stored}.web.mp4`, fid);
+          const v = await (await fetch(BASE + url)).text(), o = await (await fetch(BASE + url + "?dl=1")).text();
+          if (!v.includes("CANARY-WEBCOPY")) fail("View didn't play a video's playable copy");
+          if (!o.includes("CANARY-STREAM")) fail("Download gave a video's copy instead of the original");
+          db.prepare("UPDATE bid_files SET web_copy = '../../timeentry.db' WHERE id = ?").run(fid);
+          const esc = await fetch(BASE + url); if (esc.status !== 200 || !(await esc.text()).includes("CANARY-STREAM")) fail(`A made-up copy name outside the bid's folder was served (${esc.status})`); }
         const t = url.split("/").pop(); const wrong = await fetch(BASE + `/file-stream/bid-files/${fid + 1000}/${t}`); if (wrong.status !== 401) fail(`A file's link opened a different file (${wrong.status})`);
       }
       const noPin = await ask("GET", `/dash/bids/files/${fid}/link`, "estimator", "", undefined, { "X-Bobcat-Pin": "" }); if (noPin.status !== 423) fail(`A Bids file's link was given without the PIN (${noPin.status})`);
@@ -441,6 +451,20 @@ const fail = (s: string) => { fails.push(s); };
       const bad = await fetch(BASE + `/file-stream/bid-files/${fid}/not-a-ticket`); if (bad.status !== 401 || /CANARY-STREAM/.test(await bad.text())) fail(`A file opened without a good link (${bad.status})`);
       const offT = (await import("../src/auth")).signTicket(`doc:bid-files:${fid}`, ids.off, 5).token, off = await fetch(BASE + `/file-stream/bid-files/${fid}/${offT}`);
       if (off.status !== 401 || /CANARY-STREAM/.test(await off.text())) fail(`A turned-off login's file link still worked (${off.status})`);
+    } }
+  // the same link on job files (the owner, 2026-11-18): Job files + the job + the file's kind (money files need Money), else no link
+  { const put = async (name: string, category: string) => { const r = await fetch(BASE + `/dash/job-files/${ids.jB}?name=${name}&category=${category}`, { method: "POST", headers: { Authorization: "Bearer " + tok("admin2"), "X-Bobcat-Company": "Beta Co", "Content-Type": "application/octet-stream" }, body: new Uint8Array(Buffer.from(`CANARY-JOBSTREAM ${name}`)) }); return Number(((await r.json().catch(() => ({}))) as { id?: number }).id || 0); };
+    const vid = await put("walk.mp4", "Photo"), inv = await put("bill.pdf", "Invoice");
+    if (!vid || !inv) fail("Couldn't put test files on a job: the job file link checks prove nothing");
+    else {
+      const ln = await ask("GET", `/dash/job-files/file/${vid}/link`, "betaOnly", "Beta Co"); const url = (() => { try { return String(JSON.parse(ln.text).url || ""); } catch { return ""; } })();
+      if (ln.status !== 200 || !url.startsWith("/file-stream/job-files/")) fail(`The Beta office login couldn't get a link to a Beta job's video (${ln.status} ${ln.text.slice(0, 120)})`);
+      else { const part = await fetch(BASE + url, { headers: { Range: "bytes=0-6" } }); const pt = await part.text(); if (part.status !== 206 || pt !== "CANARY-") fail(`A job file's link doesn't play in pieces (${part.status} "${pt}")`); }
+      for (const [key, co, why] of [["superA", "Alpha Co", "an Alpha superintendent"], ["superA", "Beta Co", "an Alpha superintendent (in Beta)"], ["emp", "Alpha Co", "an employee"]] as const) {
+        const a = await ask("GET", `/dash/job-files/file/${vid}/link`, key, co); if (a.status < 400 || /file-stream/.test(a.text)) fail(`${why} got a link to a Beta job's file (${a.status})`);
+      }
+      const m = await ask("GET", `/dash/job-files/file/${inv}/link`, "betaOnly", "Beta Co"); if (m.status < 400 || /file-stream/.test(m.text)) fail(`A login without Money got a link to a job's invoice (${m.status})`);
+      const ok = await ask("GET", `/dash/job-files/file/${inv}/link`, "admin2", "Beta Co"); if (ok.status !== 200) fail(`Full access couldn't get a link to a job's invoice (${ok.status})`);
     } }
   // Projects (Pipeline, 2026-11-17): a superintendent sets up their areas' projects, a foreman enters footage on them inside the time window,
   // change orders and step dollars stay with Money

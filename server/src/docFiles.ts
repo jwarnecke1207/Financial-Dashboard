@@ -4,6 +4,7 @@ import fs from "fs";
 import path from "path";
 import { db, dataDir } from "./db";
 import { signTicket, readTicket } from "./auth";
+import { videoSource, webCopyPath, kickVideos, webCol } from "./videoCopy";
 
 /*
   Documents kept with a record (photos, videos, PDFs, any kind of file), in <data folder>/<folder>/<record id>/ under random names.
@@ -23,6 +24,10 @@ const INLINE = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "mp4", "mov"
    or signed out by a reset, or the file is removed. */
 const LINK_MINUTES = 240;
 const STREAMS = new Map<string, { table: string; fk: string; root: string }>();
+/** a kind of record file the stream link serves: <data folder>/<folder>/<parent id>/<stored>, rows in `table` (name, stored, removed_at) */
+export const addStreamSource = (folder: string, table: string, fk: string) => { const s = { table, fk, root: path.join(dataDir, folder) }; STREAMS.set(folder, s); videoSource(folder, s); }; // (and its videos get a copy that plays everywhere: videoCopy.ts)
+/** the link for one file, after the caller checked the login may open it (job files: jobFiles.ts) */
+export const streamLink = (folder: string, fid: number, uid: number) => `/file-stream/${encodeURIComponent(folder)}/${fid}/${signTicket(`doc:${folder}:${fid}`, uid, LINK_MINUTES).token}`;
 const extOf = (n: string) => (n.includes(".") ? n.split(".").pop()!.toLowerCase() : "");
 export class DocError extends Error { constructor(public status: number, message: string) { super(message); } }
 type Who = (req: Request, edit?: boolean, parentId?: number, act?: "upload" | "remove") => { name: string };
@@ -30,7 +35,7 @@ type Who = (req: Request, edit?: boolean, parentId?: number, act?: "upload" | "r
 /** after: called once a document was added to or removed from a record (e.g. to refresh a copy kept elsewhere) */
 export function addDocRoutes(router: Router, o: { table: string; fk: string; parent: string; folder: string; who: Who; after?: (parentId: number, by: string) => void }) {
   const root = path.join(dataDir, o.folder);
-  STREAMS.set(o.folder, { table: o.table, fk: o.fk, root });
+  addStreamSource(o.folder, o.table, o.fk);
   const fail = (res: any, e: unknown) => {
     if (res.headersSent) return;
     const err = e as { status?: number; message?: string };
@@ -64,6 +69,7 @@ export function addDocRoutes(router: Router, o: { table: string; fk: string; par
         const r = db.prepare(`INSERT INTO ${o.table} (${o.fk}, name, stored, size, uploaded_by) VALUES (?, ?, ?, ?, ?)`).run(id, name, stored, size, w.name);
         res.json({ ok: true, id: Number(r.lastInsertRowid) });
         o.after?.(id, w.name);
+        kickVideos(); // (a video: its playable copy, videoCopy.ts)
       });
     } catch (e) { fail(res, e); }
   });
@@ -84,8 +90,7 @@ export function addDocRoutes(router: Router, o: { table: string; fk: string; par
     try {
       const f = row(req.params.fid); o.who(req, false, f.parent);
       const uid = Number((req as Request & { user?: { id?: number } }).user?.id); if (!uid) throw new DocError(401, "Please sign in again");
-      const t = signTicket(`doc:${o.folder}:${f.id}`, uid, LINK_MINUTES).token;
-      res.json({ url: `/file-stream/${encodeURIComponent(o.folder)}/${f.id}/${t}`, name: f.name, size: f.size });
+      res.json({ url: streamLink(o.folder, f.id, uid), name: f.name, size: f.size });
     } catch (e) { fail(res, e); }
   });
   router.delete("/files/:fid(\\d+)", (req, res) => {
@@ -112,9 +117,12 @@ export function fileStream(req: Request, res: Response) {
     if (!s || !t) return text(401, "This link ran out. Open the file again from the dashboard.");
     const u = db.prepare("SELECT login_off AS off, active, merged_into AS merged, tokens_after AS after FROM users WHERE id = ?").get(t.uid) as { off: number; active: number; merged: number | null; after: number | null } | undefined;
     if (!u || u.off || !u.active || u.merged || (u.after && t.iat < u.after)) return text(401, "This link stopped working. Sign in and open the file again.");
-    const f = db.prepare(`SELECT name, stored, ${s.fk} AS parent FROM ${s.table} WHERE id = ? AND removed_at IS NULL`).get(fid) as { name: string; stored: string; parent: number } | undefined;
-    const p = f ? path.join(s.root, String(f.parent), f.stored) : "";
+    webCol(s);
+    const f = db.prepare(`SELECT name, stored, ${s.fk} AS parent, web_copy FROM ${s.table} WHERE id = ? AND removed_at IS NULL`).get(fid) as { name: string; stored: string; parent: number; web_copy: string | null } | undefined;
+    let p = f ? path.join(s.root, String(f.parent), f.stored) : "";
     if (!f || !fs.existsSync(p)) return text(404, "That file isn't here any more.");
+    // View plays a video's copy that plays everywhere when one was made (videoCopy.ts); Download (?dl=1) always gives the original
+    const web = req.query.dl !== "1" ? webCopyPath(s, f.parent, f.web_copy) : null; if (web) { p = web; f.name = f.name.replace(/\.[^.]*$/, "") + ".mp4"; }
     const size = fs.statSync(p).size, ext = extOf(f.name), inline = req.query.dl !== "1" && INLINE.has(ext);
     res.set({
       "Content-Type": TYPES[ext] ?? "application/octet-stream",
