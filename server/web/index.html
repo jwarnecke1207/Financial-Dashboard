@@ -307,7 +307,7 @@ body:has(.map-full) .scrim{z-index:57}body:has(.map-full) .drawer{z-index:58}
 .lh-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin-top:14px}
 #fv{position:fixed;inset:0;z-index:9000;background:#121212;color:#f4f3ef;display:flex;flex-direction:column}#fv .btn{background:#2a2a2a;color:#f4f3ef;border-color:#555}
 .fv-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px}.fv-name{display:flex;gap:6px;align-items:center;flex:1 1 260px;min-width:0}.fv-name input{flex:1;min-width:0;background:#1d1d1d;color:#fff;border:1px solid #555;border-radius:6px;padding:6px 8px}.fv-title{flex:1 1 200px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fv-main{flex:1;min-height:0;display:flex;align-items:stretch;gap:6px;padding:0 6px}#fv-body{flex:1;min-width:0;display:flex;align-items:center;justify-content:center}#fv-body img,#fv-body video{max-width:100%;max-height:100%;object-fit:contain}#fv-body iframe{width:100%;height:100%;border:0;background:#fff;border-radius:6px}
+.fv-main{flex:1;min-height:0;display:flex;align-items:stretch;gap:6px;padding:0 6px}#fv-body{flex:1;min-width:0;display:flex;align-items:center;justify-content:center}#fv-body img,#fv-body video{max-width:100%;max-height:100%;object-fit:contain}#fv-body{position:relative;overflow:hidden}#fv-body img{transform-origin:center center;touch-action:none;user-select:none;-webkit-user-drag:none}#fv-body img.zoomed{cursor:grab}#fv-body img.zoomed:active{cursor:grabbing}.fv-zoom{display:flex;gap:4px;align-items:center}.fv-zoom[hidden]{display:none}.fv-zoom b{min-width:46px;text-align:center;font-size:12.5px;font-weight:600}#fv-body iframe{width:100%;height:100%;border:0;background:#fff;border-radius:6px}
 .fv-msg{text-align:center;line-height:1.8}.fv-nav{all:unset;cursor:pointer;width:44px;font-size:40px;display:flex;align-items:center;justify-content:center;color:#ddd;border-radius:8px}.fv-nav:hover{background:#2a2a2a}
 .fv-strip{display:flex;gap:6px;overflow-x:auto;padding:10px 14px}.fv-strip button{all:unset;cursor:pointer;flex:none;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;padding:6px 10px;border:1px solid #444;border-radius:999px;color:#ccc}.fv-strip button.on{background:#b6934a;color:#17120a;border-color:#b6934a}
 @media (max-width:640px){.fv-nav{width:30px;font-size:30px}}
@@ -6299,23 +6299,62 @@ function fileViewer(o) {
   const blobOf = async f => { if (urls.has(f.id)) return urls.get(f.id); const r = await fetch(o.url(f.id), { headers: { Authorization: 'Bearer ' + S.token } }); if (!r.ok) throw new Error('That file could not be opened'); const u = URL.createObjectURL(await r.blob()); urls.set(f.id, u); return u; };
   const w = document.createElement('div'); w.id = 'fv'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true'); w.setAttribute('aria-label', 'Files');
   w.innerHTML = `<div class="fv-top"><b id="fv-n"></b>${o.rename ? '<span class="fv-name"><input id="fv-name" aria-label="File name"><span id="fv-ext"></span><button class="btn sm" type="button" data-fv="save">Save name</button></span>' : '<span id="fv-title" class="fv-title"></span>'}
-      <span style="flex:1"></span><button class="btn sm" type="button" data-fv="dl">Download</button><button class="btn sm" type="button" data-fv="x">Close ✕</button></div>
+      <span style="flex:1"></span><span class="fv-zoom" id="fv-zoom" hidden><button class="btn sm" type="button" data-fv="zout" aria-label="Zoom out" title="Zoom out (-)">−</button><b id="fv-zl">Fit</b><button class="btn sm" type="button" data-fv="zin" aria-label="Zoom in" title="Zoom in (+)">+</button><button class="btn sm" type="button" data-fv="zfit" title="Whole picture (0)">Fit</button></span><button class="btn sm" type="button" data-fv="dl">Download</button><button class="btn sm" type="button" data-fv="x">Close ✕</button></div>
     <div class="fv-main"><button class="fv-nav" type="button" data-fv="prev" aria-label="Back">‹</button><div id="fv-body"></div><button class="fv-nav" type="button" data-fv="next" aria-label="Next">›</button></div>
     <div class="fv-strip" id="fv-strip">${files.map((f, k) => `<button type="button" data-fvi="${k}" title="${esc(f.name)}">${k + 1}. ${esc(f.name)}</button>`).join('')}</div>`;
   document.body.append(w);
   const body = w.querySelector('#fv-body');
+  /* Zoom on a picture (the owner, 2026-11-18: "make it so that the user can zoom on the photos on the bid files"): the mouse wheel or a pinch
+     zooms where you point, double-click / double-tap zooms in there (again: whole picture), drag moves a zoomed picture around; the + / − / Fit
+     buttons and the + - 0 keys do the same. Up to 8x. A swipe goes to the next file only when the picture isn't zoomed. */
+  const Z = { s: 1, x: 0, y: 0, img: null, pts: new Map(), pinch: null, moved: false, tap: 0, lastType: '' };
+  const zDraw = () => {
+    const im = Z.img; if (!im) return;
+    const bw = body.clientWidth, bh = body.clientHeight, mx = Math.max(0, (im.offsetWidth * Z.s - bw) / 2), my = Math.max(0, (im.offsetHeight * Z.s - bh) / 2);
+    Z.x = Math.max(-mx, Math.min(mx, Z.x)); Z.y = Math.max(-my, Math.min(my, Z.y));
+    im.style.transform = Z.s === 1 ? '' : `translate(${Z.x}px, ${Z.y}px) scale(${Z.s})`;
+    im.classList.toggle('zoomed', Z.s > 1);
+    w.querySelector('#fv-zl').textContent = Z.s === 1 ? 'Fit' : Math.round(Z.s * 100) + '%';
+  };
+  /** zoom to scale s around a point on the screen (cx, cy; the middle when left out) */
+  const zTo = (s, cx, cy) => {
+    if (!Z.img) return;
+    const r = body.getBoundingClientRect(), px = (cx ?? r.left + r.width / 2) - (r.left + r.width / 2), py = (cy ?? r.top + r.height / 2) - (r.top + r.height / 2);
+    const s2 = Math.max(1, Math.min(8, s)); if (s2 === 1) { Z.s = 1; Z.x = 0; Z.y = 0; return zDraw(); }
+    Z.x = px - (px - Z.x) * (s2 / Z.s); Z.y = py - (py - Z.y) * (s2 / Z.s); Z.s = s2; zDraw();
+  };
+  body.addEventListener('wheel', e => { if (!Z.img) return; e.preventDefault(); zTo(Z.s * Math.pow(1.0015, -e.deltaY), e.clientX, e.clientY); }, { passive: false });
+  body.addEventListener('dblclick', e => { if (!Z.img || e.target !== Z.img || Z.lastType === 'touch') return; e.preventDefault(); zTo(Z.s > 1 ? 1 : 2.5, e.clientX, e.clientY); }); // (a phone's double-tap: zUp)
+  body.addEventListener('pointerdown', e => {
+    if (!Z.img || e.target !== Z.img) return; e.preventDefault();
+    Z.lastType = e.pointerType; try { Z.img.setPointerCapture(e.pointerId); } catch { /* still follows it */ } Z.pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); Z.moved = false;
+    if (Z.pts.size === 2) { const [a, b] = [...Z.pts.values()]; Z.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), s: Z.s }; }
+  });
+  body.addEventListener('pointermove', e => {
+    const p = Z.pts.get(e.pointerId); if (!p || !Z.img) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY; if (Math.abs(dx) + Math.abs(dy) > 2) Z.moved = true;
+    if (Z.pts.size >= 2 && Z.pinch) { const [a, b] = [...Z.pts.values()]; zTo(Z.pinch.s * Math.hypot(a.x - b.x, a.y - b.y) / (Z.pinch.d || 1), (a.x + b.x) / 2, (a.y + b.y) / 2); return; }
+    if (Z.s > 1) { Z.x += dx; Z.y += dy; zDraw(); }
+  });
+  const zUp = e => {
+    if (!Z.pts.delete(e.pointerId)) return; if (Z.pts.size < 2) Z.pinch = null;
+    if (e.pointerType === 'touch' && !Z.moved && !Z.pts.size) { const now = Date.now(); if (now - Z.tap < 300) { Z.tap = 0; zTo(Z.s > 1 ? 1 : 2.5, e.clientX, e.clientY); } else Z.tap = now; } // (a double-tap)
+  };
+  body.addEventListener('pointerup', zUp); body.addEventListener('pointercancel', zUp);
+  const zSet = im => { Z.img = im; Z.s = 1; Z.x = 0; Z.y = 0; Z.pts.clear(); Z.pinch = null; w.querySelector('#fv-zoom').hidden = !im; if (im) zDraw(); };
   const show = async () => {
     const f = files[i], at = i;
     w.querySelector('#fv-n').textContent = `${i + 1} of ${files.length}`;
     if (o.rename) { w.querySelector('#fv-name').value = stem(f.name); w.querySelector('#fv-ext').textContent = ext(f.name); } else w.querySelector('#fv-title').textContent = f.name;
     w.querySelectorAll('[data-fvi]').forEach(b => { const on = +b.dataset.fvi === i; b.classList.toggle('on', on); if (on) b.scrollIntoView({ block: 'nearest', inline: 'center' }); });
-    const k = kind(f.name);
+    const k = kind(f.name); zSet(null);
     if (!k) { body.innerHTML = `<div class="fv-msg">No preview for this kind of file (${esc(ext(f.name) || 'no ending')}).<br><button class="btn" type="button" data-fv="dl">Download it</button></div>`; return; }
     body.innerHTML = '<div class="fv-msg">Loading…</div>';
     let u; try { u = k === 'vid' && o.link ? await o.link(f.id) : await blobOf(f); } catch (e) { if (at === i) body.innerHTML = `<div class="fv-msg">${esc(e.message)}</div>`; return; }
     if (at !== i) return; // (moved on while it loaded)
     body.innerHTML = k === 'img' ? `<img src="${u}" alt="${esc(f.name)}">` : k === 'vid' ? `<video src="${u}" controls playsinline></video>` : `<iframe src="${u}" title="${esc(f.name)}"></iframe>`;
-    const img = body.querySelector('img'); if (img) img.onerror = () => { body.innerHTML = '<div class="fv-msg">This browser can\'t show this picture (iPhone photos open on an iPhone or Mac).<br><button class="btn" type="button" data-fv="dl">Download it</button></div>'; };
+    const img = body.querySelector('img'); if (img) { img.draggable = false; zSet(img); img.onload = zDraw; }
+    if (img) img.onerror = () => { zSet(null); body.innerHTML = '<div class="fv-msg">This browser can\'t show this picture (iPhone photos open on an iPhone or Mac).<br><button class="btn" type="button" data-fv="dl">Download it</button></div>'; };
     const vid = body.querySelector('video'); if (vid) vid.onerror = () => { body.innerHTML = '<div class="fv-msg">This browser can\'t play this video. If it was just added, the dashboard is still making a copy that plays everywhere: try again in a few minutes, or download it.<br><button class="btn" type="button" data-fv="dl">Download it</button></div>'; };
     const nx = files[i + 1]; if (nx && kind(nx.name) && !(o.link && kind(nx.name) === 'vid')) blobOf(nx).catch(() => {}); // (the next one ready; a video plays from the server)
   };
@@ -6324,10 +6363,14 @@ function fileViewer(o) {
     const inp = w.querySelector('#fv-name'), v = inp.value.trim(), f = files[i]; if (!v || v === stem(f.name)) return;
     try { const name = await o.rename(f.id, v); f.name = name || v + ext(f.name); changed = true; w.querySelector(`[data-fvi="${i}"]`).textContent = `${i + 1}. ${f.name}`; toast('Renamed'); } catch (e) { toast(e.message); }
   };
-  const close = () => { document.removeEventListener('keydown', key, true); w.remove(); setTimeout(() => urls.forEach(u => URL.revokeObjectURL(u)), 1000); o.onClose?.(changed); };
+  const onResize = () => zDraw(); window.addEventListener('resize', onResize);
+  const close = () => { document.removeEventListener('keydown', key, true); window.removeEventListener('resize', onResize); w.remove(); setTimeout(() => urls.forEach(u => URL.revokeObjectURL(u)), 1000); o.onClose?.(changed); };
   const key = e => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); return close(); }
     if (e.target.id === 'fv-name') { if (e.key === 'Enter') { e.preventDefault(); save().then(() => go(1)); } return; } // (Enter saves the name and goes to the next)
+    if (Z.img && (e.key === '+' || e.key === '=')) { e.preventDefault(); return zTo(Z.s * 1.5); }
+    if (Z.img && (e.key === '-' || e.key === '_')) { e.preventDefault(); return zTo(Z.s / 1.5); }
+    if (Z.img && e.key === '0') { e.preventDefault(); return zTo(1); }
     if (e.key === 'ArrowRight') { e.preventDefault(); go(1); } else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
   };
   document.addEventListener('keydown', key, true);
@@ -6336,11 +6379,12 @@ function fileViewer(o) {
     if (b.dataset.fvi) { i = +b.dataset.fvi; return show(); }
     const a = b.dataset.fv;
     if (a === 'x') return close(); if (a === 'prev') return go(-1); if (a === 'next') return go(1); if (a === 'save') return save();
+    if (a === 'zin') return zTo(Z.s * 1.5); if (a === 'zout') return zTo(Z.s / 1.5); if (a === 'zfit') return zTo(1);
     if (a === 'dl' && o.link) { try { docSave(await o.link(files[i].id, true), files[i].name); } catch (er) { toast(er.message); } return; }
     if (a === 'dl') { const f = files[i]; try { const r = await fetch(o.url(f.id).replace(/[?&]view=1/, ''), { headers: { Authorization: 'Bearer ' + S.token } }); if (!r.ok) throw new Error('Download failed'); saveBlob(await r.blob(), f.name); } catch (er) { toast(er.message); } }
   };
-  let x0 = null; body.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; }, { passive: true });
-  body.addEventListener('touchend', e => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 60) go(dx < 0 ? 1 : -1); });
+  let x0 = null; body.addEventListener('touchstart', e => { x0 = e.touches.length === 1 && Z.s === 1 ? e.touches[0].clientX : null; }, { passive: true }); // (no swipe while zoomed or pinching)
+  body.addEventListener('touchend', e => { if (x0 == null || Z.s !== 1) { x0 = null; return; } const dx = e.changedTouches[0].clientX - x0; x0 = null; if (Math.abs(dx) > 60) go(dx < 0 ? 1 : -1); });
   show();
 }
 /** a saved record's photos and files into el; o = { base, id, canAdd, canRm, onCount(n) } */
