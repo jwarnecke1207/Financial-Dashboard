@@ -100,7 +100,8 @@ const who = (req: Request, edit = false): Who => {
 const office = (w: Who) => (unlimited(w) && can(w, "jobs", "edit")) || can(w, "jobenter");
 const str = (v: unknown, n = 200) => (v == null ? "" : String(v)).replace(/\s+/g, " ").trim().slice(0, n);
 const text = (v: unknown, n = 3000) => (v == null ? "" : String(v)).replace(/\r/g, "").trim().slice(0, n);
-export const JOB_REQUEST_KINDS = ["Per Foot", "Bid", "Hourly", "Man Hour", "Vac", "Call Out", "Copper Service", "Welder Only", "Restoration"];
+// Leak added by the owner, 2026-11-18 (no code at the front of the job description, like leak jobs today; Send to Permits makes it a Leak permit request)
+export const JOB_REQUEST_KINDS = ["Leak", "Per Foot", "Bid", "Hourly", "Man Hour", "Vac", "Call Out", "Copper Service", "Welder Only", "Restoration"];
 
 type Row = { id: number; subsidiary_id: number | null; status: string; needs_info: number; info_back: number; req_by_id: number | null; req_by: string | null; job_id: number | null; permit_id: number | null; address: string; city: string; kind: string };
 const COLS = `r.id, r.subsidiary_id, s.name AS company, r.kind, r.address, r.city, r.area, r.fcc, r.wo, r.work, r.leak_no, r.leak_info, r.status, r.needs_info, r.info_back, r.missing, r.missing_by, r.missing_at,
@@ -333,7 +334,7 @@ jobRequestsRouter.post("/:id(\\d+)/permit", express.json(), handle((req) => {
     } else {
       pid = Number(db.prepare(`INSERT INTO permits (key, area, list, kind, address, city, fcc, job_no, leak_no, req_date, need_by, rush, contact, notes, status, sources, entered_by, updated_by,
         req_by, req_by_id, req_emp, req_at, reviewed, subsidiary_id) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 'Job request', ?, ?, ?, ?, ?, ?, 0, COALESCE(?, cur_co()))`)
-        .run(key, String(f.area || "").toUpperCase(), f.kind === "Copper Service" ? "Copper Service" : "", street, city, f.fcc || "", f.job_number || "", f.leak_no || "", today, need, rush, reqName, note, w.name, w.name, reqName, f.req_by_id ?? null, asker?.ext ?? null, now, f.subsidiary_id ?? null).lastInsertRowid);
+        .run(key, String(f.area || "").toUpperCase(), f.kind === "Copper Service" || f.kind === "Leak" ? f.kind : "", street, city, f.fcc || "", f.job_number || "", f.leak_no || "", today, need, rush, reqName, note, w.name, w.name, reqName, f.req_by_id ?? null, asker?.ext ?? null, now, f.subsidiary_id ?? null).lastInsertRowid);
     }
     // the request's files go with it (copies: the request and the job keep theirs)
     const files = db.prepare("SELECT name, stored, size FROM job_request_files WHERE request_id = ? AND removed_at IS NULL ORDER BY id").all(r.id) as { name: string; stored: string; size: number }[];
