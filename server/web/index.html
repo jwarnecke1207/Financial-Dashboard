@@ -15577,11 +15577,12 @@ function pjBidDrawer(p, B, after) {
   api(`/dash/bid-projects/${p.id}/log`).then(r => { const el = $('#pjb-log', d); if (el && r.changes.length) el.innerHTML = `<h3 style="margin:8px 0 4px">Changes</h3>${r.changes.map(c => `<div style="padding:3px 0;border-bottom:1px solid var(--line)">${utcWhen(c.at)} · <b>${esc(c.byName || '?')}</b> · ${esc(c.what)}</div>`).join('')}`; }).catch(() => {});
 }
 /** a person's Bid Projects workbook: what it would do (pick the list first when there's more than one), then Load it */
-async function pjLoadBook(file, lists, after) {
-  const buf = await file.arrayBuffer(); let book = lists.length === 1 ? lists[0].id : null;
+async function pjLoadBook(file, lists, after, arch) {
+  const buf = await file.arrayBuffer(); let book = lists.length === 1 && !arch ? lists[0].id : null; // (the Architect always picks: it may be a new person's)
   const send = dry => fetch(`/dash/bid-projects/books/${book}/import${dry ? '?dry=1' : ''}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: buf }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Upload failed'); return j; });
   const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Load a bid workbook</h3><div class="small mute">${esc(file.name)}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
-    ${lists.length > 1 ? `<label class="f" style="margin-top:12px">Whose list is this?<select id="pjl-book"><option value="">Pick the bid list…</option>${lists.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>` : ''}<div id="pjl-body" style="margin-top:12px"></div>`);
+    ${lists.length > 1 || arch ? `<label class="f" style="margin-top:12px">Whose list is this?<select id="pjl-book"><option value="">Pick the bid list…</option>${lists.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}${arch ? '<option value="new">+ A new list (a new person)…</option>' : ''}</select></label>
+      <form id="pjl-new" class="row" style="margin-top:8px;align-items:end" hidden><label class="f">The person's name<input id="pjl-nn" placeholder="e.g. David Latimer"></label><button class="btn sm" type="submit">Make the list</button></form>` : ''}<div id="pjl-body" style="margin-top:12px"></div>`);
   const body = $('#pjl-body', d);
   const sec = (title, list, line) => list.length ? `<details style="margin:6px 0"${list.length <= 8 ? ' open' : ''}><summary><b>${esc(title)}: ${list.length}</b></summary><div class="small" style="margin:4px 0 0 12px">${list.map(line).join('')}</div></details>` : '';
   const job = x => `<div><b class="mono">${esc(x.job)}</b> ${esc(x.name || '')}${x.bid != null ? ' · ' + money(x.bid) : ''}${x.onDash === false ? ' <span class="pill warn">not on the dashboard yet</span>' : ''}</div>`;
@@ -15602,7 +15603,10 @@ async function pjLoadBook(file, lists, after) {
     $('#pjl-no', d).onclick = () => closeDrawer(true);
     if ($('#pjl-go', d)) $('#pjl-go', d).onclick = async e => { e.currentTarget.disabled = true; try { const x = await send(false); toast(`Loaded: ${x.add.length} new, ${x.change.length} changed, ${x.back.length} back, ${x.drop.length} off`); closeDrawer(true); after?.(); } catch (er) { toast(er.message); e.currentTarget.disabled = false; } };
   };
-  if ($('#pjl-book', d)) $('#pjl-book', d).onchange = e => { book = +e.target.value || null; preview(); };
+  if ($('#pjl-book', d)) $('#pjl-book', d).onchange = e => { const nw = e.target.value === 'new'; $('#pjl-new', d).hidden = !nw; book = nw ? null : +e.target.value || null; preview(); if (nw) $('#pjl-nn', d).focus(); };
+  if ($('#pjl-new', d)) $('#pjl-new', d).onsubmit = async e => { e.preventDefault(); const name = $('#pjl-nn', d).value.trim(); if (!name) return toast("Type the person's name");
+    try { const r = await api('/dash/bid-projects/books', { method: 'POST', body: { name } }); const sel = $('#pjl-book', d); sel.insertAdjacentHTML('beforeend', `<option value="${r.id}">${esc(name)}</option>`); sel.value = String(r.id); $('#pjl-new', d).hidden = true; book = r.id;
+      toast(`List "${name}" made. Put the person on it on Logins (Given just to them) or with Bid lists.`); preview(); after?.(); } catch (er) { toast(er.message); } };
   preview();
 }
 /** the Architect: bid lists, who sees each (changes wait for Save) */
@@ -15652,7 +15656,7 @@ MODULES.push({
     if (S.view?.id !== 'projects' || this.open != null) return;
     const M = B.money, bids = B.projects, P = d.projects.filter(p => !p.bid), live = P.filter(p => !p.removed), reload = () => { if (S.view?.id === 'projects' && this.open == null) this.list(); };
     const loadable = M ? B.books.filter(b => b.canLoad) : [];
-    $('#head-actions').innerHTML = [loadable.length ? '<button class="btn" id="pj-up">Upload</button><input type="file" id="pj-file" accept=".xlsx,.xlsm,.xls" hidden>' : '', B.architect ? '<button class="btn" id="pj-lists">Bid lists</button>' : '', d.canSetup ? '<button class="btn pri" id="pj-new">+ New project</button>' : ''].filter(Boolean).join(' ');
+    $('#head-actions').innerHTML = [loadable.length || (M && B.architect) ? '<button class="btn" id="pj-up">Upload</button><input type="file" id="pj-file" accept=".xlsx,.xlsm,.xls" hidden>' : '', B.architect ? '<button class="btn" id="pj-lists">Bid lists</button>' : '', d.canSetup ? '<button class="btn pri" id="pj-new">+ New project</button>' : ''].filter(Boolean).join(' ');
     if ($('#pj-new')) $('#pj-new').onclick = pjNewDrawer;
     if ($('#pj-lists')) $('#pj-lists').onclick = () => pjListsDrawer(reload);
     const over = bids.filter(p => p.used != null && p.used > 1), noTarget = bids.filter(p => M && p.targetPct == null), behind = bids.filter(p => p.project && (p.project.schedule === 'behind' || p.project.schedule === 'past target'));
@@ -15678,7 +15682,7 @@ MODULES.push({
     if ($('#pj-won')) $('#pj-won').onclick = async e => { const b = e.target.closest('[data-won]'); if (!b) return; const s = $(`[data-wl="${b.dataset.won}"]`); if (!s?.value) return toast('Pick the list'); try { await api('/dash/bid-projects/won/' + b.dataset.won, { method: 'POST', body: { bookId: +s.value } }); toast('Put on the list'); reload(); } catch (er) { toast(er.message); } };
     if ($('#pj-file')) {
       $('#pj-up').onclick = () => $('#pj-file').click();
-      $('#pj-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) pjLoadBook(f, loadable, reload); };
+      $('#pj-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) pjLoadBook(f, loadable, reload, B.architect); };
       pageDrop($('#pj-in'), { input: '#pj-file', text: 'Drag a Bid Projects workbook here, or click to pick it', busy: 'Drop the workbook to read it' });
     }
     const brow = p => ({ bid: p.id, cells: [`<b class="mono">${esc(p.jobNumber)}</b> <span class="small">${esc(p.name)}</span>`, ...(M ? [p.targetPct != null ? pjPctTxt(p.targetPct / 100) : '—', pjUsedTxt(p.used)] : []), p.project ? pjPct(p.project.overall) : '—'] });
