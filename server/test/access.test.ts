@@ -194,10 +194,14 @@ const fail = (s: string) => { fails.push(s); };
 
   // page PINs (Bids, Legal): Bids refuses without one; then each login that opens Bids chooses one, and its pass goes with every question below
   { const a = await ask("GET", "/dash/bids", "estimator", ""); if (a.status !== 423) fail(`Bids opened without a PIN (${a.status})`); }
-  for (const L of LOGINS) { const r = await ask("POST", "/dash/pin/set", L.key, "", { area: "bids", pin: "4321" }); try { PASS[L.key] = String(JSON.parse(r.text).pass || ""); } catch { /* no Bids for them */ } }
+  // Project Management and Job Costing have the PIN too (the owner, 2026-11-18), the same one
+  for (const p of ["/dash/projects", "/dash/bid-projects", "/dash/job-costs"]) { const a = await ask("GET", p, "owner", ""); if (a.status !== 423) fail(`${p} opened without a PIN (${a.status})`); }
+  for (const L of LOGINS) for (const area of ["bids", "projects", "costing"]) { if (PASS[L.key]) break; const r = await ask("POST", "/dash/pin/set", L.key, "", { area, pin: "4321" }); try { PASS[L.key] = String(JSON.parse(r.text).pass || ""); } catch { /* not that page */ } }
   { const r = await ask("POST", "/dash/pin/set", "owner", "", { area: "bids", pin: "4321" }); try { PASS.owner = String(JSON.parse(r.text).pass || ""); } catch { /* checked below */ } }
   if (!PASS.estimator || !PASS.admin2) fail("Logins with Bids couldn't choose a PIN");
-  if (PASS.permits) fail("A login without Bids (or Money) chose a Bids PIN");
+  if (PASS.permits) fail("A login without Bids, Project Management or Job Costing chose a PIN");
+  { const r = await ask("POST", "/dash/pin/set", "permits", "", { area: "bids", pin: "4321" }); if (r.status < 400) fail("A login without Bids (or Money) chose a Bids PIN"); }
+  { const a = await ask("GET", "/dash/job-costs", "estimator", ""); if (a.status !== 200) fail(`The Bids PIN didn't open Job Costing (${a.status})`); }
   { const a = await ask("GET", "/dash/bids", "estimator", ""); if (a.status !== 200) fail(`Bids didn't open with the PIN (${a.status})`); }
   { const a = await ask("GET", "/dash/bids", "admin2", "", undefined, { "X-Bobcat-Pin": PASS.estimator }); if (a.status !== 423) fail(`Someone else's PIN pass opened Bids (${a.status})`); }
 
@@ -554,7 +558,10 @@ const fail = (s: string) => { fails.push(s); };
     for (const key of ["bidPerson", "bidOther"]) {
       ids[key] = INS("users", { name: key, username: key, password_hash: "not-a-password", role: "employee", active: 1, mfa_on: 1, subsidiary_id: alphaId, access: JSON.stringify({ pages: { projects: "edit", money: "view", overview: "view" }, limit: "company" }) });
       db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?)").run(ids[key], alphaId, JSON.stringify(["A01"]));
+      const r = await ask("POST", "/dash/pin/set", key, "", { area: "projects", pin: "4321" }); try { PASS[key] = String(JSON.parse(r.text).pass || ""); } catch { /* below */ }
+      if (!PASS[key]) fail(`A login with Project Management couldn't choose a PIN (${r.status}): ${r.text.slice(0, 120)}`);
     }
+    { db.prepare("DELETE FROM user_pins WHERE user_id = ?").run(ids.owner); const r = await ask("POST", "/dash/pin/set", "owner", "", { area: "projects", pin: "4321" }); try { PASS.owner = String(JSON.parse(r.text).pass || ""); } catch { fail("The Architect couldn't choose a PIN again"); } } // (a fresh pass: the PIN checks above reset it)
     await mustRefuse("Full access (not the Architect) making a bid list", "POST", "/dash/bid-projects/books", "admin2", "", { name: "Not allowed" });
     const mk = await ask("POST", "/dash/bid-projects/books", "owner", "", { name: "Test Bid List" }); let book = 0; try { book = JSON.parse(mk.text).id; } catch { /* below */ }
     if (!book) fail(`The Architect couldn't make a bid list (${mk.status}): ${mk.text.slice(0, 120)}`);
@@ -564,12 +571,12 @@ const fail = (s: string) => { fails.push(s); };
       [new Date("2026-05-01"), "Test bid line", "Testville", 777123.4, "Bobcat ", 777123.4, "BQZ4029", "Test Super"], [new Date("2026-05-02"), "Test T&M job", "Testville", "T&M", "Bobcat", 5000, "BQZ4030", ""],
       [new Date("2026-05-03"), "Someone else's", "Testville", 9000, "Capco", 9000, "BQZ4031", ""]]);
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Atmos"); const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
-    const load = async (key: string, dry: boolean) => { const r = await fetch(`${BASE}/dash/bid-projects/books/${book}/import${dry ? "?dry=1" : ""}`, { method: "POST", headers: { Authorization: "Bearer " + tok(key), "Content-Type": "application/octet-stream" }, body: new Uint8Array(buf) }); return { status: r.status, text: await r.text() }; };
+    const load = async (key: string, dry: boolean) => { const r = await fetch(`${BASE}/dash/bid-projects/books/${book}/import${dry ? "?dry=1" : ""}`, { method: "POST", headers: { Authorization: "Bearer " + tok(key), "Content-Type": "application/octet-stream", ...(PASS[key] ? { "X-Bobcat-Pin": PASS[key] } : {}) }, body: new Uint8Array(buf) }); return { status: r.status, text: await r.text() }; };
     { const a = await load("bidOther", true); if (a.status < 400 || a.status >= 500) fail(`Someone not on a bid list loaded its workbook (${a.status})`); }
     { const a = await load("owner", true); let j: { add?: unknown[] } = {}; try { j = JSON.parse(a.text); } catch { /* below */ }
       if (j.add?.length !== 1) fail(`The bid workbook preview should take only the priced row awarded to Bobcat (${a.status}): ${a.text.slice(0, 200)}`); }
     { const a = await load("bidPerson", false); if (a.status !== 200) fail(`Someone on the list (Change, Money) couldn't load its workbook (${a.status}): ${a.text.slice(0, 120)}`); }
-    const mine = async (key: string) => { const a = await ask("GET", "/dash/bid-projects", key, ""); try { return JSON.parse(a.text).projects as { id: number; jobNumber: string; bidPrice?: number; targetCost?: number; used?: number }[]; } catch { fail(`Bid jobs for ${key} answered ${a.status}: ${a.text.slice(0, 120)}`); return []; } };
+    const mine = async (key: string) => { const a = await ask("GET", "/dash/bid-projects", key, ""); try { return (JSON.parse(a.text).projects ?? []) as { id: number; jobNumber: string; bidPrice?: number; targetCost?: number; used?: number }[]; } catch { fail(`Bid jobs for ${key} answered ${a.status}: ${a.text.slice(0, 120)}`); return []; } };
     const own = (await mine("bidPerson")).find((p) => p.jobNumber === "01-BQZ-04029");
     if (!own || own.bidPrice !== 777123.4) fail(`The person on the bid list doesn't see its bid job with its bid price: ${JSON.stringify(own)}`);
     if ((await mine("owner")).every((p) => p.jobNumber !== "01-BQZ-04029")) fail("The Architect doesn't see every bid list");

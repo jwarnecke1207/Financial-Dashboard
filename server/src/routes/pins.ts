@@ -16,12 +16,16 @@ import { logAccess } from "../accessLog";
     - 5 wrong tries in a row locks it; only the Architect resets it (Logins, the person's panel), and they choose a new one next time;
     - every set, lock and reset goes on the person's History (logAccess). The PIN itself is never shown or logged.
   The pages with a PIN: PIN_AREAS (Legal: its own pages, and Safety's pages inside Legal, access.ts LEGAL_REACH; Bids: the owner, 2026-11-16
-  "add the PIN to the Bid page"). The same PIN opens each of them.
+  "add the PIN to the Bid page"; Project Management and Job Costing: 2026-11-18). The same PIN opens each of them.
 */
 export const PIN_TRIES = 5;
 export const PIN_AREAS: Record<string, { label: string; who: (uid: number) => boolean }> = {
   legal: { label: "Legal", who: canLegal },
   bids: { label: "Bids", who: (uid) => { const w = whoIs(uid); return !!w && can(w, "bids") && seesMoney(w); } },
+  // the owner, 2026-11-18: "put the PIN code thing on this [Project Management]. Id also like to put it on the job costing tab. If they have already
+  // entered their PIN for the Bids Page, let them use the same one" (one PIN per login already opens every PIN page)
+  projects: { label: "Project Management", who: (uid) => { const w = whoIs(uid); return !!w && can(w, "projects"); } },
+  costing: { label: "Job Costing", who: (uid) => { const w = whoIs(uid); return !!w && can(w, "costing") && seesMoney(w); } },
 };
 db.exec(`CREATE TABLE IF NOT EXISTS user_pins (
   user_id INTEGER PRIMARY KEY, pin_hash TEXT, fails INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0, set_at TEXT, locked_at TEXT

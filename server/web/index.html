@@ -3043,7 +3043,9 @@ MODULES.push({
   /* ---- job costing from the latest NetSuite report (admins) ---- */
   async loadCosting(j) {
     const el = $('#jp-cost'); if (!el) return;
-    let d; try { d = await api('/dash/job-costs/job/' + encodeURIComponent(j.id)); } catch { el.innerHTML = '<div class="empty small">Could not load job costing.</div>'; return; }
+    let d; try { d = await api('/dash/job-costs/job/' + encodeURIComponent(j.id)); } catch (e) {
+      if (e.pin && e.status === 423) { el.innerHTML = `<div class="empty small">${esc(e.message)} <button class="btn sm" type="button" id="jc-pin">Type your PIN</button></div>`; $('#jc-pin').onclick = async () => { if (await pinAsk('costing')) this.loadCosting(j); }; return; } // (Job Costing has a PIN: pins.ts)
+      el.innerHTML = '<div class="empty small">Could not load job costing.</div>'; return; }
     if (!$('#jp-cost')) return;
     const money0 = n => '$' + Math.round(n).toLocaleString(), kp = (a, b, c, col) => `<div class="kpi"><span>${a}</span><b${col ? ` style="color:var(--${col})"` : ''}>${b}</b><i>${c}</i></div>`;
     if (!d.haveReport) { el.innerHTML = '<div class="mute small">Upload the NetSuite Job Profit report on the Job Costing tab to see revenue, cost and profit for this job here.</div>'; return; }
@@ -9666,7 +9668,7 @@ const money = n => (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString
 const margin = r => { if (!(r[3] > 0)) return null; const m = r[5] / r[3] * 100; return Math.abs(m) > 1000 ? null : m; };
 const COST_KEYS = { n: r => r[0], desc: r => (r[1] || '').toLowerCase(), pm: r => (r[6] || '').toLowerCase(), cls: r => (r[11] || '').toLowerCase(), rev: r => r[3], costs: r => r[4], profit: r => r[5], margin: r => margin(r), hours: r => r[13], lu: r => r[2] || '' };
 MODULES.push({
-  id: 'costing', label: 'Job Costing', title: 'Job Costing', sub: 'Revenue, cost and profit by job, from your NetSuite Job Profit report.', // anyone with the Job Costing page; a company login sees its company only (2026-11-10)
+  id: 'costing', pin: 'costing', label: 'Job Costing', title: 'Job Costing', sub: 'Revenue, cost and profit by job, from your NetSuite Job Profit report.', // anyone with the Job Costing page; a company login sees its company only (2026-11-10)
   async mount(root) {
     $('#head-actions').innerHTML = `<button class="btn" id="cexp">Export CSV</button>${S.unlimited && may('costing', 'edit') ? ' <button class="btn pri" id="cup" title="The NetSuite job costing report">Upload</button><input type="file" id="cfile" accept=".xlsx,.xls,.csv" hidden>' : ''}`; // the report holds every company: uploading is every-company only
     root.innerHTML = `<div class="small" id="cmeta" style="margin-bottom:10px">Loading…</div>
@@ -15496,6 +15498,7 @@ async function pjJobCard(j) {
   const el = $('#jp-proj'); if (!el || !j.dbId) return;
   let d; try { d = await api('/dash/projects/' + j.dbId); } catch (e) {
     if (S.jobPage !== j.id || !$('#jp-proj')) return;
+    if (e.pin && e.status === 423) { el.innerHTML = `<div class="card" style="margin-bottom:14px"><h2>Project</h2><div class="small mute">${esc(e.message)} <button class="btn sm" type="button" id="jp-pjpin">Type your PIN</button></div></div>`; $('#jp-pjpin').onclick = async () => { if (await pinAsk('projects')) pjJobCard(j); }; } // (Project Management has a PIN: pins.ts)
     return;
   }
   if (S.jobPage !== j.id || !$('#jp-proj') || d.project.removed) return;
@@ -15610,7 +15613,7 @@ async function pjListsDrawer(after) {
   bind();
 }
 MODULES.push({
-  id: 'projects', cos: ['Pipeline'], label: 'Project Management', title: 'Project Management', sub: 'Bid jobs awarded to Bobcat: the bid price, the target profit, cost used against the target cost (Job Costing), and the footage done.',
+  id: 'projects', pin: 'projects', cos: ['Pipeline'], label: 'Project Management', title: 'Project Management', sub: 'Bid jobs awarded to Bobcat: the bid price, the target profit, cost used against the target cost (Job Costing), and the footage done.',
   mount(root) {
     this.open = PJ.want != null ? PJ.want : S.navBack ? (this.open ?? null) : null; PJ.want = null; this.root = root;
     root.innerHTML = '<div class="empty small">Loading…</div>';
