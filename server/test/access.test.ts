@@ -587,6 +587,14 @@ const fail = (s: string) => { fails.push(s); };
       const a = await ask("PUT", `/dash/bid-projects/${own.id}/target`, "bidPerson", "", { pct: 50 }); let p: { targetCost?: number; used?: number } = {}; try { p = JSON.parse(a.text).project; } catch { /* below */ }
       if (p?.targetCost !== 388561.7 || Math.abs((p?.used ?? 0) - 0.5) > 1e-9) fail(`Target cost / cost used worked out wrong (${a.status}): ${a.text.slice(0, 200)}`);
     }
+    // won bids are company by company (the owner, 2026-11-18: "The poly bids should not carry over to the pipeline page"): a Beta job's won bid
+    // shows inside Beta Co, not inside Alpha Co
+    { const betaId = (db.prepare("SELECT id FROM subsidiaries WHERE name = 'Beta Co'").get() as { id: number }).id;
+      const jW = INS("jobs", { job_number: "01-BQW-00001", description: "Beta won bid job", subsidiary_id: betaId, active: 1, status: "open" });
+      INS("bids", { name: "Test Beta won bid", status: "won", amount: 4321, job_id: jW, job_number: "01-BQW-00001" });
+      const won = async (co: string) => { const a = await ask("GET", "/dash/bid-projects", "owner", co); try { return (JSON.parse(a.text).won ?? []) as { name: string }[]; } catch { return []; } };
+      if ((await won("Alpha Co")).some((b) => b.name === "Test Beta won bid")) fail("Another company's won bid shows on Project Management");
+      if (!(await won("Beta Co")).some((b) => b.name === "Test Beta won bid")) fail("A company's own won bid doesn't show on its Project Management"); }
     // the footage project on a bid job follows the list; a new project only on a bid job
     { const a = await ask("PUT", `/dash/projects/${jB}`, "owner", "Alpha Co", { start: "2026-05-01", finish: "2026-12-01", steps: [{ name: "Weld", plannedFt: 1000 }] }); if (a.status !== 200) fail(`The Architect couldn't set up footage on a bid job (${a.status}): ${a.text.slice(0, 120)}`); }
     await mustRefuse("A project on a job that isn't a bid", "PUT", `/dash/projects/${jN}`, "owner", "Alpha Co", { start: "2026-05-01" });

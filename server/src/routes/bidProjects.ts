@@ -79,12 +79,16 @@ function shape(rows: Row[], money: boolean) {
   }
   return out;
 }
-/** won bids with a price on the Bids page that aren't on any list yet (the Architect puts them on one) */
+/** won bids with a price on the Bids page that aren't on any list yet (the Architect puts them on one). Bids are company by company (the owner,
+    2026-11-18: "The poly bids should not carry over to the pipeline page"): a bid belongs to the company of the job it became, so inside a
+    company only that company's won bids show (a won bid not made a job yet has no company: it shows only with no company picked) */
 function wonNotListed() {
   const listed = new Set((db.prepare("SELECT p.job_key AS k FROM bid_projects p JOIN bid_books b ON b.id = p.book_id WHERE p.removed_at IS NULL AND b.removed_at IS NULL").all() as { k: string }[]).map((r) => r.k));
-  return (db.prepare("SELECT id, name, customer, location, amount, job_number AS n, result_at AS at FROM bids WHERE status = 'won' AND amount > 0 AND removed_at IS NULL ORDER BY result_at DESC, id DESC").all() as { id: number; name: string; customer: string; location: string; amount: number; n: string | null; at: string | null }[])
-    .filter((b) => { const k = jobKey(b.n); return !k || !listed.has(k); })
-    .map((b) => ({ ...b, ok: !!jobKey(b.n) }));
+  const coName = requestCompanyName(), co = coName ? (db.prepare("SELECT id FROM subsidiaries WHERE name = ? COLLATE NOCASE").get(coName) as { id: number } | undefined)?.id ?? -1 : null;
+  return (db.prepare(`SELECT b.id, b.name, b.customer, b.location, b.amount, b.job_number AS n, b.result_at AS at, COALESCE(j.subsidiary_id, (SELECT subsidiary_id FROM jobs WHERE job_number = b.job_number COLLATE NOCASE)) AS sub
+      FROM bids b LEFT JOIN jobs j ON j.id = b.job_id WHERE b.status = 'won' AND b.amount > 0 AND b.removed_at IS NULL ORDER BY b.result_at DESC, b.id DESC`).all() as { id: number; name: string; customer: string; location: string; amount: number; n: string | null; at: string | null; sub: number | null }[])
+    .filter((b) => { const k = jobKey(b.n); return (co == null || b.sub === co) && (!k || !listed.has(k)); })
+    .map(({ sub: _s, ...b }) => ({ ...b, ok: !!jobKey(b.n) }));
 }
 
 bidProjectsRouter.get("/", handle((req) => {
