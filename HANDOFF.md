@@ -128,6 +128,8 @@ These are choices the company made. Keep them unless someone decides otherwise.
 - The newest time import wins over overlapping entries (replaced ones are kept and can be restored).
 
 **Lineup**
+- Each login sees only its own areas, unless it sees every company. The switch "Lineup: every area" (Logins > role > Extras; owner 2026-11-18, for the
+  Locusview login) lets a role with Lineup see every area's crews, on the Lineup and the Home Map tile. View only: changing stays held to their own areas.
 - Entry columns are in the owner's order (2026-11-09 sheet): LV #, Foreman, Phone, Crew Size, Atmos FCC, Atmos Project #, Leak #, City,
   Address, Start, End, Tie In, New Leak, BC Job #, Type (billing), Work Type, Desc (optional). The Excel download keeps the workbook's order.
 - Daily entry: a clicked row stays highlighted (blue); a filled-in row that differs from the crew's day before is tinted orange,

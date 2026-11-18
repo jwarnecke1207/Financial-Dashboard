@@ -46,7 +46,9 @@ const mine = (w: Who, s: { area: string }, areas: Set<string>) => unlimited(w) |
 /** Seeing a section = their own areas only (the owner, 2026-11-17: "I only want them seeing their own area"; this undoes 2026-11-16's
     "every superintendent needs to see everyone on the lineup", asked the morning D01 was missing: that was the Saturday problem, fixed in
     latestByArea). Day, Map and Calendar all use it; a login that sees every company still sees every area. */
-const sees = (w: Who, s: { area: string }, areas: Set<string>) => mine(w, s, areas);
+const sees = (w: Who, s: { area: string }, areas: Set<string>) => mine(w, s, areas) || can(w, "luall");
+/* (the switch "Lineup: every area", luall; the owner, 2026-11-18: the Locusview login sees every area's crews on the Lineup and the Home map.
+   Seeing only: changing a section still needs it to be theirs, mine()) */
 /** A new section a superintendent adds lists them. */
 const keepSelf = (w: Who, s: { supers: Super[] }) => { if (!unlimited(w) && !s.supers.some((p) => isMe(w, p))) s.supers.unshift({ name: w.name, cell: "", emp: w.ext }); };
 const isDate = (s: unknown): s is string => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s);
