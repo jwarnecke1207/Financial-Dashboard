@@ -51,6 +51,7 @@ const EXPECT: [string, string, string][] = [];
 
 /* ---- the made-up company ---- */
 const ids: Record<string, number> = {};
+let INS: (table: string, row: Record<string, unknown>) => number; // seed's row maker, for checks that add their own rows later
 async function seed() {
   const { db } = await import("../src/db");
   const ins = (table: string, row: Record<string, unknown>) => { // fills any other required column with a blank
@@ -60,6 +61,7 @@ async function seed() {
     const k = Object.keys(r);
     return Number(db.prepare(`INSERT INTO ${table} (${k.join(", ")}) VALUES (${k.map(() => "?").join(", ")})`).run(...(k.map((x) => r[x]) as any[])).lastInsertRowid);
   };
+  INS = ins;
   const alpha = ins("subsidiaries", { name: "Alpha Co", code: "91", active: 1 }), beta = ins("subsidiaries", { name: "Beta Co", code: "92", active: 1 });
   Object.assign(ids, { alpha, beta });
   const pos = (n: string) => (db.prepare("SELECT id FROM access_positions WHERE name = ?").get(n) as { id: number }).id;
@@ -486,6 +488,53 @@ const fail = (s: string) => { fails.push(s); };
       const b = await ask("GET", `/dash/projects/${ids.jA1}`, "admin2", "Alpha Co"); if (!/246813\.57/.test(b.text)) fail("A superintendent's project save (no Money) changed or lost the step dollars");
       if (!/Tie-in/.test(b.text)) fail("A superintendent's project save didn't keep its milestone");
     } }
+  // Payroll Approval: Pipeline by customer (payTab.ts, approval.ts; the owner 2026-11-18): a Pipeline worker's hours go under the job's customer
+  // (PL-PQA, named from Customers); a super held to job code PQA sees and approves only that customer; a login held to all of Pipeline sees every
+  // customer; an Alpha super sees none; the payroll export takes an approved customer-week only; a week already approved on the old buttons keeps them
+  { const { db } = await import("../src/db"), ap = await import("../src/routes/approval"), { payTabber } = await import("../src/payTab"), { mondayOf, addDays } = await import("../src/shared");
+    db.prepare("INSERT INTO subsidiaries (name) SELECT 'Pipeline' WHERE NOT EXISTS (SELECT 1 FROM subsidiaries WHERE name = 'Pipeline')").run();
+    const pl = (db.prepare("SELECT id FROM subsidiaries WHERE name = 'Pipeline'").get() as { id: number }).id;
+    db.prepare("INSERT OR REPLACE INTO customers (code, name) VALUES ('PQA', 'Testco Pipeline Customer')").run();
+    const jQA = INS("jobs", { job_number: "01-PQA-00001", description: "Pipeline customer A job", subsidiary_id: pl, active: 1, status: "open" });
+    const jQB = INS("jobs", { job_number: "01-PQB-00001", description: "Pipeline customer B job", subsidiary_id: pl, active: 1, status: "open" });
+    const pUser = (key: string, o: Record<string, unknown>) => { ids[key] = INS("users", { name: key, username: key, password_hash: "not-a-password", role: "employee", active: 1, mfa_on: 1, subsidiary_id: pl, ...o }); return ids[key]; };
+    const qa = pUser("plWorkA", { name: "Pipeworker Alpha", external_id: "E810", mfa_on: 0 }), qb = pUser("plWorkB", { name: "Pipeworker Bravo", external_id: "E820", mfa_on: 0 });
+    for (const [u, j, h] of [[qa, jQA, 3.17], [qb, jQB, 3.29]]) INS("time_entries", { user_id: u, job_id: j, date: today, start_time: "07:00", end_time: "10:00", hours: h, notes: "pipeline test", source: "dashboard" });
+    pUser("plSuper", { name: "Test Pipeline Super" });
+    db.prepare("INSERT INTO user_positions (pos_id, user_id) VALUES ((SELECT id FROM access_positions WHERE name = 'Superintendent'), ?)").run(ids.plSuper);
+    db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?)").run(ids.plSuper, pl, JSON.stringify(["PQA"]));
+    pUser("plAll", { name: "Test Pipeline Office", access: JSON.stringify({ pages: { approval: "edit", overview: "view" }, limit: "company" }) });
+    db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?)").run(ids.plAll, pl, JSON.stringify([]));
+    const week = mondayOf(today), list = async (key: string, co: string) => { const a = await ask("GET", `/dash/approval?week=${week}`, key, co); try { return (JSON.parse(a.text).areas as { area: string; label: string; approved: string }[]); } catch { fail(`Payroll Approval for ${key} answered ${a.status}: ${a.text.slice(0, 120)}`); return []; } };
+    const has = (l: { area: string }[], a: string) => l.some((x) => x.area === a);
+    { const l = await list("owner", "");
+      if (!has(l, "PL-PQA") || !has(l, "PL-PQB")) fail(`Full access doesn't see Pipeline's customer buttons: ${l.map((x) => x.area).join(", ")} (the Pipeline checks prove nothing)`);
+      if (has(l, "PIPELINE") || has(l, "PQA")) fail("Pipeline's hours still show under PIPELINE or the bare job code");
+      if (l.find((x) => x.area === "PL-PQA")?.label !== "Testco Pipeline Customer") fail("A Pipeline customer button isn't named from the Customers page");
+      if (l.find((x) => x.area === "PL-PQB")?.label !== "PQB") fail("A Pipeline customer with no name on Customers doesn't show its job code"); }
+    { const l = await list("plSuper", "Pipeline"); if (!has(l, "PL-PQA") || has(l, "PL-PQB")) fail(`A Pipeline super held to PQA sees ${l.map((x) => x.area).join(", ") || "nothing"} (should be PL-PQA only)`); }
+    await mustRefuse("Pipeline super (PQA) opening customer PQB's week", "GET", `/dash/approval?week=${week}&area=PL-PQB`, "plSuper", "Pipeline", undefined);
+    await mustRefuse("Pipeline super (PQA) approving customer PQB's week", "POST", "/dash/approval/approve", "plSuper", "Pipeline", { area: "PL-PQB", week, approve: false });
+    { const l = await list("plAll", "Pipeline"); if (!has(l, "PL-PQA") || !has(l, "PL-PQB")) fail(`A login held to all of Pipeline doesn't see every customer: ${l.map((x) => x.area).join(", ")}`); }
+    { const l = await list("superA", "Alpha Co"); if (l.some((x) => x.area.startsWith("PL-"))) fail("An Alpha superintendent sees Pipeline's customer buttons"); }
+    await mustRefuse("Alpha superintendent opening a Pipeline customer's week", "GET", `/dash/approval?week=${week}&area=PL-PQA`, "superA", "Alpha Co", undefined);
+    // the payroll export: customer PQA approved (as the Approve button would, after Friday), PQB not
+    const fpNow = (area: string) => ap.areaWeek(area, week, ap.weekData(week)).fp;
+    db.prepare("INSERT INTO payroll_approvals (area, week, approved_by, approved_by_id, approved_at, fingerprint) VALUES ('PL-PQA', ?, 'test', ?, datetime('now'), ?)").run(week, ids.owner, fpNow("PL-PQA"));
+    { const a = await ask("GET", `/dash/payroll/approvals?from=${week}&to=${addDays(week, 6)}`, "owner", ""); let rows: { area: string; status: string }[] = []; try { rows = JSON.parse(a.text).rows; } catch { /* below */ }
+      if (rows.find((r) => r.area === "PL-PQA")?.status !== "approved" || rows.find((r) => r.area === "PL-PQB")?.status !== "no") fail(`Payroll's approvals don't match the customer buttons (${a.status}): ${a.text.slice(0, 200)}`); }
+    { const a = await ask("GET", `/dash/payroll/export-time?from=${week}&to=${addDays(week, 6)}`, "owner", "");
+      if (!/,E810,01-PQA-00001,/.test(a.text)) fail(`The payroll export left out an approved Pipeline customer-week (${a.status}): ${a.text.slice(0, 200)}`);
+      if (/E820/.test(a.text)) fail("The payroll export took a Pipeline customer-week that isn't approved"); }
+    db.prepare("DELETE FROM payroll_approvals WHERE area = 'PL-PQA'").run();
+    // a week already approved on the old buttons when the change came in keeps them (plTabsOnce): nothing approved is lost
+    const oldFp = ap.areaWeek("PQA", week, ap.weekData(week, payTabber({ old: true }))).fp;
+    db.prepare("INSERT INTO payroll_approvals (area, week, approved_by, approved_by_id, approved_at, fingerprint) VALUES ('PQA', ?, 'test', ?, datetime('now'), ?)").run(week, ids.owner, oldFp);
+    db.prepare("DELETE FROM meta WHERE key = 'pl_customer_tabs'").run(); ap.plTabsOnce();
+    { const l = await list("owner", "");
+      if (l.find((x) => x.area === "PQA")?.approved !== "yes" || has(l, "PL-PQA")) fail(`A week approved before Pipeline went by customer lost its approval: ${l.map((x) => `${x.area} ${x.approved}`).join(", ")}`); }
+    db.prepare("DELETE FROM payroll_approvals WHERE area = 'PQA'").run(); db.prepare("UPDATE meta SET value = '[]' WHERE key = 'pl_customer_keep_weeks'").run();
+  }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);
   const jobAfter = (await import("../src/db")).db.prepare("SELECT description FROM jobs WHERE id = ?").get(ids.jA1) as { description: string };

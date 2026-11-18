@@ -361,7 +361,7 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
     const set = new Set(g); if (ok(l.area)) set.add(l.area); l.sections = [...set];
   }
   // the pay area each line goes under: the job's area, except ATM is Poly Distribution's people only and their other-company hours (payTab.ts)
-  const tb = payTabber(); for (const l of lines) l.tab = tb.forKey(l.empNo + "|" + l.employee, l.area, l.date);
+  const tb = payTabber(); for (const l of lines) l.tab = tb.forKey(l.empNo + "|" + l.employee, l.area, l.date, l.job); // the job: its customer, for Pipeline
   const nameOfCode = new Map(groupDefs.map((g) => [g.code, g.name]));
   const areaPeople = new Map<string, Set<string>>();
   for (const l of lines) for (const c of l.sections!) { if (!c) continue; (areaPeople.get(c) ?? areaPeople.set(c, new Set()).get(c)!).add(l.empNo + "|" + l.employee); }

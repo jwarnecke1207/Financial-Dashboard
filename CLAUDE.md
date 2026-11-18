@@ -218,6 +218,11 @@ the technical background for working on the code.
   `tkNeeded`, server POST /dash/entries). Server pages are unchanged (it's not a security line). Pipeline's own lineup, job details and invoices are to
   be built: lineup = crews by project/spread, equipment per crew, station range, daily work plan; jobs = PM/super/customer rep, bid items with unit
   prices, location/county/permits; billing = percent complete, time and materials, lump-sum milestones (not unit price).
+- Payroll Approval for Pipeline goes by customer (owner, 2026-11-18): from `CUST_FROM` (week of 11/9) a Pipeline employee's hours go under
+  `PL-` + the job's customer code (jobs.cust, else the code in the job number: PL-MAG; Pipeline's own Atmos jobs PL-ATM; their days on Poly's
+  jobs PL-POLY "Poly jobs"), in payTab.ts, so Payroll's tabs and exports follow. Buttons are named from Customers (else the code). Reach: a login
+  held to Pipeline gets PL- of its job codes/areas; held to all of Pipeline (no codes), every PL- button. Two customers in a week = split, like
+  Poly's areas. A week approved on the old buttons before the change keeps them (approval.ts `plTabsOnce`, meta `pl_customer_keep_weeks`).
 - Safety documents (owner, 2026-11-18: "a button similar to the ask the dashboard button ... open the pdf of the documents or it takes you to the form";
   "export the forms so that they look very similar to whats in these files, just filled out"): a round Safety button (`#sd-fab`, beside Ask) for EVERYONE
   signed in (owner's answer), its panel `sdOpen`/`sdBody` (search: forms, documents, chapters, pages inside the PDFs). `routes/safety.ts`: the library

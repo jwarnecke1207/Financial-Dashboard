@@ -32,7 +32,7 @@ import { startPayrollChecker } from "./payrollCheck";
 import { notifyRouter } from "./routes/notify";
 import { startAttentionPush } from "./routes/attention";
 import { addSelfCheck, whenPrimary } from "./primary";
-import { approvalRouter, marksRouter, forgetWeeks } from "./routes/approval";
+import { approvalRouter, marksRouter, forgetWeeks, plTabsOnce } from "./routes/approval";
 import { backupRouter } from "./routes/backup";
 import { reportExportRouter } from "./routes/reportExport";
 import { timeChangesRouter } from "./entryChanges";
@@ -130,6 +130,7 @@ app.use("/dash/attention", requireAuth, permitCoScope, attentionRouter); // "Nee
 app.use("/dash/bids", requireAuth, requireMoney, needPin("bids"), bidsRouter); // the bid schedule and job packets (2026-11-10)
 app.use("/dash/inbox", requireAuth, requireMoney, inboxRouter);
 app.use("/dash/ask", requireAuth, askRouter); // Ask the dashboard (agent/ask.ts): each look-up checks the asker's own access
+if (!readOnly) plTabsOnce(); // Pipeline by customer: keeps any week already approved on the old buttons, once (approval.ts, 2026-11-18)
 app.use("/dash/approval", requireAuth, approvalRouter);
 app.use("/dash/day-marks", requireAuth, marksRouter);
 if (!readOnly) whenPrimary(() => { resumePending(); startVideoCopies(); startMailAgent(); startPayrollChecker(); startAttentionPush(); startGeocoder(); setTimeout(() => { fileMajorDocs(); void drawMajorAsBuilt().then(addMajorConstructionOrder); }, 20e3); }); // only on the real server, not a restored copy (primary.ts) // the Major St. as-built on its job's map, once (2026-11-10)

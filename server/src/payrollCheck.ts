@@ -4,6 +4,7 @@ import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
 import { db, jobArea } from "./db";
 import { weekData, areaWeek, monday, areasWithTime } from "./routes/approval";
 import { addDays, centralToday } from "./shared";
+import { PL } from "./payTab";
 
 /*
   The payroll week checker (the owner, 2026-11-11: "start on the payroll week checker"): before a superintendent approves an area's week,
@@ -51,10 +52,11 @@ function noteEntries(area: string, wd: ReturnType<typeof weekData>) {
   const mine = wd.inWeek.filter((e) => e.area === area && !wd.people.get(e.uid)?.salaried); if (!mine.length) return { list: [] as NoteEntry[], hash: "none" };
   const own = (db.prepare(`SELECT 'E' || te.id AS ref, te.user_id AS uid, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, j.job_number AS jn, j.description AS job, te.notes AS note
     FROM time_entries te JOIN jobs j ON j.id = te.job_id WHERE te.id IN (${mine.map(() => "?").join(",")}) AND TRIM(COALESCE(te.notes, '')) <> ''`).all(...mine.map((e) => e.id)) as unknown as NoteEntry[]);
+  const jns = new Set(mine.map((e) => e.jn)); // a Pipeline customer (PL-MAG): the jobs its people worked that week
   // crew notes on this area's jobs that week, with how many of the area's people had time on that job that day
   const crew = (db.prepare(`SELECT 'N' || n.id AS ref, 0 AS uid, n.date, n.start_time AS s, n.end_time AS f, n.hours AS h, j.job_number AS jn, j.description AS job, n.notes AS note
     FROM entry_notes n JOIN jobs j ON j.id = n.job_id WHERE n.date BETWEEN ? AND ? AND TRIM(n.notes) <> ''`).all(wd.days[0], wd.days[6]) as unknown as NoteEntry[])
-    .filter((n) => jobArea(n.jn) === area).map((n) => { const on = mine.filter((e) => e.jn === n.jn && e.date === n.date); return { ...n, s: hhmm(n.s), f: hhmm(n.f), crew: `crew of ${on.length}, ${Math.round(on.reduce((a, e) => a + e.h, 0) * 10) / 10} h total` }; });
+    .filter((n) => (area.startsWith(PL) ? jns.has(n.jn) : jobArea(n.jn) === area)).map((n) => { const on = mine.filter((e) => e.jn === n.jn && e.date === n.date); return { ...n, s: hhmm(n.s), f: hhmm(n.f), crew: `crew of ${on.length}, ${Math.round(on.reduce((a, e) => a + e.h, 0) * 10) / 10} h total` }; });
   const list = [...own, ...crew].sort((a, b) => a.date.localeCompare(b.date) || String(a.s).localeCompare(String(b.s)));
   return { list, hash: crypto.createHash("sha1").update(JSON.stringify(list.map((e) => [e.ref, e.uid, e.date, e.s, e.f, e.h, e.note, e.crew]))).digest("hex") };
 }
