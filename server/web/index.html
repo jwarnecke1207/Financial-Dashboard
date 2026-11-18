@@ -2501,7 +2501,14 @@ MODULES.push({
    parts the owner kept (daily job description = each line's note, equipment units and miles/hours, materials / outside services).
    Server: routes/pipeTime.ts. The crew, hours and ticket parts start from the last ticket on the job. Per diem ticked = asked of payroll. ==== */
 const PW_HALF = Array.from({ length: 48 }, (_, i) => i * 30);
-const pw = () => S.pw || (S.pw = { job: '', week: weekStart(TODAY), crew: [], sel: new Set(), s: 420, e: 1050, desc: '', eq: {}, mat: [], data: null, allEq: false });
+const pw = () => S.pw || (S.pw = { job: '', week: weekStart(TODAY), crew: [], sel: new Set(), s: 420, e: 1050, base: { desc: '', eq: {}, mat: [] }, own: {}, tab: '', data: null, allEq: false });
+/* the daily ticket per tapped day (the owner, 2026-11-18: "the daily ticket possibly changes. So they need the option to keep the job description
+   and equipment from day to day or change it"): the first day uses base (from the last ticket on the job); each later day is the same as the day
+   before unless it was changed (own[day]) */
+const pwCopy = t => ({ desc: t.desc || '', eq: JSON.parse(JSON.stringify(t.eq || {})), mat: (t.mat || []).map(m => ({ ...m })) });
+const pwDays = () => [...pw().sel].sort();
+const pwEff = d => { const P = pw(); let cur = P.base; for (const x of pwDays()) { if (P.own[x]) cur = P.own[x]; if (x === d) return cur; } return cur; };
+const pwDayName = d => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(d + 'T00:00:00').getDay()] + ' ' + (+d.slice(5, 7)) + '/' + (+d.slice(8));
 const pwLetterWord = l => (RULES.PIPE_LETTERS.find(x => x[0] === l) || [])[1] || '';
 const pwOpts = (sel, list, ph) => `<option value="">${ph}</option>` + list.map(m => `<option value="${m}"${m === sel ? ' selected' : ''}>${esc(timeText(m))}</option>`).join('');
 const pwStarts = sel => pwOpts(sel, PW_HALF, 'Start');
@@ -2526,7 +2533,7 @@ const pwMatRead = el => [...el.querySelectorAll('.pw-mat')].map(r => ({ vendor: 
 const PW = {
   root: null,
   dirty() { return !!S.pw && S.pw.sel.size > 0; },
-  discard() { if (S.pw) S.pw.sel.clear(); },
+  discard() { if (S.pw) { S.pw.sel.clear(); S.pw.own = {}; S.pw.tab = ''; } },
   mount(el) {
     this.root = el; const P = pw();
     el.innerHTML = `<div class="card" style="margin-bottom:12px">
@@ -2540,7 +2547,7 @@ const PW = {
   },
   pickJob(job) {
     const P = pw(); if (job === P.job) return;
-    P.job = job; P.data = null; P.crew = []; P.sel.clear(); P.eq = {}; P.mat = []; P.desc = '';
+    P.job = job; P.data = null; P.crew = []; P.sel.clear(); P.base = { desc: '', eq: {}, mat: [] }; P.own = {}; P.tab = '';
     this.body(); this.load();
   },
   async load() {
@@ -2552,34 +2559,56 @@ const PW = {
       const ppl = new Map((P.data.people || []).map(p => [p.id, p]));
       P.crew = last.crew.filter(c => ppl.get(c.uid)?.active && S.EMPS.has(String(c.uid))).map(c => ({ id: String(c.uid), name: ppl.get(c.uid).name, letter: c.letter, s: c.s, e: c.e, pd: false }));
       if (P.crew.length) { P.s = P.crew[0].s; P.e = P.crew[0].e; }
-      if (!Object.keys(P.eq).length) P.eq = JSON.parse(JSON.stringify(last.equipment || {}));
-      if (!P.mat.length) P.mat = (last.materials || []).map(m => ({ ...m }));
+      if (!P.base.desc && !Object.keys(P.base.eq).length && !P.base.mat.length) P.base = pwCopy({ desc: last.desc, eq: last.equipment, mat: last.materials }); // (kept from the last ticket; change what's different)
     }
     this.body();
   },
   /** what's typed on the screen back into S.pw (before a redraw) */
   keep() {
-    const P = pw(), b = $('#pw-body'); if (!b || !$('#pw-desc')) return;
-    P.desc = $('#pw-desc').value; P.eq = pwEqRead($('#pw-eqbox')); P.mat = pwMatRead($('#pw-matbox')); P.allEq = !!$('#pw-eqbox [data-alleq]')?.open;
+    const P = pw(); if (!$('#pw-desc')) return;
+    const t = this.target(); if (!t) return;
+    t.desc = $('#pw-desc').value; t.eq = pwEqRead($('#pw-eqbox')); t.mat = pwMatRead($('#pw-matbox')); P.allEq = !!$('#pw-eqbox [data-alleq]')?.open;
+  },
+  /** the ticket the editor on screen changes: the shown day's own, or base (the first day, or no day tapped yet); null = "same as the day before" */
+  target() { const P = pw(), D = pwDays(), d = D.includes(P.tab) ? P.tab : D[0]; return !d ? P.base : P.own[d] || (d === D[0] ? P.base : null); },
+  /** the Daily ticket card: one tab per tapped day; a later day is "Same as" the day before until it's changed */
+  tk() {
+    const P = pw(), el = $('#pw-tkbox'); if (!el) return;
+    const D = pwDays(); if (!D.includes(P.tab)) P.tab = D[0] || '';
+    const d = P.tab, i = D.indexOf(d), t = this.target(), prev = i > 0 ? D[i - 1] : '';
+    const editor = x => `<label class="f">Daily job description (required)<textarea id="pw-desc" rows="3" maxlength="2000" placeholder="What the crew did">${esc(x.desc)}</textarea></label>
+        <h4 style="margin:14px 0 6px">Equipment</h4><div id="pw-eqbox">${pwEqHtml(x.eq, P.allEq)}</div>
+        <h4 style="margin:14px 0 6px">Materials / outside services</h4><div id="pw-matbox">${pwMatHtml(x.mat)}</div>`;
+    const sameNote = x => { const n = RULES.PIPE_EQUIPMENT.filter(k => x.eq[k] && (x.eq[k].units || x.eq[k].mh)).length; return `<div class="notice small" style="margin-top:8px">${x.desc ? `<b>Description:</b> ${esc(x.desc.length > 160 ? x.desc.slice(0, 160) + '…' : x.desc)}` : '<b>No description yet</b> on the day before.'}<br><b>Equipment:</b> ${n ? `${n} kind${n === 1 ? '' : 's'}` : 'none'} · <b>Materials:</b> ${x.mat.length ? `${x.mat.length} line${x.mat.length === 1 ? '' : 's'}` : 'none'}</div>`; };
+    el.innerHTML = `<h3 style="margin:0 0 4px">Daily ticket</h3>
+      <div class="small mute" style="margin-bottom:8px">${D.length > 1 ? 'Each day keeps the ticket from the day before. Tap a day to change what was different that day.' : 'Starts from the last ticket on this job. Change anything that\'s different.'}</div>
+      ${D.length > 1 ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${D.map((x, k) => `<button type="button" class="btn sm${x === d ? ' pri' : ''}" data-tktab="${x}">${pwDayName(x)}${k ? `<span class="small" style="font-weight:400;opacity:.8"> · ${P.own[x] ? 'changed' : 'same'}</span>` : ''}</button>`).join('')}</div>` : ''}
+      ${prev ? `<label class="eq" style="padding:0 0 4px"><input type="checkbox" id="pw-same"${P.own[d] ? '' : ' checked'}> Same as ${pwDayName(prev)}</label>` : ''}
+      ${t ? editor(t) : sameNote(pwEff(prev))}`;
+    el.onclick = e => {
+      const tb = e.target.closest('[data-tktab]'); if (tb) { this.keep(); P.tab = tb.dataset.tktab; return this.tk(); }
+      if (e.target.closest('[data-addmat]')) { this.keep(); const x = this.target(); if (x) { x.mat.push({ vendor: '', desc: '' }); $('#pw-matbox').innerHTML = pwMatHtml(x.mat); } }
+    };
+    el.onchange = e => {
+      if (e.target.id === 'pw-same') { this.keep(); if (e.target.checked) delete P.own[d]; else P.own[d] = pwCopy(pwEff(prev)); return this.tk(); }
+      if (e.target.closest('#pw-eqbox')) { const x = this.target(); if (x) x.eq = pwEqRead($('#pw-eqbox')); }
+    };
+    el.oninput = e => { if (e.target.id === 'pw-desc') { const x = this.target(); if (x) x.desc = e.target.value; } };
   },
   body() {
     const P = pw(), el = $('#pw-body'); if (!el) return;
     const j = S.JOBS.get(P.job);
     $('#pw-jobinfo').textContent = j ? `${j.desc || 'No description'}${j.contact ? ' · ' + j.contact : ''}` : P.job ? 'No job with this number. Pick one from the list.' : 'Pick the job first. The crew, hours and equipment from its last ticket fill in by themselves.';
     if (!j) { el.innerHTML = ''; return; }
-    const last = (P.data?.tickets || []).find(t => t.id === P.data?.lastId);
     el.innerHTML = `<div class="card" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:end"><h3 style="margin:0">Crew</h3>
         <div style="display:flex;gap:6px;align-items:end;flex-wrap:wrap"><span class="small mute" style="align-self:center">Same hours for everyone:</span><select id="pw-s" aria-label="Start time for everyone">${pwStarts(P.s)}</select><select id="pw-e" aria-label="End time for everyone">${pwEnds(P.e, P.s)}</select></div></div>
       <div id="pw-crew" style="margin-top:8px"></div>
       <label class="f" style="margin-top:10px;max-width:420px">Add people<div class="combo"><input id="pw-emp" placeholder="Search a name or employee #, pick to add" autocomplete="off"></div></label>
       <div class="small mute" style="margin-top:6px">Tap the letter for each person's job title on these days: ${RULES.PIPE_LETTERS.map(x => `<b>${x[0]}</b> ${esc(x[1])}`).join(' · ')}. Per diem ticked = asked of payroll, who approves or denies it.</div></div>
       <div class="card" style="margin-bottom:12px"><div id="pw-cal"></div></div>
-      <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">Daily ticket <span class="small mute" style="font-weight:400">goes on every day you tap</span></h3>
-        <label class="f">Daily job description (required)<textarea id="pw-desc" rows="3" maxlength="2000" placeholder="${esc(last?.desc ? 'Last ticket: ' + last.desc.slice(0, 120) : 'What the crew did')}">${esc(P.desc)}</textarea></label>
-        <h4 style="margin:14px 0 6px">Equipment</h4><div id="pw-eqbox">${pwEqHtml(P.eq, P.allEq)}</div>
-        <h4 style="margin:14px 0 6px">Materials / outside services</h4><div id="pw-matbox">${pwMatHtml(P.mat)}</div></div>
+      <div class="card" style="margin-bottom:12px" id="pw-tkbox"></div>
       <div class="card pw-savebar"><button class="btn pri" id="pw-save" type="button"></button> <button class="btn" id="pw-clear" type="button">Clear days</button> <span class="small mute" id="pw-sum"></span></div>`;
-    this.crew(); this.cal();
+    this.crew(); this.cal(); this.tk();
     combo($('#pw-emp'), searchEmps, it => {
       if (!P.crew.find(c => c.id === it.value)) { const em = S.EMPS.get(it.value); P.crew.push({ id: it.value, name: it.label, letter: RULES.pipeLetter(em?.rank), s: P.s, e: P.e, pd: false }); }
       $('#pw-emp').value = ''; this.crew(); this.cal(); $('#pw-emp').focus();
@@ -2601,12 +2630,12 @@ const PW = {
       const tk = e.target.closest('[data-tk]'); if (tk) { e.stopPropagation(); return this.ticket(tk.dataset.tk); }
       const nav = e.target.closest('[data-wk]'); if (nav) { P.week = nav.dataset.wk === 'now' ? weekStart(TODAY) : addDays(P.week, +nav.dataset.wk * 7); return this.cal(); }
       const d = e.target.closest('[data-day]'); if (!d || d.classList.contains('off')) return;
-      P.sel.has(d.dataset.day) ? P.sel.delete(d.dataset.day) : P.sel.add(d.dataset.day); this.cal();
+      this.keep(); const x = d.dataset.day;
+      if (P.sel.has(x)) { const D = pwDays(), k = D.indexOf(x), nx = D[k + 1]; if (nx && !P.own[nx] && (k === 0 || P.own[x])) { const had = pwCopy(pwEff(x)); if (k === 0) P.base = had; else P.own[nx] = had; } P.sel.delete(x); delete P.own[x]; } // (the next day keeps what this one had)
+      else { P.sel.add(x); P.tab = x; }
+      this.cal(); this.tk();
     };
-    $('#pw-matbox').onclick = e => { if (!e.target.closest('[data-addmat]')) return; P.mat = pwMatRead($('#pw-matbox')); P.mat.push({ vendor: '', desc: '' }); $('#pw-matbox').innerHTML = pwMatHtml(P.mat); };
-    $('#pw-eqbox').addEventListener('change', () => { P.eq = pwEqRead($('#pw-eqbox')); });
-    $('#pw-desc').oninput = () => { P.desc = $('#pw-desc').value; };
-    $('#pw-clear').onclick = () => { P.sel.clear(); this.cal(); };
+    $('#pw-clear').onclick = () => { this.keep(); P.sel.clear(); P.own = {}; P.tab = ''; this.cal(); this.tk(); };
     $('#pw-save').onclick = () => this.save();
   },
   crew() {
@@ -2650,13 +2679,15 @@ const PW = {
     if (!P.sel.size) return toast('Tap the days on the calendar first.');
     if (!P.crew.length) return toast('Add the crew first.');
     const bad = P.crew.find(c => c.s == null || c.e == null || c.e <= c.s); if (bad) return toast(`Pick a start and end time for ${bad.name}.`);
-    if (!P.desc.trim()) { $('#pw-desc').focus(); return toast('The daily job description is required.'); }
+    const D = pwDays(), empty = D.find(d => !pwEff(d).desc.trim());
+    if (empty) { P.tab = P.own[empty] || empty === D[0] ? empty : D.filter(d => d <= empty && (P.own[d] || d === D[0])).pop(); this.tk(); $('#pw-desc')?.focus(); return toast(`The daily job description is required (${pwDayName(empty)}).`); }
+    const days = {}; for (const d of D) { const t = pwEff(d); days[d] = { desc: t.desc, equipment: t.eq, materials: t.mat }; }
     const b = $('#pw-save'); b.disabled = true;
     try {
-      const r = await api('/dash/pipe-time/week', { method: 'POST', body: { job: P.job, dates: [...P.sel].sort(), crew: P.crew.map(c => ({ uid: Number(c.id), letter: c.letter, s: c.s, e: c.e, pd: c.pd })), desc: P.desc, equipment: P.eq, materials: P.mat } });
+      const r = await api('/dash/pipe-time/week', { method: 'POST', body: { job: P.job, dates: D, crew: P.crew.map(c => ({ uid: Number(c.id), letter: c.letter, s: c.s, e: c.e, pd: c.pd })), days } });
       const sk = r.skipped || [];
       toast(`Saved ${fmtH(r.hours)} hrs on ${P.sel.size} day${P.sel.size === 1 ? '' : 's'}${sk.length ? ` · skipped ${sk.length} (already had time): ${sk.slice(0, 4).map(x => `${x.name} ${fmtD(x.date)}`).join(', ')}${sk.length > 4 ? '…' : ''}` : ''}`);
-      P.sel.clear(); P.crew.forEach(c => { c.pd = false; });
+      P.base = pwCopy(pwEff(D[D.length - 1])); P.sel.clear(); P.own = {}; P.tab = ''; P.crew.forEach(c => { c.pd = false; }); // (the next save starts from the last day's ticket)
       await reloadLive(); await this.load();
     } catch (er) { toast(er.message); }
     if ($('#pw-save')) $('#pw-save').disabled = false;

@@ -264,6 +264,8 @@ invoices.ts; each added once and logged)
   gets a letter like the paper: S Superintendent, F Foreman, O Operator, L Laborer, W Welder (saved as the title on their time). Tap the days on the
   calendar, type the daily job description, Save: everyone gets the same hours on every tapped day (or their own start/end). Anyone who already has
   time then is skipped and named. Foremen are held to the usual time window.
+- The daily ticket per day (owner, 2026-11-18: it "possibly changes"): it starts from the last ticket on the job (description, equipment, materials).
+  With several days tapped, each day has a tab and is "Same as" the day before; untick it to change that day. The next save starts from the last day saved.
 - The day's ticket (Ticket button on a saved day): who and their hours, per diem, description, equipment (units and miles/hours, the sheet's list)
   and materials/outside services. Hours billed and the customer signature were left off (owner).
 - Per diem ticked = asked of payroll, not paid yet. Payroll sees "per diem asks" on the Payroll page (and Needs your attention): type the amount and

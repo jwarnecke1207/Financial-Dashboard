@@ -132,7 +132,10 @@ pipeTimeRouter.post("/week", handle((req) => {
     crew.push({ uid, letter, s, e, pd: !!c.pd });
   }
   if (!crew.length) throw new HttpError(400, "Add at least one person");
-  const p = parts(b); if (!p.desc) throw new HttpError(400, "The daily job description is required");
+  // each day's ticket (the owner, 2026-11-18: it "possibly changes" day to day): days[date] = { desc, equipment, materials }, else the one sent for all
+  const perDay = (b.days && typeof b.days === "object" ? b.days : {}) as Record<string, Record<string, unknown>>, one = parts(b);
+  const partsOf = new Map((dates as string[]).map((d) => [d, perDay[d] && typeof perDay[d] === "object" ? parts(perDay[d]) : one]));
+  const noDesc = [...partsOf].find(([, x]) => !x.desc); if (noDesc) throw new HttpError(400, `The daily job description is required (${+noDesc[0].slice(5, 7)}/${+noDesc[0].slice(8)})`);
   checkEntryDays(w, dates as string[]); // foremen: this week, and last week until 9 AM Monday
   const users = db.prepare(`SELECT id, name, active, subsidiary_id AS sid FROM users WHERE id IN (${crew.map(() => "?").join(",")})`).all(...crew.map((c) => c.uid)) as unknown as { id: number; name: string; active: number; sid: number | null }[];
   if (users.length !== crew.length) throw new HttpError(400, "One of those people isn't in the app");
@@ -147,7 +150,7 @@ pipeTimeRouter.post("/week", handle((req) => {
   db.exec("BEGIN IMMEDIATE");
   try {
     for (const date of (dates as string[]).sort()) {
-      const saved: Crew[] = [];
+      const saved: Crew[] = [], p = partsOf.get(date)!;
       for (const c of crew) {
         const clash = (has.all(c.uid, date) as unknown as { s: string; f: string }[]).some((x) => mins(x.s) < c.e && c.s < (mins(x.f) || 1440));
         if (clash) { skipped.push({ name: nameOf.get(c.uid)!, date }); continue; }
