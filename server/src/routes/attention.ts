@@ -1,5 +1,6 @@
 import express, { Router } from "express";
-import { reviewsPay, pendingEditCount } from "../editReview";
+import { reviewsPay, pendingEditCount } from "../editReview";
+import { pendingPdAsks } from "./pipeTime";
 import { pendingCrewRecs } from "./crewRoster";
 import { legalAttention } from "./legal";
 import { canLegal } from "../access";
@@ -41,10 +42,10 @@ db.exec(`CREATE TABLE IF NOT EXISTS attention_hidden (
    gets every line their access gives them. */
 try { db.exec("ALTER TABLE users ADD COLUMN att_off TEXT"); } catch { /* there already */ }
 export const ATT_CATS: { id: string; label: string; keys: string[] }[] = [
-  { id: "payroll", label: "Payroll approval and time edits to review", keys: ["approval", "tedit"] },
+  { id: "payroll", label: "Payroll approval, time edits and per diem asks to review", keys: ["approval", "tedit", "pdask"] },
   { id: "permits", label: "Permits: expedite, new requests, expiring, assigned to me", keys: ["rush", "newreq", "expiring", "mine"] },
   { id: "preq", label: "Updates on permits I asked for", keys: ["preq"] },
-  { id: "jobreq", label: "Job requests", keys: ["jrmiss", "jrnew", "jrback"] },
+  { id: "jobreq", label: "Job requests", keys: ["jrmiss", "jrnew", "jrback"] },
   { id: "frec", label: "Crew board recommendations (foremen, people from another area)", keys: ["frec"] },
   { id: "inbox", label: "Document Inbox and emailed reports", keys: ["rep", "repf", "inbox"] },
   { id: "bore", label: "Bore logs to approve or fix", keys: ["boreok", "boreback"] },
@@ -132,6 +133,10 @@ function itemsFor(w: Who): Item[] {
   // Time edits waiting for payroll to accept or deny (editReview.ts; the owner, 2026-11-13)
   if (reviewsPay(w)) add(() => {
     const n = pendingEditCount(); if (n) out.push({ key: "tedit", n, go: "payroll", tone: "warn", text: `${plural(n, "time edit")} waiting for you to accept or deny.` });
+  });
+  // Per diem asked for on Pipeline's daily ticket (pipeTime.ts; the owner, 2026-11-18): payroll approves or denies
+  if (reviewsPay(w) && seesMoney(w)) add(() => {
+    const n = pendingPdAsks(); if (n) out.push({ key: "pdask", n, go: "payroll", tone: "warn", text: `${plural(n, "per diem ask")} from the Pipeline tickets waiting for you to approve or deny.` });
   });
 
   // Foreman recommendations from the crew board (crewRoster.ts; the owner, 2026-11-16): full access accepts or denies them

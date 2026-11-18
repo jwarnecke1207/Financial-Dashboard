@@ -259,6 +259,16 @@ invoices.ts; each added once and logged)
   the day's work plan); job details (project manager, superintendent, customer rep/inspector, bid items with unit prices, location/county/permits);
   its invoices (percent complete, time and materials, lump-sum milestones).
 
+**Pipeline time: the week calendar** (owner, 2026-11-18; Time Entry inside Pipeline opens on "Week calendar", the old form is the "One entry" tab; `routes/pipeTime.ts`)
+- Replaces the paper Daily Timesheet. Pick the job; the crew, their hours and the equipment come back from the last ticket on that job. Each person
+  gets a letter like the paper: S Superintendent, F Foreman, O Operator, L Laborer, W Welder (saved as the title on their time). Tap the days on the
+  calendar, type the daily job description, Save: everyone gets the same hours on every tapped day (or their own start/end). Anyone who already has
+  time then is skipped and named. Foremen are held to the usual time window.
+- The day's ticket (Ticket button on a saved day): who and their hours, per diem, description, equipment (units and miles/hours, the sheet's list)
+  and materials/outside services. Hours billed and the customer signature were left off (owner).
+- Per diem ticked = asked of payroll, not paid yet. Payroll sees "per diem asks" on the Payroll page (and Needs your attention): type the amount and
+  Approve (it becomes a per diem line added by hand for that day) or Deny. The list shows when the town rule or the welder per diem already pays that day.
+
 **Project Management** (Pipeline, owner 2026-11-17; menu Jobs → Project Management, renamed from Projects the same day: on Pipeline jobs and projects are the same thing; `routes/projects.ts`)
 - Pipeline jobs are big projects (miles, months). A job becomes a project with **+ New project** (or "Track as a project" on a Pipeline job's
   page): start date, target finish, route length, its **steps** (typed per project, no default list, each with planned feet and, for Money

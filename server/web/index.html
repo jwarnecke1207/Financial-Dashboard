@@ -364,6 +364,23 @@ svg text{fill:var(--mute);font:11px var(--f-body)}
 .split{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 fieldset.eqset{border:1px solid var(--line);border-radius:var(--r);padding:10px 14px 14px;margin:14px 0 0}
 fieldset.eqset legend{font-size:12.5px;font-weight:700;color:var(--ink);padding:0 6px}
+.pw-person{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}
+.pw-who{flex:1 1 180px;min-width:0}
+.pw-letters{display:flex;gap:3px}.pw-letters .btn{min-width:32px;padding-left:0;padding-right:0}
+.pw-hrs{display:flex;gap:4px}.pw-hrs select{max-width:118px}
+.pw-cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.pw-day{display:flex;flex-direction:column;align-items:center;gap:2px;min-height:96px;padding:8px 2px;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--panel);color:var(--ink);cursor:pointer;font:inherit}
+.pw-day.has{border-color:var(--good)}
+.pw-day.on{background:var(--accent-soft);border:2px solid var(--accent)}
+.pw-day.off{opacity:.45;cursor:default}
+.pw-dn{font-size:11px;font-weight:700;color:var(--mute);text-transform:uppercase}.pw-dd{font-size:20px;font-weight:700}
+.pw-ds{font-size:10.5px;line-height:1.25;color:var(--mute);text-align:center}
+.pw-day .btn{margin-top:auto;padding:1px 6px;font-size:11px}
+.pw-eqs{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px}
+.pw-eq{display:flex;gap:6px;align-items:center}.pw-eq span{flex:1;font-size:13.5px}.pw-eq input{width:64px}
+.pw-mat{display:flex;gap:6px;margin-top:4px}.pw-mat input:first-child{flex:1 1 35%;min-width:0}.pw-mat input:last-child{flex:2 1 60%;min-width:0}
+.pw-savebar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+@media (max-width:520px){.pw-cal{gap:3px}.pw-day{min-height:84px;padding:6px 1px}.pw-ds{font-size:9.5px}.pw-dd{font-size:17px}.pw-day .btn{font-size:9.5px;padding:0 2px;min-height:0}}
 .eqgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 14px;margin-top:6px}
 label.eq{display:flex;gap:9px;align-items:center;padding:5px 0;cursor:pointer;font-size:14px;color:var(--ink)}
 label.eq input{width:18px;height:18px}
@@ -2327,8 +2344,12 @@ async function favToggle(id) {
 MODULES.push({
   id: 'entry', label: 'Time Entry', title: 'Time Entry', sub: 'Log hours for one person or a whole crew. Entries that cross 7am or 7pm split into billing blocks automatically.',
   mount(root) {
+    /* Pipeline: the week calendar (the paper Daily Timesheet, PW) first, the one-entry form on its own tab (the owner, 2026-11-18) */
+    const pipe = S.company === PIPE_CO, tabs = pipe ? `<div style="display:flex;gap:6px;margin-bottom:10px">${[['week', 'Week calendar'], ['one', 'One entry']].map(([k, l]) => `<button type="button" class="btn sm${(S.pwTab || 'week') === k ? ' pri' : ''}" data-pwtab="${k}">${l}</button>`).join('')}</div>` : '';
+    const tabClick = () => root.querySelectorAll('[data-pwtab]').forEach(b => b.onclick = () => { if (b.dataset.pwtab === (S.pwTab || 'week')) return; if (PW.dirty() && !S.pwLeave) { S.pwLeave = true; return toast('Some tapped days aren\'t saved yet. Save them, or tap again to leave them.'); } S.pwLeave = false; PW.discard(); S.pwTab = b.dataset.pwtab; this.mount(root); });
+    if (pipe && (S.pwTab || 'week') === 'week') { root.innerHTML = tabs + '<div id="pw"></div>'; tabClick(); PW.mount($('#pw')); return; }
     const hrs = []; for (let i = 0; i < 48; i++) hrs.push(i * 30);
-    root.innerHTML = `<div class="card" style="margin-bottom:12px"><form id="tf" autocomplete="off">
+    root.innerHTML = `${tabs}<div class="card" style="margin-bottom:12px"><form id="tf" autocomplete="off">
       <div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap"><button type="button" class="btn sm" data-tmode="hours">Hours worked</button><button type="button" class="btn sm" data-tmode="zero">Didn't work (0 hrs)</button>
         <span class="small mute" style="align-self:center">Everyone needs time or a 0 every weekday, or their superintendent can't approve the week.</span></div>
       <div class="row">
@@ -2451,8 +2472,11 @@ MODULES.push({
     });
     TK.mount($('#tk'));
     for (const ev of ['input', 'change']) $('#t-job').addEventListener(ev, () => TK.draw()); // (a Pipeline job: no leak ticket box)
+    if (pipe) tabClick();
     this.favs(); this.update();
   },
+  unsaved() { return !!$('#pw') && PW.dirty(); },
+  discard() { PW.discard(); },
   /* the 0s entered for the day, under the entries */
   async zeros() {
     const el = $('#t-zeros'); if (!el) return; const date = S.entryDate;
@@ -2462,6 +2486,7 @@ MODULES.push({
     el.onclick = async e => { const b = e.target.closest('[data-zdel]'); if (!b) return; try { await api('/dash/day-marks', { method: 'DELETE', body: { userId: +b.dataset.zdel, date } }); this.zeros(); } catch (er) { toast(er.message); } };
   },
   update() {
+    if ($('#pw')) return PW.cal(); // (Pipeline's week calendar: the days' time again)
     if (!$('#t-list')) return;
     this.zeros();
     const rows = S.ENT.filter(x => x.d === S.entryDate).reverse();
@@ -2469,6 +2494,206 @@ MODULES.push({
     $('#t-list').innerHTML = entryTable(rows, true, { del: true });
   }
 });
+
+/* ============ Pipeline's week calendar on Time Entry (the owner, 2026-11-18: the paper Daily Timesheet, "a weekly view that looks like a
+   calendar that they can just tap the days on ... just being able to tap the days and add the same hours for everyone"). One job, the crew
+   (each with the sheet's letter S F O L W = their title on that time, start and end, per diem asked or not), the days tapped, and the ticket
+   parts the owner kept (daily job description = each line's note, equipment units and miles/hours, materials / outside services).
+   Server: routes/pipeTime.ts. The crew, hours and ticket parts start from the last ticket on the job. Per diem ticked = asked of payroll. ==== */
+const PW_HALF = Array.from({ length: 48 }, (_, i) => i * 30);
+const pw = () => S.pw || (S.pw = { job: '', week: weekStart(TODAY), crew: [], sel: new Set(), s: 420, e: 1050, desc: '', eq: {}, mat: [], data: null, allEq: false });
+const pwLetterWord = l => (RULES.PIPE_LETTERS.find(x => x[0] === l) || [])[1] || '';
+const pwOpts = (sel, list, ph) => `<option value="">${ph}</option>` + list.map(m => `<option value="${m}"${m === sel ? ' selected' : ''}>${esc(timeText(m))}</option>`).join('');
+const pwStarts = sel => pwOpts(sel, PW_HALF, 'Start');
+const pwEnds = (sel, from) => pwOpts(sel, [...PW_HALF.slice(1), 1440].filter(m => from == null || m > from), 'End');
+/** the window a foreman may enter time in (the rulebook's entryWindow), or null for everyone else */
+const pwWin = () => { if (!S.entryHeld) return null; const ct = { timeZone: 'America/Chicago' }, now = new Date(); return RULES.entryWindow(new Intl.DateTimeFormat('en-CA', ct).format(now), Number(new Intl.DateTimeFormat('en-US', { ...ct, hour: 'numeric', hourCycle: 'h23' }).format(now))); };
+/** the equipment editor (the sheet's list): the ones used, and every one under "All equipment" */
+function pwEqHtml(eq, all) {
+  const row = n => { const v = eq[n] || {}; return `<div class="pw-eq"><span>${esc(n)}</span><input type="number" min="0" step="1" inputmode="numeric" data-eqn="${esc(n)}" data-eqk="units" value="${v.units ?? ''}" placeholder="Units" aria-label="${esc(n)} number of units"><input type="number" min="0" step="0.1" inputmode="decimal" data-eqn="${esc(n)}" data-eqk="mh" value="${v.mh ?? ''}" placeholder="Mi/Hrs" aria-label="${esc(n)} miles or hours"></div>`; };
+  const used = RULES.PIPE_EQUIPMENT.filter(n => eq[n] && (eq[n].units || eq[n].mh));
+  return `${used.length ? `<div class="pw-eqs">${used.map(row).join('')}</div>` : '<div class="small mute">None yet. Open All equipment and put the number of units (and miles or hours) on the ones used.</div>'}
+    <details data-alleq${all ? ' open' : ''} style="margin-top:8px"><summary class="btn sm" style="list-style:none;display:inline-block">All equipment (${RULES.PIPE_EQUIPMENT.length})</summary><div class="pw-eqs" style="margin-top:6px">${RULES.PIPE_EQUIPMENT.filter(n => !used.includes(n)).map(row).join('')}</div></details>`;
+}
+function pwEqRead(el) {
+  const eq = {};
+  el.querySelectorAll('[data-eqn]').forEach(i => { const n = i.dataset.eqn, v = i.value === '' ? null : Number(i.value); if (v == null || !(v >= 0)) return; (eq[n] || (eq[n] = { units: null, mh: null }))[i.dataset.eqk] = v; });
+  return eq;
+}
+const pwMatHtml = mat => `${(mat.length ? mat : [{ vendor: '', desc: '' }]).map((m, i) => `<div class="pw-mat"><input data-matv="${i}" maxlength="120" placeholder="Vendor name" value="${esc(m.vendor || '')}" aria-label="Vendor name"><input data-matd="${i}" maxlength="300" placeholder="Description" value="${esc(m.desc || '')}" aria-label="Description"></div>`).join('')}<button type="button" class="btn sm" data-addmat style="margin-top:6px">+ Add a line</button>`;
+const pwMatRead = el => [...el.querySelectorAll('.pw-mat')].map(r => ({ vendor: r.querySelector('[data-matv]').value.trim(), desc: r.querySelector('[data-matd]').value.trim() })).filter(m => m.vendor || m.desc);
+
+const PW = {
+  root: null,
+  dirty() { return !!S.pw && S.pw.sel.size > 0; },
+  discard() { if (S.pw) S.pw.sel.clear(); },
+  mount(el) {
+    this.root = el; const P = pw();
+    el.innerHTML = `<div class="card" style="margin-bottom:12px">
+      <label class="f" style="max-width:520px">Job<div class="combo"><input id="pw-job" placeholder="Job # or any part of the description" value="${esc(P.job)}" autocomplete="off"></div></label>
+      <div id="pw-jobinfo" class="mute small" style="margin:4px 0 0"></div></div>
+      <div id="pw-body"></div>`;
+    combo($('#pw-job'), searchJobs, it => { $('#pw-job').value = it.value; this.pickJob(it.value); });
+    $('#pw-job').addEventListener('change', () => { const v = $('#pw-job').value.trim(); if (v !== P.job && S.JOBS.has(v)) this.pickJob(v); });
+    this.body();
+    if (P.job && !P.data) this.load();
+  },
+  pickJob(job) {
+    const P = pw(); if (job === P.job) return;
+    P.job = job; P.data = null; P.crew = []; P.sel.clear(); P.eq = {}; P.mat = []; P.desc = '';
+    this.body(); this.load();
+  },
+  async load() {
+    const P = pw(), job = P.job; if (!job) return;
+    try { const d = await api('/dash/pipe-time/job/' + encodeURIComponent(job)); if (pw().job !== job) return; P.data = d; }
+    catch (er) { P.data = { tickets: [], people: [], asks: [] }; toast(er.message); }
+    const last = (P.data.tickets || []).find(t => t.id === P.data.lastId);
+    if (last && !P.crew.length) {
+      const ppl = new Map((P.data.people || []).map(p => [p.id, p]));
+      P.crew = last.crew.filter(c => ppl.get(c.uid)?.active && S.EMPS.has(String(c.uid))).map(c => ({ id: String(c.uid), name: ppl.get(c.uid).name, letter: c.letter, s: c.s, e: c.e, pd: false }));
+      if (P.crew.length) { P.s = P.crew[0].s; P.e = P.crew[0].e; }
+      if (!Object.keys(P.eq).length) P.eq = JSON.parse(JSON.stringify(last.equipment || {}));
+      if (!P.mat.length) P.mat = (last.materials || []).map(m => ({ ...m }));
+    }
+    this.body();
+  },
+  /** what's typed on the screen back into S.pw (before a redraw) */
+  keep() {
+    const P = pw(), b = $('#pw-body'); if (!b || !$('#pw-desc')) return;
+    P.desc = $('#pw-desc').value; P.eq = pwEqRead($('#pw-eqbox')); P.mat = pwMatRead($('#pw-matbox')); P.allEq = !!$('#pw-eqbox [data-alleq]')?.open;
+  },
+  body() {
+    const P = pw(), el = $('#pw-body'); if (!el) return;
+    const j = S.JOBS.get(P.job);
+    $('#pw-jobinfo').textContent = j ? `${j.desc || 'No description'}${j.contact ? ' · ' + j.contact : ''}` : P.job ? 'No job with this number. Pick one from the list.' : 'Pick the job first. The crew, hours and equipment from its last ticket fill in by themselves.';
+    if (!j) { el.innerHTML = ''; return; }
+    const last = (P.data?.tickets || []).find(t => t.id === P.data?.lastId);
+    el.innerHTML = `<div class="card" style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:end"><h3 style="margin:0">Crew</h3>
+        <div style="display:flex;gap:6px;align-items:end;flex-wrap:wrap"><span class="small mute" style="align-self:center">Same hours for everyone:</span><select id="pw-s" aria-label="Start time for everyone">${pwStarts(P.s)}</select><select id="pw-e" aria-label="End time for everyone">${pwEnds(P.e, P.s)}</select></div></div>
+      <div id="pw-crew" style="margin-top:8px"></div>
+      <label class="f" style="margin-top:10px;max-width:420px">Add people<div class="combo"><input id="pw-emp" placeholder="Search a name or employee #, pick to add" autocomplete="off"></div></label>
+      <div class="small mute" style="margin-top:6px">Tap the letter for each person's job title on these days: ${RULES.PIPE_LETTERS.map(x => `<b>${x[0]}</b> ${esc(x[1])}`).join(' · ')}. Per diem ticked = asked of payroll, who approves or denies it.</div></div>
+      <div class="card" style="margin-bottom:12px"><div id="pw-cal"></div></div>
+      <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 8px">Daily ticket <span class="small mute" style="font-weight:400">goes on every day you tap</span></h3>
+        <label class="f">Daily job description (required)<textarea id="pw-desc" rows="3" maxlength="2000" placeholder="${esc(last?.desc ? 'Last ticket: ' + last.desc.slice(0, 120) : 'What the crew did')}">${esc(P.desc)}</textarea></label>
+        <h4 style="margin:14px 0 6px">Equipment</h4><div id="pw-eqbox">${pwEqHtml(P.eq, P.allEq)}</div>
+        <h4 style="margin:14px 0 6px">Materials / outside services</h4><div id="pw-matbox">${pwMatHtml(P.mat)}</div></div>
+      <div class="card pw-savebar"><button class="btn pri" id="pw-save" type="button"></button> <button class="btn" id="pw-clear" type="button">Clear days</button> <span class="small mute" id="pw-sum"></span></div>`;
+    this.crew(); this.cal();
+    combo($('#pw-emp'), searchEmps, it => {
+      if (!P.crew.find(c => c.id === it.value)) { const em = S.EMPS.get(it.value); P.crew.push({ id: it.value, name: it.label, letter: RULES.pipeLetter(em?.rank), s: P.s, e: P.e, pd: false }); }
+      $('#pw-emp').value = ''; this.crew(); this.cal(); $('#pw-emp').focus();
+    });
+    $('#pw-s').onchange = () => { P.s = $('#pw-s').value === '' ? null : +$('#pw-s').value; if (P.e != null && P.s != null && P.e <= P.s) P.e = null; $('#pw-e').innerHTML = pwEnds(P.e, P.s); P.crew.forEach(c => { c.s = P.s; c.e = P.e; }); this.crew(); this.sum(); };
+    $('#pw-e').onchange = () => { P.e = $('#pw-e').value === '' ? null : +$('#pw-e').value; P.crew.forEach(c => { c.s = P.s; c.e = P.e; }); this.crew(); this.sum(); };
+    $('#pw-crew').onclick = e => {
+      const l = e.target.closest('[data-letter]'), r = e.target.closest('[data-rmc]');
+      if (l) { const [i, x] = l.dataset.letter.split('|'); P.crew[+i].letter = x; this.crew(); }
+      else if (r) { P.crew.splice(+r.dataset.rmc, 1); this.crew(); this.cal(); }
+    };
+    $('#pw-crew').onchange = e => {
+      const t = e.target, i = +t.dataset.i; if (!(i >= 0)) return; const c = P.crew[i];
+      if (t.dataset.k === 'pd') c.pd = t.checked;
+      else { c[t.dataset.k] = t.value === '' ? null : +t.value; if (t.dataset.k === 's' && c.e != null && c.s != null && c.e <= c.s) c.e = null; this.crew(); }
+      this.sum();
+    };
+    $('#pw-cal').onclick = e => {
+      const tk = e.target.closest('[data-tk]'); if (tk) { e.stopPropagation(); return this.ticket(tk.dataset.tk); }
+      const nav = e.target.closest('[data-wk]'); if (nav) { P.week = nav.dataset.wk === 'now' ? weekStart(TODAY) : addDays(P.week, +nav.dataset.wk * 7); return this.cal(); }
+      const d = e.target.closest('[data-day]'); if (!d || d.classList.contains('off')) return;
+      P.sel.has(d.dataset.day) ? P.sel.delete(d.dataset.day) : P.sel.add(d.dataset.day); this.cal();
+    };
+    $('#pw-matbox').onclick = e => { if (!e.target.closest('[data-addmat]')) return; P.mat = pwMatRead($('#pw-matbox')); P.mat.push({ vendor: '', desc: '' }); $('#pw-matbox').innerHTML = pwMatHtml(P.mat); };
+    $('#pw-eqbox').addEventListener('change', () => { P.eq = pwEqRead($('#pw-eqbox')); });
+    $('#pw-desc').oninput = () => { P.desc = $('#pw-desc').value; };
+    $('#pw-clear').onclick = () => { P.sel.clear(); this.cal(); };
+    $('#pw-save').onclick = () => this.save();
+  },
+  crew() {
+    const P = pw(), el = $('#pw-crew'); if (!el) return;
+    el.innerHTML = P.crew.length ? P.crew.map((c, i) => `<div class="pw-person">
+        <div class="pw-who"><b>${esc(c.name)}</b> <span class="mono small mute">${extOf(c.id) ? '#' + esc(extOf(c.id)) : ''}</span></div>
+        <div class="pw-letters" role="group" aria-label="Job title for ${esc(c.name)}">${RULES.PIPE_LETTERS.map(x => `<button type="button" class="btn sm${c.letter === x[0] ? ' pri' : ''}" data-letter="${i}|${x[0]}" title="${esc(x[1])}" aria-pressed="${c.letter === x[0]}">${x[0]}</button>`).join('')}</div>
+        <div class="pw-hrs"><select data-i="${i}" data-k="s" aria-label="Start for ${esc(c.name)}">${pwStarts(c.s)}</select><select data-i="${i}" data-k="e" aria-label="End for ${esc(c.name)}">${pwEnds(c.e, c.s)}</select></div>
+        <label class="eq" style="padding:0"><input type="checkbox" data-i="${i}" data-k="pd"${c.pd ? ' checked' : ''}> Per diem</label>
+        <button type="button" class="btn sm" data-rmc="${i}" aria-label="Take ${esc(c.name)} off">×</button></div>`).join('')
+      : '<div class="small mute">No one yet. Add the crew below; next time they come back by themselves for this job.</div>';
+    this.sum();
+  },
+  /** this job's time on a day (dashboard time the page has): people and hours */
+  dayTime(d) { const P = pw(), L = S.ENT.filter(x => x.j === P.job && x.d === d); return { people: new Set(L.map(x => x.e)).size, h: sum(L), L }; },
+  cal() {
+    const P = pw(), el = $('#pw-cal'); if (!el) return;
+    const win = pwWin(), days = Array.from({ length: 7 }, (_, i) => addDays(P.week, i)), tix = P.data?.tickets || [];
+    const wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    el.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px"><h3 style="margin:0">Week of ${fmtD(P.week)}</h3>
+      <div style="display:flex;gap:4px"><button type="button" class="btn sm" data-wk="-1">‹ Last week</button><button type="button" class="btn sm" data-wk="now">This week</button><button type="button" class="btn sm" data-wk="1"${P.week >= weekStart(TODAY) ? ' disabled' : ''}>Next week ›</button></div></div>
+      <div class="pw-cal">${days.map((d, i) => {
+        const t = this.dayTime(d), off = d > TODAY || (win && !RULES.entryOpen(d, win)), on = P.sel.has(d), tk = tix.filter(x => x.date === d);
+        return `<button type="button" class="pw-day${off ? ' off' : ''}${on ? ' on' : ''}${t.people ? ' has' : ''}" data-day="${d}"${off ? ' aria-disabled="true"' : ''} aria-pressed="${on}">
+          <span class="pw-dn">${wd[i]}</span><span class="pw-dd">${+d.slice(8)}</span>
+          <span class="pw-ds">${t.people ? `✓ ${t.people} ${t.people === 1 ? 'person' : 'people'}<br>${fmtH(t.h)} hrs` : off ? (d > TODAY ? '' : 'closed') : on ? 'tapped' : ''}</span>
+          ${tk.length ? `<span class="btn sm" data-tk="${d}" role="button" tabindex="0">Ticket</span>` : ''}</button>`;
+      }).join('')}</div>
+      <div class="small mute" style="margin-top:8px">Tap each day the crew worked this job, then Save. A day with ✓ already has time on this job; anyone who already has time then is skipped.${win ? ` You can enter ${fmtD(win.from)} to ${fmtD(win.to)}.` : ''}</div>`;
+    this.sum();
+  },
+  sum() {
+    const P = pw(), b = $('#pw-save'); if (!b) return;
+    const per = P.crew.reduce((t, c) => t + (c.s != null && c.e != null && c.e > c.s ? (c.e - c.s) / 60 : 0), 0), n = P.sel.size;
+    b.textContent = n ? `Save ${n} day${n === 1 ? '' : 's'}` : 'Save';
+    $('#pw-sum').textContent = n && P.crew.length ? `${n} day${n === 1 ? '' : 's'} × ${P.crew.length} ${P.crew.length === 1 ? 'person' : 'people'} = ${fmtH(per * n)} hrs` : n ? '' : 'Tap the days on the calendar first.';
+  },
+  async save() {
+    if (!writeGuard()) return;
+    const P = pw(); this.keep();
+    if (!P.sel.size) return toast('Tap the days on the calendar first.');
+    if (!P.crew.length) return toast('Add the crew first.');
+    const bad = P.crew.find(c => c.s == null || c.e == null || c.e <= c.s); if (bad) return toast(`Pick a start and end time for ${bad.name}.`);
+    if (!P.desc.trim()) { $('#pw-desc').focus(); return toast('The daily job description is required.'); }
+    const b = $('#pw-save'); b.disabled = true;
+    try {
+      const r = await api('/dash/pipe-time/week', { method: 'POST', body: { job: P.job, dates: [...P.sel].sort(), crew: P.crew.map(c => ({ uid: Number(c.id), letter: c.letter, s: c.s, e: c.e, pd: c.pd })), desc: P.desc, equipment: P.eq, materials: P.mat } });
+      const sk = r.skipped || [];
+      toast(`Saved ${fmtH(r.hours)} hrs on ${P.sel.size} day${P.sel.size === 1 ? '' : 's'}${sk.length ? ` · skipped ${sk.length} (already had time): ${sk.slice(0, 4).map(x => `${x.name} ${fmtD(x.date)}`).join(', ')}${sk.length > 4 ? '…' : ''}` : ''}`);
+      P.sel.clear(); P.crew.forEach(c => { c.pd = false; });
+      await reloadLive(); await this.load();
+    } catch (er) { toast(er.message); }
+    if ($('#pw-save')) $('#pw-save').disabled = false;
+  },
+  /** a saved day's ticket(s): the crew and their time, per diem asks, and the parts to change */
+  ticket(date) {
+    const P = pw(), tix = (P.data?.tickets || []).filter(t => t.date === date), ppl = new Map((P.data?.people || []).map(p => [p.id, p]));
+    const ask = (uid) => (P.data?.asks || []).find(a => a.uid === uid && a.date === date);
+    const can = may('entry', 'edit') && (!pwWin() || RULES.entryOpen(date, pwWin()));
+    const pill = a => !a ? '' : a.status === 'approved' ? '<span class="pill on">approved</span>' : a.status === 'denied' ? '<span class="pill bad">denied</span>' : '<span class="pill warn">asked</span>';
+    const html = () => `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Daily ticket · ${fmtD(date)}</h3><div class="mute small">${esc(P.job)} ${esc(S.JOBS.get(P.job)?.desc || '')}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+      ${tix.map(t => `<form class="pw-tk" data-tid="${t.id}" style="margin-top:14px;border-top:1px solid var(--line);padding-top:10px">${tix.length > 1 ? `<div class="small mute">Saved by ${esc(t.by)}</div>` : ''}
+        <div class="tablewrap"><table><thead><tr><th>Employee</th><th>Title</th><th>Time on this job</th><th>Per diem</th></tr></thead><tbody>${t.crew.map(c => {
+          const L = S.ENT.filter(x => x.j === P.job && x.d === date && x.e === String(c.uid)), a = ask(c.uid);
+          return `<tr><td><b>${esc(ppl.get(c.uid)?.name || S.EMPS.get(String(c.uid))?.name || '')}</b></td><td>${esc(c.letter)} <span class="small mute">${esc(pwLetterWord(c.letter))}</span></td>
+            <td class="small">${L.length ? L.map(x => `${fmtT(x.s)} – ${fmtT(x.f)}`).join(', ') + ` · <b>${fmtH(sum(L))}</b> hrs` : '<span class="mute">none</span>'}</td>
+            <td><label class="eq" style="padding:0"><input type="checkbox" data-pd="${c.uid}"${a && a.status !== 'denied' ? ' checked' : ''}${!can || (a && a.status !== 'pending') ? ' disabled' : ''}> ${pill(a)}</label></td></tr>`; }).join('')}</tbody></table></div>
+        <div class="small mute" style="margin:4px 0 8px">Hours are changed on Time History.</div>
+        <label class="f">Daily job description<textarea data-k="desc" rows="3" maxlength="2000"${can ? '' : ' disabled'}>${esc(t.desc || '')}</textarea></label>
+        <h4 style="margin:12px 0 6px">Equipment</h4><div data-eqbox>${pwEqHtml(t.equipment || {}, false)}</div>
+        <h4 style="margin:12px 0 6px">Materials / outside services</h4><div data-matbox>${pwMatHtml(t.materials || [])}</div>
+        ${can ? '<div style="margin-top:12px"><button class="btn pri" type="submit">Save ticket</button> <button class="btn" type="button" data-close>Cancel</button></div>' : ''}</form>`).join('') || '<div class="empty">No ticket for this day.</div>'}`;
+    const d = openDrawer(html());
+    if (!can) d.querySelectorAll('input,textarea').forEach(i => { i.disabled = true; });
+    d.addEventListener('click', e => { if (e.target.closest('form [data-close]')) return closeDrawer(); const a = e.target.closest('[data-addmat]'); if (!a) return; const box = a.closest('[data-matbox]'); const m = pwMatRead(box); m.push({ vendor: '', desc: '' }); box.innerHTML = pwMatHtml(m); });
+    let changed = false; d.addEventListener('input', () => { changed = true; }); d.addEventListener('change', () => { changed = true; });
+    d._canClose = () => { if (!changed || d.dataset.armed) return true; d.dataset.armed = '1'; toast('This ticket has changes that aren\'t saved. Save, or close again to drop them.'); return false; };
+    d.addEventListener('submit', async e => {
+      e.preventDefault(); const f = e.target.closest('form.pw-tk'); if (!f || !writeGuard()) return;
+      const pd = {}; f.querySelectorAll('[data-pd]').forEach(i => { if (!i.disabled) pd[i.dataset.pd] = i.checked; });
+      const btn = f.querySelector('[type=submit]'); btn.disabled = true;
+      try { await api('/dash/pipe-time/ticket/' + f.dataset.tid, { method: 'PUT', body: { desc: f.querySelector('[data-k=desc]').value, equipment: pwEqRead(f.querySelector('[data-eqbox]')), materials: pwMatRead(f.querySelector('[data-matbox]')), pd } });
+        toast('Ticket saved'); changed = false; closeDrawer(true); await this.load(); }
+      catch (er) { toast(er.message); btn.disabled = false; }
+    });
+  },
+};
 
 /* ============ MODULE: Jobs ============ */
 const JOBPAGE = 60;
@@ -10224,7 +10449,7 @@ MODULES.push({
       <button class="btn" id="pxl">Excel <span class="mute small">every sheet</span></button><button class="btn" id="ppdf" title="One section per job area, then Welders and Drilling. Follows the Area filter: leave it on All areas for everything, or tick the areas you want">PDF <span class="mute small">by area</span></button><button class="btn" id="pcsv">CSV <span class="mute small">pay lines</span></button>
       <button class="btn" id="ptime" title="Hours only, in the payroll timesheet import layout: cost code 10000 Direct Labor, REG for regular and DOT for double time">Time CSV <span class="mute small">import layout</span></button><button class="btn" id="ppdrx" title="Only per diem and rig pay, in the import layout">PD/RIG Excel</button><button class="btn" id="ppdrc" title="Only per diem and rig pay, in the import layout">PD/RIG CSV</button></div></details>`;
     $('#head-actions').querySelector('.dlm-p').addEventListener('click', () => { $('#head-actions .dlm').open = false; }); // a choice closes the menu
-    root.innerHTML = `<div id="p-imp"></div><div id="p-appr"></div><div id="p-edits"></div><div class="bar"><label class="f">From<input type="date" id="pfrom"></label><label class="f">To<input type="date" id="pto"></label>
+    root.innerHTML = `<div id="p-imp"></div><div id="p-appr"></div><div id="p-edits"></div><div id="p-pdasks"></div><div class="bar"><label class="f">From<input type="date" id="pfrom"></label><label class="f">To<input type="date" id="pto"></label>
         ${admin ? `<label class="f">Employee's company<select id="pco"><option value="">All companies</option>${COMPANIES.map(c => `<option>${esc(c)}</option>`).join('')}</select></label>` : ''}
         <div class="f" style="display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:var(--mute);font-weight:600;min-width:150px;flex:1 1 150px" title="A code like D01 shows the pay lines on jobs with that code in the job number (01-D01-00019). Welders and Drilling show those people on every job.">Area<details class="apick" id="pja"><summary>All areas</summary><div class="apanel" id="pjal"></div></details></div>
         <label class="f" style="flex:2 1 200px">Job<input id="pjob" type="search" placeholder="Job number or part of the name" value="${esc(pf.job)}"></label>
@@ -10301,7 +10526,7 @@ MODULES.push({
     if (!pf.from || !pf.to) return;
     if ($('#prange')) $('#prange').innerHTML = [['last', 'Last week'], ['week', 'This week'], ['month', 'This month']].map(([k, l]) => { const [a, z] = histRange(k); return `<button type="button" class="pill${pf.from === a && pf.to === z ? ' on' : ''}" data-hr="${k}">${l}</button>`; }).join('');
     this.approvals();
-    await this.loadEdits();
+    await this.loadEdits(); this.loadPdAsks();
     try { this.data = await api('/dash/payroll?' + this.qs()); } catch (e) { toast(e.message); return; }
     if (S.unlimited) {
       const pl = $('#parl'); if (pl) {
@@ -10461,6 +10686,22 @@ MODULES.push({
     const P = this.edits.pending;
     el.innerHTML = P.length ? `<div class="card" style="margin-bottom:12px;border-left:4px solid var(--warn);padding:10px 14px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px"><b>${P.length} time edit${P.length === 1 ? '' : 's'} waiting for you</b><span class="small mute">Accept keeps the edit. Deny puts the first values back.</span></div>
       ${P.map(x => `<details style="border-top:1px solid var(--line);padding:5px 0"><summary style="cursor:pointer;display:flex;gap:8px;align-items:center;flex-wrap:wrap;list-style:none"><span class="pill warn">Edited ▾</span><span class="mono small">${fmtD(x.date)}</span><b class="small">${esc(x.employee)}</b><span class="mono small mute">${esc(x.job)}</span><span class="small mute">by ${esc(x.editedBy)}</span><span style="flex:1"></span><button class="btn sm pri" type="button" data-edec="${x.id}|accept">Accept</button><button class="btn sm" type="button" data-edec="${x.id}|deny" title="Puts the first values back">Deny</button></summary><div style="padding:4px 0 2px 8px">${peDetail(x, 'none')}</div></details>`).join('')}</div>` : '';
+  },
+  /* ---- per diem asked for on Pipeline's daily ticket (routes/pipeTime.ts; the owner, 2026-11-18): Approve with the amount, or Deny ---- */
+  async loadPdAsks() {
+    const el = $('#p-pdasks'); if (!el) return;
+    if (!(may('payroll', 'edit') && S.unlimited && seesMoney())) { el.innerHTML = ''; return; }
+    let d; try { d = await api('/dash/pipe-time/pd-asks'); } catch { el.innerHTML = ''; return; }
+    const P = d.asks.filter(a => a.status === 'pending'); if (!P.length) { el.innerHTML = ''; return; }
+    el.innerHTML = `<div class="card" style="margin-bottom:12px;border-left:4px solid var(--warn);padding:10px 14px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:4px"><b>${P.length} per diem ask${P.length === 1 ? '' : 's'} from the Pipeline tickets</b><span class="small mute">Approve pays the amount as a per diem line for that day. Deny pays nothing extra.</span></div>
+      ${P.map(a => `<div style="border-top:1px solid var(--line);padding:6px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="mono small">${fmtD(a.date)}</span><b class="small">${esc(a.employee)}</b><span class="mono small mute">${esc(a.job || '')}</span><span class="small mute">asked by ${esc(a.askedBy || '')}</span>${a.rule ? `<span class="pill warn" title="The town rule on this job already pays this">Town rule pays ${money(a.rule)}</span>` : ''}${a.welder ? `<span class="pill warn" title="Welder per diem is paid every day a welder works">Welder per diem ${money(a.welder)}</span>` : ''}<span style="flex:1"></span>
+        <input type="number" min="0" step="1" data-pda="${a.id}" value="${d.last ?? ''}" placeholder="Amount" style="width:90px" aria-label="Per diem amount for ${esc(a.employee)}"><button class="btn sm pri" type="button" data-pdd="${a.id}|approve">Approve</button><button class="btn sm" type="button" data-pdd="${a.id}|deny">Deny</button></div>`).join('')}</div>`;
+    el.onclick = e => {
+      const b = e.target.closest('[data-pdd]'); if (!b) return; const [id, act] = b.dataset.pdd.split('|'), amount = Number(el.querySelector(`[data-pda="${id}"]`)?.value);
+      if (act === 'approve' && !(amount > 0)) return toast('Type the per diem amount first.');
+      b.disabled = true;
+      api(`/dash/pipe-time/pd-asks/${id}/${act}`, { method: 'POST', body: { amount } }).then(() => { toast(act === 'approve' ? 'Per diem approved' : 'Per diem denied'); return Promise.all([this.loadPdAsks(), act === 'approve' ? this.load() : 0]); }).catch(er => { toast(er.message); b.disabled = false; });
+    };
   },
   /** Accept or Deny (anywhere on the page); true when it was one */
   decideClick(e) {

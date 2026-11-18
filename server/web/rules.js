@@ -258,5 +258,22 @@
   /** the rule says recordable but the case is marked as not recordable (first aid, under review or not chosen): the gap to settle */
   R.oshaGap = c => { const r = R.oshaRule(c), cl = R.oshaClass(c.classification); return !!(r.says && R.oshaClass(r.says).rec && (!cl || (!cl.rec && cl.k !== 'not_work'))); };
 
+  /* ---- Pipeline's daily timesheet (the owner, 2026-11-18: the paper "Daily Timesheet" the crews fill out, on Time Entry's week calendar).
+     Each person's letter on the ticket is their job title on that day's time (S F O L W = Superintendent, Foreman, Operator, Laborer,
+     Welder): the letter is saved as the time's rank code. A person's letter starts from their rank. The equipment list is the sheet's. ---- */
+  R.PIPE_LETTERS = [['S', 'Superintendent', 'SUPT'], ['F', 'Foreman', 'FOR'], ['O', 'Operator', 'OP'], ['L', 'Laborer', 'LAB'], ['W', 'Welder', 'WR']];
+  R.pipeRank = letter => (R.PIPE_LETTERS.find(x => x[0] === letter) || [])[2] || null;
+  R.pipeLetter = rank => {
+    const r = String(rank || '').toUpperCase();
+    return ['SUPT', 'SUPERINTENDENT'].includes(r) ? 'S' : ['FOR', 'STRBOSS'].includes(r) ? 'F' : r === 'OP' ? 'O' : ['WR', 'WH'].includes(r) ? 'W' : 'L';
+  };
+  R.PIPE_EQUIPMENT = ['Service Truck', 'Welding Rig', 'Haul Truck', 'Truck w/ Float', 'Rubber Tire Loader', 'Backhoe', '312 Excavator', '320 Excavator',
+    '325 Excavator', '330 Excavator', 'D4 Dozer', 'D6 Dozer', 'Sandblast Rig', 'Hydrotest Rig', 'Job Trailer', "16' Trailer", 'Dump Truck - 12 yd',
+    'Dump Truck - 20 yd', 'Air Compressor', 'Generator', 'Vac Truck', 'Vacuum Excavator', 'Water Truck', 'Steel Wheel Roller', '84" Smooth Roller',
+    'Motorgrader', 'Boom Truck', 'Light Tower', 'RTV', '4-Wheeler', '2" Air Pump', '2" - 3" Water Pump', '4" Water Pump', 'Power Washer', 'Paint Rig',
+    'Welder w/ Torch Rig', 'Line Locator', 'LEL Meter', 'UT Gauge', 'Holiday Detector', 'GPS Sub-Meter', 'GPS Sub w/ LRF', 'Jack Hammer w/ Hose',
+    'T-101 Tapping Mach.', '2"-12" Cold Cutters', '14"-26" Cold Cutters', '2"-12" Bev. Machine', '14"-26" Bev. Machine', '2"-12" Line Up Clamp',
+    '14"-26" Line Up Clamp'];
+
   if (typeof module === 'object' && module.exports) module.exports = R; else root.RULES = R;
 })(typeof self !== 'undefined' ? self : this);

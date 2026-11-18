@@ -46,6 +46,10 @@ export type Rules = {
   oshaClass: (k: unknown) => { k: string; l: string; rec: boolean; dart: boolean } | null;
   oshaRule: (c: OshaCase) => { says: string; why: string[] };
   oshaGap: (c: OshaCase) => boolean;
+  PIPE_LETTERS: [string, string, string][];
+  pipeRank: (letter: unknown) => string | null;
+  pipeLetter: (rank: unknown) => string;
+  PIPE_EQUIPMENT: string[];
 };
 type OshaCase = { treatments?: string[]; died?: unknown; days_away?: unknown; days_restricted?: unknown; classification?: string | null };
 // eslint-disable-next-line @typescript-eslint/no-require-imports

@@ -210,6 +210,12 @@ the technical background for working on the code.
   `tkNeeded`, server POST /dash/entries). Server pages are unchanged (it's not a security line). Pipeline's own lineup, job details and invoices are to
   be built: lineup = crews by project/spread, equipment per crew, station range, daily work plan; jobs = PM/super/customer rep, bid items with unit
   prices, location/county/permits; billing = percent complete, time and materials, lump-sum milestones (not unit price).
+- Pipeline time (owner, 2026-11-18: the paper Daily Timesheet; "a weekly view that looks like a calendar that they can just tap the days"): in Pipeline,
+  Time Entry opens on the week calendar (`PW` in index.html; tab "One entry" = the old form). `routes/pipeTime.ts`: POST /week (job, days, crew with
+  letter/start/end/pd, desc = each line's note, equipment, materials; overlapping time is skipped), tickets in `pipe_tickets` (one per job/day/saver,
+  soft remove), PUT /ticket/:id. Letters and the sheet's equipment are the rulebook's `PIPE_LETTERS`/`pipeRank`/`pipeLetter`/`PIPE_EQUIPMENT`.
+  Per diem ticked = `per_diem_asks` (pending); payroll (`reviewsPay` + Money) approves with an amount (-> `per_diem_extra`) or denies; Payroll page
+  `loadPdAsks`, attention key `pdask`.
 - Time edits reviewed by payroll (owner, 2026-11-13: "the person doing payroll gets a tag that says edited and the ability to accept or deny"):
   `src/editReview.ts`. A time change by anyone but payroll (`reviewsPay`: Change on Payroll + every company) sets `edit_review='pending'` with
   `review_base` = the entry just before (`baseOf` before the UPDATE, then `markEdited`); call both on any new way of changing time. Payroll: the
