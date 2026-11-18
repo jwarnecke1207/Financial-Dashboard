@@ -325,6 +325,19 @@ body.has-tb .head{padding-right:96px}
 #ask-fab:hover{transform:translateY(-1px)}#ask-fab:focus-visible{outline:3px solid var(--ink);outline-offset:2px}#ask-fab span{font-size:18px;margin-bottom:1px}
 #ask-pop{position:fixed;right:18px;bottom:82px;z-index:47;width:min(440px,calc(100vw - 32px));max-height:min(70vh,640px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 48px rgba(20,23,43,.3);padding:14px 16px}
 @media (max-width:860px){#ask-fab{right:14px;bottom:14px;width:50px;height:50px}#ask-pop{right:16px;left:16px;width:auto;bottom:74px}}
+#sd-fab{position:fixed;right:18px;bottom:18px;z-index:46;width:54px;height:54px;border-radius:50%;border:0;background:var(--accent);color:var(--accent-ink,#fff);font:800 11px var(--f-body);box-shadow:0 8px 24px rgba(20,23,43,.28);cursor:pointer;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:1px;line-height:1}
+#sd-fab[hidden]{display:none}#sd-fab.with-ask{right:82px}#sd-fab:hover{transform:translateY(-1px)}#sd-fab:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#sd-pop{position:fixed;right:18px;bottom:82px;z-index:47;width:min(560px,calc(100vw - 32px));max-height:min(78vh,720px);overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 18px 48px rgba(20,23,43,.3);padding:14px 16px;box-sizing:border-box}
+.sd-row{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}.sd-btns{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex:none;max-width:50%}
+.sd-ch{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin-top:6px;max-height:260px;overflow:auto}.sd-ch .btn{text-align:left}
+.sd-hit{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--line);padding:8px 4px;color:var(--ink);font:inherit;cursor:pointer}.sd-hit:hover{background:var(--panel2)}
+.sd-drop{margin-top:12px;padding:12px;border:2px dashed var(--line);border-radius:10px;text-align:center;cursor:pointer}.sd-drop.on,.sd-drop:hover{border-color:var(--accent);background:var(--panel2)}
+.sd-tick{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px;cursor:pointer}.sd-tick input{margin-top:3px;flex:none}
+.sd-q{padding:4px 0}.sd-opts{display:flex;flex-wrap:wrap;gap:4px}.sd-opts .au-r.on{background:color-mix(in srgb,var(--accent) 18%,transparent);border-color:var(--accent)}.sd-q .au-r.on{background:color-mix(in srgb,var(--accent) 18%,transparent);border-color:var(--accent)}
+.sd-names{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px}.sd-grid input{width:100%;min-width:64px;box-sizing:border-box}
+.sd-draw{width:100%;max-width:640px;aspect-ratio:640/300;border:1px dashed var(--mute);border-radius:8px;background:#fff;touch-action:none;cursor:crosshair;display:block}
+.sd-save{display:flex;gap:8px;flex-wrap:wrap;position:sticky;bottom:0;background:var(--panel);padding:8px 0;border-top:1px solid var(--line)}
+@media (max-width:860px){#sd-fab{right:14px;bottom:14px;width:50px;height:50px}#sd-fab.with-ask{right:72px}#sd-pop{right:16px;left:16px;width:auto;bottom:74px}.sd-row{flex-wrap:wrap}.sd-row>div:first-child{flex:1 1 100%}.sd-btns{max-width:none;justify-content:flex-start}}
 .navback{position:fixed;left:250px;bottom:18px;z-index:45;display:flex;align-items:center;gap:6px;max-width:min(360px,60vw);padding:9px 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:600 13px var(--f-body);box-shadow:var(--shadow);cursor:pointer}
 .navback span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .navback:hover{border-color:var(--accent)}
@@ -1431,7 +1444,7 @@ function go(id, back) {
   root.insertAdjacentHTML('beforeend', `<div class="head"><div><h1>${esc(S.view.title)}</h1><p>${esc(S.view.sub || '')}</p></div><div id="head-actions"></div></div><div id="body"></div>`);
   S.view.mount($('#body'));
   try { if (moved) history.pushState({ bobcat: 1 }, '', '#' + S.view.id); else history.replaceState({ bobcat: 1 }, '', '#' + S.view.id); } catch {}
-  NAV.cur = { id: S.view.id, job: S.jobPage, emp: S.empPage, cust: S.custPage }; navDraw(); askFabSync(); tbSync();
+  NAV.cur = { id: S.view.id, job: S.jobPage, emp: S.empPage, cust: S.custPage }; navDraw(); askFabSync(); sdFabSync(); tbSync();
   if (S.popped) try { sessionStorage.setItem('bobcat-pop', JSON.stringify({ co: S.company || '', page: S.view.id, job: S.jobPage ?? '', emp: S.empPage ?? '', cust: S.custPage ?? '' })); } catch { /* fine */ } // this window comes back here on refresh
   if (!S.previewing && !S.popped && S.uid) try { sessionStorage.setItem('bobcat-tab', JSON.stringify({ u: S.uid, co: S.company, page: PAGE_OF[S.view.id] || S.view.id })); } catch { /* fine */ } // a refresh of this tab comes back here
 }
@@ -8226,6 +8239,7 @@ const ACCESS_PAGES = [
   { id: 'incidents', g: 'Safety', label: 'Incident Reports', edit: 'fill in and change First Call reports, close them, and add their documents', note: 'injuries, UA tests and discipline: safety and office only' },
   { id: 'audits', g: 'Safety', label: 'Daily Safety Audits', edit: 'fill in and change audits, close follow-up, and add their photos and documents' },
   { id: 'jsas', g: 'Safety', label: 'JSAs', edit: 'fill in and sign JSAs, void them, and add their photos and documents' },
+  { id: 'safetyforms', g: 'Safety', label: 'Safety forms', edit: 'change, void and reopen turned-in safety forms', note: 'every form turned in from the Safety button; everyone fills in and sees their own' },
   { id: 'oq', g: 'OQs', label: 'OQs', edit: 'upload the OQ tracker workbook and ISN exports, set the Matrix roles', note: 'every OQ page, everyone\'s OQs' },
   { id: 'boreapprove', sw: 1, g: 'Jobs', label: 'Approve bore logs', edit: '', note: 'a tag: approve, change, void and send back submitted bore logs (with Change on Bore Logs); the Bore Superintendent role has it' },
   { id: 'lusplit', g: 'Time', label: 'Lineup split by area', sw: 'The daily Lineup broken up by area: a heading for each area and a button to show one area at a time (with Lineup)', edit: '' },
@@ -8243,7 +8257,7 @@ const fmtBytes = n => n >= 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n >= 1e6 ? Math.
 const utcWhen = at => { const d = new Date(String(at).replace(' ', 'T') + 'Z'); return isNaN(d) ? esc(at) : d.toLocaleString([], { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }); };
 /* Download reports (the owner, 2026-11-16: "set dates and it downloads all of the PDF files ... every bore, or incident report, or daily
    safety audit that i select as a separate folder"): full access. Pick the dates and kinds, tick the reports, one .zip (routes/reportExport.ts). */
-const RX_KINDS = [['bore', 'Bore logs'], ['ticket', 'Field tickets'], ['incident', 'Incident reports'], ['audit', 'Daily safety audits'], ['jsa', 'JSAs'], ['permit', 'Permits']];
+const RX_KINDS = [['bore', 'Bore logs'], ['ticket', 'Field tickets'], ['incident', 'Incident reports'], ['audit', 'Daily safety audits'], ['jsa', 'JSAs'], ['permit', 'Permits'], ['safety', 'Safety forms']];
 const rxDay = (n = 0) => { const d = new Date(Date.now() + n * 864e5); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 let rx = { from: '', to: '', by: 'added', kinds: RX_KINDS.map(k => k[0]), rows: null, off: new Set() };
 MODULES.push({
@@ -8289,7 +8303,7 @@ MODULES.push({
     if (!R.length) { box.innerHTML = `<div class="empty">No reports ${rx.by === 'added' ? 'added' : 'dated'} ${span}.</div>`; return; }
     const groups = RX_KINDS.map(([k, l]) => [k, l, R.filter(r => r.k === k)]).filter(g => g[2].length);
     box.innerHTML = `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center"><div><h3 style="margin:0">${R.length} report${R.length === 1 ? '' : 's'} ${rx.by === 'added' ? 'added' : 'dated'} ${span}</h3>
-        <div class="small mute">${groups.map(g => `${g[2].length} ${g[2].length === 1 ? { bore: 'bore log', ticket: 'field ticket', incident: 'incident report', audit: 'daily safety audit', jsa: 'JSA', permit: 'permit' }[g[0]] : g[0] === 'jsa' ? 'JSAs' : g[1].toLowerCase()}`).join(' · ')}. Each one you tick is its own folder in the .zip.</div></div>
+        <div class="small mute">${groups.map(g => `${g[2].length} ${g[2].length === 1 ? { bore: 'bore log', ticket: 'field ticket', incident: 'incident report', audit: 'daily safety audit', jsa: 'JSA', permit: 'permit', safety: 'safety form' }[g[0]] : g[0] === 'jsa' ? 'JSAs' : g[1].toLowerCase()}`).join(' · ')}. Each one you tick is its own folder in the .zip.</div></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-rxall="1">Tick all</button><button class="btn sm" data-rxall="0">Untick all</button><button class="btn pri" id="rx-dl"></button></div></div>
       <div id="rx-msg" class="small" style="margin-top:6px"></div>
       <div class="tablewrap" style="margin-top:10px"><table><thead><tr><th></th><th>Date</th><th>Report</th><th>By</th><th>Job</th><th>Added</th><th class="num">Files</th></tr></thead><tbody>
@@ -9092,6 +9106,7 @@ function askFabSync(off) {
 function askPopClose() { const p = $('#ask-pop'); if (p) p.hidden = true; $('#ask-fab')?.setAttribute('aria-expanded', 'false'); }
 function askPopOpen() {
   const p = $('#ask-pop'); if (!p.hidden) return askPopClose();
+  sdClose();
   if (!p.innerHTML) p.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><b>Ask the dashboard</b><button class="btn sm" type="button" data-askx aria-label="Close">✕</button></div>
     <form id="askp-f"><textarea id="askp-q" class="in" rows="2" maxlength="1000" style="width:100%;box-sizing:border-box" placeholder="Ask a question, e.g. Which permits expire this month?"></textarea>
     <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button class="btn pri sm" type="submit" id="askp-go">Ask</button></div></form>
@@ -9114,6 +9129,283 @@ $('#ask-pop').addEventListener('submit', async e => {
   try { const r = await api('/dash/ask', { method: 'POST', body: { question: q } }); out.innerHTML = `<div class="small mute" style="margin-bottom:4px">${esc(q)}</div>${askMd(r.answer)}<div class="small mute" style="margin-top:6px">${r.left} question${r.left === 1 ? '' : 's'} left today</div>`; $('#askp-q').value = ''; }
   catch (er) { out.innerHTML = `<div style="color:var(--bad)">${esc(er.message)}</div>`; }
   finally { go2.disabled = false; go2.textContent = 'Ask'; }
+});
+
+/* ============ The Safety documents button (the owner, 2026-11-18: "a button similar to the ask the dashboard button that would pop up and youd be
+   able to find these and then click on them to either open the pdf of the documents or it takes you to the form"). Everyone signed in has it
+   (the owner's answer). Server: routes/safety.ts; the forms: safetyForms.ts; their PDF, laid out like the paper: safetyPdf.ts. ============ */
+const SD = { docs: null, forms: null, mine: null, q: '', manage: false, seesAll: false, hits: null, seq: 0 };
+const SD_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg>';
+document.body.insertAdjacentHTML('beforeend', '<button id="sd-fab" type="button" hidden title="Safety documents and forms" aria-label="Safety documents and forms" aria-expanded="false">' + SD_ICON + 'Safety</button><div id="sd-pop" hidden role="dialog" aria-label="Safety documents"></div>');
+function sdFabSync(off) {
+  const b = $('#sd-fab'); if (!b) return;
+  const show = !off && !!S.token && !!S.view && !S.previewing;
+  b.hidden = !show; if (!show) sdClose();
+  b.classList.toggle('with-ask', !!$('#ask-fab') && !$('#ask-fab').hidden);
+}
+function sdClose() { const p = $('#sd-pop'); if (p) p.hidden = true; $('#sd-fab')?.setAttribute('aria-expanded', 'false'); }
+async function sdLoad(only) {
+  const want = only || ['docs', 'forms', 'mine'];
+  await Promise.all([
+    want.includes('docs') && api('/dash/safety/docs').then(r => { SD.docs = r.docs; SD.manage = r.manage; SD.seesAll = r.seesAll; }).catch(e => { SD.docs = SD.docs || []; SD.err = e.message; }),
+    want.includes('forms') && !SD.forms && api('/dash/safety/forms').then(r => { SD.forms = r; }).catch(() => {}),
+    want.includes('mine') && api('/dash/safety/list').then(r => { SD.mine = r.forms; }).catch(() => { SD.mine = []; }),
+  ]);
+}
+async function sdOpen() {
+  const p = $('#sd-pop'); if (!p.hidden) return sdClose();
+  askPopClose();
+  p.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px"><b>Safety documents</b><button class="btn sm" type="button" data-sdx aria-label="Close">✕</button></div>
+    <input id="sd-q" type="search" class="in" style="width:100%;box-sizing:border-box" placeholder="Search forms, manuals and their pages (e.g. trench, hot work, H2S)" autocomplete="off" value="${esc(SD.q)}">
+    <div id="sd-body" style="margin-top:10px"><div class="small mute">Loading…</div></div>`;
+  p.hidden = false; $('#sd-fab').setAttribute('aria-expanded', 'true'); $('#sd-q').focus();
+  $('#sd-q').oninput = debounce(e => { SD.q = e.target.value.trim(); SD.hits = null; sdBody(); sdSearch(); }, 250);
+  await sdLoad(); sdBody(); if (SD.q) sdSearch();
+}
+const sdWords = q => q.toLowerCase().split(/\s+/).filter(Boolean);
+const sdHas = (s, ws) => { const t = String(s || '').toLowerCase(); return ws.every(w => t.includes(w)); };
+const sdState = f => f.status === 'void' ? '<span class="pill">voided</span>' : f.status === 'draft' ? '<span class="pill warn">draft</span>' : '<span class="pill on">turned in</span>';
+async function sdSearch() {
+  const q = SD.q, my = ++SD.seq; if (q.length < 2) return;
+  try { const r = await api('/dash/safety/search?q=' + encodeURIComponent(q)); if (my === SD.seq) { SD.hits = r; sdBody(); } } catch { /* the titles still show */ }
+}
+function sdBody() {
+  const el = $('#sd-body'); if (!el) return;
+  const forms = SD.forms || [], docs = (SD.docs || []).filter(d => !d.removed), off = (SD.docs || []).filter(d => d.removed), ws = sdWords(SD.q);
+  const h5 = t => `<h5 style="margin:12px 0 6px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)">${t}</h5>`;
+  const formRow = f => `<div class="sd-row"><div style="flex:1;min-width:0"><b>${esc(f.title)}</b><div class="small mute">${esc(f.about)}</div></div><div class="sd-btns"><button class="btn sm pri" type="button" data-sdfill="${esc(f.key)}">Fill it out</button><button class="btn sm" type="button" data-sdblank="${esc(f.key)}" title="A blank one to print and fill in by hand">Blank PDF</button></div></div>`;
+  const docRow = d => `<div class="sd-row"><div style="flex:1;min-width:0"><b>${esc(d.title)}</b><div class="small mute">${d.pages ? `${d.pages.toLocaleString()} page${d.pages === 1 ? '' : 's'}` : esc(d.name)}${d.chapters.length ? ` · ${d.chapters.length} chapters` : ''}${d.reading ? ' · reading its pages for the search…' : ''}</div>
+      ${d.chapters.length && !ws.length ? `<details style="margin-top:4px"><summary class="small" style="cursor:pointer">Chapters</summary><div class="sd-ch">${d.chapters.map(c => `<button class="btn sm" type="button" data-sddoc="${d.id}" data-sdpage="${c.page}">${esc(c.title)} <span class="mute">p. ${c.page}</span></button>`).join('')}</div></details>` : ''}</div>
+      <div class="sd-btns"><button class="btn sm pri" type="button" data-sddoc="${d.id}">Open</button>${SD.manage && !ws.length ? `<button class="btn sm" type="button" data-sdren="${d.id}">Rename</button><button class="btn sm" type="button" data-sdrm="${d.id}">Take off</button>` : ''}</div></div>`;
+  let html = '';
+  if (ws.length) {
+    const fm = forms.filter(f => sdHas([f.title, f.about, f.words].join(' '), ws)), dm = docs.filter(d => sdHas(d.title + ' ' + d.name, ws));
+    const ch = docs.flatMap(d => d.chapters.filter(c => sdHas(c.title, ws)).map(c => ({ d, c })));
+    const pages = (SD.hits?.pages || []).filter(p => docs.some(d => d.id === p.doc));
+    html += fm.length ? h5('Forms') + fm.map(formRow).join('') : '';
+    html += dm.length ? h5('Documents') + dm.map(docRow).join('') : '';
+    html += ch.length ? h5('Chapters') + ch.slice(0, 20).map(({ d, c }) => `<button class="sd-hit" type="button" data-sddoc="${d.id}" data-sdpage="${c.page}"><b>${esc(c.title)}</b><span class="small mute">${esc(d.title)} · page ${c.page}</span></button>`).join('') : '';
+    html += pages.length ? h5('Inside the documents') + pages.map(p => { const d = docs.find(x => x.id === p.doc); return `<button class="sd-hit" type="button" data-sddoc="${p.doc}" data-sdpage="${p.page}"><b>${esc(d.title)} · page ${p.page}</b><span class="small mute">${esc(p.snip)}</span></button>`; }).join('') + (SD.hits.more ? '<div class="small mute" style="margin-top:4px">More pages match; add a word to narrow it down.</div>' : '') : '';
+    if (!html) html = `<div class="small mute">${SD.hits || SD.q.length < 2 ? 'Nothing matches.' : 'Looking inside the documents…'}</div>`;
+  } else {
+    html += h5('Forms') + (forms.length ? forms.map(formRow).join('') : '<div class="small mute">Loading…</div>');
+    const mine = (SD.mine || []).slice(0, 6);
+    if (mine.length) html += h5('Your forms') + mine.map(f => `<div class="sd-row"><div style="flex:1;min-width:0"><b>${esc(f.title)}</b> ${sdState(f)}<div class="small mute">${[f.date ? fmtD(f.date) : '', f.job].filter(Boolean).map(esc).join(' · ')}</div></div><div class="sd-btns"><button class="btn sm" type="button" data-sdopen="${f.id}" data-sdkey="${esc(f.form)}">${f.status === 'draft' ? 'Keep going' : 'Open'}</button></div></div>`).join('');
+    if (SD.seesAll) html += `<div style="margin-top:6px"><button class="btn sm" type="button" data-sdall>Every form turned in (Safety forms page)</button></div>`;
+    html += h5('Manuals and documents') + (docs.length ? docs.map(docRow).join('') : `<div class="small mute">No documents yet.${SD.manage ? '' : ' The office is adding them.'}</div>`);
+    if (SD.manage) html += `<div class="sd-drop" id="sd-drop"><input type="file" id="sd-up" multiple hidden accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"><b>+ Add documents</b><div class="small mute">Drag PDFs here or click to pick them. Everyone sees them here; the pages of a PDF are read for the search.</div><div class="small" id="sd-upm"></div></div>`
+      + (off.length ? h5('Taken off (only you see these)') + off.map(d => `<div class="sd-row"><div style="flex:1"><span class="mute">${esc(d.title)}</span><div class="small mute">taken off by ${esc(d.removed.by || '')} ${esc(String(d.removed.at).slice(0, 10))}</div></div><div class="sd-btns"><button class="btn sm" type="button" data-sdback="${d.id}">Put back</button></div></div>`).join('') : '');
+  }
+  el.innerHTML = html;
+  const up = $('#sd-up'); if (up) up.onchange = e => { const fs = [...e.target.files]; e.target.value = ''; sdUpload(fs); };
+  if ((SD.docs || []).some(d => d.reading) && !SD.poll) SD.poll = setTimeout(async () => { SD.poll = null; if ($('#sd-pop').hidden) return; await sdLoad(['docs']); sdBody(); }, 10000);
+}
+async function sdUpload(files) {
+  const m = $('#sd-upm'); let ok = 0;
+  for (const f of files) {
+    if (m) m.textContent = `Adding ${f.name}…`;
+    try {
+      const res = await fetch(`/dash/safety/docs?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: f });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Upload failed'); ok++;
+    } catch (er) { toast(`${f.name}: ${er.message}`); }
+  }
+  if (ok) toast(`${ok} document${ok === 1 ? '' : 's'} added`);
+  await sdLoad(['docs']); sdBody();
+}
+/** a document in the browser's own PDF viewer, at a page (the window opens on the tap; a phone blocks one opened after waiting) */
+async function sdOpenDoc(id, page) {
+  const w = window.open('', '_blank');
+  try { const r = await api(`/dash/safety/docs/${id}/open`), u = r.url + (page ? '#page=' + page : ''); if (w) w.location.href = u; else location.href = u; }
+  catch (e) { w?.close(); toast(e.message); }
+}
+async function sdPdf(url, name, b) {
+  if (b) { b.disabled = true; b.dataset.was = b.textContent; b.textContent = 'Making the PDF…'; }
+  try { const res = await fetch(url, { headers: { Authorization: 'Bearer ' + S.token } }); if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not make the PDF'); saveBlob(await res.blob(), name); }
+  catch (er) { toast(er.message); }
+  if (b) { b.disabled = false; b.textContent = b.dataset.was; }
+}
+$('#sd-fab').onclick = sdOpen;
+$('#sd-pop').addEventListener('keydown', e => { if (e.key === 'Escape') { sdClose(); $('#sd-fab').focus(); } });
+$('#sd-pop').addEventListener('dragover', e => { if (SD.manage && $('#sd-drop')) { e.preventDefault(); $('#sd-drop').classList.add('on'); } });
+$('#sd-pop').addEventListener('dragleave', e => { if (!e.relatedTarget || !$('#sd-pop').contains(e.relatedTarget)) $('#sd-drop')?.classList.remove('on'); });
+$('#sd-pop').addEventListener('drop', e => { if (!SD.manage || !$('#sd-drop')) return; e.preventDefault(); $('#sd-drop').classList.remove('on'); const fs = [...(e.dataTransfer?.files || [])]; if (fs.length) sdUpload(fs); });
+$('#sd-pop').addEventListener('click', async e => {
+  const t = e.target.closest('button, [id="sd-drop"]'); if (!t) return;
+  if (t.matches('[data-sdx]')) return sdClose();
+  if (t.id === 'sd-drop') return $('#sd-up').click();
+  if (t.dataset.sddoc) return sdOpenDoc(+t.dataset.sddoc, +t.dataset.sdpage || 0);
+  if (t.dataset.sdfill) { sdClose(); return sdForm(t.dataset.sdfill, null); }
+  if (t.dataset.sdblank) { const f = (SD.forms || []).find(x => x.key === t.dataset.sdblank); return sdPdf(`/dash/safety/blank/${t.dataset.sdblank}`, `${f?.title || 'Form'} (blank).pdf`, t); }
+  if (t.dataset.sdopen) { sdClose(); return sdForm(t.dataset.sdkey, +t.dataset.sdopen); }
+  if (t.matches('[data-sdall]')) { sdClose(); return chooseCompany(SAFETY_CO).then(() => go('safetyforms')); }
+  if (t.dataset.sdren) {
+    const d = SD.docs.find(x => x.id === +t.dataset.sdren), row = t.closest('.sd-row');
+    row.innerHTML = `<input class="in" value="${esc(d.title)}" style="flex:1;min-width:0" aria-label="Name"><div class="sd-btns"><button class="btn sm pri" type="button" data-sdrensave="${d.id}">Save</button><button class="btn sm" type="button" data-sdrenx>Cancel</button></div>`;
+    return row.querySelector('input').focus();
+  }
+  if (t.matches('[data-sdrenx]')) return sdBody();
+  if (t.dataset.sdrensave) { try { await api(`/dash/safety/docs/${t.dataset.sdrensave}`, { method: 'PUT', body: { title: t.closest('.sd-row').querySelector('input').value } }); await sdLoad(['docs']); sdBody(); toast('Saved'); } catch (er) { toast(er.message); } return; }
+  if (t.dataset.sdrm) { if (t.dataset.armed !== '1') { t.dataset.armed = '1'; t.textContent = 'Tap again to take it off'; return; } try { await api(`/dash/safety/docs/${t.dataset.sdrm}`, { method: 'DELETE' }); await sdLoad(['docs']); sdBody(); toast('Taken off the list (you can put it back)'); } catch (er) { toast(er.message); } return; }
+  if (t.dataset.sdback) { try { await api(`/dash/safety/docs/${t.dataset.sdback}/restore`, { method: 'POST' }); await sdLoad(['docs']); sdBody(); } catch (er) { toast(er.message); } }
+});
+document.addEventListener('click', e => { const p = $('#sd-pop'); if (!p || p.hidden || e.target.closest('#sd-pop, #sd-fab') || !e.target.isConnected) return; sdClose(); });
+
+/* a drawing pad (the Utility Damage Report's diagram): a finger, a pen or the mouse; get() is the picture or null */
+function drawPad(box, start, disabled) {
+  box.innerHTML = `<canvas class="sd-draw"></canvas>${disabled ? '' : '<div style="margin-top:4px"><button type="button" class="btn sm">Clear</button></div>'}`;
+  const c = box.querySelector('canvas'), r = window.devicePixelRatio || 1, W = 640, H = 300;
+  c.width = W * r; c.height = H * r; const g = c.getContext('2d'); g.scale(r, r); g.lineWidth = 2.4; g.lineCap = 'round'; g.lineJoin = 'round'; g.strokeStyle = '#111';
+  let drawn = false, down = false, last = null;
+  if (start) { const im = new Image(); im.onload = () => { g.drawImage(im, 0, 0, W, H); drawn = true; }; im.src = start; }
+  const at = e => { const b = c.getBoundingClientRect(); return [(e.clientX - b.left) * W / b.width, (e.clientY - b.top) * H / b.height]; };
+  if (!disabled) {
+    c.addEventListener('pointerdown', e => { down = true; last = at(e); c.setPointerCapture(e.pointerId); e.preventDefault(); });
+    c.addEventListener('pointermove', e => { if (!down) return; const p = at(e); g.beginPath(); g.moveTo(...last); g.lineTo(...p); g.stroke(); last = p; drawn = true; box.dispatchEvent(new Event('input', { bubbles: true })); e.preventDefault(); });
+    ['pointerup', 'pointercancel'].forEach(ev => c.addEventListener(ev, () => { down = false; }));
+    box.querySelector('button').onclick = () => { g.clearRect(0, 0, W, H); drawn = false; box.dispatchEvent(new Event('input', { bubbles: true })); };
+  }
+  return { get: () => drawn ? c.toDataURL('image/png') : null };
+}
+
+/* ============ a safety form on screen (a side panel): every field of the paper form, Save (a draft), Turn it in, Download PDF, photos ============ */
+async function sdForm(key, id, after) {
+  if (!SD.forms) await sdLoad(['forms']);
+  const F = (SD.forms || []).find(f => f.key === key); if (!F) return toast('That form could not be loaded');
+  let rec;
+  if (id == null) rec = { status: 'draft', data: {}, canEdit: true, byMe: true };
+  else { try { rec = await api('/dash/safety/' + id); } catch (e) { return toast(e.message); } }
+  const v = rec.data || {}, edit = !!rec.canEdit && rec.status !== 'void', dis = edit ? '' : 'disabled', fields = F.sections.flatMap(s => s.fields);
+  if (id == null) for (const fd of fields) { if (fd.def === 'today') v[fd.k] = TODAY; if (fd.def === 'me') v[fd.k] = S.userName || ''; }
+  const pend = [], pads = new Map();
+  const lab = (fd, inner, wide) => `<label class="f" style="flex:${wide || fd.wide ? '1 1 100%' : '1 1 200px'}">${esc(fd.l)}${inner}${fd.hint ? `<span class="small mute" style="font-weight:400">${esc(fd.hint)}</span>` : ''}</label>`;
+  const pill = (name, val, label, on, type = 'radio') => `<label class="au-r${on ? ' on' : ''}"><input type="${type}" name="${esc(name)}" value="${esc(val)}" ${on ? 'checked' : ''} ${dis}>${esc(label)}</label>`;
+  const fieldHtml = fd => {
+    const x = v[fd.k], k = esc(fd.k);
+    switch (fd.t) {
+      case 'text': return lab(fd, `<input data-sf="${k}" value="${esc(x ?? '')}" ${dis}>`);
+      case 'date': return lab(fd, `<input type="date" data-sf="${k}" value="${esc(x ?? '')}" ${dis}>`);
+      case 'job': return lab(fd, `<input data-sf="${k}" value="${esc(x ?? '')}" placeholder="Search: job #, street, town or customer" ${dis}>`);
+      case 'note': return lab(fd, `<textarea data-sf="${k}" rows="3" ${dis}>${esc(x ?? '')}</textarea>`, 1);
+      case 'tick': return `<label class="sd-tick"><input type="checkbox" data-sf="${k}" ${x ? 'checked' : ''} ${dis}><span>${esc(fd.l)}</span></label>`;
+      case 'yn': return `<div class="js-hr sd-q" data-sfr="${k}"><span>${esc(fd.l)}${fd.hint ? ` <span class="small mute">${esc(fd.hint)}</span>` : ''}</span><span style="white-space:nowrap">${pill('sf-' + fd.k, 'y', 'Yes', x === 'y')}${pill('sf-' + fd.k, 'n', 'No', x === 'n')}</span></div>`;
+      case 'ynna': return `<div class="js-hr sd-q" data-sfr="${k}"><span style="flex:1">${fd.other ? `<input data-sfo="${k}" value="${esc(v[fd.k + '_name'] ?? '')}" placeholder="Other: name it" style="width:100%" ${dis}>` : esc(fd.l)}</span><span style="white-space:nowrap">${pill('sf-' + fd.k, 'y', 'Y', x === 'y')}${pill('sf-' + fd.k, 'n', 'N', x === 'n')}${pill('sf-' + fd.k, 'na', 'NA', x === 'na')}</span></div>`;
+      case 'one': return `<div class="sd-q" data-sfr="${k}"><div class="small" style="font-weight:600;margin:6px 0 4px">${esc(fd.l)}</div><div class="sd-opts">${fd.opts.map(o => pill('sf-' + fd.k, o.k, o.l, x === o.k)).join('')}</div></div>`;
+      case 'many': return `<div class="sd-q" data-sfm="${k}"><div class="small" style="font-weight:600;margin:6px 0 4px">${esc(fd.l)} <span class="mute" style="font-weight:400">(tick all that apply)</span></div><div class="sd-opts">${fd.opts.map(o => pill('sf-' + fd.k, o.k, o.l, Array.isArray(x) && x.includes(o.k), 'checkbox')).join('')}</div></div>`;
+      case 'sig': return `<div class="js-crew"><div style="flex:1 1 220px"><label class="f">${esc(fd.l)}: print name<input data-sf="${esc(fd.nameKey)}" value="${esc(v[fd.nameKey] ?? '')}" ${dis}></label></div><div><div class="small mute">Signature</div><div class="sig" data-sfsig="${k}"></div></div></div>`;
+      case 'draw': return `<div class="small" style="font-weight:600;margin:6px 0 4px">${esc(fd.l)}</div><div data-sfdraw="${k}"></div>`;
+      case 'names': return `<div class="small" style="font-weight:600;margin:6px 0 4px">${esc(fd.l)}</div><div class="sd-names">${Array.from({ length: fd.count }, (_, i) => `<input data-sfn="${k}" data-i="${i}" value="${esc((x || [])[i] ?? '')}" placeholder="Name ${i + 1}" aria-label="Name ${i + 1}" ${dis}>`).join('')}</div>`;
+      case 'grid': return `<div class="tablewrap" style="max-height:none"><table class="sd-grid"><thead><tr><th>${esc(fd.l)}</th>${fd.cols.map(c => `<th>${c.named ? `<input data-sfg="${k}" data-c="${esc(c.k)}" data-r="name" value="${esc(x?.[c.k]?.name ?? '')}" placeholder="${esc(c.l)}" aria-label="${esc(c.l)}: what" ${dis}>` : esc(c.l)}</th>`).join('')}</tr></thead>
+        <tbody>${fd.rows.map(r => `<tr><td class="small"><b>${esc(r.l)}</b></td>${fd.cols.map(c => `<td><input data-sfg="${k}" data-c="${esc(c.k)}" data-r="${esc(r.k)}" value="${esc(x?.[c.k]?.[r.k] ?? '')}" aria-label="${esc(c.l)} ${esc(r.l)}" ${dis}></td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    }
+    return '';
+  };
+  const inline = fd => ['text', 'date', 'job'].includes(fd.t) && !fd.wide;
+  const secHtml = s => { let out = '', run = []; const flush = () => { if (run.length) out += `<div style="display:flex;gap:10px;flex-wrap:wrap">${run.join('')}</div>`; run = []; }; for (const fd of s.fields) { if (inline(fd)) run.push(fieldHtml(fd)); else { flush(); out += fieldHtml(fd); } } flush(); return `<div class="js-band">${esc(s.h)}</div>${s.note ? `<div class="small mute" style="margin:2px 0 8px">${esc(s.note)}</div>` : ''}${out}`; };
+  const state = rec.status === 'void' ? 'Voided' : rec.status === 'draft' ? (id == null ? 'New' : 'Draft, not turned in yet') : `Turned in${rec.submitted_by ? ` by ${esc(rec.submitted_by)}` : ''}${rec.submitted_at ? ' ' + fmtD(String(rec.submitted_at).slice(0, 10)) : ''}`;
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(F.title)}</h3><div class="small mute">${state}${rec.by && !rec.byMe ? ` · filled in by ${esc(rec.by)}` : ''}${rec.updated_by && id != null ? ` · last changed by ${esc(rec.updated_by)} ${esc(String(rec.updated_at || '').slice(0, 10))}` : ''}</div></div>
+      <div style="display:flex;gap:6px;align-self:flex-start;flex-wrap:wrap;justify-content:flex-end">${id != null ? '<button class="btn sm pri" type="button" id="sf-pdf">Download PDF</button>' : ''}<button class="btn sm" type="button" id="sf-close">Close</button></div></div>
+    <form id="sf-f" style="margin-top:6px" autocomplete="off">${F.sections.map(secHtml).join('')}
+      <h4 style="margin:18px 0 6px">Photos &amp; files</h4><div id="sf-docs"></div>
+      <div id="sf-msg" class="small" style="margin:10px 0"></div>
+      ${edit ? `<div class="sd-save">${rec.status === 'draft' ? '<button class="btn" type="submit" data-go="save">Save (finish later)</button><button class="btn pri" type="submit" data-go="submit">Turn it in</button>' : '<button class="btn pri" type="submit" data-go="save">Save changes</button>'}<button class="btn" type="button" id="sf-cancel">Cancel</button></div>
+        <div class="small mute" style="margin-top:6px">${rec.status === 'draft' ? 'Save keeps it as a draft only you see. Turn it in when it\'s done: it goes to the Safety team and into the job\'s Files, and then only the Safety team can change it.' : 'Turned in. Your changes are kept in the job\'s copy too.'}</div>` : ''}
+      ${id != null && (rec.canChangeAll || (rec.byMe && rec.status === 'draft')) ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${rec.status === 'void' ? (rec.canChangeAll ? '<button class="btn sm" type="button" data-sfst="restore">Bring back</button>' : '') : `<button class="btn sm" type="button" data-sfst="void">${rec.status === 'draft' ? 'Throw away this draft' : 'Void (entered by mistake)'}</button>`}${rec.canChangeAll && rec.status === 'submitted' ? '<button class="btn sm" type="button" data-sfst="draft">Open it again as a draft</button>' : ''}</div>` : ''}
+    </form>`);
+  d.style.width = 'min(900px, 100%)';
+  let dirty = false; const mark = () => { dirty = true; };
+  d.addEventListener('input', mark); d.addEventListener('change', e => { mark(); const r = e.target.closest('.au-r'); if (r) r.parentNode.querySelectorAll('.au-r').forEach(l => l.classList.toggle('on', l.querySelector('input').checked)); });
+  d.querySelectorAll('[data-sfsig]').forEach(b => { const fd = fields.find(f => f.k === b.dataset.sfsig); pads.set(fd.k, sigPad(b, v[fd.k] || null, !edit)); b.addEventListener('pointerdown', mark); b.addEventListener('input', mark); });
+  d.querySelectorAll('[data-sfdraw]').forEach(b => pads.set(b.dataset.sfdraw, drawPad(b, v[b.dataset.sfdraw] || null, !edit)));
+  if (edit) d.querySelectorAll('input[data-sf]').forEach(i => { if (fields.find(f => f.k === i.dataset.sf)?.t === 'job') safetyJobBox(i, '/dash/safety', j => { i.value = (j.job + ' ' + (j.name || '').replace(j.job, '').trim()).trim(); mark(); }); });
+  const canAdd = edit || (rec.byMe && rec.status === 'submitted' && Date.now() - Date.parse(String(rec.submitted_at || '').replace(' ', 'T') + 'Z') < 864e5);
+  if (id == null) docsPend($('#sf-docs', d), pend); else docsBox($('#sf-docs', d), { base: '/dash/safety', id, canAdd, canRm: !!rec.canChangeAll || (rec.byMe && rec.status === 'draft') });
+  const close = () => { if (dirty && edit && !confirm('Close without saving what you typed?')) return; closeDrawer(); };
+  $('#sf-close', d).onclick = close; $('#sf-cancel', d)?.addEventListener('click', close);
+  $('#sf-pdf', d)?.addEventListener('click', e => sdPdf(`/dash/safety/${id}/pdf`, `${F.title} ${rec.job || ''} ${rec.date || ''}`.replace(/\s+/g, ' ').trim() + '.pdf', e.currentTarget));
+  const collect = () => {
+    const o = {};
+    for (const fd of fields) {
+      if (['text', 'date', 'job', 'note'].includes(fd.t)) o[fd.k] = d.querySelector(`[data-sf="${fd.k}"]`)?.value.trim() || '';
+      else if (fd.t === 'tick') o[fd.k] = !!d.querySelector(`[data-sf="${fd.k}"]`)?.checked;
+      else if (fd.t === 'yn' || fd.t === 'ynna' || fd.t === 'one') { o[fd.k] = d.querySelector(`input[name="sf-${fd.k}"]:checked`)?.value || ''; if (fd.other) o[fd.k + '_name'] = d.querySelector(`[data-sfo="${fd.k}"]`)?.value.trim() || ''; }
+      else if (fd.t === 'many') o[fd.k] = [...d.querySelectorAll(`input[name="sf-${fd.k}"]:checked`)].map(i => i.value);
+      else if (fd.t === 'sig') { o[fd.k] = pads.get(fd.k)?.get() || null; o[fd.nameKey] = d.querySelector(`[data-sf="${fd.nameKey}"]`)?.value.trim() || ''; }
+      else if (fd.t === 'draw') o[fd.k] = pads.get(fd.k)?.get() || null;
+      else if (fd.t === 'names') o[fd.k] = [...d.querySelectorAll(`[data-sfn="${fd.k}"]`)].map(i => i.value.trim());
+      else if (fd.t === 'grid') { const g = {}; d.querySelectorAll(`[data-sfg="${fd.k}"]`).forEach(i => { if (i.value.trim()) (g[i.dataset.c] = g[i.dataset.c] || {})[i.dataset.r] = i.value.trim(); }); o[fd.k] = g; }
+    }
+    return o;
+  };
+  $('#sf-f', d).onsubmit = async ev => {
+    ev.preventDefault(); if (!edit) return;
+    const how = ev.submitter?.dataset.go || 'save', submit = how === 'submit', msg = $('#sf-msg', d), btns = d.querySelectorAll('.sd-save button');
+    btns.forEach(b => b.disabled = true); msg.textContent = 'Saving…';
+    try {
+      const body = { form: F.key, data: collect(), submit };
+      let newId = id;
+      if (id == null) newId = (await api('/dash/safety', { method: 'POST', body })).id;
+      else await api('/dash/safety/' + id, { method: 'PUT', body });
+      if (id == null && pend.length) { msg.textContent = `Saved. Uploading ${pend.length} file${pend.length === 1 ? '' : 's'}…`; await docsSend('/dash/safety', newId, pend); }
+      dirty = false; toast(submit ? `${F.title} turned in` : 'Saved'); SD.mine = null; closeDrawer(); after?.();
+      if (!submit && id == null) sdForm(key, newId, after); // (a draft stays open, now with its own photos box)
+    } catch (er) { msg.innerHTML = `<span style="color:var(--bad)">${esc(er.message)}</span>`; btns.forEach(b => b.disabled = false); }
+  };
+  d.querySelectorAll('[data-sfst]').forEach(b => b.onclick = async () => {
+    if (b.dataset.sfst !== 'restore' && b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Tap again to be sure'; return; }
+    try { await api(`/dash/safety/${id}/status`, { method: 'POST', body: { status: b.dataset.sfst } }); toast('Saved'); closeDrawer(); after?.(); } catch (er) { toast(er.message); }
+  });
+}
+
+/* ============ MODULE: Safety forms (the Safety company; the owner's answer 2026-11-18: filled forms kept on the job's Files + a Safety list).
+   Every form turned in from the Safety button, plus your own drafts. Change here: change, void and reopen them. ============ */
+const sfq = { q: '', form: '', year: TODAY.slice(0, 4), status: '', when: '', sort: { key: 'date', dir: 'desc' } };
+PAGE_OF.safetyforms = 'safetyforms';
+MODULES.push({
+  id: 'safetyforms', cos: ['Safety'], label: 'Safety forms', title: 'Safety forms', sub: 'Every form turned in from the Safety button (bottom right): pre-excavation check-lists, utility damage reports, excavation inspections, hot work permits.',
+  mount(root) {
+    $('#head-actions').innerHTML = '<button class="btn" id="sf-csv">Download CSV</button>';
+    root.innerHTML = `<div class="kpis" id="sf-k" style="margin-bottom:14px"></div><div class="bar" id="sf-filters"></div><div class="small mute" id="sf-count" style="margin:-4px 0 8px"></div><div class="tablewrap" id="sf-t"><div class="empty small">Loading…</div></div>`;
+    $('#sf-k').onclick = e => { const b = e.target.closest('[data-sfk]'); if (!b) return; const k = b.dataset.sfk; Object.assign(sfq, { q: '', status: '', year: TODAY.slice(0, 4), form: k.startsWith('f:') ? k.slice(2) : '', when: k === 'month' ? 'month' : '' }); if (k === 'drafts') { sfq.status = 'draft'; sfq.year = ''; } this.drawFilters(); this.update(); scrollToEl('#sf-t'); };
+    $('#sf-csv').onclick = () => this.csv();
+    wireSort($('#sf-t'), () => sfq.sort, st => { sfq.sort = st; this.update(); }, ['date'], e => { const tr = e.target.closest('tr[data-sfid]'); if (tr) sdForm(tr.dataset.sfkey, +tr.dataset.sfid, () => this.load()); });
+    this.load();
+  },
+  async load() {
+    try { [this.d] = await Promise.all([api('/dash/safety/list?all=1'), SD.forms ? null : sdLoad(['forms'])]); } catch (e) { $('#sf-t').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    if (!$('#sf-t')) return; this.drawFilters(); this.update();
+  },
+  drawFilters() {
+    const forms = SD.forms || [], years = [...new Set([TODAY.slice(0, 4), ...this.d.forms.map(f => (f.date || '').slice(0, 4)).filter(Boolean)])].sort().reverse();
+    const sel = (sid, label, cur, opts, blank) => `<label class="f" style="flex:0 1 200px">${label}<select id="${sid}"><option value="">${blank}</option>${opts.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+    $('#sf-filters').innerHTML = `<label class="f" style="flex:2 1 220px">Search<input id="sf-q" type="search" placeholder="Job, who filled it in" value="${esc(sfq.q)}" autocomplete="off"></label>
+      ${sel('sf-form', 'Form', sfq.form, forms.map(f => [f.key, f.title]), 'Every form')}${sel('sf-year', 'Year', sfq.year, years.map(y => [y, y]), 'Every year')}${sel('sf-st', 'Status', sfq.status, [['submitted', 'Turned in'], ['draft', 'Your drafts'], ['void', 'Voided']], 'Turned in')}
+      <button class="btn" id="sf-clear" style="align-self:end">Clear</button>`;
+    $('#sf-q').oninput = debounce(e => { sfq.q = e.target.value; this.update(); }, 200);
+    [['sf-form', 'form'], ['sf-year', 'year'], ['sf-st', 'status']].forEach(([sid, k]) => $('#' + sid).onchange = e => { sfq[k] = e.target.value; sfq.when = ''; this.update(); });
+    $('#sf-clear').onclick = () => { Object.assign(sfq, { q: '', form: '', year: '', status: '', when: '' }); this.drawFilters(); this.update(); };
+  },
+  filtered() {
+    const q = sfq.q.trim().toLowerCase(), st = sfq.status || 'submitted';
+    return this.d.forms.filter(f => f.status === st && (st !== 'draft' || f.byMe) && (!sfq.form || f.form === sfq.form) && (!sfq.year || (f.date || '').startsWith(sfq.year)) && (sfq.when !== 'month' || (f.date || '').slice(0, 7) === TODAY.slice(0, 7))
+      && (!q || [f.title, f.job, f.by, f.submitted_by, f.company].some(x => String(x || '').toLowerCase().includes(q))));
+  },
+  update() {
+    if (!this.d || !$('#sf-t')) return;
+    const y = TODAY.slice(0, 4), live = this.d.forms.filter(f => f.status === 'submitted' && (f.date || '').startsWith(y)), drafts = this.d.forms.filter(f => f.status === 'draft' && f.byMe).length;
+    $('#sf-k').innerHTML = tapTile('sfk', 'month', 'This month', live.filter(f => (f.date || '').slice(0, 7) === TODAY.slice(0, 7)).length.toLocaleString(), 'turned in')
+      + tapTile('sfk', 'year', `${y} so far`, live.length.toLocaleString(), 'turned in')
+      + (SD.forms || []).map(f => tapTile('sfk', 'f:' + f.key, f.title, live.filter(x => x.form === f.key).length.toLocaleString(), `${y}`)).join('')
+      + (drafts ? tapTile('sfk', 'drafts', 'Your drafts', drafts.toLocaleString(), 'not turned in yet') : '');
+    const list = sortList(this.filtered(), sfq.sort, { date: f => (f.date || '') + String(f.id).padStart(8, '0'), form: f => f.title, job: f => (f.job || '').toLowerCase(), by: f => sortName(f.submitted_by || f.by), files: f => f.files });
+    $('#sf-count').textContent = `${list.length.toLocaleString()} form${list.length === 1 ? '' : 's'}. Click one to open it.`;
+    $('#sf-t').innerHTML = list.length ? `<table><thead><tr>${thSort(sfq.sort, 'date', 'Date')}${thSort(sfq.sort, 'form', 'Form')}${thSort(sfq.sort, 'job', 'Job')}${thSort(sfq.sort, 'by', 'Turned in by')}${thSort(sfq.sort, 'files', 'Photos', 'num')}</tr></thead><tbody>${list.slice(0, 1000).map(f => `<tr class="click" data-sfid="${f.id}" data-sfkey="${esc(f.form)}"${f.status === 'void' ? ' style="opacity:.55"' : ''}>
+        <td class="small"><b>${f.date ? fmtD(f.date) : ''}</b></td><td class="small">${esc(f.title)} ${f.status !== 'submitted' ? sdState(f) : ''}</td><td class="small">${esc(f.job || '')}</td><td class="small">${esc(f.submitted_by || f.by || '')}</td><td class="num">${f.files ? `<span class="pill on">${f.files}</span>` : ''}</td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty">${this.d.forms.length ? 'No forms match.' : 'No safety forms turned in yet. They come from the Safety button at the bottom right.'}</div>`;
+  },
+  csv() {
+    const rows = [['Date', 'Form', 'Job', 'Turned in by', 'Turned in', 'Status', 'Photos'], ...this.filtered().map(f => [f.date, f.title, f.job, f.submitted_by || f.by, String(f.submitted_at || '').slice(0, 16), f.status, f.files])];
+    saveBlob(new Blob(['﻿' + rows.map(x => x.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv' }), `safety-forms-${TODAY}.csv`);
+  },
 });
 
 /* ============ MODULE: Traffic Control (the owner, 2026-11-12; server routes/tcp.ts). Jared's TCP tracker on the dashboard: each setup with
@@ -15303,7 +15595,7 @@ const RAIL_GROUPS = [
   { label: 'Permits', ids: ['permits', 'tcp', 'requests'] }, // its own folder (the owner, 2026-11-12: "roll permit requests under the permit thing... its own little folder")
   { label: 'Admin', ids: ['employees', 'logins', 'orgchart', 'import', 'inbox', 'backup', 'reportdl'] },
   { label: 'Fleet', ids: ['fleethome', 'fleet', 'fleetsvc', 'fleetreg'], fleet: 1 }, // in All companies
-  { label: 'Safety', ids: ['incidents', 'audits', 'jsas'], fleet: 1 },
+  { label: 'Safety', ids: ['incidents', 'audits', 'jsas', 'safetyforms'], fleet: 1 },
   { label: 'OQs', ids: ['oq', 'oqc-atmos', 'oqc-enterprise', 'oqc-etc', 'oqc-oneok', 'oqc-explorer', 'oqevals', 'oqorient', 'oqhires', 'oqsched', 'oqmatrix'], fleet: 1 },
 ];
 /* with Fleet picked: the asset pages drop down under Fleet Assets (its own page is "All assets" there), then Incident Reports, then Admin */
@@ -15314,7 +15606,7 @@ const FLEET_RAIL = [
   { label: 'Audits', ids: ['audits'] },
   ...RAIL_GROUPS.filter(g => !g.fleet && g.label === 'Admin'),
 ];
-const SAFETY_RAIL = [{ label: 'Incidents', ids: ['incidents'] }, { label: 'Audits', ids: ['audits'] }, { label: 'JSAs', ids: ['jsas'] }, ...RAIL_GROUPS.filter(g => g.label === 'Admin')];
+const SAFETY_RAIL = [{ label: 'Incidents', ids: ['incidents'] }, { label: 'Audits', ids: ['audits'] }, { label: 'JSAs', ids: ['jsas'] }, { label: 'Safety forms', ids: ['safetyforms'] }, ...RAIL_GROUPS.filter(g => g.label === 'Admin')];
 /* with OQs picked: the Tracker, Supers & foremen and the Matrix, then the workbook's lists under OQ lists */
 const OQ_RAIL = [{ label: 'Customers', ids: ['oqc-atmos', 'oqc-enterprise', 'oqc-etc', 'oqc-oneok', 'oqc-explorer'] }, { label: 'OQ Lists', ids: ['oqevals', 'oqorient', 'oqhires', 'oqsched'] }, ...RAIL_GROUPS.filter(g => g.label === 'Admin').map(g => ({ ...g, ids: g.ids.filter(id => id !== 'employees') }))]; // Employees sits by Jobs here
 const LEGAL_RAIL = [{ label: 'Legal', ids: ['legalhome', 'legalinj', 'legalca'] }, { label: 'Safety', ids: ['incidents', 'audits', 'jsas'] }, ...RAIL_GROUPS.filter(g => g.label === 'Admin')];
@@ -15411,7 +15703,7 @@ function buildRail() {
 
 /* ---- sign in ---- */
 function signOut() {
-  askFabSync(true); tbSync(true); // (the Ask and top-right buttons go with the sign-in)
+  askFabSync(true); sdFabSync(true); tbSync(true); // (the Ask and top-right buttons go with the sign-in)
   S.token = ''; pinDrop(); try { localStorage.removeItem('bobcat-token'); sessionStorage.removeItem('bobcat-tab'); } catch {}
   HC.wipe(); // the time kept on this device goes with the sign-in
   S.chosen = false; S.hist = null; S.view = null; $('#rail').hidden = true; $('.app').classList.add('landing'); showLogin();

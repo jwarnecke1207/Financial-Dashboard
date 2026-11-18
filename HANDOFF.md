@@ -261,6 +261,15 @@ invoices.ts; each added once and logged)
   the day's work plan); job details (project manager, superintendent, customer rep/inspector, bid items with unit prices, location/county/permits);
   its invoices (percent complete, time and materials, lump-sum milestones).
 
+**Safety documents** (owner, 2026-11-18; the round **Safety** button at the bottom right of every page, for everyone signed in; `routes/safety.ts`)
+- One search box finds the forms, the manuals, the handbook's chapters and words on any page of the PDFs; a manual opens in the browser's PDF viewer at that page.
+- Manuals: full access drags PDFs into the panel (Safety Handbook, Specific Laws & Rules, the Utility Locate & Excavation Procedures...). Rename / Take off
+  (kept, Put back). The files live on the server only, not in the code. A PDF with a table of contents ("Trenching ..... 87-1") gets its chapters listed.
+- Forms filled on the dashboard: Pre-Excavation Check-list, Utility Damage Report (its back side), Excavation Safety Inspection Checklist, Hot Work Permit.
+  Download PDF prints the paper form with the answers written on it in blue (plus the Inspection's soil-type back page and the photos). Blank PDF prints an empty one.
+  Save keeps a draft only its maker sees; Turn it in sends it to the Safety team's **Safety forms** page (Safety company) and puts the PDF in the job's Files.
+  After that only the Safety team (Change on Safety forms) or full access changes, voids or reopens it.
+
 **Pipeline time: the week calendar** (owner, 2026-11-18; Time Entry inside Pipeline opens on "Week calendar", the old form is the "One entry" tab; `routes/pipeTime.ts`)
 - Replaces the paper Daily Timesheet. Pick the job; the crew, their hours and the equipment come back from the last ticket on that job. Each person
   gets a letter like the paper: S Superintendent, F Foreman, O Operator, L Laborer, W Welder (saved as the title on their time). Tap the days on the

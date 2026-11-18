@@ -11,6 +11,7 @@ import { auditReport } from "./audits";
 import { jsaReport } from "./jsas";
 import { ticketReport } from "./dash";
 import { permitReport } from "./permits";
+import { safetyFormReport } from "./safety";
 
 /*
   Download reports (the owner, 2026-11-16: "an admin function that pulls all of the reports added in a certain time frame ... it downloads
@@ -21,7 +22,7 @@ import { permitReport } from "./permits";
 */
 export const reportExportRouter = express.Router();
 
-type Kind = "bore" | "incident" | "audit" | "jsa" | "ticket" | "permit";
+type Kind = "bore" | "incident" | "audit" | "jsa" | "ticket" | "permit" | "safety";
 type Made = { doc: PDFKit.PDFDocument; pdfName: string; files: { name: string; path: string }[] } | null;
 const KINDS: Record<Kind, { folder: string; sql: string; make: (id: number, by: string) => Made }> = {
   bore: {
@@ -54,6 +55,11 @@ const KINDS: Record<Kind, { folder: string; sql: string; make: (id: number, by: 
     folder: "JSAs", make: jsaReport as never,
     sql: `SELECT 'jsa' AS k, id, jsa_date AS date, created_at AS added, COALESCE(NULLIF(description, ''), job, '') AS title, created_by AS who, job, status,
       (SELECT COUNT(*) FROM jsa_files f WHERE f.jsa_id = x.id AND f.removed_at IS NULL) AS files FROM jsas x WHERE status <> 'void'`,
+  },
+  safety: { // the safety forms turned in from the Safety documents button (routes/safety.ts, 2026-11-18)
+    folder: "Safety forms", make: safetyFormReport as never,
+    sql: `SELECT 'safety' AS k, id, form_date AS date, created_at AS added, TRIM(CASE form WHEN 'preexc' THEN 'Pre-Excavation Check-list' WHEN 'damage' THEN 'Utility Damage Report' WHEN 'inspect' THEN 'Excavation Inspection' WHEN 'hotwork' THEN 'Hot Work Permit' ELSE form END) AS title,
+      COALESCE(submitted_by, created_by) AS who, job, status, (SELECT COUNT(*) FROM safety_form_files f WHERE f.safety_form_id = x.id AND f.removed_at IS NULL) AS files FROM safety_forms x WHERE status = 'submitted'`,
   },
 };
 const isKind = (k: unknown): k is Kind => typeof k === "string" && Object.prototype.hasOwnProperty.call(KINDS, k);

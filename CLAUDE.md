@@ -214,6 +214,15 @@ the technical background for working on the code.
   `tkNeeded`, server POST /dash/entries). Server pages are unchanged (it's not a security line). Pipeline's own lineup, job details and invoices are to
   be built: lineup = crews by project/spread, equipment per crew, station range, daily work plan; jobs = PM/super/customer rep, bid items with unit
   prices, location/county/permits; billing = percent complete, time and materials, lump-sum milestones (not unit price).
+- Safety documents (owner, 2026-11-18: "a button similar to the ask the dashboard button ... open the pdf of the documents or it takes you to the form";
+  "export the forms so that they look very similar to whats in these files, just filled out"): a round Safety button (`#sd-fab`, beside Ask) for EVERYONE
+  signed in (owner's answer), its panel `sdOpen`/`sdBody` (search: forms, documents, chapters, pages inside the PDFs). `routes/safety.ts`: the library
+  (`safety_docs`, PDFs added by full access only, never in git; pages read once into `safety_doc_pages` + chapters from a "Title .... 87-1" table of contents;
+  opened by `/safety-doc/:id/:ticket/:name`, a 2-hour pass, so #page= works) and the forms (`safety_forms`, `safety_form_files`). Forms: `src/safetyForms.ts`
+  (fields + where each answer prints), drawn on the paper's measured layout `src/safetyLayouts.ts` (generated from the owner's blank forms; don't hand-edit)
+  by `src/safetyPdf.ts`. Save = draft (maker + full access see it); Turn it in locks it (then full access / Change on `safetyforms`); a turned-in form's
+  PDF is kept in its job's Files ("Safety form", job_files.safety_form_id). Page `safetyforms` (Safety company) lists every one turned in; given once to
+  roles with JSAs that aren't foreman/superintendent roles (meta `safetyforms_page`). Download reports kind `safety`. Access test marker SAFETY FORM.
 - Pipeline time (owner, 2026-11-18: the paper Daily Timesheet; "a weekly view that looks like a calendar that they can just tap the days"): in Pipeline,
   Time Entry opens on the week calendar (`PW` in index.html; tab "One entry" = the old form). `routes/pipeTime.ts`: POST /week (job, days, crew with
   letter/start/end/pd, `days[date]` = that day's desc/equipment/materials (page: `S.pw.base` + `own[day]`, "Same as" the day before, `pwEff`); desc = each line's note; overlapping time is skipped), tickets in `pipe_tickets` (one per job/day/saver,

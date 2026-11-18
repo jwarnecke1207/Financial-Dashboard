@@ -41,6 +41,7 @@ import { fleetRouter } from "./routes/fleet";
 import { incidentsRouter } from "./routes/incidents";
 import { auditsRouter } from "./routes/audits";
 import { jsasRouter } from "./routes/jsas";
+import { safetyRouter, safetyDocView } from "./routes/safety";
 import { boreLogsRouter } from "./routes/boreLogs";
 import { jobMapsRouter } from "./routes/jobMaps";
 import { projectsRouter } from "./routes/projects";
@@ -137,6 +138,8 @@ app.use("/dash/fleet", requireAuth, fleetRouter);
 app.use("/dash/incidents", requireAuth, incidentsRouter);
 app.use("/dash/audits", requireAuth, auditsRouter);
 app.use("/dash/jsas", requireAuth, jsasRouter);
+app.use("/dash/safety", requireAuth, safetyRouter); // the Safety documents button: the library of manuals and the safety forms (routes/safety.ts, 2026-11-18)
+app.get("/safety-doc/:id/:t/:name", safetyDocView); // a library PDF in the browser's own viewer, by a 2-hour pass from /dash/safety/docs/:id/open
 app.use("/dash/invoices", requireAuth, requireMoney, invoicesRouter); // the owner's own invoice builder (only the logins in meta invoice_users)
 app.use("/dash/job-map", requireAuth, jobMapsRouter); // pipe routes and welds / tie-ins drawn on each job's map
 app.use("/dash/pipe-time", requireAuth, pipeTimeRouter); // Pipeline's week calendar on Time Entry: days tapped for a crew, the daily ticket, per diem asks for payroll (2026-11-18)

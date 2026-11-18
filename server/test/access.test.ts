@@ -28,6 +28,7 @@ const MARK: Record<string, RegExp> = {
   "3D MODEL": /CANARY-MODEL/, // a 3D job model: only the Architect and the logins in meta model_users
   "LEGAL": /CANARY-LEGAL/, // Legal's injury cases and corrective actions (routes/legal.ts): only the Architect and the logins in meta legal_users
   "A02 CREW": /CANARY-A02-CREW/, "BETA CREW": /CANARY-BETA-CREW/, // crews on the crew board (routes/crewRoster.ts): a login held to areas sees only its own
+  "SAFETY FORM": /CANARY-SAFETYFORM/, // a safety form someone else filled in (routes/safety.ts): only its maker, full access and the Safety forms page see it
   "PROJECT $": /246,?813\.57|135,?791\.13/, // a project step's dollars and a change order (routes/projects.ts): Money only
 };
 const MONEY = ["JOB COSTS $", "PER DIEM $", "INVOICE $", "CONTRACT PRICE $", "PROJECT $"];
@@ -36,12 +37,12 @@ const BETA = ["BETA JOB", "BETA PERMIT", "BETA TIME", "BETA PERSON", "BETA CREW"
 type L = { key: string; label: string; forbid: string[]; mustSee?: string[]; cos: string[]; out?: boolean };
 const LOGINS: L[] = [
   { key: "admin2", label: "Full access (not given 3D models or Legal)", forbid: ["3D MODEL", "LEGAL"], mustSee: [...MONEY, ...ALPHA.filter((m) => m !== "3D MODEL"), ...BETA], cos: ["", "Alpha Co", "Beta Co"] },
-  { key: "estimator", label: "Estimator (Money tag)", forbid: ["3D MODEL", "LEGAL"], mustSee: ["JOB COSTS $"], cos: ["", "Alpha Co"] },
-  { key: "permits", label: "Permits team (no Money)", forbid: [...MONEY, "3D MODEL", "LEGAL"], cos: ["", "Alpha Co", "Beta Co", "Legal"] }, // (their role sees every company, Crews included: every crew)
-  { key: "superA", label: "Superintendent, Alpha area A01", forbid: [...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL"], mustSee: ["OTHER PERSON'S TIME (A01)", "A01 JOB"], cos: ["", "Alpha Co", "Beta Co"] },
-  { key: "foremanA", label: "Foreman, Alpha area A01", forbid: [...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL"], cos: ["", "Alpha Co", "Beta Co"] },
-  { key: "betaOnly", label: "Beta company only (many pages, no Money)", forbid: [...MONEY, ...ALPHA, "LEGAL"], mustSee: ["BETA JOB", "BETA TIME"], cos: ["", "Alpha Co", "Beta Co", "OQs"] },
-  { key: "emp", label: "Employee (own time only)", forbid: [...MONEY, "3D MODEL", "OTHER PERSON'S TIME (A01)", "A02 TIME", "BETA TIME", "A01 PERMIT", "A02 PERMIT", "BETA PERMIT", "A02 CREW", "BETA CREW", "LEGAL"], cos: ["", "Alpha Co", "Beta Co", "Legal"] },
+  { key: "estimator", label: "Estimator (Money tag)", forbid: ["SAFETY FORM", "3D MODEL", "LEGAL"], mustSee: ["JOB COSTS $"], cos: ["", "Alpha Co"] },
+  { key: "permits", label: "Permits team (no Money)", forbid: ["SAFETY FORM", ...MONEY, "3D MODEL", "LEGAL"], cos: ["", "Alpha Co", "Beta Co", "Legal"] }, // (their role sees every company, Crews included: every crew)
+  { key: "superA", label: "Superintendent, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL"], mustSee: ["OTHER PERSON'S TIME (A01)", "A01 JOB"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "foremanA", label: "Foreman, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "betaOnly", label: "Beta company only (many pages, no Money)", forbid: ["SAFETY FORM", ...MONEY, ...ALPHA, "LEGAL"], mustSee: ["BETA JOB", "BETA TIME"], cos: ["", "Alpha Co", "Beta Co", "OQs"] },
+  { key: "emp", label: "Employee (own time only)", forbid: ["SAFETY FORM", ...MONEY, "3D MODEL", "OTHER PERSON'S TIME (A01)", "A02 TIME", "BETA TIME", "A01 PERMIT", "A02 PERMIT", "BETA PERMIT", "A02 CREW", "BETA CREW", "LEGAL"], cos: ["", "Alpha Co", "Beta Co", "Legal"] },
   { key: "off", label: "Turned-off login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA, "LEGAL"], cos: [""], out: true },
   { key: "gone", label: "Inactive login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA, "LEGAL"], cos: [""], out: true }, // (dismissed = signed out at once, the check-up 2026-11-17)
 ];
@@ -127,6 +128,7 @@ async function seed() {
   crew("A01", "Alpha crew one", w200); crew("A02", "CANARY-A02-CREW", w300); crew("B01", "CANARY-BETA-CREW", w400);
   ids.model = ins("models_3d", { title: "Test model", html: '<!doctype html><html lang="en"><head><title>Test model</title></head><body><script>/* CANARY-MODEL */</script></body></html>', size: 120 });
   await import("../src/routes/legal"); // (makes Legal's tables)
+  ids.sform = ins("safety_forms", { form: "damage", form_date: today, job: "CANARY-SAFETYFORM job", data: JSON.stringify({ dmg_date: today, how: "CANARY-SAFETYFORM what happened" }), status: "submitted", created_by: "Canary Betaworker", created_by_id: w400, submitted_at: today }); // (routes/safety.ts made the table when the app loaded)
   ins("legal_injuries", { subsidiary_id: alpha, case_date: today, emp_name: "CANARY-LEGAL Hurtperson", what: "CANARY-LEGAL cut", treatments: '["sutures"]', classification: "first_aid" });
   ins("legal_cas", { action: "CANARY-LEGAL retrain the crew", subsidiary_id: alpha });
   try { ins("invoices", { amount: 55555.55, customer: "Atmos", job_id: jA1 }); } catch { ins("invoices", { amount: 55555.55, customer: "Atmos" }); }
@@ -371,6 +373,11 @@ const fail = (s: string) => { fails.push(s); };
     for (const p of ["/dash/jsas/jobs?q=CANARY", "/dash/jsas/people?q=Canary"]) { const a = await ask("GET", p, "emp", "Alpha Co"); if (a.status === 200 || /CANARY|Canary/.test(a.text)) fail(`Employee (no JSA access) searched ${p} (${a.status})`); }
     { const a = await ask("GET", "/dash/jsas/people?q=Canary", "superA", "Alpha Co"); if (a.status !== 200 || /Canary Betaworker/.test(a.text) || !/Canary Alphaworker/.test(a.text)) fail(`JSA people picker for an Alpha superintendent: ${a.status} ${a.text.slice(0, 120)} (should show Alpha's people only)`); }
     { const a = await ask("GET", "/dash/jsas/jobs?q=CANARY", "superA", "Alpha Co"); if (a.status !== 200 || /CANARY-BETA-JOB/.test(a.text)) fail(`JSA job picker for an Alpha superintendent shows another company's jobs (${a.status})`); }
+    // safety forms (routes/safety.ts): someone else's form isn't opened or listed by a login without the Safety forms page; full access lists it
+    { const a = await ask("GET", `/dash/safety/${ids.sform}`, "emp", "Alpha Co"); if (a.status !== 403) fail(`Employee opened someone else's safety form (${a.status})`); }
+    { const a = await ask("GET", "/dash/safety/list?all=1", "superA", "Alpha Co"); if (a.status !== 200 || /CANARY-SAFETYFORM/.test(a.text)) fail(`Superintendent's safety form list shows someone else's form (${a.status})`); }
+    { const a = await ask("GET", "/dash/safety/list?all=1", "admin2", ""); if (a.status !== 200 || !/CANARY-SAFETYFORM/.test(a.text)) fail(`Full access doesn't see a turned-in safety form on the Safety forms list (${a.status}): the safety form checks prove nothing`); }
+    { const a = await ask("POST", "/dash/safety/docs?name=x.pdf", "superA", "Alpha Co"); if (a.status !== 403) fail(`A superintendent added a safety document (${a.status}); only full access does`); }
     { const a = await ask("POST", "/dash/permit-requests/check", "superA", "Alpha Co", { addresses: ["CANARY-A02-PERMIT 2 Second St"] }); if (a.status !== 200 || /Second St|CANARY|"id"/.test(a.text)) fail(`Permit Requests check showed an A02 permit to an A01 super (${a.status}): ${a.text.slice(0, 120)}`); }
     { const a = await ask("POST", "/dash/permit-requests", "superA", "Alpha Co", { area: "A01", addresses: [{ address: "CANARY-A02-PERMIT 2 Second St" }] });
       const p = db.prepare("SELECT req_by_id AS r FROM permits WHERE id = ?").get(ids.pA2) as { r: number | null };
