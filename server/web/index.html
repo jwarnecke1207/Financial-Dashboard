@@ -961,6 +961,7 @@ function renderLanding() {
     const b = e.target.closest('[data-co]'); if (b) chooseCompany(b.dataset.co || null);
   };
   annBox($('#land-ann'));
+  sdFabSync(); // (the Safety button is on the Choose a company screen too)
 }
 /** the + New JSA button (Choose a company, the sidebar): foremen and superintendents, by the "New JSA button" tag on their role (the owner,
     2026-11-12); full access doesn't get it (the JSAs page has its own) */
@@ -9149,7 +9150,7 @@ const SD_ICON = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" str
 document.body.insertAdjacentHTML('beforeend', '<button id="sd-fab" type="button" hidden title="Safety documents and forms" aria-label="Safety documents and forms" aria-expanded="false">' + SD_ICON + 'Safety</button><div id="sd-pop" hidden role="dialog" aria-label="Safety documents"></div>');
 function sdFabSync(off) {
   const b = $('#sd-fab'); if (!b) return;
-  const show = !off && !!S.token && !!S.view && !S.previewing;
+  const show = !off && !!S.token && !S.previewing; // (the Choose a company screen too: the owner, 2026-11-18, "That needs to be universal")
   b.hidden = !show; if (!show) sdClose();
   b.classList.toggle('with-ask', !!$('#ask-fab') && !$('#ask-fab').hidden);
 }
