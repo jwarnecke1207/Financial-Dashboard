@@ -220,6 +220,9 @@ the technical background for working on the code.
   come off, kept) or by putting a won bid with a price (Bids page) on a list. Target profit % is set on the dashboard (Money; a load never touches it):
   target cost = bid price x (1 - %), cost used = Job Costing's cost / target cost. projects.ts: a footage project on a bid job follows its list
   (`mayJob`); a NEW project only on a bid job; projects on other jobs are kept ("Not a bid job"). Access test: the "Bid jobs" block.
+  Logins' "Given just to them" (owner 2026-11-18: "even for full access, gives me the option to give and take specific things"): `routes/gifts.ts`
+  (`/dash/gifts/:uid`, the Architect only): bid lists, Legal, Invoices, RoboBid (while on) ticked person by person, Save/Cancel, "Make a bid list for them";
+  logged with logAccess. A new thing given person by person gets an `items()` entry there.
 - Poly vs Pipeline (owner, 2026-11-17: "the poly division and pipeline division do not share a lineup, jobs, or invoice format. We are going to have
   to build this different"): inside Pipeline the page treats Poly's pages as closed: `POLY_ONLY` (lineup, borelogs, invoices) via `polyOff` in `may()`
   and `allowedModules()`, so their menu items, Home tiles and borrowed pieces go too. Also off in Pipeline: the Crew board tab and Poly's lineup crews

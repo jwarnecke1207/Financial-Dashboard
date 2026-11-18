@@ -587,6 +587,15 @@ const fail = (s: string) => { fails.push(s); };
       const a = await ask("PUT", `/dash/bid-projects/${own.id}/target`, "bidPerson", "", { pct: 50 }); let p: { targetCost?: number; used?: number } = {}; try { p = JSON.parse(a.text).project; } catch { /* below */ }
       if (p?.targetCost !== 388561.7 || Math.abs((p?.used ?? 0) - 0.5) > 1e-9) fail(`Target cost / cost used worked out wrong (${a.status}): ${a.text.slice(0, 200)}`);
     }
+    // Logins' "Given just to them" (routes/gifts.ts, the owner 2026-11-18): only the Architect gives or takes; ticking a bid list gives it, unticking takes it
+    await mustRefuse("Full access (not the Architect) giving a bid list", "PUT", `/dash/gifts/${ids.bidOther}`, "admin2", "", { on: { [`bid:${book}`]: true } });
+    await mustRefuse("Full access (not the Architect) seeing what's given person by person", "GET", `/dash/gifts/${ids.bidOther}`, "admin2", "", undefined);
+    { const a = await ask("PUT", `/dash/gifts/${ids.bidOther}`, "owner", "", { on: { [`bid:${book}`]: true } }); if (a.status !== 200) fail(`The Architect couldn't give a bid list on Logins (${a.status}): ${a.text.slice(0, 120)}`); }
+    if (!(await mine("bidOther")).some((p) => p.jobNumber === "01-BQZ-04029")) fail("A bid list given on Logins doesn't show for them");
+    await ask("PUT", `/dash/gifts/${ids.bidOther}`, "owner", "", { on: { [`bid:${book}`]: false } });
+    if ((await mine("bidOther")).some((p) => p.jobNumber === "01-BQZ-04029")) fail("A bid list taken away on Logins still shows for them");
+    { const a = await ask("PUT", `/dash/gifts/${ids.admin2}`, "owner", "", { newBidList: true }); let it: { key: string; label: string; on: boolean }[] = []; try { it = JSON.parse(a.text).items; } catch { /* below */ }
+      if (!it.some((i) => i.key.startsWith("bid:") && i.on && i.label === "Test Admin")) fail(`"Make a bid list for them" didn't make a list with them on it (${a.status}): ${a.text.slice(0, 160)}`); }
     // won bids are company by company (the owner, 2026-11-18: "The poly bids should not carry over to the pipeline page"): a Beta job's won bid
     // shows inside Beta Co, not inside Alpha Co
     { const betaId = (db.prepare("SELECT id FROM subsidiaries WHERE name = 'Beta Co'").get() as { id: number }).id;

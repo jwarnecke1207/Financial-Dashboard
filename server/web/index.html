@@ -8851,7 +8851,34 @@ MODULES.push({
       <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" data-lsave>Save access</button><button class="btn" data-lprev title="Open the dashboard with the boxes ticked here, saved or not">Preview what they see</button>
         ${r.active ? `<button class="btn${r.loginOff ? '' : ' danger'}" data-lactive${r.self ? ' disabled title="You cannot turn off your own login"' : ''}>${r.loginOff ? 'Turn login on' : 'Turn login off'}</button>` : ''}
         <button class="btn" data-lhist title="Every change to this login's access: who made it and when">History</button><button class="btn" data-lclose>Close</button></div></div>`;
-    this.pinLine(r);
+    this.pinLine(r); this.giftsLine(r);
+  },
+  /** Given just to them (the owner, 2026-11-18: "even for full access, gives me the option to give and take specific things"): the Architect ticks
+      bid lists, Legal, Invoices (and RoboBid while it's on) person by person; Save / Cancel; "Make a bid list for them". Server: routes/gifts.ts */
+  async giftsLine(r) {
+    const at = $('#l-edit [data-lhist]')?.parentElement; if (!at || !S.architect || S.previewing) return;
+    let g; try { g = await api(`/dash/gifts/${r.id}`); } catch { return; }
+    if (this.edit?.id !== r.id || !$('#l-edit [data-lhist]')) return;
+    $('#l-gifts')?.remove();
+    const groups = [...new Set(g.items.map(i => i.group))];
+    if (!groups.includes('Bid lists (Project Management)')) groups.unshift('Bid lists (Project Management)');
+    at.insertAdjacentHTML('afterend', `<div id="l-gifts" style="margin-top:16px;border-top:1px solid var(--line);padding-top:12px"><h3 style="margin:0 0 2px">Given just to them</h3>
+      <div class="small mute" style="margin-bottom:6px">${g.architect ? 'The Architect has all of these.' : 'On top of their access, full access included. Only you give or take these. Tick or untick, then Save.'}</div>
+      ${g.architect ? '' : groups.map(gr => { const its = g.items.filter(i => i.group === gr); return `<div class="small" style="font-weight:700;margin:10px 0 4px">${esc(gr)}</div>
+        ${its.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px">${its.map(i => `<label style="display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:10px;cursor:pointer"><input type="checkbox" data-gift="${esc(i.key)}"${i.on ? ' checked' : ''} style="margin-top:3px"><span><b>${esc(i.label)}</b><div class="small mute">${esc(i.note)}</div></span></label>`).join('')}</div>` : '<div class="small mute">No bid lists yet.</div>'}
+        ${gr.startsWith('Bid lists') && !g.hasOwnList ? `<button class="btn sm" type="button" data-gnew style="margin-top:8px">+ Make a bid list for ${esc(r.name)}</button>` : ''}`; }).join('')}
+      <div id="l-gbar" style="margin-top:10px"></div></div>`);
+    const box = $('#l-gifts'), bar = $('#l-gbar');
+    const changed = () => [...box.querySelectorAll('[data-gift]')].filter(c => c.checked !== c.defaultChecked);
+    const drawBar = () => { const n = changed().length; bar.innerHTML = n ? `<span class="fs-btns"><button class="btn pri sm" type="button" data-gsave>Save</button> <button class="btn sm" type="button" data-gcancel>Cancel</button></span> <span class="small mute">${n} change${n === 1 ? '' : 's'} not saved yet</span>` : ''; };
+    const send = async body => { try { const d = await api(`/dash/gifts/${r.id}`, { method: 'PUT', body }); toast(d.done.length ? `${r.name}: ${d.done.join('; ')}` : 'Nothing changed'); this.giftsLine(r); } catch (er) { toast(er.message); } };
+    const ticks = () => Object.fromEntries(changed().map(c => [c.dataset.gift, c.checked]));
+    box.onchange = e => { if (e.target.closest('[data-gift]')) drawBar(); };
+    box.addEventListener('click', e => {
+      if (e.target.closest('[data-gsave]')) send({ on: ticks() });
+      else if (e.target.closest('[data-gcancel]')) { box.querySelectorAll('[data-gift]').forEach(c => { c.checked = c.defaultChecked; }); drawBar(); }
+      else if (e.target.closest('[data-gnew]')) send({ on: ticks(), newBidList: true });
+    });
   },
   /** their page PIN (routes/pins.ts): shown for anyone with a page that needs one, or who has one; Reset = they choose a new one next time */
   async pinLine(r) {
