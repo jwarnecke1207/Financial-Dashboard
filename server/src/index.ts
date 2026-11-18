@@ -45,6 +45,7 @@ import { safetyRouter, safetyDocView } from "./routes/safety";
 import { boreLogsRouter } from "./routes/boreLogs";
 import { jobMapsRouter } from "./routes/jobMaps";
 import { projectsRouter } from "./routes/projects";
+import { bidProjectsRouter } from "./routes/bidProjects";
 import { pipeTimeRouter } from "./routes/pipeTime";
 import { invoicesRouter } from "./routes/invoices";
 import { leaksRouter } from "./routes/leaks";
@@ -145,6 +146,7 @@ app.get("/safety-doc/:id/:t/:name", safetyDocView); // a library PDF in the brow
 app.use("/dash/invoices", requireAuth, requireMoney, invoicesRouter); // the owner's own invoice builder (only the logins in meta invoice_users)
 app.use("/dash/job-map", requireAuth, jobMapsRouter); // pipe routes and welds / tie-ins drawn on each job's map
 app.use("/dash/pipe-time", requireAuth, pipeTimeRouter); // Pipeline's week calendar on Time Entry: days tapped for a crew, the daily ticket, per diem asks for payroll (2026-11-18)
+app.use("/dash/bid-projects", requireAuth, bidProjectsRouter); // bid jobs on Project Management, by bid list (routes/bidProjects.ts, 2026-11-18)
 app.use("/dash/projects", requireAuth, projectsRouter); // Pipeline projects: footage by step, schedule, milestones, change orders (routes/projects.ts, 2026-11-17)
 app.use("/dash/bore-logs", requireAuth, boreLogsRouter); // the drilling team's bore logs (Poly Distribution)
 app.use("/dash/leaks", requireAuth, leaksRouter); // Atmos leak sheets to jobs (office)

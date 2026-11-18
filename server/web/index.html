@@ -15374,11 +15374,11 @@ const pjBar = (v, exp) => `<div class="pj-bar"><i style="width:${Math.round(Math
 const pjMs = m => m.done ? `<span class="pill ${m.doneLate ? 'warn' : 'on'}">${m.doneLate ? 'Done late' : 'Done'} ${fmtD(m.done)}</span>` : m.late ? '<span class="pill bad">Late</span>' : m.target ? '<span class="pill">Coming up</span>' : '<span class="pill">No date</span>';
 function openProject(jobId) { PJ.want = jobId; go('projects'); }
 /** a tile's list: a small table whose total is the tile's number; rows with a job open that project */
-function pjDrill(title, total, head, rows, sub) {
+function pjDrill(title, total, head, rows, sub, onBid) {
   const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(title)}: ${total}</h3>${sub ? `<div class="small mute">${sub}</div>` : ''}</div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
     <div class="tablewrap" style="margin-top:10px"><table><thead><tr>${head.map(h => `<th${/^(Feet|Planned|Done ft|Amount)/.test(h) ? ' class="num"' : ''}>${esc(h)}</th>`).join('')}</tr></thead><tbody>
-    ${rows.map(r => `<tr${r.job != null ? ` data-pjo="${esc(r.job)}" style="cursor:pointer"` : ''}>${r.cells.map(c => `<td${typeof c === 'object' ? ' class="num"' : ''}>${typeof c === 'object' ? c.n : c}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${head.length}" class="mute">Nothing here.</td></tr>`}</tbody></table></div>`);
-  d.addEventListener('click', e => { const t = e.target.closest('[data-pjo]'); if (t) { closeDrawer(); openProject(+t.dataset.pjo); } });
+    ${rows.map(r => `<tr${r.job != null ? ` data-pjo="${esc(r.job)}" style="cursor:pointer"` : r.bid != null && onBid ? ` data-pjbd="${esc(r.bid)}" style="cursor:pointer"` : ''}>${r.cells.map(c => `<td${typeof c === 'object' ? ' class="num"' : ''}>${typeof c === 'object' ? c.n : c}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${head.length}" class="mute">Nothing here.</td></tr>`}</tbody></table></div>`);
+  d.addEventListener('click', e => { const t = e.target.closest('[data-pjo]'); if (t) { closeDrawer(); openProject(+t.dataset.pjo); } const b = e.target.closest('[data-pjbd]'); if (b) { closeDrawer(); onBid(+b.dataset.pjbd); } });
 }
 /** set a project up or change it: dates, length, steps (dollars with the Money tag), milestones. Nothing is saved until Save. */
 function pjSetupDrawer(jobId, label, cur, after) {
@@ -15435,11 +15435,11 @@ function pjSetupDrawer(jobId, label, cur, after) {
 }
 /** a new project: pick one of the company's open jobs, then set it up */
 function pjNewDrawer() {
-  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>New project</h3><div class="small mute">Pick the job to track as a project.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>New project</h3><div class="small mute">Pick the bid job to track its footage (only bid jobs on your bid lists).</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
     <label class="f" style="margin-top:12px">Job<input id="pjn-q" type="search" placeholder="Job # or description" autocomplete="off"></label><div id="pjn-list" style="margin-top:8px"><div class="empty small">Loading…</div></div>`);
   const look = async () => {
     let r; try { r = await api('/dash/projects/jobs?q=' + encodeURIComponent($('#pjn-q', d).value.trim())); } catch (e) { $('#pjn-list', d).innerHTML = `<div class="empty small">${esc(e.message)}</div>`; return; }
-    $('#pjn-list', d).innerHTML = r.jobs.map(j => `<button type="button" class="btn" data-pjn="${j.id}" data-lbl="${esc(j.n + ' ' + j.desc)}" style="display:block;width:100%;text-align:left;margin-bottom:6px"><b class="mono">${esc(j.n)}</b> <span class="small">${esc(j.desc)}</span></button>`).join('') || '<div class="empty small">No open jobs match (jobs already tracked as projects are left out).</div>';
+    $('#pjn-list', d).innerHTML = r.jobs.map(j => `<button type="button" class="btn" data-pjn="${j.id}" data-lbl="${esc(j.n + ' ' + j.desc)}" style="display:block;width:100%;text-align:left;margin-bottom:6px"><b class="mono">${esc(j.n)}</b> <span class="small">${esc(j.desc)}</span></button>`).join('') || '<div class="empty small">No bid jobs match. Only open bid jobs on your bid lists that are on the dashboard and not tracked yet show here.</div>';
   };
   $('#pjn-q', d).oninput = debounce(look, 250); look();
   d.addEventListener('click', e => { const b = e.target.closest('[data-pjn]'); if (b) pjSetupDrawer(+b.dataset.pjn, b.dataset.lbl, null, () => openProject(+b.dataset.pjn)); });
@@ -15496,7 +15496,6 @@ async function pjJobCard(j) {
   const el = $('#jp-proj'); if (!el || !j.dbId) return;
   let d; try { d = await api('/dash/projects/' + j.dbId); } catch (e) {
     if (S.jobPage !== j.id || !$('#jp-proj')) return;
-    if (e.status === 404 && may('projects', 'edit') && j.comp === 'Pipeline') { el.innerHTML = '<div class="card" style="margin-bottom:14px"><h2>Project</h2><div class="csub">Track this job\'s footage by step, its schedule and milestones.</div><button class="btn" id="jp-pjnew">Track as a project</button></div>'; $('#jp-pjnew').onclick = () => pjSetupDrawer(j.dbId, `${j.id} ${jobDesc(j)}`, null, () => openProject(j.dbId)); }
     return;
   }
   if (S.jobPage !== j.id || !$('#jp-proj') || d.project.removed) return;
@@ -15506,37 +15505,161 @@ async function pjJobCard(j) {
     <div class="small">${p.next ? `Next: <b>${esc(p.next.name)}</b>${p.next.target ? ' ' + fmtD(p.next.target) : ''}${p.next.late ? ' <span class="pill bad">Late</span>' : ''}` : 'No milestones waiting'}<div class="mute">${pjFt(p.feet7)} ft in the last 7 days</div></div></div></div>`;
   if (open) $('#jp-pjopen').onclick = () => openProject(j.dbId);
 }
+/* ---- bid jobs (the owner, 2026-11-18: project management "will really only be for Bid jobs"; each person's bid list seen only by them; "take the
+   bid price and let the user set the target profit percentage ... calculate the percentage of costs accumulated to the target costs allowed").
+   Server: routes/bidProjects.ts + src/bidBooks.ts (it works out every number). ---- */
+const pjUsed = u => u == null ? '' : `<div class="pj-bar"><i style="width:${Math.round(Math.min(1, Math.max(0, u)) * 100)}%${u > 1 ? ';background:var(--bad)' : ''}"></i></div>`;
+const pjUsedTxt = u => u == null ? '—' : `<span${u > 1 ? ' style="color:var(--bad);font-weight:700"' : ''}>${pjPct(u)}</span>`;
+const pjPctTxt = v => v == null ? '—' : (Math.round(v * 1000) / 10).toLocaleString() + '%';
+/** one bid job: its numbers, the target profit % (Save / Cancel), its footage project, and for the Architect which list it's on */
+function pjBidDrawer(p, B, after) {
+  const M = B.money, canSetup = may('projects', 'edit');
+  const fld = (k, v, note) => `<div><div class="mute small">${k}</div><div style="font-weight:700">${v}</div>${note ? `<div class="small mute">${note}</div>` : ''}</div>`;
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3 class="mono">${esc(p.jobNumber)}</h3><div class="small">${esc(p.name)}</div><div class="small mute">${esc([p.location, p.customer, p.bidDate ? fmtD(p.bidDate) : '', 'List: ' + p.book].filter(Boolean).join(' · '))}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    ${M ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:14px;margin:14px 0">
+      ${fld('Bid price', money(p.bidPrice), p.awarded && Math.round(p.awarded) !== Math.round(p.bidPrice) ? `awarded ${money(p.awarded)}` : '')}
+      ${fld('Target cost', p.targetCost != null ? money(p.targetCost) : '—', p.targetPct != null ? `bid price less ${pjPctTxt(p.targetPct / 100)} profit` : 'set the target profit')}
+      ${fld('Cost to date', p.cost != null ? money(p.cost) : '—', p.cost != null ? `Job Costing${p.costAsOf ? ', as of ' + fmtD(String(p.costAsOf).slice(0, 10)) : ''}` : 'not in Job Costing yet')}
+      ${fld('Cost used', pjUsedTxt(p.used) + pjUsed(p.used), 'cost to date ÷ target cost')}
+      ${fld('Left to spend', p.left != null ? `<span style="color:var(--${p.left < 0 ? 'bad' : 'good'})">${money(p.left)}</span>` : '—', 'target cost less cost to date')}
+      ${fld('Billed', p.billed != null ? money(p.billed) : '—', 'Job Costing')}
+      ${fld('Profit so far', p.profit != null ? `<span style="color:var(--${p.profit < 0 ? 'bad' : 'good'})">${money(p.profit)}</span>` : '—', p.profitPct != null ? pjPctTxt(p.profitPct) + ' of billed' : '')}</div>
+    <form id="pjb-t" class="card" style="margin-bottom:12px"><label class="f">Target profit (%)<input id="pjb-pct" inputmode="decimal" value="${p.targetPct ?? ''}" placeholder="e.g. 30" style="max-width:120px"></label>
+      <div class="small mute">${p.targetBy ? `Set by ${esc(p.targetBy)}${p.targetAt ? ' ' + utcWhen(p.targetAt) : ''}. ` : ''}The target cost is the bid price less this profit; cost used measures the job's cost against it.</div>
+      <div style="display:flex;gap:8px;margin-top:8px"><button class="btn pri sm" type="submit">Save</button><button class="btn sm" type="button" id="pjb-cancel">Cancel</button></div></form>` : ''}
+    <div class="small" style="margin:8px 0">${p.sup ? `Sup/Foreman: <b>${esc(p.sup)}</b> · ` : ''}${p.fcc ? `FCC/Analyst: <b>${esc(p.fcc)}</b>` : ''}</div>
+    <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 6px">Work done</h3>${p.project ? `<b>${pjPct(p.project.overall)} done</b>${p.project.expected != null ? ` <span class="small mute">(${pjPct(p.project.expected)} by today)</span>` : ''} ${pjPill(p.project.schedule)}${pjBar(p.project.overall, p.project.expected)}` : `<div class="small mute">${p.jobId ? 'No footage tracked on this job yet.' : `Job ${esc(p.sheetJob)} isn't on the dashboard yet; it's matched as soon as it is.`}</div>`}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${p.project ? '<button class="btn sm" id="pjb-open">Open footage project</button>' : p.jobId && canSetup ? '<button class="btn sm" id="pjb-setup">Set up footage tracking</button>' : ''}${p.jobId && S.JOBS?.get(p.jobNumber) && allowedModules().includes('job') ? '<button class="btn sm" id="pjb-job">Open job</button>' : ''}</div></div>
+    ${B.architect ? `<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 6px">Bid list</h3><div class="row" style="align-items:end"><label class="f">On the list<select id="pjb-book">${B.books.map(b => `<option value="${b.id}"${b.id === p.bookId ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn sm" id="pjb-move">Move</button><button class="btn sm" id="pjb-off">Take off the list</button></div></div>` : ''}
+    <div id="pjb-log" class="small"></div>`);
+  const t = $('#pjb-t', d);
+  if (t) {
+    d._canClose = () => $('#pjb-pct', d).value.trim() === String(p.targetPct ?? '') || confirm('Leave without saving the target profit?');
+    $('#pjb-cancel', d).onclick = () => { $('#pjb-pct', d).value = p.targetPct ?? ''; };
+    t.onsubmit = async e => { e.preventDefault(); if (!writeGuard()) return; try { await api(`/dash/bid-projects/${p.id}/target`, { method: 'PUT', body: { pct: $('#pjb-pct', d).value.trim() } }); toast('Target profit saved'); closeDrawer(true); after?.(); } catch (er) { toast(er.message); } };
+  }
+  if ($('#pjb-open', d)) $('#pjb-open', d).onclick = () => { closeDrawer(true); openProject(p.jobId); };
+  if ($('#pjb-setup', d)) $('#pjb-setup', d).onclick = () => pjSetupDrawer(p.jobId, `${p.jobNumber} ${p.name}`, null, () => openProject(p.jobId));
+  if ($('#pjb-job', d)) $('#pjb-job', d).onclick = () => { closeDrawer(true); openJob(p.jobNumber); };
+  if ($('#pjb-move', d)) $('#pjb-move', d).onclick = async () => { try { await api(`/dash/bid-projects/${p.id}/list`, { method: 'PUT', body: { bookId: +$('#pjb-book', d).value } }); toast('Moved'); closeDrawer(true); after?.(); } catch (er) { toast(er.message); } };
+  if ($('#pjb-off', d)) $('#pjb-off', d).onclick = async e => { const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again: take it off (kept, a workbook load or the Architect puts it back)'; b.classList.add('danger'); return; } try { await api(`/dash/bid-projects/${p.id}/list`, { method: 'PUT', body: { remove: true } }); toast('Taken off the list'); closeDrawer(true); after?.(); } catch (er) { toast(er.message); } };
+  api(`/dash/bid-projects/${p.id}/log`).then(r => { const el = $('#pjb-log', d); if (el && r.changes.length) el.innerHTML = `<h3 style="margin:8px 0 4px">Changes</h3>${r.changes.map(c => `<div style="padding:3px 0;border-bottom:1px solid var(--line)">${utcWhen(c.at)} · <b>${esc(c.byName || '?')}</b> · ${esc(c.what)}</div>`).join('')}`; }).catch(() => {});
+}
+/** a person's Bid Projects workbook: what it would do (pick the list first when there's more than one), then Load it */
+async function pjLoadBook(file, lists, after) {
+  const buf = await file.arrayBuffer(); let book = lists.length === 1 ? lists[0].id : null;
+  const send = dry => fetch(`/dash/bid-projects/books/${book}/import${dry ? '?dry=1' : ''}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: buf }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Upload failed'); return j; });
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Load a bid workbook</h3><div class="small mute">${esc(file.name)}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    ${lists.length > 1 ? `<label class="f" style="margin-top:12px">Whose list is this?<select id="pjl-book"><option value="">Pick the bid list…</option>${lists.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select></label>` : ''}<div id="pjl-body" style="margin-top:12px"></div>`);
+  const body = $('#pjl-body', d);
+  const sec = (title, list, line) => list.length ? `<details style="margin:6px 0"${list.length <= 8 ? ' open' : ''}><summary><b>${esc(title)}: ${list.length}</b></summary><div class="small" style="margin:4px 0 0 12px">${list.map(line).join('')}</div></details>` : '';
+  const job = x => `<div><b class="mono">${esc(x.job)}</b> ${esc(x.name || '')}${x.bid != null ? ' · ' + money(x.bid) : ''}${x.onDash === false ? ' <span class="pill warn">not on the dashboard yet</span>' : ''}</div>`;
+  const diff = x => `${job(x)}${(x.diffs || []).map(f => `<div class="mute" style="margin-left:12px">${esc(f.what)}: ${esc(String(f.from ?? '') || '(blank)')} → ${esc(String(f.to ?? '') || '(blank)')}</div>`).join('')}`;
+  const preview = async () => {
+    if (!book) { body.innerHTML = ''; return; }
+    body.innerHTML = '<div class="empty small">Reading…</div>';
+    let r; try { r = await send(true); } catch (e) { body.innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
+    const n = r.add.length + r.change.length + r.back.length + r.drop.length;
+    body.innerHTML = `<div class="small">${r.tabs.map(t => `<div>${esc(t.tab)}: <b>${t.taken}</b> bid job${t.taken === 1 ? '' : 's'} awarded to Bobcat (of ${t.rows} rows; T&amp;M and other companies' wins left out)</div>`).join('')}</div>
+      ${sec('New on the list', r.add, job)}${sec('Changed', r.change, diff)}${sec('Back on the list', r.back, diff)}${sec('Coming off the list (not in this file; kept, back if a later file has them)', r.drop, job)}
+      ${sec('Left out: no usable job number', r.skipped, x => `<div>${esc(x.tab)} row ${x.row}: ${esc(x.name)} (${esc(x.why)})</div>`)}
+      ${sec('In the file twice (the last row is used)', r.twice.map(j => ({ j })), x => `<div class="mono">${esc(x.j)}</div>`)}
+      ${sec('Also on another list', r.alsoOn, x => `<div><b class="mono">${esc(x.job)}</b> · ${esc(x.list)}</div>`)}
+      ${n ? '' : '<div class="small mute" style="margin-top:8px">Nothing changes: the list already matches this file.</div>'}
+      <div class="small mute" style="margin-top:8px">The target profit % set on the dashboard is never changed by a load.</div>
+      <div style="display:flex;gap:8px;margin-top:12px">${n ? `<button class="btn pri" id="pjl-go">Load it into ${esc(r.list)}</button>` : ''}<button class="btn" id="pjl-no">Cancel</button></div>`;
+    $('#pjl-no', d).onclick = () => closeDrawer(true);
+    if ($('#pjl-go', d)) $('#pjl-go', d).onclick = async e => { e.currentTarget.disabled = true; try { const x = await send(false); toast(`Loaded: ${x.add.length} new, ${x.change.length} changed, ${x.back.length} back, ${x.drop.length} off`); closeDrawer(true); after?.(); } catch (er) { toast(er.message); e.currentTarget.disabled = false; } };
+  };
+  if ($('#pjl-book', d)) $('#pjl-book', d).onchange = e => { book = +e.target.value || null; preview(); };
+  preview();
+}
+/** the Architect: bid lists, who sees each (changes wait for Save) */
+async function pjListsDrawer(after) {
+  let B; try { B = await api('/dash/bid-projects'); } catch (e) { return toast(e.message); }
+  let edit = null; // { id, name, people: [{id, name, lacks}] } while a list is being changed
+  const chip = p => `<span class="pill" style="margin:2px 4px 2px 0">${esc(p.name)}${p.lacks?.length ? ` <span title="Missing ${esc(p.lacks.join(' and '))}" style="color:var(--bad)">⚠</span>` : ''}${edit ? ` <button type="button" class="btn sm" data-unp="${p.id}" title="Take off" style="padding:0 6px">✕</button>` : ''}</span>`;
+  const html = () => `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Bid lists</h3><div class="small mute">One list per person's bid sheet. Only the people on a list (and you) see its bid jobs.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    ${B.books.map(b => edit?.id === b.id ? `<div class="card" style="margin-top:12px"><label class="f">List name<input id="pjL-name" value="${esc(edit.name)}"></label>
+        <div class="small" style="margin-top:8px">Who sees it:</div><div>${edit.people.map(chip).join('') || '<span class="small mute">Nobody yet</span>'}</div>
+        <label class="f" style="margin-top:8px">Add a person<input id="pjL-q" type="search" placeholder="Type a name" autocomplete="off"></label><div id="pjL-res"></div>
+        ${edit.people.some(p => p.lacks?.length) ? `<div class="small" style="color:var(--bad);margin-top:6px">⚠ ${edit.people.filter(p => p.lacks?.length).map(p => `${esc(p.name)} is missing ${esc(p.lacks.join(' and '))}`).join('; ')}. Give it to them on Logins.</div>` : ''}
+        <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap"><button class="btn pri sm" id="pjL-save">Save</button><button class="btn sm" id="pjL-cancel">Cancel</button><button class="btn sm" id="pjL-off">Take the list off</button></div></div>`
+      : `<div class="card" style="margin-top:12px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><b>${esc(b.name)}</b>${edit ? '' : `<button class="btn sm" data-edl="${b.id}">Change</button>`}</div><div style="margin-top:4px">${(b.people || []).map(chip).join('') || '<span class="small mute">Nobody sees it yet</span>'}</div><div class="small mute">${B.projects.filter(p => p.bookId === b.id).length} bid jobs</div></div>`).join('') || '<div class="small mute" style="margin-top:12px">No bid lists yet.</div>'}
+    ${edit ? '' : `<form id="pjL-new" class="row" style="margin-top:14px;align-items:end"><label class="f">New list<input id="pjL-nn" placeholder="The person's name, e.g. David Latimer"></label><button class="btn sm" type="submit">Add list</button></form>`}`;
+  const d = openDrawer(html(), () => html());
+  const reload = async () => { try { B = await api('/dash/bid-projects'); } catch (e) { toast(e.message); } edit = null; d._redraw(); bind(); after?.(); };
+  const bind = () => {
+    d._canClose = () => !edit || confirm('Leave without saving this list?');
+    d.querySelectorAll('[data-edl]').forEach(x => x.onclick = () => { const b = B.books.find(y => y.id === +x.dataset.edl); edit = { id: b.id, name: b.name, people: [...(b.people || [])] }; d._redraw(); bind(); });
+    if ($('#pjL-new', d)) $('#pjL-new', d).onsubmit = async e => { e.preventDefault(); try { await api('/dash/bid-projects/books', { method: 'POST', body: { name: $('#pjL-nn', d).value.trim() } }); toast('List added: press Change to pick who sees it'); reload(); } catch (er) { toast(er.message); } };
+    if (!edit) return;
+    $('#pjL-name', d).oninput = e => { edit.name = e.target.value; };
+    $('#pjL-cancel', d).onclick = () => { edit = null; d._redraw(); bind(); };
+    $('#pjL-save', d).onclick = async () => { try { await api('/dash/bid-projects/books/' + edit.id, { method: 'PUT', body: { name: edit.name.trim(), people: edit.people.map(p => p.id) } }); toast('List saved'); reload(); } catch (er) { toast(er.message); } };
+    $('#pjL-off', d).onclick = async e => { const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again: take it off (kept)'; b.classList.add('danger'); return; } try { await api('/dash/bid-projects/books/' + edit.id, { method: 'DELETE' }); toast('List taken off'); reload(); } catch (er) { toast(er.message); } };
+    d.querySelectorAll('[data-unp]').forEach(x => x.onclick = () => { edit.people = edit.people.filter(p => p.id !== +x.dataset.unp); d._redraw(); bind(); });
+    $('#pjL-q', d).oninput = debounce(async e => {
+      const q = e.target.value.trim(), res = $('#pjL-res', d); if (q.length < 2) { res.innerHTML = ''; return; }
+      let r; try { r = await api('/dash/bid-projects/people?q=' + encodeURIComponent(q)); } catch (er) { res.innerHTML = `<div class="small">${esc(er.message)}</div>`; return; }
+      res.innerHTML = r.people.filter(p => !edit.people.some(x => x.id === p.id)).map(p => `<button type="button" class="btn sm" data-addp="${p.id}" style="margin:4px 4px 0 0">+ ${esc(p.name)}${p.lacks.length ? ' ⚠' : ''}</button>`).join('') || '<div class="small mute">Nobody matches.</div>';
+      res.querySelectorAll('[data-addp]').forEach(x => x.onclick = () => { const p = r.people.find(y => y.id === +x.dataset.addp); edit.people.push(p); edit.name = $('#pjL-name', d).value; d._redraw(); bind(); });
+    }, 250);
+  };
+  bind();
+}
 MODULES.push({
-  id: 'projects', cos: ['Pipeline'], label: 'Project Management', title: 'Project Management', sub: 'Pipeline projects: feet done on each step against the plan, where each should be by today, and its milestones.',
+  id: 'projects', cos: ['Pipeline'], label: 'Project Management', title: 'Project Management', sub: 'Bid jobs awarded to Bobcat: the bid price, the target profit, cost used against the target cost (Job Costing), and the footage done.',
   mount(root) {
     this.open = PJ.want != null ? PJ.want : S.navBack ? (this.open ?? null) : null; PJ.want = null; this.root = root;
     root.innerHTML = '<div class="empty small">Loading…</div>';
     return this.open != null ? this.detail() : this.list();
   },
   async list() {
-    const root = this.root; let d;
-    try { d = await api('/dash/projects' + (this.stopped ? '?removed=1' : '')); } catch (e) { root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    const root = this.root; let d, B;
+    try { [d, B] = await Promise.all([api('/dash/projects' + (this.stopped ? '?removed=1' : '')), api('/dash/bid-projects')]); } catch (e) { root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     if (S.view?.id !== 'projects' || this.open != null) return;
-    const P = d.projects, M = d.money, live = P.filter(p => !p.removed);
-    $('#head-actions').innerHTML = d.canSetup ? '<button class="btn pri" id="pj-new">+ New project</button>' : '';
+    const M = B.money, bids = B.projects, P = d.projects.filter(p => !p.bid), live = P.filter(p => !p.removed), reload = () => { if (S.view?.id === 'projects' && this.open == null) this.list(); };
+    const loadable = M ? B.books.filter(b => b.canLoad) : [];
+    $('#head-actions').innerHTML = [loadable.length ? '<button class="btn" id="pj-up">Upload</button><input type="file" id="pj-file" accept=".xlsx,.xlsm,.xls" hidden>' : '', B.architect ? '<button class="btn" id="pj-lists">Bid lists</button>' : '', d.canSetup ? '<button class="btn pri" id="pj-new">+ New project</button>' : ''].filter(Boolean).join(' ');
     if ($('#pj-new')) $('#pj-new').onclick = pjNewDrawer;
-    const behind = live.filter(p => p.schedule === 'behind' || p.schedule === 'past target'), late = live.flatMap(p => p.milestones.filter(m => m.late).map(m => ({ p, m }))), f7 = live.reduce((a, p) => a + p.feet7, 0);
-    root.innerHTML = `<div class="kpis" id="pj-k">${tapTile('pjt', 'all', 'Projects', live.length.toLocaleString(), 'being tracked')}${tapTile('pjt', 'behind', 'Behind schedule', behind.length ? `<strong style="color:var(--bad);font:inherit">${behind.length}</strong>` : '0', 'or past the target finish')}${tapTile('pjt', 'late', 'Milestones late', late.length ? `<strong style="color:var(--bad);font:inherit">${late.length}</strong>` : '0', 'past their target date')}${tapTile('pjt', 'f7', 'Feet, last 7 days', pjFt(f7), 'every step, every project')}</div>
-      <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Projects</h2>${d.canSetup ? `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pj-stopped"${this.stopped ? ' checked' : ''}> Show projects no longer tracked</label>` : ''}</div>
-      <div class="csub">Tap a project for its steps, milestones and daily footage.${d.canFeet ? ' Foremen: open your project and press Enter footage.' : ''}</div>
-      <div class="tablewrap"><table><thead><tr><th>Job</th><th>Done</th><th>Should be by today</th><th>Schedule</th><th>Next milestone</th><th class="num">Feet, last 7 days</th>${M ? '<th class="num">Revised contract</th><th class="num">Earned</th><th class="num">Cost to date</th>' : ''}</tr></thead><tbody id="pj-rows">
-      ${P.map(p => `<tr data-pj="${p.jobId}" style="cursor:pointer"><td><b class="mono">${esc(p.jobNumber)}</b>${p.removed ? ' <span class="pill">Not tracked</span>' : ''}<div class="small mute">${esc(p.desc)}</div></td><td style="min-width:130px">${pjPct(p.overall)}${pjBar(p.overall, p.expected)}</td><td>${pjPct(p.expected)}</td><td>${pjPill(p.schedule)}</td>
-        <td class="small">${p.next ? `${esc(p.next.name)}${p.next.target ? ' · ' + fmtD(p.next.target) : ''}${p.next.late ? ' <span class="pill bad">Late</span>' : ''}` : '—'}</td><td class="num">${pjFt(p.feet7)}</td>
-        ${M ? `<td class="num">${money(p.money.revised)}</td><td class="num">${money(p.money.earned)}</td><td class="num">${p.money.cost != null ? money(p.money.cost) : '—'}</td>` : ''}</tr>`).join('') || `<tr><td colspan="${M ? 9 : 6}" class="mute">No projects yet.${d.canSetup ? ' Press + New project to track one.' : ''}</td></tr>`}</tbody></table></div></div>`;
-    $('#pj-rows').onclick = e => { const r = e.target.closest('[data-pj]'); if (r) openProject(+r.dataset.pj); };
+    if ($('#pj-lists')) $('#pj-lists').onclick = () => pjListsDrawer(reload);
+    const over = bids.filter(p => p.used != null && p.used > 1), noTarget = bids.filter(p => M && p.targetPct == null), behind = bids.filter(p => p.project && (p.project.schedule === 'behind' || p.project.schedule === 'past target'));
+    const red = n => n ? `<strong style="color:var(--bad);font:inherit">${n}</strong>` : '0';
+    const lists = [...new Map(bids.map(p => [p.bookId, p.book])).entries()];
+    const row = p => `<tr data-pjb="${p.id}" style="cursor:pointer"><td><b class="mono">${esc(p.jobNumber)}</b><div class="small mute">${esc(p.customer)}</div></td><td>${esc(p.name)}<div class="small mute">${esc(p.location)}</div></td>
+      ${M ? `<td class="num">${money(p.bidPrice)}</td><td class="num">${p.targetPct != null ? pjPctTxt(p.targetPct / 100) : '<span class="small mute">Set it</span>'}</td><td class="num">${p.targetCost != null ? money(p.targetCost) : '—'}</td><td class="num">${p.cost != null ? money(p.cost) : '—'}</td><td style="min-width:110px">${pjUsedTxt(p.used)}${pjUsed(p.used)}</td><td class="num">${p.profitPct != null ? pjPctTxt(p.profitPct) : '—'}</td>` : ''}
+      <td style="min-width:120px">${p.project ? `${pjPct(p.project.overall)} ${pjPill(p.project.schedule)}${pjBar(p.project.overall, p.project.expected)}` : '<span class="small mute">Not tracked</span>'}</td></tr>`;
+    const head = `<tr><th>Job</th><th>Project</th>${M ? '<th class="num">Bid price</th><th class="num">Target profit</th><th class="num">Target cost</th><th class="num">Cost to date</th><th>Cost used</th><th class="num">Profit %</th>' : ''}<th>Work done</th></tr>`;
+    root.innerHTML = `<div id="pj-in"><div class="kpis" id="pj-k">${tapTile('pjt', 'bids', 'Bid jobs', bids.length.toLocaleString(), lists.length > 1 ? `on ${lists.length} lists` : 'awarded to Bobcat')}${M ? `${tapTile('pjt', 'over', 'Over target cost', red(over.length), 'cost to date past the target cost')}${tapTile('pjt', 'nt', 'No target set', noTarget.length.toLocaleString(), 'set the target profit')}` : ''}${tapTile('pjt', 'behind', 'Behind schedule', red(behind.length), 'footage behind the straight line')}</div>
+      ${(lists.length ? lists : [[0, '']]).map(([id, name]) => `<div class="card" style="margin-bottom:14px"><h2 style="margin:0">${lists.length > 1 ? esc(name) : 'Bid jobs'}</h2>
+        <div class="csub">Jobs bid at a price and awarded to Bobcat. Tap one for its numbers${M ? ' and to set the target profit' : ''}.${M ? ' Cost to date and billed come from Job Costing.' : ''}</div>
+        <div class="tablewrap"><table><thead>${head}</thead><tbody class="pj-brows">${bids.filter(p => !id || p.bookId === id).map(row).join('') || `<tr><td colspan="${M ? 9 : 3}" class="mute">${B.books.length ? 'No bid jobs on your lists yet.' + (loadable.length ? ' Upload the Bid Projects workbook to fill it.' : '') : B.architect ? 'No bid lists yet. Press Bid lists to make one for a person, then upload their workbook.' : 'No bid jobs have been given to you.'}</td></tr>`}</tbody></table></div></div>`).join('')}
+      ${B.won.length ? `<div class="card" style="margin-bottom:14px"><h2>Won bids not on a list</h2><div class="csub">Bids marked Won with a price on the Bids page. Put each on the list of the person it belongs to.</div><div class="tablewrap"><table><thead><tr><th>Bid</th><th>Job</th><th class="num">Price</th><th>List</th></tr></thead><tbody id="pj-won">
+        ${B.won.map(b => `<tr><td>${esc(b.name)}<div class="small mute">${esc([b.customer, b.location].filter(Boolean).join(' · '))}</div></td><td class="mono">${esc(b.n || '—')}</td><td class="num">${money(b.amount)}</td><td>${b.ok && B.books.length ? `<select data-wl="${b.id}"><option value="">Pick…</option>${B.books.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select> <button class="btn sm" data-won="${b.id}">Put on list</button>` : `<span class="small mute">${b.ok ? 'Make a bid list first' : 'Make it a job first (Bids page)'}</span>`}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
+      ${P.length ? `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Not a bid job</h2>${d.canSetup ? `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pj-stopped"${this.stopped ? ' checked' : ''}> Show projects no longer tracked</label>` : ''}</div>
+      <div class="csub">Projects set up before Project Management became bid jobs only. They're kept; new ones go on bid jobs.</div>
+      <div class="tablewrap"><table><thead><tr><th>Job</th><th>Done</th><th>Schedule</th><th class="num">Feet, last 7 days</th></tr></thead><tbody id="pj-rows">
+      ${P.map(p => `<tr data-pj="${p.jobId}" style="cursor:pointer"><td><b class="mono">${esc(p.jobNumber)}</b>${p.removed ? ' <span class="pill">Not tracked</span>' : ''}<div class="small mute">${esc(p.desc)}</div></td><td style="min-width:130px">${pjPct(p.overall)}${pjBar(p.overall, p.expected)}</td><td>${pjPill(p.schedule)}</td><td class="num">${pjFt(p.feet7)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}</div>`;
+    root.querySelectorAll('.pj-brows').forEach(t => t.onclick = e => { const r = e.target.closest('[data-pjb]'); if (r) pjBidDrawer(bids.find(p => p.id === +r.dataset.pjb), B, reload); });
+    if ($('#pj-rows')) $('#pj-rows').onclick = e => { const r = e.target.closest('[data-pj]'); if (r) openProject(+r.dataset.pj); };
     if ($('#pj-stopped')) $('#pj-stopped').onchange = e => { this.stopped = e.target.checked; this.list(); };
-    const row = p => ({ job: p.jobId, cells: [`<b class="mono">${esc(p.jobNumber)}</b> <span class="small">${esc(p.desc)}</span>`, pjPct(p.overall), pjPill(p.schedule)] });
+    if ($('#pj-won')) $('#pj-won').onclick = async e => { const b = e.target.closest('[data-won]'); if (!b) return; const s = $(`[data-wl="${b.dataset.won}"]`); if (!s?.value) return toast('Pick the list'); try { await api('/dash/bid-projects/won/' + b.dataset.won, { method: 'POST', body: { bookId: +s.value } }); toast('Put on the list'); reload(); } catch (er) { toast(er.message); } };
+    if ($('#pj-file')) {
+      $('#pj-up').onclick = () => $('#pj-file').click();
+      $('#pj-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) pjLoadBook(f, loadable, reload); };
+      pageDrop($('#pj-in'), { input: '#pj-file', text: 'Drag a Bid Projects workbook here, or click to pick it', busy: 'Drop the workbook to read it' });
+    }
+    const brow = p => ({ bid: p.id, cells: [`<b class="mono">${esc(p.jobNumber)}</b> <span class="small">${esc(p.name)}</span>`, ...(M ? [p.targetPct != null ? pjPctTxt(p.targetPct / 100) : '—', pjUsedTxt(p.used)] : []), p.project ? pjPct(p.project.overall) : '—'] });
+    const bhead = ['Job', ...(M ? ['Target profit', 'Cost used'] : []), 'Work done'];
     $('#pj-k').onclick = e => {
       const k = e.target.closest('[data-pjt]')?.dataset.pjt; if (!k) return;
-      if (k === 'all') pjDrill('Projects', live.length, ['Job', 'Done', 'Schedule'], live.map(row));
-      if (k === 'behind') pjDrill('Behind schedule', behind.length, ['Job', 'Done', 'Schedule', 'Should be by today'], behind.map(p => ({ ...row(p), cells: [...row(p).cells, pjPct(p.expected)] })), 'Done is more than 2 points under where a straight line from the start to the target finish would put it today, or the target finish has passed.');
-      if (k === 'late') pjDrill('Milestones late', late.length, ['Job', 'Milestone', 'Target'], late.map(({ p, m }) => ({ job: p.jobId, cells: [`<b class="mono">${esc(p.jobNumber)}</b>`, esc(m.name), fmtD(m.target)] })));
-      if (k === 'f7') pjDrill('Feet, last 7 days', pjFt(f7), ['Job', 'Feet'], live.filter(p => p.feet7).map(p => ({ job: p.jobId, cells: [`<b class="mono">${esc(p.jobNumber)}</b> <span class="small">${esc(p.desc)}</span>`, { n: pjFt(p.feet7) }] })), `${fmtD(addDays(d.today, -6))} – ${fmtD(d.today)}`);
+      const open = (t, list, sub) => pjDrill(t, list.length, bhead, list.map(brow), sub, p => pjBidDrawer(bids.find(x => x.id === p), B, reload));
+      if (k === 'bids') open('Bid jobs', bids);
+      if (k === 'over') open('Over target cost', over, 'Cost to date (Job Costing) is more than the target cost: the bid price less the target profit.');
+      if (k === 'nt') open('No target set', noTarget, 'Set the target profit to see how much of the target cost is used.');
+      if (k === 'behind') open('Behind schedule', behind, 'Footage is more than 2 points under where a straight line from the start to the target finish puts it today, or the target finish has passed.');
     };
   },
   async detail() {
@@ -15589,7 +15712,15 @@ MODULES.push({
   },
 });
 HELP.projects = {
-  'Projects': 'Jobs being tracked as projects in this company (the ones your login can see).',
+  'Bid jobs': 'Jobs on your bid lists: rows of the Bid Projects workbook awarded to Bobcat with a number in Bid Price (T&M left out), and won bids with a price put on a list.',
+  'Over target cost': 'Bid jobs whose cost to date (Job Costing) is more than the target cost.',
+  'No target set': 'Bid jobs nobody has set a target profit % on yet.',
+  'Bid price': 'The Bid Price on the workbook (or the won bid\'s price on the Bids page).',
+  'Target profit': 'Set on the dashboard by someone on the list. A workbook load never changes it.',
+  'Target cost': 'Bid price less the target profit: bid price × (1 − target profit %).',
+  'Cost used': 'Cost to date ÷ target cost. Over 100% = spent more than the target allows.',
+  'Profit %': '(Billed − cost to date) ÷ billed, from Job Costing.',
+  'Work done': 'From the footage project on the job, when one is set up: feet done against the plan.',
   'Behind schedule': 'Projects whose % done is more than 2 points under where a straight line from the start to the target finish puts them today, or whose target finish has passed.',
   'Milestones late': 'Milestones not marked done whose target date has passed.',
   'Feet, last 7 days': 'Feet the foremen entered on every step in the last 7 days, today included.',

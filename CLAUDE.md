@@ -211,6 +211,15 @@ the technical background for working on the code.
   schedule (behind/ahead = 2 points), milestones late; Money: contract = steps' amounts, change orders (`project_cos`), revised, earned = overall x
   revised, cost/billed from `job_costs`. View = jobs it can see (`jobAllowed`); Change = set up + fix anyone's feet; removes are soft; every change in
   `project_log`. Supers got Change, foremen View + projfeet once (meta `projects_access_2026`). Job page card: `pjJobCard`. Access test: PROJECT $.
+- Bid jobs on Project Management (owner, 2026-11-18: project management "will really only be for Bid jobs (jobs that have a number in the bid price column
+  that were awarded to Bobcat)"; "this is David Latimer's sheet ... he is the only person who should see them ... set up in a way that i can segregate it"):
+  `src/bidBooks.ts` (tables `bid_books`, `bid_book_people`, `bid_projects`, `bid_project_log`; `jobKey` ATM4029 = 01-ATM-04029; `bidJobFor`/`hiddenBidJobs`/
+  `myBidJobIds`) + `routes/bidProjects.ts` (`/dash/bid-projects`). A bid list = one person's sheet; the Architect makes it and picks who sees it (logged with
+  logAccess); only the Architect and the list's people see its bid jobs, whatever their job codes (other full-access logins don't). Filled by uploading
+  that person's Bid Projects workbook (preview, then load; rows awarded to Bobcat with a number in Bid Price; T&M left out; jobs no longer in the file
+  come off, kept) or by putting a won bid with a price (Bids page) on a list. Target profit % is set on the dashboard (Money; a load never touches it):
+  target cost = bid price x (1 - %), cost used = Job Costing's cost / target cost. projects.ts: a footage project on a bid job follows its list
+  (`mayJob`); a NEW project only on a bid job; projects on other jobs are kept ("Not a bid job"). Access test: the "Bid jobs" block.
 - Poly vs Pipeline (owner, 2026-11-17: "the poly division and pipeline division do not share a lineup, jobs, or invoice format. We are going to have
   to build this different"): inside Pipeline the page treats Poly's pages as closed: `POLY_ONLY` (lineup, borelogs, invoices) via `polyOff` in `may()`
   and `allowedModules()`, so their menu items, Home tiles and borrowed pieces go too. Also off in Pipeline: the Crew board tab and Poly's lineup crews

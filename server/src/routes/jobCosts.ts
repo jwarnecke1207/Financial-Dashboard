@@ -142,7 +142,7 @@ export function loadJobProfit(buf: unknown, file: string, by: string) {
 /** Invoices recorded from the document inbox since the job's numbers came in from NetSuite, by job: revenue the report doesn't have yet.
  *  Once a newer report with that job is loaded it has them, so they stop being added. (Each job's own report date: a job a filtered
  *  report left out keeps its older numbers, so the invoices since then still count.) */
-function pendingInvoices() {
+export function pendingInvoices() {
   const meta = db.prepare("SELECT value FROM meta WHERE key = 'job_costs_uploaded'").get() as { value: string } | undefined;
   const at = meta ? String(JSON.parse(meta.value).at || "").replace("T", " ").slice(0, 19) : "";
   const out = new Map<string, { amount: number; list: { no: string; date: string; amount: number }[] }>();

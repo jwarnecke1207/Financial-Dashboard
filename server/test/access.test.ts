@@ -542,6 +542,52 @@ const fail = (s: string) => { fails.push(s); };
       if (l.find((x) => x.area === "PQA")?.approved !== "yes" || has(l, "PL-PQA")) fail(`A week approved before Pipeline went by customer lost its approval: ${l.map((x) => `${x.area} ${x.approved}`).join(", ")}`); }
     db.prepare("DELETE FROM payroll_approvals WHERE area = 'PQA'").run(); db.prepare("UPDATE meta SET value = '[]' WHERE key = 'pl_customer_keep_weeks'").run();
   }
+  // Bid jobs on Project Management (routes/bidProjects.ts, src/bidBooks.ts; the owner 2026-11-18: "this is David Latimer's sheet ... he is the only
+  // person who should see them"): a bid list is seen only by the Architect and the people on it, whatever their job codes (full access too is left
+  // out); the workbook load takes rows awarded to Bobcat with a number in Bid Price; target cost = bid price less the target profit; cost used =
+  // Job Costing's cost / target cost; the footage project on a bid job follows the list; a new project only on a bid job
+  { const { db } = await import("../src/db"), XLSX = await import("xlsx");
+    const alphaId = (db.prepare("SELECT id FROM subsidiaries WHERE name = 'Alpha Co'").get() as { id: number }).id;
+    const jB = INS("jobs", { job_number: "01-BQZ-04029", description: "Test bid job", subsidiary_id: alphaId, active: 1, status: "open" });
+    const jN = INS("jobs", { job_number: "01-BQY-00001", description: "Test job that isn't a bid", subsidiary_id: alphaId, active: 1, status: "open" });
+    db.prepare("INSERT OR REPLACE INTO job_costs (project_number, description, revenue, costs, profit, company) VALUES ('01-BQZ-04029', 'Test bid job', 250000, 194280.85, 55719.15, 'Alpha Co')").run();
+    for (const key of ["bidPerson", "bidOther"]) {
+      ids[key] = INS("users", { name: key, username: key, password_hash: "not-a-password", role: "employee", active: 1, mfa_on: 1, subsidiary_id: alphaId, access: JSON.stringify({ pages: { projects: "edit", money: "view", overview: "view" }, limit: "company" }) });
+      db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?)").run(ids[key], alphaId, JSON.stringify(["A01"]));
+    }
+    await mustRefuse("Full access (not the Architect) making a bid list", "POST", "/dash/bid-projects/books", "admin2", "", { name: "Not allowed" });
+    const mk = await ask("POST", "/dash/bid-projects/books", "owner", "", { name: "Test Bid List" }); let book = 0; try { book = JSON.parse(mk.text).id; } catch { /* below */ }
+    if (!book) fail(`The Architect couldn't make a bid list (${mk.status}): ${mk.text.slice(0, 120)}`);
+    { const a = await ask("PUT", `/dash/bid-projects/books/${book}`, "owner", "", { people: [ids.bidPerson] }); if (a.status !== 200) fail(`The Architect couldn't put a person on a bid list (${a.status}): ${a.text.slice(0, 120)}`); }
+    // the person's workbook: a bid row awarded to Bobcat (taken), a T&M row and another company's win (left out)
+    const ws = XLSX.utils.aoa_to_sheet([["Due Date", "Project Name", "Location", "Bid Price", "Awarded to", "Awarded $", "Job Number", "Sup/Forman"],
+      [new Date("2026-05-01"), "Test bid line", "Testville", 777123.4, "Bobcat ", 777123.4, "BQZ4029", "Test Super"], [new Date("2026-05-02"), "Test T&M job", "Testville", "T&M", "Bobcat", 5000, "BQZ4030", ""],
+      [new Date("2026-05-03"), "Someone else's", "Testville", 9000, "Capco", 9000, "BQZ4031", ""]]);
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Atmos"); const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+    const load = async (key: string, dry: boolean) => { const r = await fetch(`${BASE}/dash/bid-projects/books/${book}/import${dry ? "?dry=1" : ""}`, { method: "POST", headers: { Authorization: "Bearer " + tok(key), "Content-Type": "application/octet-stream" }, body: new Uint8Array(buf) }); return { status: r.status, text: await r.text() }; };
+    { const a = await load("bidOther", true); if (a.status < 400 || a.status >= 500) fail(`Someone not on a bid list loaded its workbook (${a.status})`); }
+    { const a = await load("owner", true); let j: { add?: unknown[] } = {}; try { j = JSON.parse(a.text); } catch { /* below */ }
+      if (j.add?.length !== 1) fail(`The bid workbook preview should take only the priced row awarded to Bobcat (${a.status}): ${a.text.slice(0, 200)}`); }
+    { const a = await load("bidPerson", false); if (a.status !== 200) fail(`Someone on the list (Change, Money) couldn't load its workbook (${a.status}): ${a.text.slice(0, 120)}`); }
+    const mine = async (key: string) => { const a = await ask("GET", "/dash/bid-projects", key, ""); try { return JSON.parse(a.text).projects as { id: number; jobNumber: string; bidPrice?: number; targetCost?: number; used?: number }[]; } catch { fail(`Bid jobs for ${key} answered ${a.status}: ${a.text.slice(0, 120)}`); return []; } };
+    const own = (await mine("bidPerson")).find((p) => p.jobNumber === "01-BQZ-04029");
+    if (!own || own.bidPrice !== 777123.4) fail(`The person on the bid list doesn't see its bid job with its bid price: ${JSON.stringify(own)}`);
+    if ((await mine("owner")).every((p) => p.jobNumber !== "01-BQZ-04029")) fail("The Architect doesn't see every bid list");
+    for (const key of ["bidOther", "admin2"]) { const a = await ask("GET", "/dash/bid-projects", key, ""); if (/BQZ|777,?123/.test(a.text)) fail(`${key} (not on the bid list) sees its bid job`); }
+    // the target profit and cost used: 50% of 777,123.40 = target cost 388,561.70; cost 194,280.85 = half of it used
+    if (own) {
+      await mustRefuse("Someone not on the bid list setting its target profit", "PUT", `/dash/bid-projects/${own.id}/target`, "bidOther", "", { pct: 40 });
+      const a = await ask("PUT", `/dash/bid-projects/${own.id}/target`, "bidPerson", "", { pct: 50 }); let p: { targetCost?: number; used?: number } = {}; try { p = JSON.parse(a.text).project; } catch { /* below */ }
+      if (p?.targetCost !== 388561.7 || Math.abs((p?.used ?? 0) - 0.5) > 1e-9) fail(`Target cost / cost used worked out wrong (${a.status}): ${a.text.slice(0, 200)}`);
+    }
+    // the footage project on a bid job follows the list; a new project only on a bid job
+    { const a = await ask("PUT", `/dash/projects/${jB}`, "owner", "Alpha Co", { start: "2026-05-01", finish: "2026-12-01", steps: [{ name: "Weld", plannedFt: 1000 }] }); if (a.status !== 200) fail(`The Architect couldn't set up footage on a bid job (${a.status}): ${a.text.slice(0, 120)}`); }
+    await mustRefuse("A project on a job that isn't a bid", "PUT", `/dash/projects/${jN}`, "owner", "Alpha Co", { start: "2026-05-01" });
+    { const a = await ask("GET", `/dash/projects/${jB}`, "bidPerson", "Alpha Co"); if (a.status !== 200) fail(`Someone on the bid list (job codes A01 only) can't open the bid job's project (${a.status})`); }
+    await mustRefuse("Someone not on the bid list opening the bid job's project", "GET", `/dash/projects/${jB}`, "bidOther", "Alpha Co", undefined);
+    await mustRefuse("Full access (not the Architect, not on the list) opening the bid job's project", "GET", `/dash/projects/${jB}`, "admin2", "Alpha Co", undefined);
+    for (const key of ["bidOther", "admin2"]) { const a = await ask("GET", "/dash/projects", key, "Alpha Co"); if (a.text.includes("01-BQZ-04029")) fail(`${key} sees the bid job's project on the Projects list`); }
+  }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);
   const jobAfter = (await import("../src/db")).db.prepare("SELECT description FROM jobs WHERE id = ?").get(ids.jA1) as { description: string };

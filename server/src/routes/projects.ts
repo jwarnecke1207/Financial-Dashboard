@@ -5,6 +5,7 @@ import { logAccess } from "../accessLog";
 import { timeHeld, centralNow } from "../entryWindow";
 import { RULES } from "../rules";
 import { HttpError, addDays, centralToday } from "../shared";
+import { bidJobFor, hiddenBidJobs, myBidJobIds } from "../bidBooks";
 
 /*
   Projects (the owner, 2026-11-17: Pipeline is "more of a project based entity ... much larger scale projects over several miles and several
@@ -121,11 +122,20 @@ const log = (pid: number, w: Who, what: string, before: unknown, after: unknown)
   db.prepare("INSERT INTO project_log (project_id, by_id, by_name, what, before, after) VALUES (?, ?, ?, ?, ?, ?)").run(pid, w.id, w.name, what, before == null ? null : JSON.stringify(before), after == null ? null : JSON.stringify(after));
 
 type Proj = { id: number; job_id: number; start: string; finish: string; length_ft: number; notes: string; removed_at: string | null; n: string; desc: string; closed: number };
-const projOf = (jobId: number, withRemoved = false) => db.prepare(`SELECT p.id, p.job_id, p.start, p.finish, p.length_ft, p.notes, p.removed_at, j.job_number AS n, j.description AS "desc", CASE WHEN j.active = 0 OR j.closed_at IS NOT NULL THEN 1 ELSE 0 END AS closed
+export const projOf = (jobId: number, withRemoved = false) => db.prepare(`SELECT p.id, p.job_id, p.start, p.finish, p.length_ft, p.notes, p.removed_at, j.job_number AS n, j.description AS "desc", CASE WHEN j.active = 0 OR j.closed_at IS NOT NULL THEN 1 ELSE 0 END AS closed
   FROM projects p JOIN jobs j ON j.id = p.job_id WHERE p.job_id = ?${withRemoved ? "" : " AND p.removed_at IS NULL"}`).get(jobId) as Proj | undefined;
+/** may this login see the project on this job? A bid job (bidBooks.ts): only the Architect and the people on its bid list, whatever their job
+    codes (the owner, 2026-11-18: "he is the only person who should see them"); any other job: its company and job codes (jobAllowed) */
+function mayJob(w: Who, jobId: number) {
+  if (!Number.isInteger(jobId)) throw new HttpError(403, "That job is outside your company or job codes");
+  const n = (db.prepare("SELECT job_number AS n FROM jobs WHERE id = ?").get(jobId) as { n: string } | undefined)?.n;
+  const bid = n ? bidJobFor(w, n) : null;
+  if (bid ? !bid.mine : !jobAllowed(w, jobId)) throw new HttpError(403, bid ? "This bid job is only for the people its bid list is given to" : "That job is outside your company or job codes");
+  return !!bid;
+}
 /** the project on a job this login may see (404 / 403 otherwise) */
 function seeProject(w: Who, jobId: number, withRemoved = false) {
-  if (!Number.isInteger(jobId) || !jobAllowed(w, jobId)) throw new HttpError(403, "That job is outside your company or job codes");
+  mayJob(w, jobId);
   const p = projOf(jobId, withRemoved); if (!p) throw new HttpError(404, "That job isn't set up as a project");
   return p;
 }
@@ -139,7 +149,7 @@ function coId(w: Who): number | null {
 /* ---- the numbers: % done per step and overall, where it should be by today, the milestones, and (Money) the dollars ---- */
 type Step = { id: number; name: string; planned_ft: number; amount: number | null; sort: number };
 type Ms = { id: number; name: string; target: string; done: string; sort: number };
-function summary(p: Proj, money: boolean, today = centralToday()) {
+export function summary(p: Proj, money: boolean, today = centralToday()) {
   const steps = db.prepare("SELECT id, name, planned_ft, amount, sort FROM project_steps WHERE project_id = ? AND removed_at IS NULL ORDER BY sort, id").all(p.id) as unknown as Step[];
   const done = new Map<number, number>(), wk = new Map<number, number>(), from7 = addDays(today, -6);
   let lastDay = "";
@@ -179,18 +189,21 @@ function summary(p: Proj, money: boolean, today = centralToday()) {
 /* ---- the list: every project in the company this login may see ---- */
 projectsRouter.get("/", handle((req) => {
   const w = me(req), co = coId(w), money = seesMoney(w), today = centralToday(), all = req.query.removed === "1" && can(w, "projects", "edit");
-  const rows = db.prepare(`SELECT p.job_id AS j FROM projects p JOIN jobs j ON j.id = p.job_id WHERE ${all ? "1" : "p.removed_at IS NULL"}${co != null ? " AND j.subsidiary_id = ?" : ""} ORDER BY j.job_number`)
-    .all(...(co != null ? [co] : [])) as { j: number }[];
-  const projects = rows.filter((r) => jobAllowed(w, r.j)).map((r) => summary(projOf(r.j, true)!, money, today));
+  const rows = db.prepare(`SELECT p.job_id AS j, j.job_number AS n FROM projects p JOIN jobs j ON j.id = p.job_id WHERE ${all ? "1" : "p.removed_at IS NULL"}${co != null ? " AND j.subsidiary_id = ?" : ""} ORDER BY j.job_number`)
+    .all(...(co != null ? [co] : [])) as { j: number; n: string }[];
+  // bid jobs: only the ones on this login's bid lists (whatever its job codes); other jobs as before. bid = it's a bid job (the page shows it with its bid)
+  const hid = hiddenBidJobs(w), mine = myBidJobIds(w);
+  const projects = rows.filter((r) => mine.has(r.j) || (!hid(r.n) && jobAllowed(w, r.j))).map((r) => ({ ...summary(projOf(r.j, true)!, money, today), bid: mine.has(r.j) }));
   return { projects, canSetup: can(w, "projects", "edit"), canFeet: mayFeet(w), money, today, window: timeHeld(w) ? RULES.entryWindow(centralNow().today, centralNow().hour) : null };
 }));
 
-/* ---- jobs that can be made a project (Change): the company's open jobs this login sees, not projects yet ---- */
+/* ---- jobs that can be made a project (Change): the bid jobs on this login's bid lists that aren't projects yet (the owner, 2026-11-18:
+   project management is "only for Bid jobs") ---- */
 projectsRouter.get("/jobs", handle((req) => {
-  const w = me(req, "edit"), co = coId(w), q = str(req.query.q, 60).toLowerCase();
+  const w = me(req, "edit"), co = coId(w), q = str(req.query.q, 60).toLowerCase(), mine = myBidJobIds(w);
   const rows = db.prepare(`SELECT j.id, j.job_number AS n, j.description AS "desc" FROM jobs j WHERE j.active = 1 AND j.closed_at IS NULL${co != null ? " AND j.subsidiary_id = ?" : ""}
     AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.job_id = j.id AND p.removed_at IS NULL) ORDER BY j.job_number DESC`).all(...(co != null ? [co] : [])) as { id: number; n: string; desc: string }[];
-  return { jobs: rows.filter((r) => (!q || `${r.n} ${r.desc}`.toLowerCase().includes(q)) && jobAllowed(w, r.id)).slice(0, 50) };
+  return { jobs: rows.filter((r) => (!q || `${r.n} ${r.desc}`.toLowerCase().includes(q)) && mine.has(r.id)).slice(0, 50) };
 }));
 
 /* ---- one project: the numbers, every day's footage and notes, and what changed ---- */
@@ -207,8 +220,10 @@ projectsRouter.get("/:jobId", handle((req) => {
 /* ---- set a project up, or change it (Change): dates, length, steps, milestones. Step amounts only from a Money login (others keep them) ---- */
 projectsRouter.put("/:jobId", handle((req) => {
   const w = me(req, "edit"), jobId = Number(req.params.jobId), money = seesMoney(w), b = req.body ?? {};
-  if (!Number.isInteger(jobId) || !jobAllowed(w, jobId)) throw new HttpError(403, "That job is outside your company or job codes");
-  if (!db.prepare("SELECT 1 AS x FROM jobs WHERE id = ?").get(jobId)) throw new HttpError(404, "Job not found");
+  if (!Number.isInteger(jobId) || !db.prepare("SELECT 1 AS x FROM jobs WHERE id = ?").get(jobId)) throw new HttpError(404, "Job not found");
+  const isBid = mayJob(w, jobId);
+  // a new project only on a bid job (a project already on another job can still be changed or put back)
+  if (!isBid && !projOf(jobId, true)) throw new HttpError(400, "Projects are for bid jobs only: put the job on a bid list first (its Bid Projects workbook, or a won bid on the Bids page)");
   const start = dateOr(b.start), finish = dateOr(b.finish);
   if (start && finish && finish <= start) throw new HttpError(400, "The target finish has to be after the start");
   const length = feetOf(b.lengthFt) ?? 0, notes = str(b.notes, 2000);
