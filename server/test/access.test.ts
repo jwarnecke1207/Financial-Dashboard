@@ -583,9 +583,11 @@ const fail = (s: string) => { fails.push(s); };
     for (const key of ["bidOther", "admin2"]) { const a = await ask("GET", "/dash/bid-projects", key, ""); if (/BQZ|777,?123/.test(a.text)) fail(`${key} (not on the bid list) sees its bid job`); }
     // the target profit and cost used: 50% of 777,123.40 = target cost 388,561.70; cost 194,280.85 = half of it used
     if (own) {
-      await mustRefuse("Someone not on the bid list setting its target profit", "PUT", `/dash/bid-projects/${own.id}/target`, "bidOther", "", { pct: 40 });
-      const a = await ask("PUT", `/dash/bid-projects/${own.id}/target`, "bidPerson", "", { pct: 50 }); let p: { targetCost?: number; used?: number } = {}; try { p = JSON.parse(a.text).project; } catch { /* below */ }
-      if (p?.targetCost !== 388561.7 || Math.abs((p?.used ?? 0) - 0.5) > 1e-9) fail(`Target cost / cost used worked out wrong (${a.status}): ${a.text.slice(0, 200)}`);
+      // one target profit % for the whole list (the owner, 2026-11-18: "apply to the whole page")
+      await mustRefuse("Someone not on the bid list setting its target profit", "PUT", `/dash/bid-projects/books/${book}/target`, "bidOther", "", { pct: 40 });
+      const a = await ask("PUT", `/dash/bid-projects/books/${book}/target`, "bidPerson", "", { pct: 50 }); if (a.status !== 200) fail(`Someone on the list couldn't set its target profit (${a.status}): ${a.text.slice(0, 120)}`);
+      const p = (await mine("bidPerson")).find((x) => x.id === own.id) as { targetCost?: number; used?: number; revenue?: number } | undefined;
+      if (p?.targetCost !== 388561.7 || Math.abs((p?.used ?? 0) - 0.5) > 1e-9 || p?.revenue !== 250000) fail(`Target cost / cost used / revenue worked out wrong: ${JSON.stringify(p)}`);
     }
     // Logins' "Given just to them" (routes/gifts.ts, the owner 2026-11-18): only the Architect gives or takes; ticking a bid list gives it, unticking takes it
     await mustRefuse("Full access (not the Architect) giving a bid list", "PUT", `/dash/gifts/${ids.bidOther}`, "admin2", "", { on: { [`bid:${book}`]: true } });

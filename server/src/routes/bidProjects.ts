@@ -13,6 +13,8 @@ import { pendingInvoices } from "./jobCosts";
   numbers from Job Costing, and the target profit % the person sets: "take the bid price and let the user set the target profit percentage. When
   the user sets the percentage, I want it to calculate the percentage of costs accumulated to the target costs allowed".
     target cost = bid price x (1 - target profit %); cost used = cost to date (Job Costing's NetSuite report) / target cost.
+    The target profit % is one per list (2026-11-18: "i want the target profit percentage to apply to the whole page"), set at the top of the list
+    like Fleet's fuel price. Revenue = Job Costing's revenue (plus invoices recorded since the report); revenue used = revenue / bid price.
   Who: the Projects page (View) and a bid list given to them, or the Architect (every list). Dollars and the target need the Money tag.
   The Architect makes the lists, picks who sees each, puts won bids from the Bids page on a list, moves or takes a bid job off.
   Loading a person's Bid Projects workbook (preview, then apply): the Architect, or someone on that list with Change on Projects.
@@ -40,10 +42,10 @@ const people = (book: number) => db.prepare("SELECT u.id, u.name FROM bid_book_p
 const lacks = (uid: number) => { const w = whoIs(uid); if (!w) return ["their login is off"]; const out: string[] = []; if (!can(w, "projects")) out.push("the Project Management page"); if (!seesMoney(w)) out.push("the Money tag"); return out; };
 
 /* ---- the bid jobs this login sees, with the numbers ---- */
-type Row = { id: number; book_id: number; book: string; job_key: string; job_text: string; customer: string; name: string; location: string; bid_date: string; bid_price: number; awarded: number | null; sup: string; fcc: string; source: string; target_pct: number | null; target_by: string | null; target_at: string | null };
+type Row = { id: number; book_id: number; book: string; job_key: string; job_text: string; customer: string; name: string; location: string; bid_date: string; bid_price: number; awarded: number | null; sup: string; fcc: string; source: string; target_pct: number | null };
 function rowsFor(w: Who, ids?: number[]) {
   const books = booksOf(w.id); if (!books.length) return [];
-  return db.prepare(`SELECT p.id, p.book_id, b.name AS book, p.job_key, p.job_text, p.customer, p.name, p.location, p.bid_date, p.bid_price, p.awarded, p.sup, p.fcc, p.source, p.target_pct, p.target_by, p.target_at
+  return db.prepare(`SELECT p.id, p.book_id, b.name AS book, p.job_key, p.job_text, p.customer, p.name, p.location, p.bid_date, p.bid_price, p.awarded, p.sup, p.fcc, p.source, b.target_pct
     FROM bid_projects p JOIN bid_books b ON b.id = p.book_id WHERE p.removed_at IS NULL AND b.removed_at IS NULL AND p.book_id IN (${books.map(() => "?").join(",")})${ids ? ` AND p.id IN (${ids.map(() => "?").join(",") || "NULL"})` : ""}
     ORDER BY b.name, p.bid_date DESC, p.id`).all(...books, ...(ids ?? [])) as unknown as Row[];
 }
@@ -66,12 +68,12 @@ function shape(rows: Row[], money: boolean) {
       project: s ? { overall: s.overall, expected: s.expected, schedule: s.schedule } : null,
     };
     if (money) {
-      const billed = jc || P.has(n) ? (jc?.revenue ?? 0) + (P.get(n)?.amount ?? 0) : null, cost = jc ? jc.costs : null;
+      const revenue = jc || P.has(n) ? (jc?.revenue ?? 0) + (P.get(n)?.amount ?? 0) : null, cost = jc ? jc.costs : null;
       const targetCost = r.target_pct != null ? Math.round(r.bid_price * (1 - r.target_pct / 100) * 100) / 100 : null;
       Object.assign(x, {
-        bidPrice: r.bid_price, awarded: r.awarded, targetPct: r.target_pct, targetBy: r.target_by, targetAt: r.target_at, targetCost,
-        cost, billed, costAsOf: jc?.at ?? null, used: targetCost && cost != null ? cost / targetCost : null,
-        profit: billed != null && cost != null ? billed - cost : null, profitPct: billed && cost != null ? (billed - cost) / billed : null,
+        bidPrice: r.bid_price, awarded: r.awarded, targetPct: r.target_pct, targetCost,
+        cost, revenue, costAsOf: jc?.at ?? null, used: targetCost && cost != null ? cost / targetCost : null, revUsed: revenue != null && r.bid_price > 0 ? revenue / r.bid_price : null,
+        profit: revenue != null && cost != null ? revenue - cost : null, profitPct: revenue && cost != null ? (revenue - cost) / revenue : null,
         left: targetCost != null && cost != null ? targetCost - cost : null,
       });
     }
@@ -93,21 +95,22 @@ function wonNotListed() {
 
 bidProjectsRouter.get("/", handle((req) => {
   const w = me(req), A = isArchitect(w.id), money = seesMoney(w), mine = new Set(booksOf(w.id));
-  const books = (db.prepare("SELECT id, name FROM bid_books WHERE removed_at IS NULL ORDER BY name").all() as { id: number; name: string }[]).filter((b) => mine.has(b.id))
-    .map((b) => ({ ...b, ...(A ? { people: people(b.id).map((p) => ({ ...p, lacks: lacks(p.id) })) } : {}), canLoad: A || can(w, "projects", "edit") }));
+  const books = (db.prepare("SELECT id, name, target_pct AS t, target_by AS tb, target_at AS ta FROM bid_books WHERE removed_at IS NULL ORDER BY name").all() as { id: number; name: string; t: number | null; tb: string | null; ta: string | null }[]).filter((b) => mine.has(b.id))
+    .map(({ t, tb, ta, ...b }) => ({ ...b, ...(money ? { targetPct: t, targetBy: tb, targetAt: ta } : {}), ...(A ? { people: people(b.id).map((p) => ({ ...p, lacks: lacks(p.id) })) } : {}), canLoad: A || can(w, "projects", "edit") }));
   return { books, projects: shape(rowsFor(w), money), money, architect: A, won: A && money ? wonNotListed() : [], canSetTarget: money };
 }));
 
-/* ---- set the target profit % (someone on the list with the Money tag, or the Architect). Blank clears it ---- */
-bidProjectsRouter.put("/:id(\\d+)/target", handle((req) => {
+/* ---- the list's target profit %, for every job on it (someone on the list with the Money tag, or the Architect). Blank clears it ---- */
+bidProjectsRouter.put("/books/:id(\\d+)/target", handle((req) => {
   const w = me(req); if (!seesMoney(w)) throw new HttpError(403, "The target profit is money: only full access and roles with the Money tag");
-  const r = rowsFor(w, [Number(req.params.id)])[0]; if (!r) throw new HttpError(404, "That bid job isn't on your bid lists");
+  const b = db.prepare("SELECT id, name, target_pct AS t FROM bid_books WHERE id = ? AND removed_at IS NULL").get(Number(req.params.id)) as { id: number; name: string; t: number | null } | undefined;
+  if (!b || !booksOf(w.id).includes(b.id)) throw new HttpError(404, "That bid list isn't one of yours");
   const v = req.body?.pct, pct = v === "" || v == null ? null : Number(String(v).replace(/[%\s]/g, ""));
   if (pct != null && (!Number.isFinite(pct) || pct < 0 || pct >= 100)) throw new HttpError(400, "The target profit is a percent from 0 to 99.9");
   const val = pct == null ? null : Math.round(pct * 10) / 10;
-  db.prepare("UPDATE bid_projects SET target_pct = ?, target_by = ?, target_at = datetime('now') WHERE id = ?").run(val, w.name, r.id);
-  log(w, r.book_id, r.id, val == null ? "Cleared the target profit" : `Target profit set to ${val}%`, { targetPct: r.target_pct }, { targetPct: val });
-  return { ok: true, project: shape(rowsFor(w, [r.id]), true)[0] ?? null };
+  db.prepare("UPDATE bid_books SET target_pct = ?, target_by = ?, target_at = datetime('now') WHERE id = ?").run(val, w.name, b.id);
+  log(w, b.id, null, val == null ? `Cleared the target profit for "${b.name}"` : `Target profit for "${b.name}" set to ${val}%`, { targetPct: b.t }, { targetPct: val });
+  return { ok: true };
 }));
 
 /* ---- one bid job's changes (who set the target, loads, moves) ---- */
