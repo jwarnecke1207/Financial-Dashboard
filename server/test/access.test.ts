@@ -500,6 +500,9 @@ const fail = (s: string) => { fails.push(s); };
     const pUser = (key: string, o: Record<string, unknown>) => { ids[key] = INS("users", { name: key, username: key, password_hash: "not-a-password", role: "employee", active: 1, mfa_on: 1, subsidiary_id: pl, ...o }); return ids[key]; };
     const qa = pUser("plWorkA", { name: "Pipeworker Alpha", external_id: "E810", mfa_on: 0 }), qb = pUser("plWorkB", { name: "Pipeworker Bravo", external_id: "E820", mfa_on: 0 });
     for (const [u, j, h] of [[qa, jQA, 3.17], [qb, jQB, 3.29]]) INS("time_entries", { user_id: u, job_id: j, date: today, start_time: "07:00", end_time: "10:00", hours: h, notes: "pipeline test", source: "dashboard" });
+    // someone who worked for customer PQC last week and has no time in yet this week: PQC still gets its button, with them missing
+    const jQC = INS("jobs", { job_number: "01-PQC-00001", description: "Pipeline customer C job", subsidiary_id: pl, active: 1, status: "open" }), qc = pUser("plWorkC", { name: "Pipeworker Charlie", external_id: "E830", mfa_on: 0 });
+    INS("time_entries", { user_id: qc, job_id: jQC, date: addDays(today, -7), start_time: "07:00", end_time: "15:00", hours: 8, notes: "pipeline test", source: "dashboard" });
     pUser("plSuper", { name: "Test Pipeline Super" });
     db.prepare("INSERT INTO user_positions (pos_id, user_id) VALUES ((SELECT id FROM access_positions WHERE name = 'Superintendent'), ?)").run(ids.plSuper);
     db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?)").run(ids.plSuper, pl, JSON.stringify(["PQA"]));
@@ -512,12 +515,16 @@ const fail = (s: string) => { fails.push(s); };
       if (has(l, "PIPELINE") || has(l, "PQA")) fail("Pipeline's hours still show under PIPELINE or the bare job code");
       if (l.find((x) => x.area === "PL-PQA")?.label !== "Testco Pipeline Customer") fail("A Pipeline customer button isn't named from the Customers page");
       if (l.find((x) => x.area === "PL-PQB")?.label !== "PQB") fail("A Pipeline customer with no name on Customers doesn't show its job code"); }
+    if (!has(await list("owner", ""), "PL-PQC")) fail("A Pipeline customer whose people have no time in yet this week has no button (they'd be missing with nowhere to see it)");
+    { const l = await list("owner", "Pipeline"); if (!has(l, "PL-PQA") || l.some((x) => !x.area.startsWith("PL-"))) fail(`Inside Pipeline, Payroll Approval shows other companies' areas: ${l.map((x) => x.area).join(", ")}`); }
+    { const l = await list("owner", "Alpha Co"); if (l.some((x) => x.area.startsWith("PL-"))) fail("Inside another company, Payroll Approval shows Pipeline's customers"); }
     { const l = await list("plSuper", "Pipeline"); if (!has(l, "PL-PQA") || has(l, "PL-PQB")) fail(`A Pipeline super held to PQA sees ${l.map((x) => x.area).join(", ") || "nothing"} (should be PL-PQA only)`); }
     await mustRefuse("Pipeline super (PQA) opening customer PQB's week", "GET", `/dash/approval?week=${week}&area=PL-PQB`, "plSuper", "Pipeline", undefined);
     await mustRefuse("Pipeline super (PQA) approving customer PQB's week", "POST", "/dash/approval/approve", "plSuper", "Pipeline", { area: "PL-PQB", week, approve: false });
     { const l = await list("plAll", "Pipeline"); if (!has(l, "PL-PQA") || !has(l, "PL-PQB")) fail(`A login held to all of Pipeline doesn't see every customer: ${l.map((x) => x.area).join(", ")}`); }
     { const l = await list("superA", "Alpha Co"); if (l.some((x) => x.area.startsWith("PL-"))) fail("An Alpha superintendent sees Pipeline's customer buttons"); }
-    await mustRefuse("Alpha superintendent opening a Pipeline customer's week", "GET", `/dash/approval?week=${week}&area=PL-PQA`, "superA", "Alpha Co", undefined);
+    await mustRefuse("Alpha superintendent opening a Pipeline customer's week", "GET", `/dash/approval?week=${week}&area=PL-PQA`, "superA", "", undefined);
+    { const a = await ask("GET", `/dash/approval?week=${week}&area=PL-PQA`, "superA", "Alpha Co"); if (a.status === 200 && (/"area":"PL-PQA"/.test(a.text) || /Pipeworker/.test(a.text))) fail("An Alpha superintendent opened a Pipeline customer's week from inside Alpha"); }
     // the payroll export: customer PQA approved (as the Approve button would, after Friday), PQB not
     const fpNow = (area: string) => ap.areaWeek(area, week, ap.weekData(week)).fp;
     db.prepare("INSERT INTO payroll_approvals (area, week, approved_by, approved_by_id, approved_at, fingerprint) VALUES ('PL-PQA', ?, 'test', ?, datetime('now'), ?)").run(week, ids.owner, fpNow("PL-PQA"));

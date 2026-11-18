@@ -1,13 +1,13 @@
 import express, { Router, Request } from "express";
 import crypto from "crypto";
 import { db, jobArea, liveRev, histRev, POLY_AREAS } from "../db";
-import { whoIs, can, unlimited, deniedMessage, Who, splitAreas, seesMoney } from "../access";
+import { whoIs, can, unlimited, deniedMessage, Who, splitAreas, seesMoney, requestCompanyName } from "../access";
 import { lineupAreas } from "./lineup";
 import { payFor } from "./payroll";
 import { HttpError, addDays, centralToday, mondayOf } from "../shared";
 import { checkEntryDays } from "../entryWindow";
 import { weekChecks } from "../payrollCheck";
-import { payTabber, ATM, PAY_TAB_FROM, OWN_CO_FROM, CUST_FROM, PL, PL_POLY } from "../payTab";
+import { payTabber, ATM, PAY_TAB_FROM, OWN_CO_FROM, CUST_FROM, PL, PL_POLY, customerWeek } from "../payTab";
 
 /*
   Payroll approval. Every weekday, everyone expected in an area has either time or a 0 ("didn't work", with a reason) that their
@@ -56,6 +56,14 @@ const areasFor = (w: Who): Reach => {
 const inReach = (R: Reach, a: string) => !R || R.set.has(a) || (R.allPl && a.startsWith(PL));
 /** The areas to list for a week: the login's own, plus (all of Pipeline) every customer with time or an approval that week */
 const reachList = (R: Reach, week: string, extra: string[] = []) => { const s = new Set(R!.set); if (R!.allPl) for (const a of [...areasWithTime(week), ...extra]) if (a.startsWith(PL)) s.add(a); return [...s].sort(); };
+/* The buttons for the company the page is in (the owner, 2026-11-18, of Poly's areas showing inside Pipeline: "why are these still here?"):
+   in a week that goes by customer, inside Pipeline only Pipeline's customers, inside any other company none of them. No company picked
+   (phone notifications): all. Weeks before keep showing every area, as they were approved. */
+const forPage = (list: string[], week: string) => {
+  const co = requestCompanyName().trim().toLowerCase();
+  if (!co || !customerWeek(week)) return list;
+  return co === "pipeline" ? list.filter((a) => a.startsWith(PL)) : list.filter((a) => !a.startsWith(PL));
+};
 const custNames = () => new Map((db.prepare("SELECT code, name FROM customers").all() as unknown as { code: string; name: string }[]).filter((c) => c.name && c.name.trim() && c.name.trim().toLowerCase() !== "nan").map((c) => [c.code.toUpperCase(), c.name.trim()]));
 /** The name on a button: Pipeline's customers by their name on Customers (else the code; the owner's answer), Poly jobs, or the area */
 export function areaLabel(area: string, names?: Map<string, string>) {
@@ -85,8 +93,12 @@ export function weekData(week: string, tb = payTabber()) {
   // (Pipeline by customer: their assigned areas read as customers, MAG -> PL-MAG, as their 0s are on Payroll)
   const areasOf = new Map([...people.values()].map((p) => [p.id, tb.byCustomer(p.id, week) ? [...new Set(splitAreas(p.areas).map((a) => tb.forId(p.id, a, week)))] : splitAreas(p.areas)]));
   // usual weekly hours, every area: the 4 weeks before, averaged (payroll week checker, payrollCheck.ts)
+  // Pipeline's customers someone is expected under (their assigned area as a customer, else where they worked most), so a customer whose
+  // people have no time in yet still gets its button with them missing (2026-11-18: most of PIPELINE's missing people had no button)
+  const plExpected = new Set<string>();
+  for (const p of people.values()) { if (!p.active || p.role === "admin" || p.salaried) continue; const as = areasOf.get(p.id) ?? []; for (const a of as.length ? as : [homes.get(p.id) ?? ""]) if (a.startsWith(PL)) plExpected.add(a); }
   const usual = new Map<number, number>(); for (const e of all) if (e.date < week && e.date >= since) usual.set(e.uid, (usual.get(e.uid) ?? 0) + e.h / 4);
-  return { week, days, inWeek, people, homes, marks, byUser, areasOf, usual, isPoly: tb.isPoly };
+  return { week, days, inWeek, people, homes, marks, byUser, areasOf, usual, isPoly: tb.isPoly, plExpected: [...plExpected] };
 }
 /** Everything about one area's week: who's expected, each day's hours or 0, what's missing, and a fingerprint of it all. */
 export function areaWeek(area: string, week: string, wd = weekData(week)) {
@@ -186,7 +198,7 @@ const weekDataSoon = (week: string) => {
     For Home's "Needs your attention" (2026-11-11). */
 export function approvalNeeds(w: Who) {
   const week = monday(addDays(today(), -7)), A = areasFor(w), wd = weekDataSoon(week);
-  const list = (A ? reachList(A, week) : areasWithTime(week)).sort().map((a) => { const x = areaWeek(a, week, wd), ap = approvalOf(a, week, x.fp, wd); return { area: a, people: x.rows.length, hours: x.hours, missing: x.missing, approved: !!ap?.valid, changed: !!ap && !ap.valid }; })
+  const list = forPage(A ? reachList(A, week, wd.plExpected) : [...new Set([...areasWithTime(week), ...wd.plExpected])], week).sort().map((a) => { const x = areaWeek(a, week, wd), ap = approvalOf(a, week, x.fp, wd); return { area: a, people: x.rows.length, hours: x.hours, missing: x.missing, approved: !!ap?.valid, changed: !!ap && !ap.valid }; })
     .filter((x) => x.people || x.hours);
   const open = list.filter((x) => !x.approved);
   const checks = open.reduce((a, x) => a + weekChecks(x.area, week, wd).length, 0);
@@ -196,12 +208,12 @@ export function approvalNeeds(w: Who) {
 approvalRouter.get("/", handle((req) => {
   const w = who(req), A = areasFor(w), week = monday(isIso(req.query.week) ? req.query.week : addDays(today(), -7));
   const approvedThen = (db.prepare("SELECT DISTINCT area FROM payroll_approvals WHERE week = ?").all(week) as unknown as { area: string }[]).map((x) => x.area);
-  const list = A ? reachList(A, week, approvedThen) : [...new Set([...areasWithTime(week), ...approvedThen])].sort();
   const wd = weekData(week), names = custNames();
+  const list = forPage(A ? reachList(A, week, [...approvedThen, ...wd.plExpected]) : [...new Set([...areasWithTime(week), ...approvedThen, ...wd.plExpected])].sort(), week);
   const all = list.map((a) => { const x = areaWeek(a, week, wd), ap = approvalOf(a, week, x.fp); return { area: a, label: areaLabel(a, names), pipeline: a.startsWith(PL), people: x.rows.length, missing: x.missing, hours: x.hours, approved: ap ? (ap.valid ? "yes" : "changed") : "no", by: ap?.by ?? "" }; });
   // an area with nobody on it (e.g. only salaried people's time) isn't listed, unless that week was approved
   const summary = all.filter((x) => x.people || x.hours || x.approved !== "no");
-  const area = String(req.query.area ?? "").toUpperCase() || summary[0]?.area || "";
+  const qa = String(req.query.area ?? "").toUpperCase(), area = (qa && forPage([qa], week).length ? qa : "") || summary[0]?.area || ""; // (an area from another company the page was in opens this one's first)
   if (area && !inReach(A, area)) throw new HttpError(403, "That isn't one of your areas");
   const cur = area ? areaWeek(area, week, wd) : null, ap = cur ? approvalOf(area, week, cur.fp) : null;
   const friday = addDays(week, 4);

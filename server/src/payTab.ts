@@ -36,6 +36,8 @@ export const CUST_FROM = "2026-11-09";
 export const PL = "PL-", PL_POLY = "PL-POLY";
 /** The weeks that keep the buttons from before Pipeline went by customer (already approved then; approval.ts plTabsOnce) */
 const keptWeeks = () => { try { return new Set<string>(JSON.parse((db.prepare("SELECT value FROM meta WHERE key = 'pl_customer_keep_weeks'").get() as { value: string } | undefined)?.value || "[]")); } catch { return new Set<string>(); } };
+/** Does Pipeline go by customer in this week? (from CUST_FROM, except the weeks kept as they were) */
+export const customerWeek = (week: string) => week >= CUST_FROM && !keptWeeks().has(mondayOf(week));
 type Person = { poly: boolean; pipe: boolean; co: boolean; home: string };
 /** old: the rule from before Pipeline went by customer (only to check what it would change, approval.ts plTabsOnce) */
 export function payTabber(opt: { old?: boolean } = {}) {
