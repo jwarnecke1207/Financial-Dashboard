@@ -181,6 +181,11 @@ These are choices the company made. Keep them unless someone decides otherwise.
   Distribution's). Superintendents send requests from Permit Requests and are told when theirs move.
 - Expedite jobs are shown first everywhere. Locate tickets over 14 days old and permits expiring within 14 days are
   flagged. Permits are cancelled, not deleted (office can delete; deleted ones can be brought back).
+- **Who sees what** (owner, 2026-11-18): anyone with the Permits page (View, or View + Change) sees every permit and every Traffic
+  Control setup in their own company, and the Site Barricade rent check (it has no dollar amounts). A superintendent still changes
+  only the jobs in their own areas; another area's job opens read only, and "My areas" in the Area filter shows just theirs. The
+  expedite count on the menu and Needs your attention stay on their own areas. Loading the reports and the rent check notes stay
+  with the office.
 
 **Traffic Control** (owner, 2026-11-12; Jared runs it; `routes/tcp.ts`): a tab on the Permits page (Permits | Traffic Control).
 - Status changes in one step (Change… on each row: set up today, taken off today, not set up yet, cancel); it fills in the dates.

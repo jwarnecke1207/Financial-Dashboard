@@ -30,19 +30,24 @@ const MARK: Record<string, RegExp> = {
   "A02 CREW": /CANARY-A02-CREW/, "BETA CREW": /CANARY-BETA-CREW/, // crews on the crew board (routes/crewRoster.ts): a login held to areas sees only its own
   "SAFETY FORM": /CANARY-SAFETYFORM/, // a safety form someone else filled in (routes/safety.ts): only its maker, full access and the Safety forms page see it
   "PROJECT $": /246,?813\.57|135,?791\.13/, // a project step's dollars and a change order (routes/projects.ts): Money only
+  "RENT CHECK": /CANARY-RENT/, // a Site Barricade contract on Traffic Control's rent check (routes/tcp.ts): anyone with the Permits page, in its company (the owner, 2026-11-18)
 };
 const MONEY = ["JOB COSTS $", "PER DIEM $", "INVOICE $", "CONTRACT PRICE $", "PROJECT $"];
-const ALPHA = ["3D MODEL", "A01 JOB", "A02 JOB", "A01 PERMIT", "A02 PERMIT", "OTHER PERSON'S TIME (A01)", "A02 TIME", "ALPHA PERSON", "A02 CREW"];
+const ALPHA = ["3D MODEL", "A01 JOB", "A02 JOB", "A01 PERMIT", "A02 PERMIT", "OTHER PERSON'S TIME (A01)", "A02 TIME", "ALPHA PERSON", "A02 CREW", "RENT CHECK"];
 const BETA = ["BETA JOB", "BETA PERMIT", "BETA TIME", "BETA PERSON", "BETA CREW"];
 type L = { key: string; label: string; forbid: string[]; mustSee?: string[]; cos: string[]; out?: boolean };
 const LOGINS: L[] = [
   { key: "admin2", label: "Full access (not given 3D models or Legal)", forbid: ["3D MODEL", "LEGAL"], mustSee: [...MONEY, ...ALPHA.filter((m) => m !== "3D MODEL"), ...BETA], cos: ["", "Alpha Co", "Beta Co"] },
   { key: "estimator", label: "Estimator (Money tag)", forbid: ["SAFETY FORM", "3D MODEL", "LEGAL"], mustSee: ["JOB COSTS $"], cos: ["", "Alpha Co"] },
   { key: "permits", label: "Permits team (no Money)", forbid: ["SAFETY FORM", ...MONEY, "3D MODEL", "LEGAL"], cos: ["", "Alpha Co", "Beta Co", "Legal"] }, // (their role sees every company, Crews included: every crew)
-  { key: "superA", label: "Superintendent, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL"], mustSee: ["OTHER PERSON'S TIME (A01)", "A01 JOB"], cos: ["", "Alpha Co", "Beta Co"] },
-  { key: "foremanA", label: "Foreman, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "superA", label: "Superintendent, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL", "RENT CHECK"], mustSee: ["OTHER PERSON'S TIME (A01)", "A01 JOB"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "foremanA", label: "Foreman, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL", "RENT CHECK"], cos: ["", "Alpha Co", "Beta Co"] },
+  /* Permits page, held to Alpha area A01 (the owner, 2026-11-18: "anyone with view and change access on the permits page to be able to see everything
+     on the permits and traffic control, including the rent check"): every area of their own company (A02 too), never another company's */
+  { key: "pvA01", label: "Permits View only, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL"], mustSee: ["A01 PERMIT", "A02 PERMIT", "RENT CHECK"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "pmA01", label: "Permits Change, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL"], mustSee: ["A01 PERMIT", "A02 PERMIT", "RENT CHECK"], cos: ["", "Alpha Co", "Beta Co"] },
   { key: "betaOnly", label: "Beta company only (many pages, no Money)", forbid: ["SAFETY FORM", ...MONEY, ...ALPHA, "LEGAL"], mustSee: ["BETA JOB", "BETA TIME"], cos: ["", "Alpha Co", "Beta Co", "OQs"] },
-  { key: "emp", label: "Employee (own time only)", forbid: ["SAFETY FORM", ...MONEY, "3D MODEL", "OTHER PERSON'S TIME (A01)", "A02 TIME", "BETA TIME", "A01 PERMIT", "A02 PERMIT", "BETA PERMIT", "A02 CREW", "BETA CREW", "LEGAL"], cos: ["", "Alpha Co", "Beta Co", "Legal"] },
+  { key: "emp", label: "Employee (own time only)", forbid: ["SAFETY FORM", ...MONEY, "3D MODEL", "OTHER PERSON'S TIME (A01)", "A02 TIME", "BETA TIME", "A01 PERMIT", "A02 PERMIT", "BETA PERMIT", "A02 CREW", "BETA CREW", "LEGAL", "RENT CHECK"], cos: ["", "Alpha Co", "Beta Co", "Legal"] },
   { key: "off", label: "Turned-off login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA, "LEGAL"], cos: [""], out: true },
   { key: "gone", label: "Inactive login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA, "LEGAL"], cos: [""], out: true }, // (dismissed = signed out at once, the check-up 2026-11-17)
 ];
@@ -85,6 +90,8 @@ async function seed() {
   // Batch B (the check-up, 2026-11-17): an A01 login with Change on Permits (Traffic Control), and a whole-company login with Change on Lineup but no areas
   user("pmA01", { name: "Test Permits A01", subsidiary_id: alpha, areas: "A01", access: JSON.stringify({ pages: { permits: "edit", overview: "view" }, limit: "company" }) });
   db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?)").run(ids.pmA01, alpha, JSON.stringify(["A01"]));
+  user("pvA01", { name: "Test Permits Viewer A01", subsidiary_id: alpha, areas: "A01", access: JSON.stringify({ pages: { permits: "view", overview: "view" }, limit: "company" }) }); // (View only on Permits, 2026-11-18)
+  db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?)").run(ids.pvA01, alpha, JSON.stringify(["A01"]));
   user("luNoArea", { name: "Test Lineup No Area", subsidiary_id: alpha, access: JSON.stringify({ pages: { lineup: "edit", overview: "view" }, limit: "company" }) });
   db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?)").run(ids.luNoArea, alpha, JSON.stringify([])); // (held to Alpha, no areas)
   const w200 = user("w200", { name: "Canary Alphaworker", subsidiary_id: alpha, external_id: "E200", mfa_on: 0 });
@@ -107,6 +114,8 @@ async function seed() {
   const permit = (area: string, addr: string, sid: number) => ins("permits", { key: addr.toLowerCase(), area, kind: "Leak", address: addr, city: "Testville", status: "open", subsidiary_id: sid, req_date: today });
   ids.pA1 = permit("A01", "CANARY-A01-PERMIT 1 First St", alpha); ids.pA2 = permit("A02", "CANARY-A02-PERMIT 2 Second St", alpha); ids.pB = permit("B01", "CANARY-BETA-PERMIT 3 Third St", beta);
   ids.tA2 = ins("tcp_setups", { area: "A02", job_no: "91-A02-00001", address: "77 Tcp Test Rd", key: "77 tcp test", subsidiary_id: alpha, req_kind: "setup" }); // an A02 traffic-control setup
+  await import("../src/routes/tcp"); // (makes the rent check's table)
+  ids.rent = ins("tcp_rentals", { subsidiary_id: alpha, vendor: "Site Barricade", contract_no: "CANARY-RENT-1", status: "Open", location: "CANARY-RENT 5 Rent Rd", job_no: "91-A02-00001" }); // an open Alpha contract (the rent check)
   ins("job_costs", { project_number: "91-A01-00001", description: "Alpha job", revenue: 987654.32, costs: 876543.21, profit: 111111.11, company: "Alpha Co" });
   ins("per_diem_standing", { user_id: w200, amount: 61.37, always: 1 });
   // a project on each job (routes/projects.ts): the A01 one has step dollars and an approved change order (Money only); the A02 and Beta ones carry
@@ -372,7 +381,29 @@ const fail = (s: string) => { fails.push(s); };
     await mustRefuse("A01 login (Change on Permits) clearing an A02 setup's ask", "POST", `/dash/tcp/${ids.tA2}/ask-done`, "pmA01", "Alpha Co", {});
     { const a = await ask("POST", "/dash/tcp/import?dry=1", "pmA01", "Alpha Co", {}); if (a.status !== 403) fail(`A01 login (Change on Permits) loading the TCP tracker (every area) answered ${a.status}, not 403: ${a.text.slice(0, 100)}`); }
     { const t = tcp(); if (t.r || t.k !== "setup") fail("A refused Traffic Control change still changed the A02 setup"); }
-    { const a = await ask("GET", "/dash/tcp/job/91-A02-00001", "pmA01", "Alpha Co"); if (/77 Tcp Test/.test(a.text)) fail("A01 login sees an A02 job's traffic control on its job page"); }
+    { const a = await ask("GET", "/dash/tcp/job/91-A02-00001", "superA", "Alpha Co"); if (/77 Tcp Test/.test(a.text)) fail("A01 superintendent (no Permits page) sees an A02 job's traffic control on a job page"); }
+    /* Permits page = see every permit, setup and the rent check of their own company (the owner, 2026-11-18); changes stay in their own areas */
+    for (const key of ["pvA01", "pmA01"]) {
+      const lbl = key === "pvA01" ? "A01 login (View on Permits)" : "A01 login (Change on Permits)";
+      { const a = await ask("GET", "/dash/permits", key, "Alpha Co"); if (a.status !== 200 || !/CANARY-A01-PERMIT/.test(a.text) || !/CANARY-A02-PERMIT/.test(a.text)) fail(`${lbl} doesn't see every Alpha permit (${a.status})`); if (/CANARY-BETA-PERMIT/.test(a.text)) fail(`${lbl} sees a Beta permit`); }
+      { const a = await ask("GET", "/dash/permits", key, "Beta Co"); if (/CANARY-BETA-PERMIT/.test(a.text)) fail(`${lbl} picked Beta and saw Beta's permits`); }
+      { const a = await ask("GET", "/dash/permits/search?q=CANARY-A02", key, "Alpha Co"); if (a.status !== 200 || !/CANARY-A02-PERMIT/.test(a.text)) fail(`${lbl} can't find an A02 permit by search (${a.status})`); }
+      { const a = await ask("GET", "/dash/permits/summary", key, "Alpha Co"); if (a.status !== 200 || !(JSON.parse(a.text).open >= 2)) fail(`${lbl}: the Permits home doesn't count both Alpha permits (${a.status}): ${a.text.slice(0, 80)}`); }
+      { const a = await ask("GET", `/dash/permits/${ids.pA2}/files`, key, "Alpha Co"); if (a.status !== 200) fail(`${lbl} can't open an A02 permit's files list (${a.status})`); }
+      { const a = await ask("GET", "/dash/tcp", key, "Alpha Co"); if (a.status !== 200 || !/77 Tcp Test/.test(a.text)) fail(`${lbl} doesn't see the A02 traffic-control setup (${a.status})`);
+        const rent = a.status === 200 ? (JSON.parse(a.text).rentals as { contract_no: string }[]) : []; if (!rent.some((r) => r.contract_no === "CANARY-RENT-1")) fail(`${lbl} doesn't see the rent check`); }
+      { const a = await ask("GET", `/dash/tcp/${ids.tA2}/files`, key, "Alpha Co"); if (a.status !== 200) fail(`${lbl} can't open an A02 setup's files list (${a.status})`); }
+      await mustRefuse(`${lbl} writing a rent check note (the office's)`, "PUT", `/dash/tcp/rentals/${ids.rent}/note`, key, "Alpha Co", { note: "changed" });
+      await mustRefuse(`${lbl} changing an A02 permit`, "PUT", `/dash/permits/${ids.pA2}`, key, "Alpha Co", { address: "CANARY-A02-PERMIT 2 Second St", area: "A02", status: "done" });
+      await mustRefuse(`${lbl} adding a permit in A02`, "PUT", "/dash/permits/new", key, "Alpha Co", { address: "8 Test Rd", area: "A02" });
+      await mustRefuse(`${lbl} adding a file to an A02 permit`, "POST", `/dash/permits/${ids.pA2}/files?name=x.pdf`, key, "Alpha Co", {});
+      await mustRefuse(`${lbl} changing an A02 setup`, "PUT", `/dash/tcp/${ids.tA2}`, key, "Alpha Co", { notes: "changed" });
+      await mustRefuse(`${lbl} changing an A02 setup's status`, "POST", `/dash/tcp/${ids.tA2}/status`, key, "Alpha Co", { status: "on" });
+    }
+    await mustRefuse("A01 login (View on Permits) changing an A01 permit", "PUT", `/dash/permits/${ids.pA1}`, "pvA01", "Alpha Co", { address: "CANARY-A01-PERMIT 1 First St", area: "A01" });
+    { const a = await ask("POST", "/dash/permits/bulk", "pmA01", "Alpha Co", { ids: [ids.pA2], set: { status: "done" } }); if (a.status === 200 && JSON.parse(a.text).changed) fail("A01 login (Change on Permits) marked an A02 permit done with a bulk change"); }
+    { const p = db.prepare("SELECT status, address FROM permits WHERE id = ?").get(ids.pA2) as { status: string; address: string }; if (p.status !== "open" || !/CANARY-A02/.test(p.address)) fail("A refused Permits change still changed the A02 permit"); }
+    { const r = db.prepare("SELECT note FROM tcp_rentals WHERE id = ?").get(ids.rent) as { note: string }; if (r.note) fail("A refused rent check note was still saved"); }
     { const a = await ask("GET", "/dash/tcp", "owner", "Alpha Co"); if (!/77 Tcp Test/.test(a.text)) fail(`The office doesn't see the A02 setup (${a.status}): the Traffic Control checks prove nothing`); }
     await mustRefuse("A login with no areas adding a Lineup section for an area", "PUT", `/dash/lineup/day/${today}/section/new`, "luNoArea", "Alpha Co", { area: "A02", supers: [], crews: [] });
     if (db.prepare("SELECT 1 AS x FROM lineup_sections WHERE date = ? AND area = 'A02'").get(today)) fail("A refused Lineup section was still added");

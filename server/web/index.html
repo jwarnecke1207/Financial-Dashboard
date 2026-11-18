@@ -5895,7 +5895,7 @@ MODULES.push({
     $('#pm-newreq').onclick = async e => {
       const seen = e.target.closest('[data-seen]'), all = e.target.closest('[data-seenall]');
       if (seen || all) {
-        const ids = all ? this.d.permits.filter(p => !p.reviewed && p.status === 'open').map(p => p.id) : [+seen.dataset.seen];
+        const ids = all ? this.d.permits.filter(p => !p.reviewed && p.status === 'open' && this.canEd(p)).map(p => p.id) : [+seen.dataset.seen];
         try { await api('/dash/permits/bulk', { method: 'POST', body: { ids, set: { reviewed: true } } }); ids.forEach(id => { const p = this.byId.get(id); if (p) p.reviewed = 1; }); this.update(); } catch (er) { toast(er.message); }
         return;
       }
@@ -5909,7 +5909,7 @@ MODULES.push({
     });
     $('#pm-t').addEventListener('change', e => {
       const c = e.target; if (c.dataset.psel) { c.checked ? this.sel.add(+c.dataset.psel) : this.sel.delete(+c.dataset.psel); this.drawBulk(); }
-      else if (c.dataset.pselall !== undefined) { this.shown.forEach(p => c.checked ? this.sel.add(p.id) : this.sel.delete(p.id)); this.update(); }
+      else if (c.dataset.pselall !== undefined) { this.shown.filter(p => this.canEd(p)).forEach(p => c.checked ? this.sel.add(p.id) : this.sel.delete(p.id)); this.update(); }
     });
     this.sel = new Set(); this.load();
   },
@@ -5919,14 +5919,15 @@ MODULES.push({
     this.byId = new Map(this.d.permits.map(p => [p.id, p]));
     if (pq.openId) { const id = pq.openId; pq.openId = null; setTimeout(() => this.open(id), 0); }
     const mine = this.d.mine;
-    $('#pm-mine').innerHTML = mine ? `<div class="notice small">${mine.length ? `Showing the jobs in your areas: <b>${esc(mine.join(', '))}</b> (your job codes, and the areas you're on in the Lineup).` : "You aren't on any area yet. You'll see permits here once you're listed as a superintendent in the Lineup, or the office gives you job codes."}</div>` : '';
+    /* every area shows (the owner, 2026-11-18: "anyone with view and change access on the permits page to be able to see everything"); changes stay in their own areas */
+    $('#pm-mine').innerHTML = mine && may('permits', 'edit') ? `<div class="notice small">You see every area. ${mine.length ? `You can change the jobs in your areas: <b>${esc(mine.join(', '))}</b> (your job codes, and the areas you're on in the Lineup). Area: <b>My areas</b> shows just those.` : "You can change jobs once you're listed as a superintendent in the Lineup, or the office gives you job codes."}</div>` : '';
     this.drawFilters(); this.update();
   },
   drawFilters() {
     const P = this.d.permits, uniq = k => [...new Set(P.map(p => p[k]).filter(Boolean))].sort((a, b) => String(a).localeCompare(String(b)));
     const sel = (id, label, cur, opts, blank = 'All') => `<label class="f" style="flex:0 1 150px">${label}<select id="${id}"><option value="">${blank}</option>${opts.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
     $('#pm-filters').innerHTML = `<label class="f" style="flex:2 1 220px">Search<input id="pm-q" type="search" placeholder="Address, city, permit #, locate #, leak #, job #" value="${esc(pq.q)}"></label>
-      ${sel('pm-area', 'Area', pq.area, [...(this.d.mine ? [] : [['-', 'No area']]), ...uniq('area').map(a => [a, a])])}
+      ${sel('pm-area', 'Area', pq.area, [...(this.d.mine && this.d.mine.length ? [['~mine', 'My areas']] : []), ['-', 'No area'], ...uniq('area').map(a => [a, a])])}
       ${sel('pm-list', 'List', pq.list, [['-', 'Regular'], ['Project', 'Projects'], ['Bore', 'Bores'], ['Grade 1', 'Grade 1']])}
       ${sel('pm-kind', 'Type', pq.kind, uniq('kind').map(k => [k, k]))}
       ${sel('pm-fcc', 'FCC', pq.fcc, uniq('fcc').map(k => [k, k]))}
@@ -5939,7 +5940,7 @@ MODULES.push({
   filtered(withRush) {
     const q = pq.q.trim().toLowerCase();
     return this.d.permits.filter(p => (pq.view === 'all' || (pq.view === 'done' ? p.status !== 'open' : p.status === 'open' && (withRush || !p.rush))) && (pq.view !== 'attn' || pmFlags(p).length)
-      && (!pq.area || (pq.area === '-' ? !p.area : p.area === pq.area)) && (!pq.list || (pq.list === '-' ? !p.list : p.list === pq.list))
+      && (!pq.area || (pq.area === '-' ? !p.area : pq.area === '~mine' ? (this.d.mine || []).includes(String(p.area || '').toUpperCase()) : p.area === pq.area)) && (!pq.list || (pq.list === '-' ? !p.list : p.list === pq.list))
       && (!pq.kind || p.kind === pq.kind) && (!pq.fcc || p.fcc === pq.fcc)
       && (!q || [p.address, p.city, p.permit_no, p.locate_no, p.job_no, p.leak_no, p.notes, p.action, p.contact, p.assignee].some(v => String(v || '').toLowerCase().includes(q))));
   },
@@ -5960,12 +5961,12 @@ MODULES.push({
     const nCols = may('permits', 'edit') ? 11 : 10, areaRow = k => { const t = arTot.get(k);
       return `<tr class="pm-ar"><td colspan="${nCols}" style="background:var(--panel2);padding-top:12px;border-top:2px solid var(--line)"><b>${k === '~' ? 'No area' : esc(k)}</b> <span class="small mute">· ${t.n.toLocaleString()} job${t.n === 1 ? '' : 's'}${t.rush ? ` · ⚡ ${t.rush} rush` : ''}${PM_STAGES.filter(([s0]) => t.st.get(s0)).map(([s0, l]) => ` · ${t.st.get(s0).toLocaleString()} ${esc(l.toLowerCase())}`).join('')}</span></td></tr>`; };
     $('#pm-count').textContent = `${list.length.toLocaleString()} job${list.length === 1 ? '' : 's'}`;
-    const edit = may('permits', 'edit'), allSel = this.shown.length && this.shown.every(p => this.sel.has(p.id));
+    const edit = may('permits', 'edit'), canSel = this.shown.filter(p => this.canEd(p)), allSel = canSel.length && canSel.every(p => this.sel.has(p.id));
     const pill = (t, c) => `<span class="pill" style="${c === 'bad' ? 'color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,transparent);border-color:transparent' : c === 'warn' ? 'color:var(--warn);background:color-mix(in srgb,var(--warn) 16%,transparent);border-color:transparent' : c === 'good' ? 'color:var(--good);background:color-mix(in srgb,var(--good) 14%,transparent);border-color:transparent' : ''}">${esc(t)}</span>`;
     const stageC = { need: 'warn', city: '', locates: 'warn', ready: 'good', done: 'good', cancelled: '' };
     $('#pm-t').innerHTML = list.length ? `<table><thead><tr>${edit ? `<th style="width:28px"><input type="checkbox" data-pselall ${allSel ? 'checked' : ''} aria-label="Select all shown"></th>` : ''}${thSort(pq.sort, 'area', 'Area')}${thSort(pq.sort, 'address', 'Address')}${thSort(pq.sort, 'req_date', 'Came in')}<th>Type</th>${thSort(pq.sort, 'fcc', 'FCC')}${thSort(pq.sort, 'permit', 'Permit')}${thSort(pq.sort, 'locate_date', 'Locate')}${thSort(pq.sort, 'stage', 'Stage')}<th>Next</th><th>On the lineup</th></tr></thead><tbody>${this.shown.map((p, i) => {
       const st = pmStage(p), fl = pmFlags(p);
-      return `${byArea && (i === 0 || pmAreaKey(this.shown[i - 1]) !== pmAreaKey(p)) ? areaRow(pmAreaKey(p)) : ''}<tr class="click" data-pid="${p.id}">${edit ? `<td><input type="checkbox" data-psel="${p.id}" ${this.sel.has(p.id) ? 'checked' : ''} aria-label="Select ${esc(p.address)}"></td>` : ''}
+      return `${byArea && (i === 0 || pmAreaKey(this.shown[i - 1]) !== pmAreaKey(p)) ? areaRow(pmAreaKey(p)) : ''}<tr class="click" data-pid="${p.id}">${edit ? `<td>${this.canEd(p) ? `<input type="checkbox" data-psel="${p.id}" ${this.sel.has(p.id) ? 'checked' : ''} aria-label="Select ${esc(p.address)}">` : ''}</td>` : ''}
         <td class="mono">${esc(p.area || '')}${p.area_guess ? '<div class="small mute" title="Filled in from the city when the workbook was loaded. Saving the permit confirms it.">guessed</div>' : ''}</td>
         <td><div style="font-weight:600">${esc(p.address)}${p.nfiles ? ` <span class="small mute" title="${p.nfiles} attachment${p.nfiles === 1 ? '' : 's'}">📎${p.nfiles}</span>` : ''}</div><div class="small mute">${esc(p.city || '')}${p.leak_no ? ' · leak ' + esc(p.leak_no) : ''}${p.job_no ? ' · ' + esc(p.job_no) : ''}</div>${fl.length || (!p.reviewed && p.status === 'open') ? `<div style="margin-top:3px;display:flex;gap:4px;flex-wrap:wrap">${!p.reviewed && p.status === 'open' ? pill('New request', 'warn') : ''}${fl.map(f => pill(f, f === 'Expedite' ? 'warn' : 'bad')).join('')}</div>` : ''}</td>
         <td class="mono small">${pmMd(p.req_date)}</td>
@@ -5976,7 +5977,7 @@ MODULES.push({
         <td>${pill(PM_STAGE_LABEL[st], stageC[st])}</td>
         <td class="small">${esc(p.action || '')}${p.status_note ? `<div class="mute">${esc(p.status_note)}</div>` : ''}${p.assignee || p.contact ? `<div class="mute">${esc([p.assignee, p.contact].filter(Boolean).join(' · '))}</div>` : ''}</td>
         <td class="small">${p.seen ? `<b>${esc(p.seen.lv || '')}</b> ${pmMd(p.seen.date)}<div class="mute">${esc(p.seen.foreman || '')}</div>` : ''}</td></tr>`; }).join('')}</tbody></table>`
-      : `<div class="empty">${this.d.permits.length ? 'No jobs match.' : this.d.mine ? 'No permits in your areas yet.' : 'No permits yet. Load the permit workbook, or add one with + New permit.'}</div>`;
+      : `<div class="empty">${this.d.permits.length ? 'No jobs match.' : this.d.mine ? 'No permits yet.' : 'No permits yet. Load the permit workbook, or add one with + New permit.'}</div>`;
     $('#pm-more').innerHTML = list.length > this.shown.length ? `<div style="text-align:center;margin:12px 0"><button class="btn" data-more>Show more (${(list.length - this.shown.length).toLocaleString()} left)</button></div>` : '';
     this.drawBulk();
     const onMap = pq.mode === 'map';
@@ -6026,8 +6027,8 @@ MODULES.push({
   drawRush() {
     const el = $('#pm-rush'); if (!el) return;
     const rs = this.d.permits.filter(p => p.rush && p.status === 'open').sort((a, b) => (a.req_date || '').localeCompare(b.req_date || ''));
-    S.rush = rs.map(p => ({ id: p.id, area: p.area, address: p.address, city: p.city, req_date: p.req_date, action: p.action }));
-    const nr = may('permits', 'edit') ? this.d.permits.filter(p => !p.reviewed && p.status === 'open').length : 0;
+    S.rush = rs.filter(p => this.inMine(p)).map(p => ({ id: p.id, area: p.area, address: p.address, city: p.city, req_date: p.req_date, action: p.action })); // (the menu count: their own areas, like Needs your attention)
+    const nr = may('permits', 'edit') ? this.d.permits.filter(p => !p.reviewed && p.status === 'open' && this.canEd(p)).length : 0;
     if (this.lastCounts !== rs.length + '/' + nr) { this.lastCounts = rs.length + '/' + nr; S.newReq = nr; buildRail(); }
     el.innerHTML = rs.length ? `<div class="rushcard"><h2>⚡ Expedite · ${rs.length} open</h2><div class="small mute" style="margin-bottom:8px">These come first. They stay here until they're done or cancelled (untick Expedite on the permit to move one back to the list).</div>
       <div class="tablewrap"><table><thead><tr><th>Area</th><th>Address</th><th>Came in</th><th>Stage</th><th>Permit</th><th>Locate</th><th>Next</th><th>FCC</th></tr></thead><tbody>${rs.map(p => `<tr class="click" data-pid="${p.id}">
@@ -6040,7 +6041,7 @@ MODULES.push({
   /* requests the superintendents sent that the office hasn't looked at yet (opening one and saving it, or Got it, marks it seen) */
   drawNewReq() {
     const el = $('#pm-newreq'); if (!el) return;
-    const rs = this.d.permits.filter(p => !p.reviewed && p.status === 'open').sort((a, b) => (b.rush ? 1 : 0) - (a.rush ? 1 : 0) || String(a.req_at || '').localeCompare(String(b.req_at || '')));
+    const rs = this.d.permits.filter(p => !p.reviewed && p.status === 'open' && this.canEd(p)).sort((a, b) => (b.rush ? 1 : 0) - (a.rush ? 1 : 0) || String(a.req_at || '').localeCompare(String(b.req_at || '')));
     const edit = may('permits', 'edit');
     el.innerHTML = rs.length ? `<div class="card" style="border:2px solid var(--warn);margin-bottom:16px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start;flex-wrap:wrap"><div><h2 style="margin:0;color:var(--warn)">New requests · ${rs.length}</h2><div class="small mute">Sent in by the superintendents. Open one to fill it in, or press Got it once you've taken it.</div></div>${edit ? '<button class="btn sm" data-seenall>Got them all</button>' : ''}</div>
       <div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>Area</th><th>Address</th><th>Asked for by</th><th>Type</th><th>Needed by</th><th>FCC</th><th>Notes</th>${edit ? '<th></th>' : ''}</tr></thead><tbody>${rs.map(p => `<tr class="click" data-pid="${p.id}">
@@ -6058,14 +6059,14 @@ MODULES.push({
       <input id="pb-who" class="in" placeholder="Assign to…" style="width:150px;padding:5px 8px" list="pm-people"><button class="btn sm" id="pb-assign">Assign</button>
       <button class="btn sm" data-pbrush="1">⚡ Expedite</button><button class="btn sm" data-pbrush="0">Not expedite</button><button class="btn sm" data-pbst="done">Mark done</button><button class="btn sm" data-pbst="open">Reopen</button><button class="btn sm" data-pbst="cancelled">Cancel jobs</button>
       ${S.unlimited ? `<button class="btn sm danger" id="pb-del">Delete ${n === 1 ? 'permit' : n.toLocaleString() + ' permits'}</button>` : ''}
-      <button class="btn sm" id="pb-clear">Clear selection</button>${(this.matching || []).length > n ? ` <a href="#" id="pb-all" class="btn sm" style="color:var(--accent-text);font-weight:600">Select all ${(this.matching || []).length.toLocaleString()} that match</a>` : ''}<datalist id="pm-people">${[...new Set(this.d.permits.flatMap(p => [p.assignee]).filter(Boolean))].sort().map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>`;
+      <button class="btn sm" id="pb-clear">Clear selection</button>${(this.matching || []).filter(p => this.canEd(p)).length > n ? ` <a href="#" id="pb-all" class="btn sm" style="color:var(--accent-text);font-weight:600">Select all ${(this.matching || []).filter(p => this.canEd(p)).length.toLocaleString()} that match</a>` : ''}<datalist id="pm-people">${[...new Set(this.d.permits.flatMap(p => [p.assignee]).filter(Boolean))].sort().map(x => `<option value="${esc(x)}">`).join('')}</datalist></div>`;
     const go = async set => { try { const r = await api('/dash/permits/bulk', { method: 'POST', body: { ids: [...this.sel], set } }); toast(`Changed ${r.changed}${r.skipped ? ` (${r.skipped} not in your areas)` : ''}`); this.sel.clear(); await this.load(); } catch (e) { toast(e.message); } };
     $('#pb-area').onchange = e => { if (e.target.value) go({ area: e.target.value }); };
     $('#pb-assign').onclick = () => go({ assignee: $('#pb-who').value });
     el.querySelectorAll('[data-pbst]').forEach(b => b.onclick = () => go({ status: b.dataset.pbst }));
     el.querySelectorAll('[data-pbrush]').forEach(b => b.onclick = () => go({ rush: b.dataset.pbrush === '1' }));
     $('#pb-clear').onclick = () => { this.sel.clear(); this.update(); };
-    if ($('#pb-all')) $('#pb-all').onclick = e => { e.preventDefault(); (this.matching || []).forEach(p => this.sel.add(p.id)); this.update(); };
+    if ($('#pb-all')) $('#pb-all').onclick = e => { e.preventDefault(); (this.matching || []).filter(p => this.canEd(p)).forEach(p => this.sel.add(p.id)); this.update(); };
     if ($('#pb-del')) $('#pb-del').onclick = e => {
       const b = e.currentTarget;
       if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = `Click again to delete ${n.toLocaleString()}`; setTimeout(() => { if (b.isConnected && b.dataset.armed === '1') { b.dataset.armed = ''; b.textContent = `Delete ${n === 1 ? 'permit' : n.toLocaleString() + ' permits'}`; } }, 4000); return; }
@@ -6092,12 +6093,17 @@ MODULES.push({
     const redraw = () => { const y = dr.scrollTop; dr.innerHTML = html(); dr.scrollTop = y; wire(); };
     wire();
   },
+  /** in the areas this login can change (every area: d.mine is null) */
+  inMine(p) { return !this.d.mine || this.d.mine.includes(String(p.area || '').toUpperCase()); },
+  /** can this login change this permit? change on Permits, in its own areas (it sees every area: the owner, 2026-11-18) */
+  canEd(p) { return may('permits', 'edit') && this.inMine(p); },
   /* one permit: every field, saved together */
   open(id) {
     const p = id == null ? { status: 'open', area: this.d.mine && this.d.mine.length === 1 ? this.d.mine[0] : '', req_date: TODAY } : { ...this.byId.get(id) };
     if (id != null && !this.byId.has(id)) return;
-    const edit = may('permits', 'edit'), dis = edit ? '' : ' disabled', P = this.d.permits;
+    const edit = may('permits', 'edit') && (id == null || this.canEd(p)), dis = edit ? '' : ' disabled', P = this.d.permits;
     const areas = [...new Set([...(this.d.mine || this.d.areas), ...(p.area ? [p.area] : [])])];
+    const notMine = id != null && may('permits', 'edit') && !edit; // another area's job: look only
     const uniq = k => [...new Set(P.map(x => x[k]).filter(Boolean))].sort();
     const fccs = [...new Set([...this.d.fcc.map(f => f.name), ...uniq('fcc')])].sort();
     const inp = (k, label, extra = '', type = 'text') => `<label class="f">${label}<input data-k="${k}" type="${type}" value="${esc(p[k] || '')}"${extra}${dis}></label>`;
@@ -6109,6 +6115,7 @@ MODULES.push({
     const html = () => `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${id == null ? 'New permit' : esc(p.address)}</h3><div class="mute small">${id == null ? '' : `${esc(p.city || '')} · ${PM_STAGE_LABEL[pmStage(p)]}${p.sources ? ' · from ' + esc(p.sources) : ''}`}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
       ${pmFlags(p).length ? `<div class="notice small" style="margin-top:10px;border-color:var(--bad)">${pmFlags(p).map(esc).join(' · ')}</div>` : ''}
       ${p.req_by ? `<div class="notice small" style="margin-top:10px${p.reviewed ? '' : ';border-color:var(--warn)'}">Asked for by <b>${esc(p.req_by)}</b> ${p.req_at ? fmtD(String(p.req_at).slice(0, 10)) : ''}${p.need_by ? ` · needed by <b>${fmtD(p.need_by)}</b>` : ''}${p.reviewed ? '' : ' · new: saving marks it seen'}</div>` : ''}
+      ${notMine ? `<div class="notice small" style="margin-top:10px">This job is in ${p.area ? `area <b>${esc(p.area)}</b>` : 'no area'}. You can see it; changes are for the people over that area and the office.</div>` : ''}
       ${p.seen ? `<div class="small mute" style="margin-top:8px">On the lineup ${fmtD(p.seen.date)}: ${esc(p.seen.lv || '')} ${esc(p.seen.foreman || '')} (${esc(p.seen.area || '')})</div>` : ''}
       <form id="pm-f" autocomplete="off">
       <label style="display:flex;gap:8px;align-items:center;font-size:15px;font-weight:700;margin:14px 0 0;color:${p.rush ? 'var(--bad)' : 'inherit'}"><input type="checkbox" data-k="rush" ${p.rush ? 'checked' : ''}${dis}> ⚡ Expedite</label>
@@ -9631,9 +9638,9 @@ MODULES.push({
       + tapTile('tck', 'on_today', 'Setting up today', cnt('on_today').toLocaleString(), fmtD(T))
       + tapTile('tck', 'off_today', 'Coming off today', cnt('off_today').toLocaleString(), fmtD(T))
       + tapTile('tck', 'asks', 'Asked for', cnt('asks').toLocaleString(), 'setups and removals waiting')
-      + (d.full ? tapTile('tck', 'rent', 'Rent check', rentIssues.toLocaleString(), d.lastRentals ? `report loaded ${fmtD(String(d.lastRentals.at).slice(0, 10))}` : 'no report loaded yet') : '');
+      + (d.rentals ? tapTile('tck', 'rent', 'Rent check', rentIssues.toLocaleString(), d.lastRentals ? `report loaded ${fmtD(String(d.lastRentals.at).slice(0, 10))}` : 'no report loaded yet') : '');
     $('#tcp-v').innerHTML = TCP_VIEWS.map(([k, l]) => `<button class="btn sm${tq.view === k ? ' pri' : ''}" data-tcv="${k}">${esc(l)} <span class="small" style="opacity:.75">${cnt(k).toLocaleString()}</span></button>`).join('')
-      + (d.full ? `<button class="btn sm${tq.view === 'rent' ? ' pri' : ''}" data-tcv="rent">Rent check <span class="small" style="opacity:.75">${rentIssues}</span></button>` : '');
+      + (d.rentals ? `<button class="btn sm${tq.view === 'rent' ? ' pri' : ''}" data-tcv="rent">Rent check <span class="small" style="opacity:.75">${rentIssues}</span></button>` : '');
     if (tq.view === 'rent') return this.rent();
     const ql = tq.q.toLowerCase(), f = V[tq.view] || V.active;
     const list = sortList(all.filter(s => f(s, T) && (!tq.area || s.area === tq.area) && (!ql || [s.job_no, s.address, s.city, s.contact, s.vendor, s.contract_no, s.notes, s.req_by, s.status].some(v => String(v || '').toLowerCase().includes(ql)))), tq.sort,
@@ -9641,14 +9648,14 @@ MODULES.push({
     $('#tcp-sub').innerHTML = `${list.length.toLocaleString()} setup${list.length === 1 ? '' : 's'}${d.lastTracker ? ` · tracker last uploaded ${fmtD(String(d.lastTracker.at).slice(0, 10))} by ${esc(d.lastTracker.by || '')}` : ''}`;
     const shown = list.slice(0, tq.shown);
     $('#tcp-list').innerHTML = list.length ? `<div class="tablewrap"><table><thead><tr>${thSort(tq.sort, 'st', 'Status')}${thSort(tq.sort, 'where', 'Where')}${thSort(tq.sort, 'ven', 'Barricades')}${thSort(tq.sort, 'on', 'Set up')}${thSort(tq.sort, 'off', 'Comes off')}${thSort(tq.sort, 'days', 'Days', 'num')}${thSort(tq.sort, 'who', 'Field contact')}<th>Notes</th></tr></thead>
-      <tbody>${shown.map(s => `<tr class="click" data-tcp="${s.id}"><td>${tcpPill(s)}${ed ? tcpStSel(s) : ''}${s.checked === 'Check' ? ' <span class="pill warn">check</span>' : ''}</td><td>${tcpWhere(s)}${s.contract_no ? `<div class="small mute">contract ${esc(s.contract_no)}</div>` : ''}</td><td>${tcpVen(s)}</td><td>${tcpDate(s.sched_on, s.on_date)}</td><td>${tcpDate(s.sched_off, s.off_date)}</td>
+      <tbody>${shown.map(s => `<tr class="click" data-tcp="${s.id}"><td>${tcpPill(s)}${ed && this.inMine(s) ? tcpStSel(s) : ''}${s.checked === 'Check' ? ' <span class="pill warn">check</span>' : ''}</td><td>${tcpWhere(s)}${s.contract_no ? `<div class="small mute">contract ${esc(s.contract_no)}</div>` : ''}</td><td>${tcpVen(s)}</td><td>${tcpDate(s.sched_on, s.on_date)}</td><td>${tcpDate(s.sched_off, s.off_date)}</td>
         <td class="num">${s.days ?? ''}</td><td>${esc(s.contact || '')}</td><td class="small" title="${esc(s.notes)}" ><div style="min-width:220px;max-width:360px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden">${s.req_kind ? `<b>${esc(s.req_by || '')} asked for a ${s.req_kind}${s.req_for ? ` by ${fmtD(s.req_for)}` : ''}.</b> ` : ''}${esc((s.notes || '').split('\n').pop().slice(0, 140))}${(s.notes || '').length > 140 ? '…' : ''}</div></td></tr>`).join('')}</tbody></table></div>
       ${list.length > shown.length ? `<button class="btn" data-tcmore style="margin-top:8px">Show more (${(list.length - shown.length).toLocaleString()})</button>` : ''}` : '<div class="empty">Nothing here.</div>';
     wireSort($('#tcp-list'), () => tq.sort, st => { tq.sort = st; this.update(); }, ['on', 'off', 'days'], () => {});
   },
   /** the rent check: Site Barricade's open contracts against the setups here */
   rent() {
-    const d = this.d, R = d.rentals, ql = tq.q.toLowerCase(), ed = may('permits', 'edit');
+    const d = this.d, R = d.rentals, ql = tq.q.toLowerCase(), ed = may('permits', 'edit') && d.full; // (the notes: the office; everyone with the page sees it, the owner 2026-11-18)
     const hit = r => !ql || [r.contract_no, r.location, r.job_no, r.po, r.ordered_by, r.note, r.status].some(v => String(v || '').toLowerCase().includes(ql));
     const G = [['calloff', 'Still renting, but our setup is off', 'Call these off with Site Barricade, or check why they still show them open.'],
       ['untracked', 'On their report, not on Traffic Control', 'A setup we have no row for: add it, or ask them what it is.'],
@@ -9665,9 +9672,11 @@ MODULES.push({
       || '<div class="empty">Nothing to check.</div>';
     $('#tcp-list').onclick = e => { const a = e.target.closest('[data-tcpopen]'); if (a) { e.preventDefault(); this.open(+a.dataset.tcpopen); } };
   },
+  /** a setup in the areas this login can change (every area: d.mine is null; a setup with no area: anyone with change) */
+  inMine(s) { return !this.d.mine || !s.area || this.d.mine.includes(String(s.area).toUpperCase()); },
   open(id) {
     const d = this.d, s = id == null ? { job_no: '', address: '', city: '', vendor: '', closure: '', contract_no: '', sched_on: '', on_date: '', sched_off: '', off_date: '', contact: '', notes: '', checked: '' } : d.setups.find(x => x.id === id);
-    if (!s) return; const ed = may('permits', 'edit'), dis = ed ? '' : ' disabled';
+    if (!s) return; const ed = may('permits', 'edit') && (id == null || this.inMine(s)), dis = ed ? '' : ' disabled'; // (another area's setup: look only, 2026-11-18)
     const inp = (k, l, t = 'text', x = '') => `<label class="f">${l}<input data-k="${k}" type="${t}" value="${esc(s[k] || '')}"${x}${dis}></label>`;
     const sel = (k, l, opts) => `<label class="f">${l}<select data-k="${k}"${dis}>${[...new Set(['', ...opts, s[k] || ''])].map(o => `<option${o === (s[k] || '') ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
     const quick = id != null && ed ? `${s.status !== 'On street' && s.status !== 'Overdue removal' ? ' <button class="btn sm" type="button" data-tcq="on">Set up today</button>' : ''}${s.on_date && !s.off_date ? ' <button class="btn sm" type="button" data-tcq="off">Taken off today</button>' : ''}` : '';
@@ -9683,13 +9692,13 @@ MODULES.push({
       <datalist id="tc-contacts">${d.contacts.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
       ${s.permit ? `<div class="small" style="margin:6px 0 10px">Permit: <b>${esc(s.permit.no || 'no permit # yet')}</b>${s.permit.issued ? ' · issued' : ''}${s.permit.expires ? ` · expires ${fmtD(s.permit.expires)}` : ''}</div>` : id != null ? '<div class="small mute" style="margin:6px 0 10px">No permit found with this job # or street.</div>' : ''}
       ${ed ? `<button class="btn pri" type="submit">${id == null ? 'Add setup' : 'Save'}</button>${id != null ? ' <button class="btn danger" type="button" id="tc-cancel">Cancel this setup</button>' : ''}` : ''}
-      ${!ed && may('tcpask') && s.on_date && !s.off_date && s.req_kind !== 'removal' ? '<button class="btn pri" type="button" id="tc-askoff">Ask to take it off</button>' : ''}
+      ${!ed && may('tcpask') && this.inMine(s) && s.on_date && !s.off_date && s.req_kind !== 'removal' ? '<button class="btn pri" type="button" id="tc-askoff">Ask to take it off</button>' : ''}
       ${id != null ? `<div class="small mute" style="margin-top:10px">${s.updated_by ? `Last changed by ${esc(s.updated_by)} ${esc(String(s.updated_at || '').slice(0, 10))}` : ''}${s.source === 'sheet' ? ' · from the TCP tracker upload' : s.source === 'ask' ? ' · asked for on the dashboard' : ''}</div>` : ''}</form>`;
     const dr = openDrawer(html);
     dr.querySelector('[data-close]').onclick = closeDrawer;
     const re = () => { closeDrawer(); this.load(); };
     const pend = [];
-    if (id != null) docsBox($('#tc-files', dr), { base: '/dash/tcp', id, canAdd: ed || may('tcpask'), canRm: ed });
+    if (id != null) docsBox($('#tc-files', dr), { base: '/dash/tcp', id, canAdd: ed || (may('tcpask') && this.inMine(s)), canRm: ed });
     else if (ed) docsPend($('#tc-files', dr), pend);
     $('#tc-f', dr).onsubmit = async e => {
       e.preventDefault(); const body = {}; dr.querySelectorAll('[data-k]').forEach(i => body[i.dataset.k] = i.value.trim());

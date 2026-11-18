@@ -39,8 +39,14 @@ the technical background for working on the code.
   Draw doesn't pay again; src `asbuilt:hand:<hash>`).
 - `server/src/permitCo.ts` — permits per company: SQL functions `in_co(subsidiary_id)` / `cur_co()`; every permits query
   must use `in_co(subsidiary_id)` and inserts set `subsidiary_id`.
-  Compare with the workbook (owner, 2026-11-16): `POST /dash/permits/compare`, any login with the Permits page, read only, held to its areas
-  (`areasOf`): jobs that disagree field by field, workbook-only jobs, open dashboard jobs not in the workbook; matched like Load (`cluster`).
+  Seeing vs changing (owner, 2026-11-18: "anyone with view and change access on the permits page to be able to see everything on the permits and
+  traffic control, including the rent check"; their own company, changes stay in their areas): any login with the Permits page sees every permit,
+  every Traffic Control setup and the Site Barricade rent check of its company (list, map, search, export, compare, Permits home, files, Ask).
+  permits.ts `areasOf` = the areas a login may CHANGE (page: `d.mine`, `canEd`/`inMine`; another area's job opens read only). Held to their areas
+  on purpose: the expedite menu count, Needs your attention (`permitSummary(w, true)`), new requests to mark seen. The rent check has no dollars;
+  its upload and notes stay with the office (`unlimited`). Access test: `pvA01` (View) and `pmA01` (Change), marker RENT CHECK.
+  Compare with the workbook (owner, 2026-11-16): `POST /dash/permits/compare`, any login with the Permits page, read only, every area of its company
+  (2026-11-18): jobs that disagree field by field, workbook-only jobs, open dashboard jobs not in the workbook; matched like Load (`cluster`).
   Loading the workbook stays Change + every company.
   `permits.no_permit` = locates only (no city permit; the leak sheet load's Locates box): the step skips the permit stages. The step rule
   is the rulebook's `permitStage` (web/rules.js); the page (`pmStage`), permits.ts, permitAlerts.ts and Ask all use it.

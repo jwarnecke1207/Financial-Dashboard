@@ -20,8 +20,10 @@ import { addDocRoutes } from "../docFiles";
     adds and updates contracts; a contract no longer on the latest report is closed on their side. Jared's "Status per Bobcat" note stays
     with the contract. The rent check matches each open contract to a setup (contract #, then job # and address) and lists the ones to act
     on: still renting while our setup is off, no PO, and contracts with no setup here. No dollar amounts.
-  Per company like permits (permitCo.ts: in_co / cur_co). Access: the Permits page (view: look; change: edit, upload); a login held to areas
-  sees its areas. Asking for a setup or removal: the "Ask for traffic control" tag (foremen and superintendents).
+  Per company like permits (permitCo.ts: in_co / cur_co). Access: the Permits page (view: look; change: edit, upload). Seeing: every setup of
+  the company and the rent check, for anyone with the Permits page (the owner, 2026-11-18: "anyone with view and change access on the permits
+  page to be able to see everything on the permits and traffic control, including the rent check"); a login held to areas changes only its
+  areas; loading the reports and the rent check's notes stay with the office. Asking for a setup or removal: the "Ask for traffic control" tag (foremen and superintendents).
 */
 db.exec(`
   CREATE TABLE IF NOT EXISTS tcp_setups (
@@ -141,10 +143,10 @@ const mustBeMine = (w: Who, id: number) => {
   if (!s) throw new HttpError(404, "That setup is no longer here");
   if (!inMyAreas(w, s.area)) throw new HttpError(403, "That job is outside your areas");
 };
-/** setups this login may see: its company (in_co), and its areas when held to areas */
+/** setups this login may see: its company (in_co); every area with the Permits page (2026-11-18), else its areas */
 function setupsFor(w: Who, where = "", ...args: (string | number)[]) {
   const rows = db.prepare(`SELECT * FROM tcp_setups WHERE in_co(subsidiary_id) AND removed_at IS NULL ${where} ORDER BY id`).all(...args) as unknown as Setup[];
-  if (unlimited(w)) return rows;
+  if (unlimited(w) || can(w, "permits")) return rows;
   const A = lineupAreas(w);
   return rows.filter((r) => !r.area || A.has(r.area.toUpperCase()) || r.req_by_id === w.id);
 }
@@ -202,7 +204,8 @@ function tcpFileWho(req: Request, edit = false, sid?: number, act?: "upload" | "
   const w = me(req);
   const s = sid != null ? (db.prepare("SELECT area, req_by_id AS rb FROM tcp_setups WHERE in_co(subsidiary_id) AND id = ?").get(sid) as { area: string; rb: number | null } | undefined) : undefined;
   if (sid != null && !s) throw new HttpError(404, "That setup is no longer here");
-  if (s && !unlimited(w) && s.area && !lineupAreas(w).has(s.area.toUpperCase()) && s.rb !== w.id) throw new HttpError(403, "That job is outside your areas");
+  const look = !edit && act !== "remove" && can(w, "permits"); // (seeing them: every area with the Permits page, 2026-11-18)
+  if (s && !look && !unlimited(w) && s.area && !lineupAreas(w).has(s.area.toUpperCase()) && s.rb !== w.id) throw new HttpError(403, "That job is outside your areas");
   if (act === "remove") { if (can(w, "permits", "edit")) return w; throw new HttpError(403, "Only someone who can change traffic control can take a file off"); }
   if (edit) { if (can(w, "permits", "edit") || can(w, "tcpask")) return w; throw new HttpError(403, deniedMessage("permits", "edit")); }
   if (can(w, "permits") || (can(w, "tcpask") && can(w, "jobs"))) return w;
@@ -220,8 +223,8 @@ tcpRouter.get("/", handle((req) => {
   const setups = setupsFor(w).map((s) => ({ ...shape(s, t, pm), nfiles: nf.get(s.id) || 0 }));
   const contacts = [...new Set(setups.map((s) => s.contact).filter(Boolean))].sort();
   const up = (k: string) => db.prepare("SELECT at, by, file FROM tcp_uploads WHERE kind = ? ORDER BY id DESC LIMIT 1").get(k) ?? null;
-  return { today: t, setups, rentals: unlimited(w) ? rentCheck(setups) : [], vendors: TCP_VENDORS, closures: TCP_CLOSURES, contacts, edit: can(w, "permits", "edit"), ask: can(w, "tcpask"),
-    full: unlimited(w), lastTracker: up("tracker"), lastRentals: up("rentals") };
+  return { today: t, setups, rentals: rentCheck(setups), vendors: TCP_VENDORS, closures: TCP_CLOSURES, contacts, edit: can(w, "permits", "edit"), ask: can(w, "tcpask"),
+    full: unlimited(w), mine: unlimited(w) ? null : [...lineupAreas(w)].sort(), lastTracker: up("tracker"), lastRentals: up("rentals") }; // mine: the areas they can change (null: every one)
 }));
 
 /** one job's setups (its job page): Jobs page access to that job, and the Permits page or the ask tag */
@@ -231,7 +234,7 @@ tcpRouter.get("/job/:no", handle((req) => {
   if (j && !jobAllowed(w, j.id) && !can(w, "permits")) throw new HttpError(403, "You can't see this job");
   const t = today(), pm = permitMap();
   const rows = (db.prepare("SELECT * FROM tcp_setups WHERE in_co(subsidiary_id) AND removed_at IS NULL AND job_no = ? COLLATE NOCASE ORDER BY COALESCE(NULLIF(on_date, ''), NULLIF(sched_on, ''), created_at) DESC").all(no) as unknown as Setup[])
-    .filter((s) => (j && jobAllowed(w, j.id)) || inMyAreas(w, s.area) || s.req_by_id === w.id).map((s) => shape(s, t, pm)); // (held to areas: the check-up, 2026-11-17)
+    .filter((s) => can(w, "permits") || (j && jobAllowed(w, j.id)) || inMyAreas(w, s.area) || s.req_by_id === w.id).map((s) => shape(s, t, pm)); // (held to areas: the check-up, 2026-11-17)
   return { setups: rows, ask: can(w, "tcpask"), page: can(w, "permits") };
 }));
 

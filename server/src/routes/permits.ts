@@ -38,7 +38,9 @@ const who = (req: Request, edit = false): Who => {
   if (!can(w, "permits", edit ? "edit" : "view")) throw new HttpError(403, deniedMessage("permits", edit ? "edit" : "view"));
   return w;
 };
-/** The areas a login may see (null: every area). */
+/** The areas a login may CHANGE (null: every area). Seeing is every area of the company (the owner, 2026-11-18: "anyone with view and change
+    access on the permits page to be able to see everything on the permits and traffic control"; their own company, changes still held to
+    their areas). The expedite badge and Needs your attention stay on their own areas. */
 const areasOf = (w: Who) => (unlimited(w) ? null : lineupAreas(w));
 
 /* ---- attachments: PDFs and pictures on a permit, sent with a permit request or added here (docFiles.ts: GET /files/:id, POST /:id/files,
@@ -50,7 +52,7 @@ function permitWho(req: Request, edit = false, pid?: number, act?: "upload" | "r
   if (pid != null && !p) throw new DocError(404, "That permit is no longer here");
   const inAreas = unlimited(w) || (!!p && lineupAreas(w).has(String(p.area).toUpperCase())), lv = edit ? "edit" : "view";
   if (act === "remove") { if (can(w, "permits", "edit") && inAreas) return w; throw new DocError(403, "Only someone who can change this permit on the Permits page can remove an attachment"); }
-  if ((can(w, "permits", lv) && inAreas) || (can(w, "requests", lv) && (inAreas || (!!p && p.rb === w.id)))) return w;
+  if ((can(w, "permits", lv) && (inAreas || !edit)) || (can(w, "requests", lv) && (inAreas || (!!p && p.rb === w.id)))) return w; // (seeing: every area, 2026-11-18)
   throw new DocError(403, "You can't see this permit's attachments");
 }
 const permitDocsOf = addDocRoutes(permitsRouter, { table: "permit_files", fk: "permit_id", parent: "permits", folder: "permit-files", who: permitWho });
@@ -126,24 +128,24 @@ const slim = (r: Row) => Object.fromEntries(Object.entries(r).filter(([k, v]) =>
 
 permitsRouter.get("/", handle((req) => {
   const w = who(req), A = areasOf(w), seen = can(w, "lineup") ? lineupSeen() : new Map() as ReturnType<typeof lineupSeen>, nf = permitFileCounts(); // "on the lineup" is Lineup's
-  const rows = all().filter((r) => !A || A.has(String(r.area).toUpperCase())).map((r) => { const s = seen.get(r.key); return { ...slim(r), ...(s ? { seen: s } : {}), ...(nf.get(r.id) ? { nfiles: nf.get(r.id) } : {}) }; });
+  const rows = all().map((r) => { const s = seen.get(r.key); return { ...slim(r), ...(s ? { seen: s } : {}), ...(nf.get(r.id) ? { nfiles: nf.get(r.id) } : {}) }; });
   const fcc = db.prepare("SELECT name, phone, email, office FROM fcc_contacts ORDER BY name").all();
   const areas = [...new Set([...(db.prepare("SELECT DISTINCT area FROM permits WHERE in_co(subsidiary_id) AND area <> ''").all() as unknown as { area: string }[]).map((x) => x.area),
     ...(db.prepare("SELECT DISTINCT area FROM lineup_sections WHERE area <> '' AND date >= date('now', '-60 day')").all() as unknown as { area: string }[]).map((x) => x.area.toUpperCase())])].sort();
-  return { permits: rows, fcc, areas: A ? [...A].sort() : areas, mine: A ? [...A].sort() : null, edit: can(w, "permits", "edit") };
+  return { permits: rows, fcc, areas, mine: A ? [...A].sort() : null, edit: can(w, "permits", "edit") }; // mine: the areas they can change (null: every one)
 }));
 
 /** The Permits map: a map point for each permit this login can see (the page filters them), and a pass for the map pictures. */
 permitsRouter.get("/map", handle((req) => {
-  const w = who(req), A = areasOf(w);
+  const w = who(req);
   if (!mapsOn()) return { on: false };
-  const rows = (db.prepare(`SELECT id, key, city, area, ${DATED} FROM permits WHERE in_co(subsidiary_id)`).all() as unknown as { id: number; key: string; city: string; area: string; status: string; done_at: string | null; req_date: string; updated_at: string }[]).filter((r) => !A || A.has(String(r.area).toUpperCase()));
+  const rows = (db.prepare(`SELECT id, key, city, area, ${DATED} FROM permits WHERE in_co(subsidiary_id)`).all() as unknown as { id: number; key: string; city: string; area: string; status: string; done_at: string | null; req_date: string; updated_at: string }[]);
   const p = permitPoints(rows);
   if (p.waiting.length) void geocodePermits(); // new addresses: look them up now rather than at the next round
   /* ?open=1 (Home's map tile; the owner, 2026-11-13: faster Home): the open permits with what their dot needs, so Home doesn't download the
      whole permit list (~0.9 MB) for it. [id, address, city, area, rush, step] (the step from the rulebook) */
   const open = req.query.open === "1" ? (db.prepare("SELECT * FROM permits WHERE in_co(subsidiary_id) AND status = 'open'").all() as Record<string, any>[])
-    .filter((r) => !A || A.has(String(r.area).toUpperCase())).map((r) => [r.id, r.address || "", r.city || "", r.area || "", r.rush ? 1 : 0, RULES.permitStage({ ...r, status: "open" })]) : undefined;
+    .map((r) => [r.id, r.address || "", r.city || "", r.area || "", r.rush ? 1 : 0, RULES.permitStage({ ...r, status: "open" })]) : undefined;
   return { on: true, pass: tilePass(w.id), ...p, ...(open ? { open } : {}) };
 }));
 
@@ -264,7 +266,7 @@ const HEADS: [string, string][] = [["area", "Area"], ["list", "List"], ["kind", 
   ["status_note", "Where it stands"], ["tag", "Office"], ["notes", "Notes"], ["leak_no", "Leak #"], ["need_by", "Needed by"], ["req_by", "Requested by"], ["req_at", "Requested"], ["status", "Status"], ["updated_by", "Updated by"], ["updated_at", "Updated"]];
 permitsRouter.get("/export", (req, res) => {
   try {
-    const w = who(req), A = areasOf(w), rows = all().filter((r) => !A || A.has(String(r.area).toUpperCase()));
+    who(req); const rows = all();
     const md = (s: string) => (isIso(s) ? `${+s.slice(5, 7)}/${+s.slice(8)}/${s.slice(0, 4)}` : s);
     const aoa = [HEADS.map((h) => h[1]), ...rows.map((r) => HEADS.map(([k]) => (FLAGS.includes(k as any) ? (r[k] ? "Yes" : "") : (DATES.includes(k as any) ? md(String(r[k] ?? "")) : r[k] ?? ""))))];
     const wb = XLSX.utils.book_new(), ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = HEADS.map(([k]) => ({ wch: k === "address" ? 34 : k === "notes" || k === "action" || k === "status_note" ? 30 : 13 }));
@@ -520,12 +522,12 @@ permitsRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), 
 const CMP: [string, string][] = [["status", "Status"], ["permit_no", "Permit #"], ["submitted", "Submitted"], ["issued", "Issued"], ["issued_date", "Issued on"], ["expires", "Expires"],
   ["no_permit", "Locates only"], ["locate_no", "Locate #"], ["locate_date", "Locate date"], ["cut_sheet", "Cut sheet"], ["cut_sheet_date", "Cut sheet date"], ["job_no", "Job #"], ["fcc", "FCC"], ["area", "Area"], ["kind", "Kind"]];
 permitsRouter.post("/compare", express.raw({ type: () => true, limit: "30mb" }), handle((req) => {
-  const w = who(req), A = areasOf(w);
+  who(req); // (every area of the company, the owner 2026-11-18)
   let wb: XLSX.WorkBook; try { wb = XLSX.read(req.body as Buffer, { type: "buffer", cellDates: true }); } catch { throw new HttpError(400, "That file could not be read as Excel"); }
   const { raws, fccInfo } = readWorkbook(wb);
   if (!raws.length) throw new HttpError(400, "No tabs with an Address column in that file: is it the permit workbook?");
   const fcc = fccNames(raws, fccInfo), seen = lineupSeen(), cityArea = lineupCityAreas(), existing = all(), jobs = cluster(raws, existing);
-  const mine = (area: unknown) => !A || A.has(String(area || "").toUpperCase());
+  const mine = (_area: unknown) => true; // (was: only their areas)
   const show = (k: string, v: unknown) => (FLAGS.includes(k as any) ? (Number(v) ? "Yes" : "No") : k === "status" ? ({ open: "Open", done: "Done", cancelled: "Cancelled" } as Record<string, string>)[String(v)] ?? String(v ?? "") : String(v ?? ""));
   const same = (k: string, a: unknown, b: unknown) => k === "permit_no" ? permitKey(String(a || "")) === permitKey(String(b || "")) : String(a ?? "").trim().toLowerCase() === String(b ?? "").trim().toLowerCase();
   const job = (o: Record<string, any>) => ({ address: o.address, city: o.city, area: o.area, permit_no: o.permit_no, job_no: o.job_no, status: show("status", o.status) });
@@ -541,22 +543,21 @@ permitsRouter.post("/compare", express.raw({ type: () => true, limit: "30mb" }),
     } else if (mine(m.area)) newer.push({ ...job(m), tabs: [...new Set(c.rows.map((r) => r.tab))].join(", "), req_date: m.req_date });
   }
   const missing = existing.filter((r) => r.status === "open" && !matched.has(r.id) && mine(r.area)).map((r) => ({ id: r.id, ...job(r as Record<string, any>), req_date: r.req_date }));
-  return { rows: raws.length, jobs: jobs.length, mineOnly: !!A, areas: A ? [...A].sort() : [], differ, newer, missing };
+  return { rows: raws.length, jobs: jobs.length, mineOnly: false, areas: [], differ, newer, missing };
 }));
 
 /** The search bar: permits by address, city, permit #, locate #, job # or FCC, fuzzy (only the areas this login sees). */
 permitsRouter.get("/search", handle((req) => {
-  const w = who(req), A = areasOf(w), q = String(req.query.q ?? "").trim(); if (q.length < 2) return [];
+  who(req); const q = String(req.query.q ?? "").trim(); if (q.length < 2) return [];
   return (db.prepare("SELECT id, area, address, city, permit_no, locate_no, job_no, fcc, status, submitted, issued, no_permit, rush FROM permits WHERE in_co(subsidiary_id)").all() as unknown as Record<string, any>[])
-    .filter((r) => !A || A.has(String(r.area).toUpperCase()))
     .map((r) => ({ r, s: Math.max(fuzzy(q, r.address, r.city), fuzzy(q, r.permit_no), fuzzy(q, r.locate_no), fuzzy(q, r.job_no), fuzzy(q, r.fcc) * 0.8) + (r.status === "open" ? 2 : 0) }))
     .filter((x) => x.s >= 45).sort((a, b) => b.s - a.s).slice(0, 8).map((x) => ({ ...x.r, score: x.s }));
 }));
 
 /** The Permits home screen: counts by stage, and the jobs that need something done (expedite, new requests, old locate tickets,
  *  permits about to expire, the ones assigned to you), in the areas this login sees. */
-export function permitSummary(w: Who) {
-  const A = areasOf(w), today = centralToday();
+export function permitSummary(w: Who, own = false) {
+  const E = areasOf(w), A = own ? E : null, today = centralToday(); // own: just their areas (Needs your attention); the Permits home: every area (2026-11-18); new requests: the ones they can mark seen (E)
   const add = (iso: string, n: number) => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
   const open = (db.prepare("SELECT id, area, list, kind, address, city, fcc, permit_no, submitted, issued, no_permit, locate_no, locate_date, expires, rush, reviewed, assignee, contact, action, req_date, req_by, req_at, need_by FROM permits WHERE in_co(subsidiary_id) AND status = 'open'").all() as unknown as Record<string, any>[])
     .filter((p) => !A || A.has(String(p.area).toUpperCase()));
@@ -568,7 +569,7 @@ export function permitSummary(w: Who) {
   return {
     open: open.length, stages, done7, today,
     rush: pick((p) => !!p.rush, (a, b) => String(a.req_date).localeCompare(String(b.req_date)), 6),
-    newReq: can(w, "permits", "edit") ? pick((p) => !p.reviewed, (a, b) => String(a.req_at || "").localeCompare(String(b.req_at || ""))) : { count: 0, list: [] },
+    newReq: can(w, "permits", "edit") ? pick((p) => !p.reviewed && (!E || E.has(String(p.area).toUpperCase())), (a, b) => String(a.req_at || "").localeCompare(String(b.req_at || ""))) : { count: 0, list: [] },
     staleLocates: pick((p) => stage(p) === "ready" && RULES.permitLocateOld({ ...p, status: "open" }, today), (a, b) => String(a.locate_date).localeCompare(String(b.locate_date)), 8),
     expiring: pick((p) => RULES.permitExpiring({ ...p, status: "open" }, today), (a, b) => String(a.expires).localeCompare(String(b.expires)), 8),
     expSoon: open.filter((p) => !!p.expires && p.expires >= today && RULES.permitExpiring({ ...p, status: "open" }, today)).length, // not yet expired (Home's "Needs your attention")
@@ -582,7 +583,7 @@ permitsRouter.get("/summary", handle((req) => permitSummary(who(req))));
  *  asked for. Assigned to / Superintendent are typed names ("Jared", "Tapia", "Ramon Carmona"), so their full name, first name or
  *  last name counts. Only the areas this login sees. */
 permitsRouter.get("/person/:id", handle((req) => {
-  const w = who(req), A = areasOf(w), uid = Number(req.params.id);
+  who(req); const uid = Number(req.params.id);
   const u = db.prepare("SELECT name FROM users WHERE id = ?").get(uid) as { name: string } | undefined; if (!u) throw new HttpError(404, "Not found");
   const norm = (s: unknown) => String(s ?? "").toLowerCase().replace(/[^a-z ]+/g, " ").replace(/\s+/g, " ").trim();
   const full = norm(u.name), toks = full.split(" ").filter((t) => t.length > 2), first = toks[0] ?? "", last = toks[toks.length - 1] ?? "";
@@ -596,8 +597,7 @@ permitsRouter.get("/person/:id", handle((req) => {
     if (x === full || (x.split(" ").length > 1 && x.split(" ")[0] === first && toks.includes(x.split(" ").pop()!))) return true;
     return (x === first || x === last) && shortOk(group, x); };
   const since = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
-  const rows = (db.prepare("SELECT id, area, kind, list, address, city, permit_no, submitted, issued, no_permit, locate_no, locate_date, expires, rush, status, assignee, contact, action, req_date, req_by_id, done_at FROM permits WHERE in_co(subsidiary_id) AND (status = 'open' OR done_at >= ?)").all(since) as unknown as Record<string, any>[])
-    .filter((p) => !A || A.has(String(p.area).toUpperCase()));
+  const rows = (db.prepare("SELECT id, area, kind, list, address, city, permit_no, submitted, issued, no_permit, locate_no, locate_date, expires, rush, status, assignee, contact, action, req_date, req_by_id, done_at FROM permits WHERE in_co(subsidiary_id) AND (status = 'open' OR done_at >= ?)").all(since) as unknown as Record<string, any>[]);
   const take = (f: (p: Record<string, any>) => boolean) => { const l = rows.filter(f).sort((a, b) => (a.status === "open" ? 0 : 1) - (b.status === "open" ? 0 : 1) || Number(b.rush) - Number(a.rush) || String(a.req_date).localeCompare(String(b.req_date))); return { count: l.filter((p) => p.status === "open").length, list: l.slice(0, 40) }; };
   return { first, assigned: take((p) => hit(p.assignee, office)), superintendent: take((p) => hit(p.contact, supers)), requested: take((p) => p.req_by_id === uid) };
 }));

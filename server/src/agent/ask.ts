@@ -3,8 +3,7 @@ import express, { Router, Request } from "express";
 import Anthropic from "@anthropic-ai/sdk";
 import { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
 import { db } from "../db";
-import { whoIs, can, unlimited, seesMoney, jobAllowed, allAreas, deniedMessage, Who } from "../access";
-import { lineupAreas } from "../routes/lineup";
+import { whoIs, can, unlimited, seesMoney, jobAllowed, deniedMessage, Who } from "../access";
 import { HttpError, mondayOf } from "../shared";
 
 /*
@@ -144,11 +143,11 @@ export function askLookups(w: Who, used: string[]) { // (exported for the tests)
       limit: { type: "integer", description: "Up to 100, default 40" } }, additionalProperties: false },
     run: (i: any) => {
       note("permits", i);
-      // a login held to areas: the permits in its areas (like its Permit Requests page)
-      const A = unlimited(w) || allAreas(w) ? null : lineupAreas(w), co = unlimited(w) ? null : w.company;
+      // every area of its company, like the Permits page (the owner, 2026-11-18: Permits access sees every permit); a company-held login: its own company
+      const co = unlimited(w) ? null : w.company;
       const today = tzDay(), in30 = tzDay(new Date(Date.now() + 30 * 864e5));
       const rows = (db.prepare(`SELECT id, area, address, city, job_no, permit_no, submitted, issued, no_permit, expires, locate_no, need_by, rush, status, req_by, req_date, subsidiary_id AS sid FROM permits ORDER BY id DESC`).all() as Record<string, any>[])
-        .filter((p) => (co == null || p.sid === co) && (!A || !A.size || A.has(String(p.area).toUpperCase()))
+        .filter((p) => (co == null || p.sid === co)
           && ((i.status || "open") === "all" || p.status === (i.status || "open")) && (!i.area || String(p.area).toUpperCase() === String(i.area).toUpperCase())
           && (!i.text || `${p.address} ${p.city} ${p.job_no} ${p.permit_no}`.toLowerCase().includes(String(i.text).toLowerCase())));
       const st = i.stage || "any", S: Record<string, (p: Record<string, any>) => boolean> = { any: () => true, not_submitted: (p) => RULES.permitStage(p) === "need", waiting_on_city: (p) => RULES.permitStage(p) === "city", needs_locates: (p) => RULES.permitStage(p) === "locates", ready_to_work: (p) => RULES.permitStage(p) === "ready", issued: (p) => !!p.issued, // steps: the rulebook (web/rules.js)

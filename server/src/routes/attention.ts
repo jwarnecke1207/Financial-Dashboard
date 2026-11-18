@@ -146,7 +146,7 @@ function itemsFor(w: Who): Item[] {
 
   // Permits: expedites, new requests to look at, permits about to expire, the ones assigned to you (their areas)
   if (can(w, "permits") || g("permits")) add(() => {
-    const p = permitSummary(w);
+    const p = permitSummary(w, true); // (their own areas, though the page shows every area)
     if (p.rush.count) out.push({ key: "rush", n: p.rush.count, go: "permits", tone: "bad", text: `${plural(p.rush.count, "permit")} marked Expedite.`, set: { pq: { view: "open", stage: "" } } });
     if (p.newReq.count) out.push({ key: "newreq", n: p.newReq.count, go: "permits", tone: "warn", text: `${plural(p.newReq.count, "new permit request")} to look over.` });
     if (p.expSoon) out.push({ key: "expiring", n: p.expSoon, go: "permits", tone: "warn", text: `${plural(p.expSoon, "permit")} expiring in the next 14 days.` });
