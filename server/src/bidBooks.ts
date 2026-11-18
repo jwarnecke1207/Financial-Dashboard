@@ -44,6 +44,10 @@ db.exec(`
   );
 `);
 
+// one target profit % for a whole list (the owner, 2026-11-18: "i want the target profit percentage to apply to the whole page ... the way that the
+// page on the fleet tab lets you input the gas price"); bid_projects.target_pct (one job at a time) is no longer used
+for (const c of ["target_pct REAL", "target_by TEXT", "target_at TEXT"]) { try { db.exec(`ALTER TABLE bid_books ADD COLUMN ${c}`); } catch { /* already there */ } }
+
 /** ATM4029, JBC-1161, 01-ATM-04029 -> "ATM-4029" (null when it isn't letters and a number) */
 export const jobKey = (v: unknown): string | null => {
   const m = String(v ?? "").trim().toUpperCase().match(/^(?:\d{2}-)?([A-Z]{2,5})[-\s]?0*(\d{1,7})$/);

@@ -217,8 +217,9 @@ the technical background for working on the code.
   `myBidJobIds`) + `routes/bidProjects.ts` (`/dash/bid-projects`). A bid list = one person's sheet; the Architect makes it and picks who sees it (logged with
   logAccess); only the Architect and the list's people see its bid jobs, whatever their job codes (other full-access logins don't). Filled by uploading
   that person's Bid Projects workbook (preview, then load; rows awarded to Bobcat with a number in Bid Price; T&M left out; jobs no longer in the file
-  come off, kept) or by putting a won bid with a price (Bids page) on a list. Target profit % is set on the dashboard (Money; a load never touches it):
-  target cost = bid price x (1 - %), cost used = Job Costing's cost / target cost. projects.ts: a footage project on a bid job follows its list
+  come off, kept) or by putting a won bid with a price (Bids page) on a list. Target profit % is ONE per list (`bid_books.target_pct`, set at the
+  top of the list like Fleet's fuel price, Money; a load never touches it): target cost = bid price x (1 - %), cost used = Job Costing's cost / target
+  cost; revenue = Job Costing's revenue (+ invoices since), with bars on each line (revenue of bid, cost used, profit % with the target marked). projects.ts: a footage project on a bid job follows its list
   (`mayJob`); a NEW project only on a bid job; projects on other jobs are kept ("Not a bid job"). Access test: the "Bid jobs" block.
   Logins' "Given just to them" (owner 2026-11-18: "even for full access, gives me the option to give and take specific things"): `routes/gifts.ts`
   (`/dash/gifts/:uid`, the Architect only): bid lists, Legal, Invoices, RoboBid (while on) ticked person by person, Save/Cancel, "Make a bid list for them";
