@@ -158,6 +158,9 @@ the technical background for working on the code.
 - Photos and files on a record (owner, 2026-11-13): front end `docsBox(el, {base, id, canAdd, canRm})` (saved record) and `docsPend` + `docsSend`
   (a new one, sent after the save); server `addDocRoutes` + `GET base/:id/files`. Used by Permits (`permit_files`, also on a new permit) and
   Traffic Control setups (`tcp_files`, tcp.ts `tcpFileWho`: add = change on Permits or the ask tag, remove = change on Permits). Reuse it.
+  Videos and big files (owner, 2026-11-18): `GET base/files/:id/link` (same checks as opening it) gives `/file-stream/<folder>/<id>/<ticket>`
+  (docFiles.ts `fileStream`, 4 hours, that file + login, Range requests, `?dl=1` downloads); the page's `docLink`/`docSave`, and `fileViewer`'s
+  `link` option, play videos and download from it instead of pulling the whole file into the page. Used on Bids so far.
 - A page that takes uploads has ONE Upload button and the drop box (`pageDrop(root, { input, text })`, the Bore Logs box: drag files
   anywhere on the page, click to pick); the server tells file kinds apart (e.g. TCP tracker vs the open-jobs report), not extra buttons.
 - Uploads: any `input[type=file]` is also a drop target (one shared handler in index.html; the card/drawer around it lights up).

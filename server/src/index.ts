@@ -49,6 +49,7 @@ import { invoicesRouter } from "./routes/invoices";
 import { leaksRouter } from "./routes/leaks";
 import { oqRouter } from "./routes/oq";
 import { modelsRouter, modelView } from "./routes/models";
+import { fileStream } from "./docFiles";
 import { legalRouter } from "./routes/legal";
 import { mapsRouter, startGeocoder } from "./maps";
 import { drawMajorAsBuilt, addMajorConstructionOrder, fileMajorDocs } from "./asbuiltMajor";
@@ -144,6 +145,7 @@ app.use("/dash/bore-logs", requireAuth, boreLogsRouter); // the drilling team's 
 app.use("/dash/leaks", requireAuth, leaksRouter); // Atmos leak sheets to jobs (office)
 app.use("/dash/pin", requireAuth, pinsRouter); // page PINs: choose, type, the Architect resets (routes/pins.ts)
 app.use("/dash/legal", requireAuth, needPin("legal"), legalRouter); // Legal: injury rates (OSHA 300) and corrective actions (the Architect and the logins given it: access.ts canLegal)
+app.get("/file-stream/:folder/:fid(\\d+)/:t", fileStream); // a record's file (a video) in pieces, by a 4-hour link for that file (docFiles.ts; the owner, 2026-11-18)
 app.get("/model-view/:id/:t", modelView); // a model's own page in its sandboxed frame, by a 30-minute ticket (models.ts; the check-up, 2026-11-17)
 app.use("/dash/models", requireAuth, modelsRouter); // 3D job models (the Architect and the logins in meta model_users)
 app.use("/dash/oq", requireAuth, oqRouter); // the OQ tracker (admins only for now)

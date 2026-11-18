@@ -413,6 +413,28 @@ const fail = (s: string) => { fails.push(s); };
     if (!want.length || !want.every((h) => scriptSrc.includes(h))) fail(`The page's own inline script isn't allowed by the policy (it wouldn't run): ${scriptSrc.slice(0, 160)}`);
     const v = await fetch(BASE + `/model-view/${ids.model}/not-a-ticket`); if (v.status < 400 || /CANARY-MODEL/.test(await v.text())) fail(`A 3D model's page opened without a ticket (${v.status})`);
     const other = await fetch(BASE + `/model-view/${ids.model}/${(await import("../src/auth")).signTicket(`model:${ids.model}`, ids.admin2, 5).token}`); if (other.status < 400) fail(`A 3D model's page opened for a login not given RoboBid (${other.status})`); }
+  // a record's file played from the server in pieces (docFiles.ts, the owner 2026-11-18: videos on Bids): the link needs the same sign-in, PIN
+  // and access as opening the file, works only for that file and login, plays a piece at a time (Range) and stops for a turned-off login
+  { const nb = await ask("POST", "/dash/bids", "admin2", "", { name: "Stream test bid" }); const bid = (() => { try { return Number(JSON.parse(nb.text).id); } catch { return 0; } })();
+    const body = Buffer.from("CANARY-STREAM 0123456789 a test video's bytes"), up = await fetch(BASE + `/dash/bids/${bid}/files?name=site.mp4`, { method: "POST", headers: { Authorization: "Bearer " + tok("admin2"), "X-Bobcat-Pin": PASS.admin2, "Content-Type": "application/octet-stream" }, body: new Uint8Array(body) });
+    const fid = Number(((await up.json().catch(() => ({}))) as { id?: number }).id || 0);
+    if (!bid || !fid) fail(`Couldn't put a test file on a bid (${nb.status}/${up.status}): the file link checks prove nothing`);
+    else {
+      const ln = await ask("GET", `/dash/bids/files/${fid}/link`, "estimator"); const url = (() => { try { return String(JSON.parse(ln.text).url || ""); } catch { return ""; } })();
+      if (ln.status !== 200 || !url.startsWith("/file-stream/")) fail(`An estimator couldn't get a Bids file's link (${ln.status})`);
+      else {
+        const all = await fetch(BASE + url); if (all.status !== 200 || !(await all.text()).includes("CANARY-STREAM")) fail(`A Bids file's link didn't give the file (${all.status})`);
+        const part = await fetch(BASE + url, { headers: { Range: "bytes=0-5" } }); const pt = await part.text();
+        if (part.status !== 206 || pt !== "CANARY" || part.headers.get("content-range") !== `bytes 0-5/${body.length}`) fail(`A file's link doesn't play in pieces (${part.status} ${part.headers.get("content-range")} "${pt}")`);
+        const dl = await fetch(BASE + url + "?dl=1"); if (!/^attachment/.test(dl.headers.get("content-disposition") || "")) fail("A file's link with ?dl=1 doesn't download");
+        const t = url.split("/").pop(); const wrong = await fetch(BASE + `/file-stream/bid-files/${fid + 1000}/${t}`); if (wrong.status !== 401) fail(`A file's link opened a different file (${wrong.status})`);
+      }
+      const noPin = await ask("GET", `/dash/bids/files/${fid}/link`, "estimator", "", undefined, { "X-Bobcat-Pin": "" }); if (noPin.status !== 423) fail(`A Bids file's link was given without the PIN (${noPin.status})`);
+      const noBids = await ask("GET", `/dash/bids/files/${fid}/link`, "permits"); if (noBids.status < 400 || /file-stream/.test(noBids.text)) fail(`A login without Bids got a Bids file's link (${noBids.status})`);
+      const bad = await fetch(BASE + `/file-stream/bid-files/${fid}/not-a-ticket`); if (bad.status !== 401 || /CANARY-STREAM/.test(await bad.text())) fail(`A file opened without a good link (${bad.status})`);
+      const offT = (await import("../src/auth")).signTicket(`doc:bid-files:${fid}`, ids.off, 5).token, off = await fetch(BASE + `/file-stream/bid-files/${fid}/${offT}`);
+      if (off.status !== 401 || /CANARY-STREAM/.test(await off.text())) fail(`A turned-off login's file link still worked (${off.status})`);
+    } }
   // Projects (Pipeline, 2026-11-17): a superintendent sets up their areas' projects, a foreman enters footage on them inside the time window,
   // change orders and step dollars stay with Money
   { const a = await ask("GET", "/dash/projects", "superA", "Alpha Co"); if (a.status !== 200 || !/91-A01-00001/.test(a.text)) fail(`An A01 superintendent can't see the A01 project (${a.status}): the Projects checks prove nothing`); }

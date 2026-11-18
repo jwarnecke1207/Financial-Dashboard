@@ -36,8 +36,8 @@ export function signTicket(purpose: string, userId: number, minutes = 2): { toke
   const id = crypto.randomUUID();
   return { token: jwt.sign({ p: purpose, uid: userId, jti: id }, JWT_SECRET, { expiresIn: minutes * 60 }), id };
 }
-export function readTicket(token: string, purpose: string): { uid: number; id: string } | null {
-  try { const t = jwt.verify(token, JWT_SECRET) as { p?: string; uid?: number; jti?: string }; return t.p === purpose && t.uid && t.jti ? { uid: t.uid, id: t.jti } : null; } catch { return null; }
+export function readTicket(token: string, purpose: string): { uid: number; id: string; iat: number } | null {
+  try { const t = jwt.verify(token, JWT_SECRET) as { p?: string; uid?: number; jti?: string; iat?: number }; return t.p === purpose && t.uid && t.jti ? { uid: t.uid, id: t.jti, iat: Number(t.iat) || 0 } : null; } catch { return null; }
 }
 
 /* Page PINs (the owner, 2026-11-16: "PIN numbers tied to logins for certain pages ... everytime he goes to that page, he should have to type
