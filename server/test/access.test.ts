@@ -417,6 +417,21 @@ const fail = (s: string) => { fails.push(s); };
     { const a = await ask("POST", "/dash/safety/docs?name=x.pdf", "superA", "Alpha Co"); if (a.status !== 403) fail(`A superintendent added a safety document (${a.status}); only full access does`); }
     // the forms are filled in by hand now (the owner, 2026-11-19): no new form is saved on the dashboard; anyone signed in downloads a blank one
     await mustRefuse("Filling in a new safety form (blank PDFs only now)", "POST", "/dash/safety", "admin2", "", { form: "damage", data: {}, submit: true });
+    // Daily Safety Audits (the owner, 2026-11-19: "the safety guys ... edit their own entries"): the one who entered an audit changes it and its
+    // files; another safety login doesn't; voiding and deleting stay full access; every change keeps the audit from before (audit_edits)
+    { const { db } = await import("../src/db"), auPages = JSON.stringify({ pages: { audits: "edit", overview: "view" }, limit: "none" });
+      for (const k of ["auditA", "auditB"]) ids[k] = INS("users", { name: k, username: k, password_hash: "not-a-password", role: "employee", active: 1, mfa_on: 1, access: auPages });
+      const body = { audit_date: today, job_no: "01-AUD-00001", location: "Audit test", items: {} };
+      const made = await ask("POST", "/dash/audits", "auditA", "", body); let aid = 0; try { aid = Number(JSON.parse(made.text).id); } catch { /* below */ }
+      if (!aid) fail(`A safety login couldn't enter an audit (${made.status}): ${made.text.slice(0, 120)}`);
+      else {
+        { const a = await ask("PUT", `/dash/audits/${aid}`, "auditA", "", { ...body, location: "Changed by its maker" }); if (a.status !== 200) fail(`The one who entered an audit couldn't change it (${a.status}): ${a.text.slice(0, 120)}`); }
+        await mustRefuse("Another safety login changing someone else's audit", "PUT", `/dash/audits/${aid}`, "auditB", "", { ...body, location: "Changed by someone else" });
+        await mustRefuse("The one who entered an audit voiding it (full access only)", "POST", `/dash/audits/${aid}/status`, "auditA", "", { status: "void" });
+        await mustRefuse("The one who entered an audit deleting it (full access only)", "DELETE", `/dash/audits/${aid}`, "auditA", "", undefined);
+        const ed = db.prepare("SELECT before FROM audit_edits WHERE audit_id = ?").all(aid) as { before: string }[];
+        if (ed.length !== 1 || !/Audit test/.test(ed[0].before)) fail(`An audit change didn't keep the audit from before (${ed.length} copies)`);
+      } }
     { const r = await fetch(`${BASE}/dash/safety/blank/damage`, { headers: { Authorization: "Bearer " + tok("emp") }, signal: AbortSignal.timeout(30000) }).catch(() => null);
       const b = r && r.ok ? Buffer.from(await r.arrayBuffer()) : null;
       if (!b || b.subarray(0, 5).toString() !== "%PDF-") fail(`An employee couldn't download a blank safety form (${r?.status})`); }

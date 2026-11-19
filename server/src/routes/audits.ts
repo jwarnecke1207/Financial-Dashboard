@@ -28,6 +28,14 @@ const who = (req: Request, edit = false): Who => {
   if (!can(w, "audits", edit ? "edit" : "view")) throw new HttpError(403, deniedMessage("audits", edit ? "edit" : "view"));
   return w;
 };
+/* Their own audits (the owner, 2026-11-19: "on the daily safety audits, i need the safety guys to be able to edit their own entries"): the login
+   that entered an audit (created_by_id), with Change on Audits, can change it, add photos and files, and take its files off, any time; voiding,
+   bringing back and deleting stay full access. Every change keeps the audit as it was before in audit_edits, to put back if needed. */
+db.exec(`CREATE TABLE IF NOT EXISTS audit_edits (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, audit_id INTEGER NOT NULL, at TEXT NOT NULL DEFAULT (datetime('now')), by_id INTEGER, by_name TEXT,
+  before TEXT NOT NULL                -- the whole audit row as it was (JSON)
+)`);
+const mineAudit = (w: Who, id: number) => !!db.prepare("SELECT 1 AS x FROM safety_audits WHERE id = ? AND created_by_id = ?").get(id, w.id);
 const str = (v: unknown, n = 200) => (v == null ? "" : String(v)).replace(/[ \t]+/g, " ").trim().slice(0, n);
 const int = (v: unknown) => { const n = parseInt(String(v ?? ""), 10); return Number.isFinite(n) && n >= 0 && n < 100000 ? n : null; };
 
@@ -121,8 +129,11 @@ auditsRouter.post("/", express.json({ limit: "1mb" }), handle((req) => {
   return { ok: true, id: Number(r.lastInsertRowid) };
 }));
 auditsRouter.put("/:id(\\d+)", express.json({ limit: "1mb" }), handle((req) => {
-  const w = who(req, true); if (!w.full) throw new HttpError(403, "This audit was submitted. Only an admin can change it.");
+  const w = who(req, true), id = Number(req.params.id);
+  if (!w.full && !mineAudit(w, id)) throw new HttpError(403, "Only the person who entered this audit, or an admin, can change it.");
   const { marked, ...o } = clean(req.body ?? {}) as ReturnType<typeof clean> & Record<string, unknown>;
+  const before = db.prepare("SELECT * FROM safety_audits WHERE id = ?").get(id); if (!before) throw new HttpError(404, "Audit not found");
+  db.prepare("INSERT INTO audit_edits (audit_id, by_id, by_name, before) VALUES (?, ?, ?, ?)").run(id, w.id, w.name, JSON.stringify(before));
   const was = db.prepare("SELECT form_rev FROM safety_audits WHERE id = ?").get(Number(req.params.id)) as { form_rev: string | null } | undefined;
   if (!marked && was && was.form_rev !== AUDIT_REV) for (const k of ["form_rev", "observed", "na", "deviations", "lc_unsat", "lc_status", "score"]) delete (o as Record<string, unknown>)[k]; // an older form: its own numbers stay
   const cols = Object.keys(o);
@@ -193,7 +204,7 @@ auditsRouter.post("/:id(\\d+)/files", (req, res) => {
     const w = who(req, true), id = Number(req.params.id);
     if (!db.prepare("SELECT 1 AS x FROM safety_audits WHERE id = ?").get(id)) throw new HttpError(404, "Audit not found");
     // a submitted audit: an admin, or for a day whoever submitted it (photos they forgot)
-    if (!w.full && !db.prepare("SELECT 1 AS x FROM safety_audits WHERE id = ? AND created_by_id = ? AND created_at > datetime('now', '-1 day')").get(id, w.id)) throw new HttpError(403, "This audit was submitted. Only an admin can add to it now.");
+    if (!w.full && !mineAudit(w, id)) throw new HttpError(403, "Only the person who entered this audit, or an admin, can add to it.");
     const name = String(req.query.name ?? "").replace(/[\\/\u0000-\u001f]/g, " ").trim().slice(0, 150);
     if (!name) throw new HttpError(400, "The file needs a name");
     if (Number(req.headers["content-length"] || 0) > MAX_BYTES) throw new HttpError(413, "That file is over 500 MB");
@@ -237,7 +248,7 @@ auditsRouter.get("/files/:id(\\d+)", (req, res) => {
 });
 auditsRouter.delete("/files/:id(\\d+)", handle((req) => {
   const w = who(req, true), f = fileRow(req.params.id);
-  if (!w.full) throw new HttpError(403, "Only an admin can remove a document from a submitted audit.");
+  if (!w.full && !mineAudit(w, f.audit_id)) throw new HttpError(403, "Only the person who entered this audit, or an admin, can take a document off it.");
   const from = path.join(FILE_ROOT, String(f.audit_id), f.stored), to = path.join(FILE_ROOT, "_removed");
   try { fs.mkdirSync(to, { recursive: true }); if (fs.existsSync(from)) fs.renameSync(from, path.join(to, `${f.audit_id}-${f.stored}`)); } catch { /* the row is hidden either way */ }
   db.prepare("UPDATE audit_files SET removed_at = datetime('now'), removed_by = ? WHERE id = ?").run(w.name, f.id);

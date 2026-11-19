@@ -312,6 +312,8 @@ the technical background for working on the code.
   `logged(kind, fn)` wraps the time/jobs/team loaders, `logImport` on undo) + the older time_imports/team_imports rows; `GET /dash/import/log`.
   Page `importLog()` / `importLogDrawer()`: a card like Logins' Sign-in security (Loads / Failed tries / Undone tiles, last 30 days) + the log panel.
   A new kind of import on that page goes through `logged()`.
+- Daily Safety Audits (owner, 2026-11-19: "the safety guys to be able to edit their own entries"): audits.ts `mineAudit` (created_by_id) + Change on Audits
+  changes the audit, adds and takes off its files, any time; void/bring back/delete stay full access. Every change keeps the row before in `audit_edits`.
 - Invoice rates are per fiscal year (Oct 1 - Sep 30): `rates(date)` in invoices.ts; saving a new `fy` keeps the old set in meta `invoice_rates_years`.
 - Spreadsheet downloads: every CSV cell goes through `csvCell()` (index.html, next to `saveBlob`), which defuses cells starting with = + - @.
 - Background jobs (Document Inbox mail, phone notifications, payroll checker, geocoder) start only on the REAL server: `src/primary.ts`
