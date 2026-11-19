@@ -609,7 +609,15 @@ const fail = (s: string) => { fails.push(s); };
       { const s = await up("time"); if (s !== 200) fail(`Ticked Upload time files, a login still couldn't check a time file (${s})`); }
       if ((await up("jobs")) !== 403) fail("Upload time files let a login held to one company load a jobs file");
       { const a = await ask("GET", "/dash/me", "betaOnly", "Beta Co"); if (!/"timeUpload":true/.test(a.text)) fail("The page isn't told a login has Upload time files (so Import wouldn't show)"); }
+      // the Import log (owner 2026-11-19): a failed check is logged; a login given only Upload time files sees only the time files' lines
+      { const bad = await fetch(`${BASE}/dash/import/time?dry=1`, { method: "POST", headers: { Authorization: "Bearer " + tok("betaOnly"), "Content-Type": "application/octet-stream", "X-File-Name": "CANARY-ILOG.csv" }, body: "nothing,useful\n1,2\n", signal: AbortSignal.timeout(30000) }).then((r) => r.status).catch(() => 0);
+        if (bad < 400 || bad >= 500) fail(`A time file without its columns wasn't refused (${bad})`);
+        const lg = await ask("GET", "/dash/import/log", "betaOnly", "Beta Co"); let L: { kinds: string[]; rows: { ok: number; file: string; kind: string }[] } = { kinds: [], rows: [] }; try { L = JSON.parse(lg.text); } catch { /* below */ }
+        if (lg.status !== 200 || !L.rows.some((r) => !r.ok && r.file === "CANARY-ILOG.csv")) fail(`The failed time file check isn't on the Import log (${lg.status}): ${lg.text.slice(0, 160)}`);
+        if (L.kinds.join() !== "time" || L.rows.some((r) => r.kind !== "time")) fail("A login given only Upload time files sees jobs or team member loads on the Import log");
+        const full = await ask("GET", "/dash/import/log", "owner", ""); if (!/"kinds":\["time","jobs","team"\]/.test(full.text)) fail("Full access doesn't see every kind on the Import log"); }
       await ask("PUT", `/dash/gifts/${ids.betaOnly}`, "owner", "", { on: { timeup: false } });
+      await mustRefuse("Upload time files taken away, reading the Import log", "GET", "/dash/import/log", "betaOnly", "Beta Co", undefined);
       if ((await up("time")) !== 403) fail("Upload time files taken away on Logins, the login could still check a time file"); }
     // won bids are company by company (the owner, 2026-11-18: "The poly bids should not carry over to the pipeline page"): a Beta job's won bid
     // shows inside Beta Co, not inside Alpha Co

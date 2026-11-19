@@ -45,6 +45,50 @@ function needTimeUp(req: Request) {
   return canTimeUpload(w.id) ? w : needAdmin(req, "import", "edit");
 }
 
+/* Import log (the owner, 2026-11-19: "put a log of imports on the import page ... in the same way the failed sign on panel looks"): every load
+   (time, jobs, team members), every check or load that failed (the file couldn't be read, wrong columns...), and every undo, with who and when.
+   Checking a file that works changes nothing and isn't logged. Loads from before the log come from time_imports / team_imports. */
+db.exec(`CREATE TABLE IF NOT EXISTS import_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT (datetime('now')),
+  kind TEXT NOT NULL,                 -- time, jobs, team
+  act TEXT NOT NULL DEFAULT 'load',   -- load, check (a failed check), undo
+  ok INTEGER NOT NULL DEFAULT 1, by_id INTEGER, by_name TEXT, file TEXT, what TEXT NOT NULL DEFAULT '',
+  ref TEXT                            -- time:<time_imports.id> / team:<team_imports.id> for a load that can be undone
+)`);
+type Kind = "time" | "jobs" | "team";
+const fileOf = (req: Request) => { try { return decodeURIComponent(String(req.headers["x-file-name"] || "")).slice(0, 200); } catch { return ""; } };
+const num = (v: unknown) => (Array.isArray(v) ? v.length : Number(v) || 0);
+const plural = (n: number, one: string, many = one + "s") => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+/** what a load did, in words (also for the loads from before the log, from their saved summary) */
+function didText(kind: Kind, s: Record<string, unknown>) {
+  const emps = num(s.newEmployees ?? s.newEmployeesCreated), jobs = num(s.newJobs ?? s.newJobsCreated);
+  const parts = kind === "time"
+    ? [num(s.added) && plural(num(s.added), "time entry", "time entries") + " added", num(s.replaced) && `${num(s.replaced).toLocaleString()} replaced`, num(s.moved) && `${num(s.moved)} moved from a namesake`,
+       num(s.notesAdded) && plural(num(s.notesAdded), "job note") + " added", emps && plural(emps, "new employee"), jobs && plural(jobs, "new job")]
+    : kind === "jobs" ? [num(s.added) && plural(num(s.added), "job") + " added", num(s.updated) && plural(num(s.updated), "job") + " updated", num(s.datesFilled) && plural(num(s.datesFilled), "Created date") + " filled in"]
+    : [num(s.updated) && plural(num(s.updated), "person", "people") + " updated", num(s.added) && plural(num(s.added), "person", "people") + " added", num(s.turnedOff) && plural(num(s.turnedOff), "person", "people") + " turned off"];
+  return parts.filter(Boolean).join(", ") || "Nothing new (everything in the file was already in the app)";
+}
+const lastRef = (kind: Kind) => kind === "jobs" ? 0 : Number((db.prepare(`SELECT MAX(id) AS m FROM ${kind === "time" ? "time_imports" : "team_imports"}`).get() as { m: number | null }).m ?? 0);
+export function logImport(req: Request, kind: Kind, act: "load" | "check" | "undo", ok: boolean, what: string, ref: string | null = null) {
+  try { db.prepare("INSERT INTO import_log (kind, act, ok, by_id, by_name, file, what, ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(kind, act, ok ? 1 : 0, req.user!.id, req.user!.name ?? "", act === "undo" ? "" : fileOf(req), what.slice(0, 500), ref); }
+  catch (e) { console.error("import log", e); }
+}
+/** a loader with its log line: a load that worked, or a check/load that failed (not a refusal: that login can't import at all) */
+function logged(kind: Kind, fn: (req: Request) => any) {
+  return (req: Request) => {
+    const dry = req.query.dry === "1", before = lastRef(kind);
+    let out: any;
+    try { out = fn(req); } catch (e) {
+      const st = e instanceof HttpError ? e.status : 500;
+      if (st !== 401 && st !== 403) logImport(req, kind, dry ? "check" : "load", false, e instanceof HttpError ? e.message : "Server error");
+      throw e;
+    }
+    if (!dry) { const after = lastRef(kind); logImport(req, kind, "load", true, didText(kind, out ?? {}), after > before ? `${kind}:${after}` : null); }
+    return out;
+  };
+}
+
 const pad = (n: number) => String(n).padStart(2, "0");
 const text = (v: unknown) => (v == null ? "" : String(v).trim());
 const hm = (m: number) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
@@ -87,7 +131,7 @@ importTimeRouter.get("/people", handle((req) => {
     FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL ORDER BY u.name`).all() as unknown as { id: number; name: string; ext: string; comp: string; term: number; last: string | null }[]);
 }));
 
-importTimeRouter.post("/time", express.raw({ type: () => true, limit: "40mb" }), handle((req) => {
+importTimeRouter.post("/time", express.raw({ type: () => true, limit: "40mb" }), handle(logged("time", (req) => {
   needTimeUp(req);
   const dry = req.query.dry === "1", addJobs = req.query.addJobs === "1", addEmps = req.query.addEmployees === "1";
   const buf = req.body as Buffer;
@@ -397,7 +441,7 @@ importTimeRouter.post("/time", express.raw({ type: () => true, limit: "40mb" }),
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { dry: false, ...summary, added, alreadyInApp: summary.alreadyInApp, newJobsCreated: newJobs, newEmployeesCreated: newEmps, notesAdded, backfilled, moved, replaced };
-}));
+})));
 
 /*
   Job import. Columns (any order, not case sensitive), using the same names as your Jobs-ALL file or the NetSuite report:
@@ -408,7 +452,7 @@ importTimeRouter.post("/time", express.raw({ type: () => true, limit: "40mb" }),
   ?dry=1 only reports. New jobs get a company from their number (03 E&I, 04 Crane, 05 US HydroX, 01 Poly in its areas else Pipeline).
   ?update=1 also refreshes description, contract, contact and AFE on jobs already in the app (only with values the file has).
 */
-importTimeRouter.post("/jobs", express.raw({ type: () => true, limit: "40mb" }), handle((req) => {
+importTimeRouter.post("/jobs", express.raw({ type: () => true, limit: "40mb" }), handle(logged("jobs", (req) => {
   needAdmin(req, "import", "edit");
   const dry = req.query.dry === "1", update = req.query.update === "1";
   const buf = req.body as Buffer;
@@ -485,7 +529,7 @@ importTimeRouter.post("/jobs", express.raw({ type: () => true, limit: "40mb" }),
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { dry: false, update, ...summary, added, updated, datesFilled };
-}));
+})));
 
 
 /*
@@ -520,7 +564,7 @@ function readSheet(buf: unknown) {
   } catch { throw new HttpError(400, "That file could not be read. Use .xlsx or .csv."); }
 }
 
-importTimeRouter.post("/team", express.raw({ type: () => true, limit: "40mb" }), handle((req) => {
+importTimeRouter.post("/team", express.raw({ type: () => true, limit: "40mb" }), handle(logged("team", (req) => {
   const w = needAdmin(req, "import", "edit");
   const dry = req.query.dry === "1", addNew = req.query.addNew === "1", updateNames = req.query.names !== "0", pmAdmin = req.query.pmAdmin === "1", turnOffMissing = req.query.turnOffMissing === "1";
   if (pmAdmin && !w.full) throw new HttpError(403, "Only a full-access login can give project managers full access");
@@ -695,7 +739,7 @@ importTimeRouter.post("/team", express.raw({ type: () => true, limit: "40mb" }),
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   return { dry: false, addNew, ...summary, updated, added, turnedOff };
-}));
+})));
 
 /** The updates made from a file, newest first; the newest one not yet reverted can be reverted. */
 importTimeRouter.get("/team-history", handle((req) => {
@@ -733,6 +777,7 @@ importTimeRouter.post("/team-revert/:id", handle((req) => {
     db.prepare("UPDATE team_imports SET reverted_at = datetime('now'), reverted_by = ? WHERE id = ?").run(req.user!.name, id);
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
+  logImport(req, "team", "undo", true, `Undid the team members load ${id}: ${plural(restored, "person", "people")} back as they were${on ? `, ${on} turned back on` : ""}${off ? `, ${off} added people turned off` : ""}`, `team:${id}`);
   return { ok: true, restored, turnedBackOn: on, addedTurnedOff: off };
 }));
 
@@ -746,6 +791,28 @@ importTimeRouter.get("/time-history", handle((req) => {
   const list = rows.map((r) => ({ ...r, summary: JSON.parse(r.summary), canRevert: r.id === next && (up || (unlimited(w) && can(w, "import", "edit"))) }));
   const meta = db.prepare("SELECT value FROM meta WHERE key = 'last_time_import'").get() as { value: string } | undefined;
   return { list, older: !list.length && meta ? JSON.parse(meta.value) : null };
+}));
+
+/** The import log: full reach + Import sees every kind; a login given only Upload time files sees the time files. Newest 500. */
+importTimeRouter.get("/log", handle((req) => {
+  const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
+  const all = unlimited(w) && can(w, "import"), up = canTimeUpload(w.id);
+  if (!all && !up) throw new HttpError(403, deniedMessage("import", "view"));
+  const kinds: Kind[] = all ? ["time", "jobs", "team"] : ["time"];
+  type Row = { id: string; at: string; kind: Kind; act: string; ok: number; by: string; file: string; what: string; ref: string | null; undoneAt?: string | null; undoneBy?: string | null };
+  const rows = (db.prepare(`SELECT id, at, kind, act, ok, by_name AS by, file, what, ref FROM import_log WHERE kind IN (${kinds.map(() => "?").join(",")}) ORDER BY id DESC LIMIT 500`).all(...kinds) as unknown as Row[])
+    .map((r) => ({ ...r, id: "l" + r.id, file: r.file || "", by: r.by || "" }));
+  for (const k of kinds.filter((x): x is "time" | "team" => x !== "jobs")) {
+    const t = k === "time" ? "time_imports" : "team_imports";
+    for (const r of db.prepare(`SELECT id, at, by, file, summary, reverted_at, reverted_by FROM ${t} ORDER BY id DESC LIMIT 300`).all() as { id: number; at: string; by: string | null; file: string | null; summary: string; reverted_at: string | null; reverted_by: string | null }[]) {
+      const ref = `${k}:${r.id}`, hit = rows.find((x) => x.ref === ref && x.act === "load");
+      if (hit) { hit.undoneAt = r.reverted_at; hit.undoneBy = r.reverted_by; continue; }
+      let s: Record<string, unknown> = {}; try { s = JSON.parse(r.summary); } catch { /* blank */ }
+      rows.push({ id: k + r.id, at: r.at, kind: k, act: "load", ok: 1, by: r.by || "", file: r.file || "", what: didText(k, s), ref, undoneAt: r.reverted_at, undoneBy: r.reverted_by });
+    }
+  }
+  rows.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  return { kinds, rows: rows.slice(0, 500) };
 }));
 
 /** Revert the last time import: the entries it added are deleted (a copy of each is kept, like any delete), the entries it replaced come
@@ -787,6 +854,7 @@ importTimeRouter.post("/time-revert/:id", handle((req) => {
     db.prepare("UPDATE time_imports SET reverted_at = datetime('now'), reverted_by = ? WHERE id = ?").run(w.name, id);
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
+  logImport(req, "time", "undo", true, `Undid the time load ${id}: ${plural(deleted, "time entry", "time entries")} taken out${movedBack ? `, ${movedBack} moved back` : ""}${putBack ? `, ${putBack} replaced entries put back` : ""}${notes ? `, ${plural(notes, "job note")} removed` : ""}`, `time:${id}`);
   return { ok: true, deleted, movedBack, notes, turnedOff: off, putBack, already, notBack };
 }));
 

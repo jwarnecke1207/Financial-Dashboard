@@ -302,6 +302,10 @@ the technical background for working on the code.
   listens for connection errors and stars an email it can't read instead of stopping (agent/mail.ts).
 - Safety workbook (Legal's loader, check-up 2026-11-17): read by heading, not position. `layout()` in legal.ts remembers each tab's headings at
   the columns read the first time (meta `legal_wb_heads`), follows a heading that moved (said in the preview) and refuses a tab whose heading is gone.
+- Import log (owner, 2026-11-19: "in the same way the failed sign on panel looks"): importTime.ts `import_log` (loads, failed checks/loads, undos;
+  `logged(kind, fn)` wraps the time/jobs/team loaders, `logImport` on undo) + the older time_imports/team_imports rows; `GET /dash/import/log`.
+  Page `importLog()` / `importLogDrawer()`: a card like Logins' Sign-in security (Loads / Failed tries / Undone tiles, last 30 days) + the log panel.
+  A new kind of import on that page goes through `logged()`.
 - Invoice rates are per fiscal year (Oct 1 - Sep 30): `rates(date)` in invoices.ts; saving a new `fy` keeps the old set in meta `invoice_rates_years`.
 - Spreadsheet downloads: every CSV cell goes through `csvCell()` (index.html, next to `saveBlob`), which defuses cells starting with = + - @.
 - Background jobs (Document Inbox mail, phone notifications, payroll checker, geocoder) start only on the REAL server: `src/primary.ts`
