@@ -268,17 +268,10 @@ safetyRouter.get("/jobs", handle((req) => {
   return list.filter((j) => { const r = idOf.get(j.job) as { id: number } | undefined; return !!r && jobAllowed(w, r.id); }).slice(0, 12);
 }));
 
-/** a new form (anyone): saved as a draft, or turned in at once with submit */
-safetyRouter.post("/", express.json({ limit: "8mb" }), handle(async (req) => {
-  const w = anyone(req), b = req.body ?? {}, f = formOf(b.form); if (!f) throw new DocError(400, "Unknown form");
-  const data = clean(f, b.data ?? {}), submit = b.submit === true;
-  if (submit) ready(f, data);
-  const r = db.prepare(`INSERT INTO safety_forms (form, form_date, job, company, data, status, created_by, created_by_id, updated_by, updated_at, submitted_by, submitted_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), ?, ${submit ? "datetime('now')" : "NULL"})`)
-    .run(f.key, (data[f.dateKey] as string) ?? null, (data.job as string) ?? null, requestCompanyName() ?? null, JSON.stringify(data), submit ? "submitted" : "draft", w.name, w.id, w.name, submit ? w.name : null);
-  const id = Number(r.lastInsertRowid);
-  if (submit) await fileSafetyForm(id, w.name);
-  return { ok: true, id };
+/** a new form: no more. The forms are filled in by hand now (the owner, 2026-11-19: "take the fillable forms out. just make it so they can
+    download the blank pdfs"); the Safety button gives the blank PDFs (/blank/:form). The forms saved before stay (the Safety forms page, the jobs' Files). */
+safetyRouter.post("/", handle((req) => {
+  anyone(req); throw new DocError(410, "Safety forms are filled in by hand now: download the blank PDF from the Safety button");
 }));
 /** change a form: its maker while it's a draft; full access / Change on Safety forms any time. submit turns a draft in. */
 safetyRouter.put("/:id(\\d+)", express.json({ limit: "8mb" }), handle(async (req) => {
@@ -343,7 +336,7 @@ safetyRouter.get("/:id(\\d+)/pdf", (req, res) => {
 safetyRouter.get("/blank/:form", (req, res) => {
   try {
     const w = anyone(req), f = formOf(req.params.form); if (!f) throw new DocError(404, "Unknown form");
-    const doc = safetyFormPdf(f, { id: 0, status: "submitted", data: {} }, [], w.name);
+    const doc = safetyFormPdf(f, { id: 0, status: "blank", data: {} }, [], w.name);
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(f.title + " (blank).pdf")}`);
     doc.pipe(res); doc.end();

@@ -9236,7 +9236,7 @@ function sdFabSync(off) {
 }
 function sdClose() { const p = $('#sd-pop'); if (p) p.hidden = true; $('#sd-fab')?.setAttribute('aria-expanded', 'false'); }
 async function sdLoad(only) {
-  const want = only || ['docs', 'forms', 'mine'];
+  const want = only || ['docs', 'forms'];
   await Promise.all([
     want.includes('docs') && api('/dash/safety/docs').then(r => { SD.docs = r.docs; SD.manage = r.manage; SD.seesAll = r.seesAll; }).catch(e => { SD.docs = SD.docs || []; SD.err = e.message; }),
     want.includes('forms') && !SD.forms && api('/dash/safety/forms').then(r => { SD.forms = r; }).catch(() => {}),
@@ -9264,7 +9264,7 @@ function sdBody() {
   const el = $('#sd-body'); if (!el) return;
   const forms = SD.forms || [], docs = (SD.docs || []).filter(d => !d.removed), off = (SD.docs || []).filter(d => d.removed), ws = sdWords(SD.q);
   const h5 = t => `<h5 style="margin:12px 0 6px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)">${t}</h5>`;
-  const formRow = f => `<div class="sd-row"><div style="flex:1;min-width:0"><b>${esc(f.title)}</b><div class="small mute">${esc(f.about)}</div></div><div class="sd-btns"><button class="btn sm pri" type="button" data-sdfill="${esc(f.key)}">Fill it out</button><button class="btn sm" type="button" data-sdblank="${esc(f.key)}" title="A blank one to print and fill in by hand">Blank PDF</button></div></div>`;
+  const formRow = f => `<div class="sd-row"><div style="flex:1;min-width:0"><b>${esc(f.title)}</b><div class="small mute">${esc(f.about)}</div></div><div class="sd-btns"><button class="btn sm pri" type="button" data-sdblank="${esc(f.key)}" title="A blank one to print and fill in by hand">Download blank PDF</button></div></div>`;
   const docRow = d => `<div class="sd-row"><div style="flex:1;min-width:0"><b>${esc(d.title)}</b><div class="small mute">${d.pages ? `${d.pages.toLocaleString()} page${d.pages === 1 ? '' : 's'}` : esc(d.name)}${d.chapters.length ? ` · ${d.chapters.length} chapters` : ''}${d.reading ? ' · reading its pages for the search…' : ''}</div>
       ${d.chapters.length && !ws.length ? `<details style="margin-top:4px"><summary class="small" style="cursor:pointer">Chapters</summary><div class="sd-ch">${d.chapters.map(c => `<button class="btn sm" type="button" data-sddoc="${d.id}" data-sdpage="${c.page}">${esc(c.title)} <span class="mute">p. ${c.page}</span></button>`).join('')}</div></details>` : ''}</div>
       <div class="sd-btns"><button class="btn sm pri" type="button" data-sddoc="${d.id}">Open</button>${SD.manage && !ws.length ? `<button class="btn sm" type="button" data-sdren="${d.id}">Rename</button><button class="btn sm" type="button" data-sdrm="${d.id}">Take off</button>` : ''}</div></div>`;
@@ -9280,7 +9280,7 @@ function sdBody() {
     if (!html) html = `<div class="small mute">${SD.hits || SD.q.length < 2 ? 'Nothing matches.' : 'Looking inside the documents…'}</div>`;
   } else {
     html += h5('Forms') + (forms.length ? forms.map(formRow).join('') : '<div class="small mute">Loading…</div>');
-    const mine = (SD.mine || []).slice(0, 6);
+    const mine = []; // (forms are filled in by hand now: the owner, 2026-11-19; the ones saved before are on the Safety forms page)
     if (mine.length) html += h5('Your forms') + mine.map(f => `<div class="sd-row"><div style="flex:1;min-width:0"><b>${esc(f.title)}</b> ${sdState(f)}<div class="small mute">${[f.date ? fmtD(f.date) : '', f.job].filter(Boolean).map(esc).join(' · ')}</div></div><div class="sd-btns"><button class="btn sm" type="button" data-sdopen="${f.id}" data-sdkey="${esc(f.form)}">${f.status === 'draft' ? 'Keep going' : 'Open'}</button></div></div>`).join('');
     if (SD.seesAll) html += `<div style="margin-top:6px"><button class="btn sm" type="button" data-sdall>Every form turned in (Safety forms page)</button></div>`;
     html += h5('Manuals and documents') + (docs.length ? docs.map(docRow).join('') : `<div class="small mute">No documents yet.${SD.manage ? '' : ' The office is adding them.'}</div>`);
@@ -9325,7 +9325,6 @@ $('#sd-pop').addEventListener('click', async e => {
   if (t.matches('[data-sdx]')) return sdClose();
   if (t.id === 'sd-drop') return $('#sd-up').click();
   if (t.dataset.sddoc) return sdOpenDoc(+t.dataset.sddoc, +t.dataset.sdpage || 0);
-  if (t.dataset.sdfill) { sdClose(); return sdForm(t.dataset.sdfill, null); }
   if (t.dataset.sdblank) { const f = (SD.forms || []).find(x => x.key === t.dataset.sdblank); return sdPdf(`/dash/safety/blank/${t.dataset.sdblank}`, `${f?.title || 'Form'} (blank).pdf`, t); }
   if (t.dataset.sdopen) { sdClose(); return sdForm(t.dataset.sdkey, +t.dataset.sdopen); }
   if (t.matches('[data-sdall]')) { sdClose(); return chooseCompany(SAFETY_CO).then(() => go('safetyforms')); }

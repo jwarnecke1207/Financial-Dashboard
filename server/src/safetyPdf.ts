@@ -182,7 +182,8 @@ function soilPage(doc: Doc, v: V) {
 }
 
 export function safetyFormPdf(f: SafetyForm, r: { id: number; status: string; data: V; job?: string | null; created_by?: string | null }, files: { name: string; size: number; path: string }[], by: string): Doc {
-  const doc = new PDFDocument({ size: "LETTER", margin: 0, autoFirstPage: false, bufferPages: true, info: { Title: `${f.title} #${r.id}`, Author: "Bobcat Contracting LLC" } });
+  const blank = r.status === "blank"; // (a blank one to print and fill in by hand: the owner, 2026-11-19)
+  const doc = new PDFDocument({ size: "LETTER", margin: 0, autoFirstPage: false, bufferPages: true, info: { Title: blank ? f.title : `${f.title} #${r.id}`, Author: "Bobcat Contracting LLC" } });
   const v = r.data || {}, over: { l: string; text: string }[] = [];
   for (const k of f.layouts) { doc.addPage({ size: "LETTER", margin: 0 }); drawLayout(doc, k); over.push(...fill(doc, f, v, k)); }
   if (f.back === "soil") { doc.addPage({ size: "LETTER", margin: 0 }); soilPage(doc, v); }
@@ -199,6 +200,7 @@ export function safetyFormPdf(f: SafetyForm, r: { id: number; status: string; da
   const range = doc.bufferedPageRange(), state = r.status === "void" ? "VOIDED" : r.status === "draft" ? "DRAFT, not submitted" : "submitted";
   for (let i = 0; i < range.count; i++) {
     doc.switchToPage(range.start + i); doc.page.margins.bottom = 0; // (the foot line sits below the margin; without this pdfkit starts a new page)
+    if (blank) { doc.fillOpacity(1).font("Helvetica").fontSize(6.5).fillColor(MUTE).text(`Bobcat Contracting LLC · ${f.title} · page ${i + 1} of ${range.count}`, 30, 781, { width: 552, lineBreak: false }); continue; }
     if (r.status !== "submitted") doc.save().rotate(-35, { origin: [306, 396] }).font("Helvetica-Bold").fontSize(90).fillColor(r.status === "void" ? "#c0392b" : "#999").fillOpacity(0.13).text(r.status === "void" ? "VOID" : "DRAFT", 0, 350, { width: 612, align: "center", lineBreak: false }).restore();
     doc.fillOpacity(1).font("Helvetica").fontSize(6.5).fillColor(MUTE).text([`Bobcat Contracting LLC · ${f.title} #${r.id}`, v.job ? `Job ${v.job}` : "", state, r.created_by ? `by ${r.created_by}` : "", `printed ${mdy(centralToday())} by ${by}`, `page ${i + 1} of ${range.count}`].filter(Boolean).join(" · "), 30, 781, { width: 552, align: "center", lineBreak: false });
   }

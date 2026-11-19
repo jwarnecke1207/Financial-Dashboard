@@ -248,7 +248,7 @@ the technical background for working on the code.
   (`safety_docs`, PDFs added by full access only, never in git; pages read once into `safety_doc_pages` + chapters from a "Title .... 87-1" table of contents;
   opened by `/safety-doc/:id/:ticket/:name`, a 2-hour pass, so #page= works) and the forms (`safety_forms`, `safety_form_files`). Forms: `src/safetyForms.ts`
   (fields + where each answer prints), drawn on the paper's measured layout `src/safetyLayouts.ts` (generated from the owner's blank forms; don't hand-edit)
-  by `src/safetyPdf.ts`. Save = draft (maker + full access see it); Turn it in locks it (then full access / Change on `safetyforms`); a turned-in form's
+  by `src/safetyPdf.ts`. Owner 2026-11-19: "take the fillable forms out. just make it so they can download the blank pdfs": the Safety button's forms are Download blank PDF only (`/blank/:form`, status "blank": no number, no DRAFT mark); POST /dash/safety refuses (410); the forms saved before stay. (Before: Save = draft (maker + full access see it); Turn it in locks it (then full access / Change on `safetyforms`); a turned-in form's
   PDF is kept in its job's Files ("Safety form", job_files.safety_form_id). Page `safetyforms` (Safety company) lists every one turned in; given once to
   roles with JSAs that aren't foreman/superintendent roles (meta `safetyforms_page`). Download reports kind `safety`. Access test marker SAFETY FORM.
 - Pipeline time (owner, 2026-11-18: the paper Daily Timesheet; "a weekly view that looks like a calendar that they can just tap the days"): in Pipeline,

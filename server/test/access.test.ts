@@ -415,6 +415,11 @@ const fail = (s: string) => { fails.push(s); };
     { const a = await ask("GET", "/dash/safety/list?all=1", "superA", "Alpha Co"); if (a.status !== 200 || /CANARY-SAFETYFORM/.test(a.text)) fail(`Superintendent's safety form list shows someone else's form (${a.status})`); }
     { const a = await ask("GET", "/dash/safety/list?all=1", "admin2", ""); if (a.status !== 200 || !/CANARY-SAFETYFORM/.test(a.text)) fail(`Full access doesn't see a turned-in safety form on the Safety forms list (${a.status}): the safety form checks prove nothing`); }
     { const a = await ask("POST", "/dash/safety/docs?name=x.pdf", "superA", "Alpha Co"); if (a.status !== 403) fail(`A superintendent added a safety document (${a.status}); only full access does`); }
+    // the forms are filled in by hand now (the owner, 2026-11-19): no new form is saved on the dashboard; anyone signed in downloads a blank one
+    await mustRefuse("Filling in a new safety form (blank PDFs only now)", "POST", "/dash/safety", "admin2", "", { form: "damage", data: {}, submit: true });
+    { const r = await fetch(`${BASE}/dash/safety/blank/damage`, { headers: { Authorization: "Bearer " + tok("emp") }, signal: AbortSignal.timeout(30000) }).catch(() => null);
+      const b = r && r.ok ? Buffer.from(await r.arrayBuffer()) : null;
+      if (!b || b.subarray(0, 5).toString() !== "%PDF-") fail(`An employee couldn't download a blank safety form (${r?.status})`); }
     { const a = await ask("POST", "/dash/permit-requests/check", "superA", "Alpha Co", { addresses: ["CANARY-A02-PERMIT 2 Second St"] }); if (a.status !== 200 || /Second St|CANARY|"id"/.test(a.text)) fail(`Permit Requests check showed an A02 permit to an A01 super (${a.status}): ${a.text.slice(0, 120)}`); }
     { const a = await ask("POST", "/dash/permit-requests", "superA", "Alpha Co", { area: "A01", addresses: [{ address: "CANARY-A02-PERMIT 2 Second St" }] });
       const p = db.prepare("SELECT req_by_id AS r FROM permits WHERE id = ?").get(ids.pA2) as { r: number | null };
