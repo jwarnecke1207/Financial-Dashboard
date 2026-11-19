@@ -46,8 +46,27 @@ export async function setupInfo(secret: string, username: string) {
   return { secret: secret.replace(/(.{4})/g, "$1 ").trim(), uri, qr: await QRCode.toDataURL(uri, { margin: 1, width: 220 }) };
 }
 
-/* backup codes: shown once, kept only as SHA-256 hashes, each works once */
-const hashCode = (c: string) => crypto.createHash("sha256").update(c.replace(/[\s-]/g, "").toLowerCase()).digest("hex");
+/* backup codes: shown once, each works once. Kept as "k:" + an HMAC with a key made from JWT_SECRET (the security check, 2026-11-19: a plain
+   SHA-256 of a 10-character code could be cracked from a copy of the database in hours; now the copy alone isn't enough, like the
+   authenticator key above). The codes made before were plain SHA-256 hashes: they are wrapped once at start (meta mfa_codes_keyed_2026). */
+const CODE_KEY = crypto.createHash("sha256").update("bobcat-mfa-codes:" + (process.env.JWT_SECRET || "dev-only-secret-change-me")).digest();
+const keyed = (sha256hex: string) => "k:" + crypto.createHmac("sha256", CODE_KEY).update(sha256hex).digest("hex");
+const hashCode = (c: string) => keyed(crypto.createHash("sha256").update(c.replace(/[\s-]/g, "").toLowerCase()).digest("hex"));
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'mfa_codes_keyed_2026'").get()) {
+  let n = 0;
+  db.exec("BEGIN");
+  try {
+    for (const u of db.prepare("SELECT id, mfa_backup_hashes AS h FROM users WHERE mfa_backup_hashes IS NOT NULL AND mfa_backup_hashes <> ''").all() as { id: number; h: string }[]) {
+      let list: unknown; try { list = JSON.parse(u.h); } catch { continue; }
+      if (!Array.isArray(list)) continue;
+      const out = list.map((x) => (typeof x === "string" && /^[0-9a-f]{64}$/.test(x) ? keyed(x) : x));
+      if (JSON.stringify(out) !== u.h) { db.prepare("UPDATE users SET mfa_backup_hashes = ? WHERE id = ?").run(JSON.stringify(out), u.id); n++; }
+    }
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('mfa_codes_keyed_2026', ?)").run(JSON.stringify({ at: new Date().toISOString(), logins: n }));
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  console.log(`Two-step backup codes: ${n} login(s)' codes now kept with the server's key`);
+}
 export function newBackupCodes(): { codes: string[]; hashes: string } {
   const codes = Array.from({ length: 10 }, () => { const s = crypto.randomBytes(5).toString("hex"); return `${s.slice(0, 5)}-${s.slice(5)}`; });
   return { codes, hashes: JSON.stringify(codes.map(hashCode)) };
@@ -83,8 +102,19 @@ export function failed(userId: number): number {
   return n >= MAX_TRIES ? 0 : MAX_TRIES - n; // tries left before the lock
 }
 export const succeeded = (userId: number) => db.prepare("UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = ?").run(userId);
+/* A username nobody has is kept only as its first 2 letters (the security check, 2026-11-19: people sometimes type their password in the
+   username box, and the log kept it for 400 days and showed it on Sign-in security). Real usernames and Microsoft addresses are kept. */
+const MASK = (s: string) => s.slice(0, 2) + "\u2022\u2022\u2022";
+const known = (name: string) => !!db.prepare("SELECT 1 AS x FROM users WHERE lower(username) = lower(?)").get(name);
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'login_attempts_masked_2026'").get()) {
+  const r = db.prepare(`UPDATE login_attempts SET username = substr(username, 1, 2) || '\u2022\u2022\u2022' WHERE user_id IS NULL AND what NOT LIKE 'Microsoft%'
+    AND username NOT LIKE '%\u2022\u2022\u2022' AND lower(username) NOT IN (SELECT lower(username) FROM users WHERE username IS NOT NULL)`).run();
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('login_attempts_masked_2026', ?)").run(JSON.stringify({ at: new Date().toISOString(), lines: Number(r.changes) }));
+  console.log(`Sign-in log: ${r.changes} line(s) with a username nobody has cut to their first 2 letters`);
+}
 export function logAttempt(o: { username: string; userId?: number | null; ok: boolean; what: string; ip?: string; client?: string }) {
-  db.prepare("INSERT INTO login_attempts (username, user_id, ok, what, ip, client) VALUES (?, ?, ?, ?, ?, ?)").run(o.username.slice(0, 80), o.userId ?? null, o.ok ? 1 : 0, o.what, (o.ip || "").slice(0, 60), (o.client || "").slice(0, 120));
+  const name = !o.userId && !o.what.startsWith("Microsoft") && !known(o.username) ? MASK(o.username) : o.username;
+  db.prepare("INSERT INTO login_attempts (username, user_id, ok, what, ip, client) VALUES (?, ?, ?, ?, ?, ?)").run(name.slice(0, 80), o.userId ?? null, o.ok ? 1 : 0, o.what, (o.ip || "").slice(0, 60), (o.client || "").slice(0, 120));
   db.prepare("DELETE FROM login_attempts WHERE at < datetime('now', '-400 days')").run();
 }
 

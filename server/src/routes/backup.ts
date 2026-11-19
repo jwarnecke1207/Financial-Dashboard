@@ -6,7 +6,7 @@ import { Readable } from "stream";
 import archiver from "archiver";
 import * as sqlite from "node:sqlite";
 import { db, dataDir } from "../db";
-import { whoIs, Who } from "../access";
+import { whoIs, isArchitect, Who } from "../access";
 import { requireAuth, signTicket, readTicket } from "../auth";
 
 /*
@@ -121,7 +121,7 @@ const usedTickets = new Map<string, number>();
 backupRouter.get("/status", requireAuth, fullOnly, (_req, res) => {
   const files = listFiles();
   res.json({
-    nightlyKey: keyOn(), running, files: files.length, bytes: files.reduce((a, f) => a + f.size, 0) + liveDbBytes(),
+    nightlyKey: keyOn(), running, canDownload: isArchitect((res.locals.who as Who).id), files: files.length, bytes: files.reduce((a, f) => a + f.size, 0) + liveDbBytes(),
     recent: db.prepare("SELECT id, at, kind, by_name AS by, bytes, files, ok, note FROM backup_log ORDER BY id DESC LIMIT 30").all(),
     lastNightly: db.prepare("SELECT at FROM backup_log WHERE kind = 'nightly' AND ok = 1 ORDER BY id DESC LIMIT 1").get() ?? null,
   });
@@ -146,9 +146,11 @@ backupRouter.get("/file", keyGuard, (req, res) => {
   fs.createReadStream(abs).pipe(res);
 });
 
-/** A download link that works once, for 2 minutes. */
+/** A download link that works once, for 2 minutes. The Architect only (the owner, 2026-11-19, the security check: a backup is an unlocked
+    copy of everything; other full-access logins still see the Backups page and the nightly copy's status). */
 backupRouter.post("/ticket", requireAuth, fullOnly, (_req, res) => {
   const w = res.locals.who as Who;
+  if (!isArchitect(w.id)) return res.status(403).json({ error: "Only the owner (the Architect) downloads backups" });
   res.json({ url: "/backup/download?t=" + encodeURIComponent(signTicket("backup", w.id).token) });
 });
 
@@ -161,7 +163,7 @@ backupRouter.get("/download", async (req, res) => {
   } else {
     const t = readTicket(String(req.query.t || ""), "backup");
     const w = t && !usedTickets.has(t.id) ? whoIs(t.uid) : null;
-    if (!t || !w?.full) return res.status(401).type("text").send("This download link has expired or was already used. Go back and press Download backup again.");
+    if (!t || !w?.full || !isArchitect(w.id)) return res.status(401).type("text").send("This download link has expired or was already used. Go back and press Download backup again.");
     usedTickets.set(t.id, Date.now());
     for (const [id, at] of usedTickets) if (Date.now() - at > 10 * 60e3) usedTickets.delete(id);
     kind = "download"; by = w.name;

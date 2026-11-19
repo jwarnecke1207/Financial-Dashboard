@@ -8480,11 +8480,11 @@ MODULES.push({
         <div class="small" style="margin:6px 0 12px">One .zip with everything: a clean copy of the database (time, people, jobs, payroll settings and approvals, permits, logins, and the history kept for deletes and merges),
         each table as a spreadsheet for Excel, and every uploaded file (Job Files and Document Inbox PDFs). About <b>${fmtBytes(d.bytes)}</b> before zipping, ${d.files.toLocaleString()} files.
         Passwords can't be read from it, but it has everyone's names, hours and pay settings, so keep it somewhere only the office can open.</div>
-        <button class="btn pri" id="bk-go" ${d.running ? 'disabled' : ''}>${d.running ? 'A backup is being made…' : 'Download backup'}</button> <span class="small mute" id="bk-msg"></span></div>
+        ${d.canDownload === false ? '<div class="notice small">Only the owner (the Architect) downloads backups: a backup is an unlocked copy of everything.</div>' : `<button class="btn pri" id="bk-go" ${d.running ? 'disabled' : ''}>${d.running ? 'A backup is being made…' : 'Download backup'}</button> <span class="small mute" id="bk-msg"></span>`}</div>
       <div class="card"><h3>Nightly copy to the office PC</h3><div style="margin-top:6px">${nightly}</div></div>
       <div class="card"><h3>Recent backups</h3><div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>When</th><th>Kind</th><th>By</th><th class="num">Size</th><th>Result</th></tr></thead>
         <tbody>${rows || '<tr><td colspan="5" class="mute">No backups yet.</td></tr>'}</tbody></table></div></div>`;
-    $('#bk-go').onclick = async () => {
+    if ($('#bk-go')) $('#bk-go').onclick = async () => {
       const b = $('#bk-go'); b.disabled = true; b.textContent = 'Getting it ready…';
       try {
         const { url } = await api('/backup/ticket', { method: 'POST' });

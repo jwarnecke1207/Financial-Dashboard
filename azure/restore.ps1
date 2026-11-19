@@ -1,5 +1,7 @@
 <#
   Loads a backup zip (from the Backups page or the nightly copy) onto the Azure VM. From the project folder:
+  A locked nightly zip (.zip.locked) and a "Locked files" folder are unlocked here first, into this PC's temp folder (backup\BackupLock.ps1:
+  the unlock key on the backup PC, or add -RecoveryKey and type the recovery copy); the unlocked copies are deleted afterwards.
       powershell -ExecutionPolicy Bypass -File .\azure\restore.ps1 "C:\path\to\bobcat-dashboard-backup-....zip"
   Stops the dashboard, moves what's there now aside (kept in /srv/bobcat/restores, nothing is deleted), puts the backup's
   database and files in place, starts the dashboard, and shows the row counts next to the backup's own.
@@ -10,9 +12,28 @@
     - -Files "C:\...\Files": the nightly copy's Files folder on this PC is sent up instead (when the server's own are gone,
       e.g. a new VM), e.g.  .\azure\restore.ps1 "C:\...\bobcat-dashboard-backup-....zip" -Files "C:\...\Files"
 #>
-param([Parameter(Mandatory = $true)][string]$Zip, [string]$Files)
+param([Parameter(Mandatory = $true)][string]$Zip, [string]$Files, [switch]$RecoveryKey)
 $ErrorActionPreference = 'Continue'  # not Stop: Windows PowerShell turns ssh's harmless warnings into errors; each step checks its own result
 if (-not (Test-Path $Zip)) { throw "No file at $Zip" }
+# locked nightly backups: unlocked into this PC's temp folder first, deleted at the end
+$unlocked = @()
+if ($Zip -like '*.locked' -or ($Files -and @(Get-ChildItem -LiteralPath $Files -Recurse -File -Filter '*.locked' -ErrorAction SilentlyContinue | Select-Object -First 1).Count)) {
+  . (Join-Path $PSScriptRoot '..\backup\BackupLock.ps1')
+  if ($RecoveryKey) {
+    $sec = Read-Host 'The backup unlock key (recovery copy)' -AsSecureString
+    $b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try { $lockKey = ConvertFrom-LockText ([Runtime.InteropServices.Marshal]::PtrToStringBSTR($b)) } finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b) }
+  } else { $lk = Get-LockKey -AppDir "$env:LOCALAPPDATA\BobcatDashboardBackup"; if (-not $lk) { throw 'No unlock key on this PC for this Windows login: run again with -RecoveryKey' }; $lockKey = $lk.Key }
+  if ($Zip -like '*.locked') { $plain = Join-Path $env:TEMP ('bobcat-restore-' + [guid]::NewGuid().ToString('N') + '.zip'); Write-Host 'Unlocking the backup...'; Unlock-BackupFile (Resolve-Path $Zip).Path $plain $lockKey; $Zip = $plain; $unlocked += $plain }
+  if ($Files -and @(Get-ChildItem -LiteralPath $Files -Recurse -File -Filter '*.locked' | Select-Object -First 1).Count) {
+    $src = (Resolve-Path $Files).Path.TrimEnd('\'); $plainDir = Join-Path $env:TEMP ('bobcat-restore-files-' + [guid]::NewGuid().ToString('N'))
+    Write-Host 'Unlocking the files (this can take a while)...'
+    foreach ($f in Get-ChildItem -LiteralPath $src -Recurse -File -Filter '*.locked') { Unlock-BackupFile $f.FullName (Join-Path $plainDir ($f.FullName.Substring($src.Length + 1) -replace '\.locked$', '')) $lockKey }
+    $Files = $plainDir; $unlocked += $plainDir
+  }
+  $lockKey = $null
+}
+try {
 $c = Get-Content (Join-Path $PSScriptRoot 'vm.json') -Raw -ErrorAction Stop | ConvertFrom-Json
 if (-not $c.host) { throw 'No VM yet: run create-vm.ps1 first.' }
 $key = $c.sshKey -replace '^~', $HOME
@@ -88,3 +109,4 @@ echo "The dashboard didn't come up"; docker compose -f app/azure/compose.yaml lo
 $rc = Invoke-Remote $remote
 if ($rc) { throw 'Restore failed (see above). The old data is in /srv/bobcat/restores.' }
 Write-Host "The backup says: $($m.tables.time_entries) time entries, $($m.tables.users) users, $($m.files.count) files." -ForegroundColor Green
+} finally { foreach ($u in $unlocked) { Remove-Item -LiteralPath $u -Recurse -Force -ErrorAction SilentlyContinue } }  # the unlocked copies
