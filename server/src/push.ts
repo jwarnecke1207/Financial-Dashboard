@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { db } from "./db";
+import { seal, unseal } from "./mfa";
 
 /*
   Phone notifications (the owner, 2026-11-12: "do the announcements and phone push"). Standard web push, the same a phone app gets: the
@@ -19,14 +20,27 @@ const b64u = (b: Buffer) => b.toString("base64url");
 const unb64u = (s: string) => Buffer.from(s, "base64url");
 const hmac = (key: Buffer, data: Buffer) => crypto.createHmac("sha256", key).update(data).digest();
 
-/** our signing key: made once, kept in meta (never shown) */
-function vapid() {
+/** our signing key: made once, kept in meta (never shown), locked with the server's key like the authenticator keys (mfa.ts seal; the security
+    check, 2026-11-19: a database copy alone could sign real-looking notifications). A key kept unlocked before is locked the first time it's read.
+    If it can't be unlocked (the server's JWT_SECRET changed), a new pair is made and each phone turns notifications on again. */
+let cached: { pub: string; key: crypto.KeyObject } | null = null;
+function vapid(): { pub: string; key: crypto.KeyObject } {
+  if (cached) return cached;
   const row = db.prepare("SELECT value FROM meta WHERE key = 'vapid_keys'").get() as { value: string } | undefined;
-  if (row) { const v = JSON.parse(row.value) as { pub: string; jwk: crypto.JsonWebKey }; return { pub: v.pub, key: crypto.createPrivateKey({ key: v.jwk, format: "jwk" }) }; }
+  if (row) {
+    const v = JSON.parse(row.value) as { pub: string; jwk?: crypto.JsonWebKey; sealed?: string };
+    const jwk = v.sealed ? (() => { const t = unseal(v.sealed!); return t ? JSON.parse(t) as crypto.JsonWebKey : null; })() : v.jwk ?? null;
+    if (jwk) {
+      if (!v.sealed) { db.prepare("UPDATE meta SET value = ? WHERE key = 'vapid_keys'").run(JSON.stringify({ pub: v.pub, sealed: seal(JSON.stringify(jwk)) })); console.log("Phone notifications: the server's push key is now kept locked"); }
+      return (cached = { pub: v.pub, key: crypto.createPrivateKey({ key: jwk, format: "jwk" }) });
+    }
+    console.error("Phone notifications: the push key couldn't be unlocked (the server's key changed?); making a new one, so phones turn notifications on again");
+    db.prepare("DELETE FROM meta WHERE key = 'vapid_keys'").run();
+  }
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const jwk = privateKey.export({ format: "jwk" }), pj = publicKey.export({ format: "jwk" });
   const pub = b64u(Buffer.concat([Buffer.from([4]), unb64u(pj.x!), unb64u(pj.y!)]));
-  db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('vapid_keys', ?)").run(JSON.stringify({ pub, jwk }));
+  db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('vapid_keys', ?)").run(JSON.stringify({ pub, sealed: seal(JSON.stringify(jwk)) }));
   console.log("Phone notifications: made the server's push key");
   return vapid();
 }

@@ -57,7 +57,12 @@ the technical background for working on the code.
   `go(id)`, `chooseCompany()`, the hidden detail pages `job` / `employee` / `customer` (`openJob`, `openEmp`, `openCust` -> S.jobPage / S.empPage / S.custPage, kept in NAV, pop-out and Back; a customer's Edit details is `editCust`), `S.architect` (only the Architect opens Logins: server `isArchitect` / `needArchitect`), `openDrawer()`, `tapTile()` + `drillDrawer()` (every tile must drill down),
   `RANK_WORD`, OQ helpers (`oqPrep`, `oqTaskPerson`, `oqReqFor`, `oqStatus`, `oqPills`).
 - `azure/` — `deploy.ps1`, `set-secret.ps1`, `restore.ps1`, `allow-my-ip.ps1`, `vm.json` (host, user `bobcat`, key path).
-- `backup/` — nightly copy scripts (run on a PC by the user).
+- `backup/` — nightly copy scripts (run on a PC by the user). Locked (owner, 2026-11-19, the security check: "Lock, keep in OneDrive"): `BackupLock.ps1`
+  locks each nightly zip (`*.zip.locked`) and each uploaded file (`Locked files\`) on the PC before it goes into the OneDrive folder (AES-256-CBC +
+  HMAC; unlock key in `%LOCALAPPDATA%\BobcatDashboardBackup\lock-key.txt`, DPAPI; the owner keeps the recovery copy: `Set-Up-Nightly-Backup.ps1
+  -ShowLockKey`, never run it for them). Open with `Unlock-Backup.ps1`; `azure\restore.ps1` unlocks by itself. The unlocked zips/Files from before stay
+  until the owner says ("keep them for now"). Backups page: only the Architect downloads (`backup.ts`). Two-step backup codes are an HMAC with a key
+  from JWT_SECRET (mfa.ts `keyed`), the push key is sealed (push.ts), the sign-in log keeps only 2 letters of a username nobody has (mfa.ts `logAttempt`).
 
 ## Conventions
 - **The rulebook** (owner, 2026-11-12): business rules the page AND the server both need live once, in `server/web/rules.js` (plain JS,

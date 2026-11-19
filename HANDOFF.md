@@ -68,7 +68,11 @@ All from this folder in PowerShell, on a PC with the SSH key.
 
 **Backups that exist:** Azure Backup of the whole server every night at about 8:30 PM Central (vault
 `bobcat-dashboard-backups`; daily kept 30 days, weekly 12 weeks, monthly 12 months; restore from the portal), the
-Backups page (full access: download a zip any time), and the nightly PC copy if set up (section 1, #6).
+Backups page (only the owner's Architect login downloads a zip, since 2026-11-19), and the nightly PC copy if set up (section 1, #6).
+The nightly PC copy is **locked** (since 2026-11-19): it goes into OneDrive only as `*.zip.locked` and a `Locked files` folder. To open one:
+`powershell -ExecutionPolicy Bypass -File .\backup\Unlock-Backup.ps1 "path\to\....zip.locked"` on the backup PC, or add `-RecoveryKey` on another PC
+and type the recovery copy of the unlock key (the owner keeps it; `backup\Set-Up-Nightly-Backup.ps1 -ShowLockKey` shows it again on the backup PC).
+`azure\restore.ps1` takes a locked zip as it is. Lose both the backup PC's login and the recovery copy and the locked backups can't be opened.
 
 ---
 

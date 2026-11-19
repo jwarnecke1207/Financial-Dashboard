@@ -749,6 +749,30 @@ const fail = (s: string) => { fails.push(s); };
       { const a = await ask("PUT", `/dash/pipe-time/ticket/${t}`, "admin2", "Alpha Co", { desc: "office fix" }); if (a.status !== 200) fail(`The office couldn't change a Pipeline ticket (${a.status}): ${a.text.slice(0, 120)}`); }
       if (ro == null) db.prepare("DELETE FROM meta WHERE key = 'entry_rollout'").run(); else db.prepare("UPDATE meta SET value = ? WHERE key = 'entry_rollout'").run(ro); }
   }
+  /* ---- the security check, 2026-11-19 (Batch C: what's stored) ---- */
+  { const { db } = await import("../src/db");
+    // backups: only the Architect downloads one (routes/backup.ts); other full access still sees the page
+    { const a = await ask("POST", "/backup/ticket", "admin2", ""); if (a.status !== 403) fail(`Full access (not the Architect) got a backup download link (${a.status})`); }
+    { const a = await ask("GET", "/backup/status", "admin2", ""); if (a.status !== 200 || !/"canDownload":false/.test(a.text)) fail(`Full access (not the Architect) can't see the Backups page, or is offered the download (${a.status})`); }
+    { const a = await ask("POST", "/backup/ticket", "owner", ""); if (a.status !== 200 || !/download\?t=/.test(a.text)) fail(`The Architect can't get a backup download link (${a.status}): the check above proves nothing`); }
+    // the sign-in log keeps only the first 2 letters of a username nobody has (a password typed in the username box), real ones whole (mfa.ts)
+    await fetch(`${BASE}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "CANARY-PW-Typed!", password: "x" }) });
+    await fetch(`${BASE}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "emp", password: "wrong" }) });
+    const names = (db.prepare("SELECT username FROM login_attempts ORDER BY id DESC LIMIT 20").all() as { username: string }[]).map((r) => r.username);
+    if (names.some((n) => /CANARY-PW/.test(n)) || !names.includes("CA•••")) fail(`A username nobody has is kept whole in the sign-in log: ${names.slice(0, 4).join(", ")}`);
+    if (!names.includes("emp")) fail(`A real username isn't kept in the sign-in log: ${names.slice(0, 4).join(", ")}`);
+    // two-step backup codes are kept with the server's key, and each works once (mfa.ts)
+    { const { newBackupCodes, useBackupCode } = await import("../src/mfa"), c = newBackupCodes();
+      if (!(JSON.parse(c.hashes) as string[]).every((h) => /^k:[0-9a-f]{64}$/.test(h))) fail("Two-step backup codes aren't kept with the server's key");
+      db.prepare("UPDATE users SET mfa_backup_hashes = ? WHERE id = ?").run(c.hashes, ids.emp);
+      if (!useBackupCode(ids.emp, c.codes[3])) fail("A two-step backup code didn't work");
+      if (useBackupCode(ids.emp, c.codes[3])) fail("A two-step backup code worked twice");
+      if (useBackupCode(ids.emp, "00000-00000")) fail("A made-up two-step backup code worked");
+      db.prepare("UPDATE users SET mfa_backup_hashes = NULL WHERE id = ?").run(ids.emp); }
+    // the phone-notification key is kept locked (push.ts)
+    { const { pushPublicKey } = await import("../src/push"); pushPublicKey();
+      const v = (db.prepare("SELECT value FROM meta WHERE key = 'vapid_keys'").get() as { value: string } | undefined)?.value ?? "";
+      if (!/"sealed":"v1\./.test(v) || /"jwk"|"d":/.test(v)) fail("The phone-notification key is kept unlocked"); } }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);
   const jobAfter = (await import("../src/db")).db.prepare("SELECT description FROM jobs WHERE id = ?").get(ids.jA1) as { description: string };
