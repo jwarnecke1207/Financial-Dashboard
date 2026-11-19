@@ -20,6 +20,10 @@ export type Rules = {
   ticketFor: (company: string | null | undefined) => boolean;
   ticketWhen: (when: string | undefined, v: Record<string, unknown>, staff: boolean) => boolean;
   ticketLines: (v: Record<string, unknown>) => { g: string; rows: [string, string][] }[];
+  JOB_KIND_RE: RegExp;
+  jobKindCodes: (jobNumber: string, desc: string) => string[];
+  isBidJob: (jobNumber: string, desc: string) => boolean;
+  jobKindLess: (jobNumber: string, desc: string) => string;
   permitStage: (p: { status?: string; locate_no?: unknown; no_permit?: unknown; submitted?: unknown; issued?: unknown }) => "done" | "cancelled" | "locates" | "ready" | "need" | "city";
   PERMIT_STAGES: [string, string][];
   PERMIT_WARN_DAYS: number;

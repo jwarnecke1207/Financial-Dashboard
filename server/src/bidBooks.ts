@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { isArchitect, unlimited, Who } from "./access";
+import { RULES } from "./rules";
 
 /*
   Bid jobs and who sees them (the owner, 2026-11-18: project management "will really only be for Bid jobs (jobs that have a number in the bid
@@ -90,9 +91,14 @@ export const bidCosOf = (uid: number): string[] => {
     a log"): a won bid with no price, or not made a job yet, is on the list too; the page fills in its bid price (price_typed) and job number
     (job_typed), logged (bidProjects.ts /fill). The Bids page's own price and job win once it has them. A bid no longer won comes off (kept). One the
     Architect took off or moved to another list by hand stays where they put it. A line's key is its job's letters and number, or BID-<bid id>. */
-const AUTO_OFF = "Bids page (no longer a won bid)";
+const AUTO_OFF = "Bids page (no longer a won bid or BID job)";
 const WORD: Record<string, string> = { job_key: "job number", job_text: "job number", customer: "customer", name: "bid name", location: "location", bid_date: "bid date", bid_price: "bid price", fcc: "analyst" };
-for (const c of ["price_typed REAL", "job_typed TEXT", "typed_by TEXT", "typed_at TEXT"]) { try { db.exec(`ALTER TABLE bid_projects ADD COLUMN ${c}`); } catch { /* already there */ } }
+/* Poly's bid jobs from Jobs (the owner, 2026-11-19: "Please pull all of the Poly Distribution Bid Jobs into here ... for the jobs already being
+   worked, it should have their Job costing info + a place for the user to enter the bid price"): every open Poly job whose description starts
+   with BID (the rulebook's isBidJob, the purple Bid tag on Jobs) goes on Poly's list (source 'job'); its bid price is typed on the page (logged).
+   One already on stays when the job closes (marked complete on the page: done_at); it comes off (kept) only when it's no longer a BID job.
+   A won bid on the same job shares its line (the bid's price wins). */
+for (const c of ["price_typed REAL", "job_typed TEXT", "typed_by TEXT", "typed_at TEXT", "done_at TEXT", "done_by TEXT"]) { try { db.exec(`ALTER TABLE bid_projects ADD COLUMN ${c}`); } catch { /* already there */ } }
 export function syncAutoBooks() {
   try { syncBooks(); } catch (e) { console.error("Bid lists: the Bids page sync failed", e); } // (the bids table is made by routes/bids.ts: not there yet at the very first start)
 }
@@ -111,7 +117,7 @@ function syncBooks() {
     for (const bk of books) {
       const elsewhere = new Set((db.prepare("SELECT p.job_key AS k FROM bid_projects p JOIN bid_books b ON b.id = p.book_id WHERE p.removed_at IS NULL AND b.removed_at IS NULL AND p.book_id <> ?").all(bk.id) as { k: string }[]).map((r) => r.k));
       const rows = db.prepare("SELECT id, job_key, job_text, customer, name, location, bid_date, bid_price, fcc, bid_id, source, price_typed, job_typed, removed_at, removed_by FROM bid_projects WHERE book_id = ?").all(bk.id) as Record<string, any>[];
-      const byBid = new Map(rows.filter((r) => r.bid_id != null).map((r) => [Number(r.bid_id), r])), byKey = new Map(rows.map((r) => [String(r.job_key), r]));
+      const byBid = new Map(rows.filter((r) => r.bid_id != null).sort((a, b) => (a.removed_at ? 0 : 1) - (b.removed_at ? 0 : 1)).map((r) => [Number(r.bid_id), r])), byKey = new Map(rows.map((r) => [String(r.job_key), r]));
       const keep = new Set<number>();
       for (const b of bids) {
         let o = byBid.get(b.id);
@@ -124,7 +130,8 @@ function syncBooks() {
         if (o && holder && holder.id !== o.id) { // made a job that already has its own line here: that line carries on, this one is taken off (kept)
           db.prepare("UPDATE bid_projects SET removed_at = datetime('now'), removed_by = ? WHERE id = ? AND removed_at IS NULL").run(`Bids page (now ${jn}, on its own line)`, o.id);
           if (holder.price_typed == null && o.price_typed != null) db.prepare("UPDATE bid_projects SET price_typed = ?, typed_by = ?, typed_at = ? WHERE id = ?").run(o.price_typed, o.typed_by ?? null, o.typed_at ?? null, holder.id);
-          holder.price_typed ??= o.price_typed; o = holder;
+          db.prepare("UPDATE bid_projects SET job_typed = COALESCE(job_typed, ?) WHERE id = ?").run(o.job_typed ?? null, holder.id);
+          holder.price_typed ??= o.price_typed; holder.job_typed ??= o.job_typed; o = holder;
         }
         o ??= holder;
         const price = Number(b.amount) > 0 ? Number(b.amount) : Number(o?.price_typed ?? 0);
@@ -141,9 +148,29 @@ function syncBooks() {
         log.run(bk.id, o.id, o.removed_at ? `Back on the list: "${b.name}" is a won bid again (Bids page)` : `Changed: ${[...new Set(diff.map((c) => WORD[c]).filter(Boolean))].join(", ")}`, JSON.stringify(Object.fromEntries(diff.map((c) => [c, o![c]]))), JSON.stringify(Object.fromEntries(diff.map((c) => [c, v[c]]))));
         byKey.set(k, o);
       }
-      for (const o of rows) if (!o.removed_at && o.source === "bid" && !keep.has(Number(o.id)) && !elsewhere.has(String(o.job_key))) {
+      // Poly's BID jobs (open ones come on; one on the list stays while it's still a BID job, open or closed)
+      const bidJobs = (db.prepare("SELECT id, job_number AS n, description AS d, COALESCE(cust, '') AS cust, CASE WHEN active = 1 AND closed_at IS NULL THEN 1 ELSE 0 END AS open FROM jobs WHERE subsidiary_id = ? AND job_number NOT LIKE '%-00000'").all(bk.co) as { id: number; n: string; d: string; cust: string; open: number }[])
+        .filter((j) => RULES.isBidJob(j.n, j.d));
+      for (const j of bidJobs) {
+        const k = jobKey(j.n); if (!k || elsewhere.has(k)) continue;
+        const o = byKey.get(k);
+        if (o && keep.has(Number(o.id))) continue; // a won bid's line already
+        if (!o && !j.open) continue; // a closed job not on the list: left off
+        const v = { job_key: k, job_text: j.n, customer: j.cust, name: RULES.jobKindLess(j.n, j.d) || j.d, location: "", bid_date: String(o?.bid_date ?? ""), bid_price: Number(o?.price_typed ?? 0), fcc: String(o?.fcc ?? ""), bid_id: null as number | null };
+        if (!o) {
+          const id = Number(db.prepare("INSERT INTO bid_projects (job_text, customer, name, location, bid_date, bid_price, fcc, source, book_id, job_key) VALUES (?, ?, ?, ?, ?, ?, ?, 'job', ?, ?)").run(v.job_text, v.customer, v.name, v.location, v.bid_date, v.bid_price, v.fcc, bk.id, k).lastInsertRowid);
+          keep.add(id); byKey.set(k, { id, job_key: k, source: "job" }); log.run(bk.id, id, `The bid job ${j.n} came on the list (Jobs: its description starts with BID)`, null, JSON.stringify(v)); continue;
+        }
+        keep.add(Number(o.id));
+        if (o.removed_at && !String(o.removed_by ?? "").startsWith("Bids page")) continue; // taken off by hand: stays off
+        const diff = (["job_text", "customer", "name", "bid_price"] as const).filter((c) => String(o[c] ?? "") !== String(v[c] ?? ""));
+        if (!o.removed_at && !diff.length && o.source === "job") continue;
+        db.prepare("UPDATE bid_projects SET job_text = ?, customer = ?, name = ?, bid_price = ?, bid_id = NULL, source = 'job', removed_at = NULL, removed_by = NULL, updated_at = datetime('now') WHERE id = ?").run(v.job_text, v.customer, v.name, v.bid_price, o.id);
+        log.run(bk.id, o.id, o.removed_at ? `Back on the list: ${j.n} is a BID job (Jobs)` : `Changed: ${[...new Set(diff.map((c) => WORD[c]).filter(Boolean))].join(", ")}`, JSON.stringify(Object.fromEntries(diff.map((c) => [c, o[c]]))), JSON.stringify(Object.fromEntries(diff.map((c) => [c, v[c]]))));
+      }
+      for (const o of rows) if (!o.removed_at && (o.source === "bid" || o.source === "job") && !keep.has(Number(o.id)) && !elsewhere.has(String(o.job_key))) {
         db.prepare("UPDATE bid_projects SET removed_at = datetime('now'), removed_by = ? WHERE id = ?").run(AUTO_OFF, o.id);
-        log.run(bk.id, o.id, `Came off the list: ${o.job_text || o.name} is no longer a won bid on the Bids page (kept)`, null, null);
+        log.run(bk.id, o.id, `Came off the list: ${o.job_text || o.name} is no longer a won bid on the Bids page or a BID job on Jobs (kept)`, null, null);
       }
     }
     db.exec("COMMIT");

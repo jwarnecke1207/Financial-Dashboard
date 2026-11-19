@@ -3,7 +3,9 @@ import * as XLSX from "xlsx";
 import { db } from "../db";
 import { whoIs, can, deniedMessage, seesMoney, isArchitect, requestCompanyName, Who } from "../access";
 import { logAccess } from "../accessLog";
-import { HttpError } from "../shared";
+import { HttpError, centralToday } from "../shared";
+import { norm, lev } from "../fuzzy";
+import { RULES } from "../rules";
 import { jobKey, booksOf, jobsByKey, keyAllowed, syncAutoBooks } from "../bidBooks";
 import { projOf, summary } from "./projects";
 import { pendingInvoices } from "./jobCosts";
@@ -32,9 +34,13 @@ const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
 };
 const me = (req: Request): Who => {
   const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
-  if (!can(w, "projects") && !isArchitect(w.id)) throw new HttpError(403, deniedMessage("projects", "view"));
+  // a bid list given to them (Logins > Given just to them) is all a person needs: the page and that list's dollars (the owner, 2026-11-19: "an easy
+  // way to give access. Make it an extra thing on the login")
+  if (!can(w, "projects") && !isArchitect(w.id) && !booksOf(w.id).length) throw new HttpError(403, deniedMessage("projects", "view"));
   return w;
 };
+/** may this login see the dollars on its bid lists? Money (full access / the Money tag), or a list given to it (only its own lists' rows reach it) */
+const listMoney = (w: Who) => seesMoney(w) || booksOf(w.id).length > 0;
 const arch = (req: Request) => { const w = me(req); if (!isArchitect(w.id)) throw new HttpError(403, "Only the Architect makes bid lists and picks who sees them"); return w; };
 const str = (v: unknown, n = 200) => (v == null ? "" : String(v)).replace(/\s+/g, " ").trim().slice(0, n);
 const log = (w: Who, book: number | null, bp: number | null, what: string, before: unknown, after: unknown) =>
@@ -46,13 +52,13 @@ const pageCo = () => { const n = requestCompanyName(); return n ? (db.prepare("S
 const inPageCo = (co: number | null, page = pageCo()) => page == null || co == null || co === page;
 const people = (book: number) => db.prepare("SELECT u.id, u.name FROM bid_book_people p JOIN users u ON u.id = p.user_id WHERE p.book_id = ? ORDER BY u.name").all(book) as { id: number; name: string }[];
 /** what a person on a list is missing to use it: the page, the Money tag */
-const lacks = (uid: number) => { const w = whoIs(uid); if (!w) return ["their login is off"]; const out: string[] = []; if (!can(w, "projects")) out.push("the Project Management page"); if (!seesMoney(w)) out.push("the Money tag"); return out; };
+const lacks = (uid: number) => (whoIs(uid) ? [] : ["their login is off"]); // (being on the list gives the page and its dollars: nothing else needed)
 
 /* ---- the bid jobs this login sees, with the numbers ---- */
-type Row = { id: number; book_id: number; book: string; job_key: string; job_text: string; customer: string; name: string; location: string; bid_date: string; bid_price: number; awarded: number | null; sup: string; fcc: string; source: string; target_pct: number | null; bid_id: number | null; price_typed: number | null; job_typed: string | null; typed_by: string | null; typed_at: string | null };
+type Row = { id: number; book_id: number; book: string; job_key: string; job_text: string; customer: string; name: string; location: string; bid_date: string; bid_price: number; awarded: number | null; sup: string; fcc: string; source: string; target_pct: number | null; bid_id: number | null; price_typed: number | null; job_typed: string | null; typed_by: string | null; typed_at: string | null; done_at: string | null; done_by: string | null };
 function rowsFor(w: Who, ids?: number[]) {
   const page = pageCo(), books = booksOf(w.id).filter((id) => inPageCo(bookOf(id)?.co ?? null, page)); if (!books.length) return [];
-  return db.prepare(`SELECT p.id, p.book_id, b.name AS book, p.job_key, p.job_text, p.customer, p.name, p.location, p.bid_date, p.bid_price, p.awarded, p.sup, p.fcc, p.source, b.target_pct, p.bid_id, p.price_typed, p.job_typed, p.typed_by, p.typed_at
+  return db.prepare(`SELECT p.id, p.book_id, b.name AS book, p.job_key, p.job_text, p.customer, p.name, p.location, p.bid_date, p.bid_price, p.awarded, p.sup, p.fcc, p.source, b.target_pct, p.bid_id, p.price_typed, p.job_typed, p.typed_by, p.typed_at, p.done_at, p.done_by
     FROM bid_projects p JOIN bid_books b ON b.id = p.book_id WHERE p.removed_at IS NULL AND b.removed_at IS NULL AND p.book_id IN (${books.map(() => "?").join(",")})${ids ? ` AND p.id IN (${ids.map(() => "?").join(",") || "NULL"})` : ""}
     ORDER BY b.name, p.bid_date DESC, p.id`).all(...books, ...(ids ?? [])) as unknown as Row[];
 }
@@ -65,7 +71,8 @@ function shape(rows: Row[], money: boolean) {
   }
   // a won bid from the Bids page with no price or not made a job yet: the page fills those in (/fill)
   const bidIds = rows.map((r) => r.bid_id).filter((x): x is number => x != null);
-  const bidsBy = new Map((bidIds.length ? db.prepare(`SELECT id, amount, job_id, job_number FROM bids WHERE id IN (${bidIds.map(() => "?").join(",")})`).all(...bidIds) as { id: number; amount: number | null; job_id: number | null; job_number: string | null }[] : []).map((b) => [b.id, b]));
+  const bidsBy = new Map((bidIds.length ? db.prepare(`SELECT id, name, location, amount, job_id, job_number FROM bids WHERE id IN (${bidIds.map(() => "?").join(",")})`).all(...bidIds) as { id: number; name: string; location: string; amount: number | null; job_id: number | null; job_number: string | null }[] : []).map((b) => [b.id, b]));
+  const guess = suggester();
   const out = [];
   for (const r of rows) {
     const job = byKey.get(r.job_key), bid = r.source === "bid" && r.bid_id != null ? bidsBy.get(r.bid_id) : undefined;
@@ -75,15 +82,18 @@ function shape(rows: Row[], money: boolean) {
     const x: Record<string, unknown> = {
       id: r.id, bookId: r.book_id, book: r.book, jobNumber: n, jobId: job?.id ?? null, sheetJob: r.job_text, customer: r.customer, name: r.name, location: r.location, bidDate: r.bid_date,
       sup: r.sup, fcc: r.fcc, source: r.source, inCosting: !!jc,
-      fill: bid ? { price: money && !(Number(bid.amount) > 0), job: !bid.job_id && !bid.job_number } : null, jobTyped: !!r.job_typed && !!bid && !bid.job_id && !bid.job_number,
-      typedBy: r.typed_by, typedAt: r.typed_at,
+      fill: bid ? { price: money && !(Number(bid.amount) > 0), job: !bid.job_id && !bid.job_number } : r.source === "job" ? { price: money, job: false } : null, jobTyped: !!r.job_typed && !!bid && !bid.job_id && !bid.job_number,
+      typedBy: r.typed_by, typedAt: r.typed_at, done: r.done_at, doneBy: r.done_by,
+      // a won bid not made a job: the bid jobs its name and address look like (the owner, 2026-11-19: "take the address on the Bid Page and cross
+      // reference it with the bid jobs and give suggestions of what job it belongs to. If there is no match even close, give it the option to request job number")
+      suggest: bid && !bid.job_id && !bid.job_number && !r.job_typed ? guess(bookOf(r.book_id)?.co ?? null, `${bid.name} ${bid.location}`) : undefined,
       project: s ? { overall: s.overall, expected: s.expected, schedule: s.schedule } : null,
     };
     if (money) {
       const revenue = jc || P.has(n) ? (jc?.revenue ?? 0) + (P.get(n)?.amount ?? 0) : null, cost = jc ? jc.costs : null;
       const targetCost = r.target_pct != null ? Math.round(r.bid_price * (1 - r.target_pct / 100) * 100) / 100 : null;
       Object.assign(x, {
-        bidPrice: r.bid_price, priceTyped: r.price_typed != null && !!bid && !(Number(bid.amount) > 0), awarded: r.awarded, targetPct: r.target_pct, targetCost,
+        bidPrice: r.bid_price, priceTyped: r.price_typed != null && (r.source === "job" || (!!bid && !(Number(bid.amount) > 0))), awarded: r.awarded, targetPct: r.target_pct, targetCost,
         cost, revenue, costAsOf: jc?.at ?? null, used: targetCost && cost != null ? cost / targetCost : null, revUsed: revenue != null && r.bid_price > 0 ? revenue / r.bid_price : null,
         profit: revenue != null && cost != null ? revenue - cost : null, profitPct: revenue && cost != null ? (revenue - cost) / revenue : null,
         left: targetCost != null && cost != null ? targetCost - cost : null,
@@ -93,6 +103,24 @@ function shape(rows: Row[], money: boolean) {
   }
   return out;
 }
+/** which bid jobs (a company's jobs whose description starts with BID, not already a won bid's job) a won bid's name and address look like: the
+    share of the bid's words (street numbers, street and town names) found in the job's description, a word spelled a letter off counting; up to
+    3 at 34% or more, best first. None = nothing close (the page offers Request a job number). */
+const STOP = new Set(["the", "and", "for", "bid", "job", "st", "street", "ave", "avenue", "rd", "road", "dr", "drive", "ln", "lane", "blvd", "ct", "court", "pkwy", "hwy", "cir", "trl", "tx", "texas", "of", "at", "to", "in", "on", "n", "s", "e", "w"]);
+const words = (s: string) => [...new Set(norm(s).split(" ").filter((t) => t && !STOP.has(t) && (t.length >= 3 || /\d/.test(t))))];
+function suggester() {
+  const taken = new Set((db.prepare("SELECT COALESCE(NULLIF(b.job_number, ''), j.job_number) AS n FROM bids b LEFT JOIN jobs j ON j.id = b.job_id WHERE b.removed_at IS NULL AND b.status = 'won'").all() as { n: string | null }[]).map((r) => jobKey(r.n)).filter(Boolean));
+  const byCo = new Map<number | null, { n: string; desc: string; open: boolean; w: string[] }[]>();
+  return (co: number | null, text: string) => {
+    if (!byCo.has(co)) byCo.set(co, (db.prepare(`SELECT job_number AS n, description AS d, CASE WHEN active = 1 AND closed_at IS NULL THEN 1 ELSE 0 END AS open FROM jobs WHERE job_number NOT LIKE '%-00000'${co != null ? " AND subsidiary_id = ?" : ""}`).all(...(co != null ? [co] : [])) as { n: string; d: string; open: number }[])
+      .filter((j) => RULES.isBidJob(j.n, j.d) && !taken.has(jobKey(j.n))).map((j) => { const desc = RULES.jobKindLess(j.n, j.d) || j.d; return { n: j.n, desc, open: !!j.open, w: words(desc) }; }));
+    const want = words(text); if (!want.length) return [];
+    const hit = (q: string, ws: string[]) => ws.some((t) => t === q || (!/\d/.test(q) && q.length >= 5 && Math.abs(t.length - q.length) <= 1 && lev(q, t) <= 1));
+    return byCo.get(co)!.map((j) => ({ n: j.n, desc: j.desc, open: j.open, score: want.filter((q) => hit(q, j.w)).length / want.length }))
+      .filter((j) => j.score >= 0.34).sort((a, b) => b.score - a.score || Number(b.open) - Number(a.open)).slice(0, 3).map((j) => ({ ...j, score: Math.round(j.score * 100) }));
+  };
+}
+
 /** won bids with a price on the Bids page that aren't on any list yet (the Architect puts them on one). Bids are company by company (the owner,
     2026-11-18: "The poly bids should not carry over to the pipeline page"): a bid belongs to the company of the job it became, so inside a
     company only that company's won bids show (a won bid not made a job yet has no company: it shows only with no company picked) */
@@ -106,17 +134,17 @@ function wonNotListed() {
 }
 
 bidProjectsRouter.get("/", handle((req) => {
-  const w = me(req), A = isArchitect(w.id), money = seesMoney(w), mine = new Set(booksOf(w.id)), page = pageCo();
+  const w = me(req), A = isArchitect(w.id), money = listMoney(w), mine = new Set(booksOf(w.id)), page = pageCo();
   syncAutoBooks(); // Poly's list: the won bids on the Bids page right now
   const books = (db.prepare("SELECT id, name, target_pct AS t, target_by AS tb, target_at AS ta, subsidiary_id AS co, auto FROM bid_books WHERE removed_at IS NULL ORDER BY name").all() as { id: number; name: string; t: number | null; tb: string | null; ta: string | null; co: number | null; auto: number }[])
     .filter((b) => mine.has(b.id) && inPageCo(b.co, page))
     .map(({ t, tb, ta, co: _c, auto, ...b }) => ({ ...b, auto: !!auto, ...(money ? { targetPct: t, targetBy: tb, targetAt: ta } : {}), ...(A ? { people: people(b.id).map((p) => ({ ...p, lacks: lacks(p.id) })) } : {}), canLoad: !auto && (A || can(w, "projects", "edit")) }));
-  return { books, projects: shape(rowsFor(w), money), money, architect: A, won: A && money ? wonNotListed() : [], canSetTarget: money };
+  return { books, projects: shape(rowsFor(w), money), money, architect: A, won: A && money ? wonNotListed() : [], canSetTarget: money, footage: can(w, "projects") };
 }));
 
 /* ---- the list's target profit %, for every job on it (someone on the list with the Money tag, or the Architect). Blank clears it ---- */
 bidProjectsRouter.put("/books/:id(\\d+)/target", handle((req) => {
-  const w = me(req); if (!seesMoney(w)) throw new HttpError(403, "The target profit is money: only full access and roles with the Money tag");
+  const w = me(req); if (!listMoney(w)) throw new HttpError(403, "The target profit is money: only full access, roles with the Money tag and the people on the list");
   const b = db.prepare("SELECT id, name, target_pct AS t FROM bid_books WHERE id = ? AND removed_at IS NULL").get(Number(req.params.id)) as { id: number; name: string; t: number | null } | undefined;
   if (!b || !booksOf(w.id).includes(b.id)) throw new HttpError(404, "That bid list isn't one of yours");
   if (!inPageCo((bookOf(b.id)?.co) ?? null)) throw new HttpError(404, "That bid list belongs to another company");
@@ -134,18 +162,20 @@ bidProjectsRouter.put("/books/:id(\\d+)/target", handle((req) => {
 bidProjectsRouter.put("/:id(\\d+)/fill", handle((req) => {
   const w = me(req), r = rowsFor(w, [Number(req.params.id)])[0]; if (!r) throw new HttpError(404, "That bid job isn't on your bid lists");
   const bid = r.source === "bid" && r.bid_id != null ? db.prepare("SELECT id, name, amount, job_id, job_number FROM bids WHERE id = ?").get(r.bid_id) as { id: number; name: string; amount: number | null; job_id: number | null; job_number: string | null } | undefined : undefined;
-  if (!bid) throw new HttpError(400, "Only a won bid from the Bids page is filled in here (a workbook line comes from its workbook)");
+  const fromJob = r.source === "job";
+  if (!bid && !fromJob) throw new HttpError(400, "Only a won bid from the Bids page or a BID job from Jobs is filled in here (a workbook line comes from its workbook)");
   const b = req.body ?? {}, before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
   let price = r.price_typed, jobT = r.job_typed;
   if ("price" in b) {
-    if (!seesMoney(w)) throw new HttpError(403, "The bid price is money: only full access and roles with the Money tag");
-    if (Number(bid.amount) > 0) throw new HttpError(400, "This bid has its price on the Bids page: change it there");
+    if (!listMoney(w)) throw new HttpError(403, "The bid price is money: only full access, roles with the Money tag and the people on the list");
+    if (bid && Number(bid.amount) > 0) throw new HttpError(400, "This bid has its price on the Bids page: change it there");
     const v = b.price === "" || b.price == null ? null : Number(String(b.price).replace(/[$,\s]/g, ""));
     if (v != null && (!Number.isFinite(v) || v <= 0 || v > 1e10)) throw new HttpError(400, "The bid price must be a dollar amount more than 0");
     price = v == null ? null : Math.round(v * 100) / 100;
     if (price !== r.price_typed) { before.bidPrice = r.price_typed; after.bidPrice = price; }
   }
   if ("job" in b) {
+    if (!bid) throw new HttpError(400, `This line is job ${r.job_text}`);
     if (bid.job_id || bid.job_number) throw new HttpError(400, `This bid is job ${bid.job_number || ""} on the Bids page`);
     const t = str(b.job, 40).toUpperCase();
     if (t && !jobKey(t)) throw new HttpError(400, "That isn't a job number (like 01-D04-00664)");
@@ -153,7 +183,8 @@ bidProjectsRouter.put("/:id(\\d+)/fill", handle((req) => {
       const j = db.prepare("SELECT job_number AS n, subsidiary_id AS sub FROM jobs WHERE job_number = ? COLLATE NOCASE").get(t) as { n: string; sub: number | null } | undefined;
       const co = bookOf(r.book_id)?.co ?? null;
       if (j && co != null && j.sub != null && j.sub !== co) throw new HttpError(400, `Job ${j.n} belongs to another company`);
-      const k = jobKey(t)!, other = db.prepare("SELECT 1 AS x FROM bid_projects WHERE job_key = ? AND removed_at IS NULL AND id <> ?").get(k, r.id);
+      // (a BID job from Jobs on this same list is this bid's job: the two lines become one)
+      const k = jobKey(t)!, other = db.prepare("SELECT 1 AS x FROM bid_projects WHERE job_key = ? AND removed_at IS NULL AND id <> ? AND NOT (book_id = ? AND source = 'job')").get(k, r.id, r.book_id);
       if (other) throw new HttpError(400, `Job ${t} is already a bid job on a list`);
     }
     jobT = t || null;
@@ -162,8 +193,22 @@ bidProjectsRouter.put("/:id(\\d+)/fill", handle((req) => {
   if (!Object.keys(after).length) return { ok: true };
   db.prepare("UPDATE bid_projects SET price_typed = ?, job_typed = ?, typed_by = ?, typed_at = datetime('now') WHERE id = ?").run(price, jobT, w.name, r.id);
   const said = [("bidPrice" in after) && (after.bidPrice == null ? "cleared the bid price" : `bid price ${Number(after.bidPrice).toLocaleString("en-US", { style: "currency", currency: "USD" })}`), ("job" in after) && (after.job == null ? "cleared the job number" : `job number ${after.job}`)].filter(Boolean).join(", ");
-  log(w, r.book_id, r.id, `Filled in on Project Management for "${bid.name}": ${said}`, before, after);
+  log(w, r.book_id, r.id, `Filled in on Project Management for ${bid ? `"${bid.name}"` : r.job_text}: ${said}`, before, after);
   syncAutoBooks();
+  return { ok: true };
+}));
+
+/* ---- the job is complete (the owner, 2026-11-19: "and then a way to notate when the job is complete"): the date it was done, by anyone who sees
+   the line; { done: false } takes it back. Logged. A complete job moves to the list's Completed section. ---- */
+bidProjectsRouter.put("/:id(\\d+)/done", handle((req) => {
+  const w = me(req), r = rowsFor(w, [Number(req.params.id)])[0]; if (!r) throw new HttpError(404, "That bid job isn't on your bid lists");
+  const on = req.body?.done !== false, d = String(req.body?.date ?? "");
+  const date = !on ? null : /^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d + "T00:00:00Z")) ? d : centralToday();
+  if (date && date > centralToday()) throw new HttpError(400, "The day it was finished can't be in the future");
+  if ((r.done_at ?? null) === date) return { ok: true };
+  db.prepare("UPDATE bid_projects SET done_at = ?, done_by = ? WHERE id = ?").run(date, date ? w.name : null, r.id);
+  const job = r.job_text || r.name;
+  log(w, r.book_id, r.id, date ? `Marked ${job} complete (${+date.slice(5, 7)}/${+date.slice(8, 10)}/${date.slice(0, 4)})` : `Took the complete mark off ${job}`, { done: r.done_at }, { done: date });
   return { ok: true };
 }));
 

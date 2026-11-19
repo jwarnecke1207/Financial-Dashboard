@@ -312,7 +312,14 @@ invoices.ts; each added once and logged)
   fills itself: every bid marked **Won** on the Bids page goes on it (a Poly job, or not made a job yet); a bid that's no longer won comes off
   (kept). A won bid with no price or no job number shows "Needs a price" / "No job # yet" and the **To fill in** tile: anyone who can open the page
   types them on the job's panel (Fill in, then Save); every change is kept in that job's log. Once the Bids page has a price or a job, the Bids
-  page's wins. Only the money view (no footage). Nobody sees it until you put them on the list (the page's **Bid lists** button, or Logins → the person
+  page's wins.
+  - **Poly's BID jobs** come on too: every open Poly job whose description starts with BID (the purple Bid tag on Jobs), with its Job Costing
+    numbers and a box to type its bid price.
+  - A won bid with no job #: its panel suggests the BID jobs its name and address look like (tap one, Save). If nothing is close, **Request a
+    job number** opens Job Requests with the address and town filled in.
+  - **Mark complete** on a job's panel (with the day it finished): it moves to the list's Completed section; take the mark off the same way.
+  - **Giving access:** Logins → the person → Given just to them → tick **Poly Distribution** under Bid lists. That's all they need (no Project
+    Management page or Money tag): they see that list and its dollars only. Only the money view (no footage). Nobody sees it until you put them on the list (the page's **Bid lists** button, or Logins → the person
   → Given just to them); they also need the Project Management page and the Money tag on their role. The menu item shows in Poly only to people on
   the list (and you). Pipeline's lists don't show inside Poly, and Poly's don't show inside Pipeline.
 

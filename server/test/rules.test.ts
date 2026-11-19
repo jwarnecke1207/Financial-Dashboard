@@ -32,6 +32,7 @@ const TELLTALE: [string, RegExp][] = [
   ["OSHA recordable treatments (OSHA_TREATMENTS)", /k:\s*['"]sutures['"]/],
   ["incident Safety review choices (INC_REVIEW)", /['"]Probe Rod Contact['"]/],
   ["permit locate over 14 days (permitLocateOld)", /locate_date\s*<\s*\w+\(\s*\w+\s*,\s*-\s*(14|R\.PERMIT_WARN_DAYS)\s*\)/],
+  ["kinds of jobs from the description's code (JOB_KIND_RE)", /PER\\s\+FOOT\|MAN\\s\+HOUR\|BID\|HOURLY/],
   ["permit expiring within 14 days (permitExpiring)", /expires\s*<=\s*\w+\(\s*\w+\s*,\s*(14|R\.PERMIT_WARN_DAYS)\s*\)/],
 ];
 const files: string[] = [path.join(root, "web", "index.html")];
@@ -105,6 +106,10 @@ same([RULES.INC_REVIEW.fault, RULES.INC_REVIEW.dot], [["At-fault", "Non-fault", 
 // permits that need a look (the check-up, 2026-11-17, moved here from the page and the server): 14 days either way
 same([RULES.permitLocateOld({ status: "open", locate_date: "2026-11-02" }, "2026-11-17"), RULES.permitLocateOld({ status: "open", locate_date: "2026-11-03" }, "2026-11-17"), RULES.permitLocateOld({ status: "done", locate_date: "2026-10-01" }, "2026-11-17")], [true, false, false], "permit locate over 14 days old");
 same([RULES.permitExpiring({ status: "open", expires: "2026-12-01" }, "2026-11-17"), RULES.permitExpiring({ status: "open", expires: "2026-12-02" }, "2026-11-17"), RULES.permitExpiring({ status: "open", expires: "2026-11-01" }, "2026-11-17")], [true, false, true], "permit expires within 14 days (or has)");
+// kinds of jobs from the description's code (the user, 2026-11-06); Poly's bid jobs on Project Management are the BID ones (owner, 2026-11-19)
+same([["01-D04-00123", "BID - Power Way - Midlothian"], ["01-D04-00123", "01-D04-00123 VAC&BID - Main St"], ["x", "BIDDING Ave"], ["x", "PER FOOT Griggs Ave"], ["x", "Man hour job"]].map(([n, d]) => RULES.jobKindCodes(n, d)),
+  [["BID"], ["VAC", "BID"], [], ["PER FOOT"], ["MAN HOUR"]], "job kind codes");
+same([RULES.isBidJob("01-D04-00123", "BID - Power Way"), RULES.isBidJob("01-D04-00123", "HOURLY - Power Way"), RULES.jobKindLess("01-D04-00123", "BID - Power Way - Midlothian")], [true, false, "Power Way - Midlothian"], "a bid job and its description");
 
 /* ---- 4. today is Central time (the check-up, 2026-11-17): the server's clock is UTC, so these were TOMORROW from 6 or 7 PM Central on
    (a fixed 6-hour shift is an hour off in summer). "Today" on the server is shared.ts centralToday(). ---- */

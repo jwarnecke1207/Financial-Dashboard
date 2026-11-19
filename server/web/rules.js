@@ -275,5 +275,23 @@
     'T-101 Tapping Mach.', '2"-12" Cold Cutters', '14"-26" Cold Cutters', '2"-12" Bev. Machine', '14"-26" Bev. Machine', '2"-12" Line Up Clamp',
     '14"-26" Line Up Clamp'];
 
+  /* ---- Kinds of jobs (the user, 2026-11-06: "make tags in different colors for the different kinds of jobs (BID=Bid, PER FOOT=Per Foot)"): the code
+     at the front of a job's description ("BID - Power Way - Midlothian", "VAC&WRO - ..."). The long codes may have no dash after them ("PER FOOT
+     Griggs Ave"). The page's tags (cjKinds) and Project Management's Poly bid jobs (owner, 2026-11-19: "Please pull all of the Poly Distribution Bid
+     Jobs into here ... for the jobs already being worked, it should have their Job costing info + a place for the user to enter the bid price") both
+     read it here. ---- */
+  R.JOB_KIND_RE = /^(PER\s+FOOT|MAN\s+HOUR|BID|HOURLY|HOUR|VAC|CPSV|WRO|RST|COG1|CO)((?:\s*&\s*(?:VAC|WRO|RST|BID|CPSV|CO))*)(?=\s*[-–]|\s*$|(?<=FOOT|BID|HOURLY|MAN\s+HOUR)\s)/i;
+  R.jobKindCodes = (jobNumber, desc) => {
+    const raw = String(desc || '').replace(String(jobNumber || ''), '').replace(/^[\s\-–]+/, ''), m = raw.match(R.JOB_KIND_RE);
+    return m ? [...new Set((m[1] + m[2]).toUpperCase().replace(/\s+/g, ' ').split(/\s*&\s*/))] : [];
+  };
+  R.isBidJob = (jobNumber, desc) => R.jobKindCodes(jobNumber, desc).includes('BID');
+  /** the description without the job number and its kind code ("BID - Power Way - Midlothian" -> "Power Way - Midlothian") */
+  R.jobKindLess = (jobNumber, desc) => {
+    let d = String(desc || '').replace(String(jobNumber || ''), '').replace(/^[\s\-–]+/, ''); const m = d.match(R.JOB_KIND_RE);
+    if (m) d = d.slice(m[0].length).replace(/^[\s\-–]+/, '');
+    return d.trim();
+  };
+
   if (typeof module === 'object' && module.exports) module.exports = R; else root.RULES = R;
 })(typeof self !== 'undefined' ? self : this);

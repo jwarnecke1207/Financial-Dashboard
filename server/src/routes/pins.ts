@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from "express";
+import { booksOf } from "../bidBooks";
 import { db } from "../db";
 import { HttpError } from "../shared";
 import { hashPassword, verifyPassword, signPinPass, pinUnlocked } from "../auth";
@@ -24,7 +25,7 @@ export const PIN_AREAS: Record<string, { label: string; who: (uid: number) => bo
   bids: { label: "Bids", who: (uid) => { const w = whoIs(uid); return !!w && can(w, "bids") && seesMoney(w); } },
   // the owner, 2026-11-18: "put the PIN code thing on this [Project Management]. Id also like to put it on the job costing tab. If they have already
   // entered their PIN for the Bids Page, let them use the same one" (one PIN per login already opens every PIN page)
-  projects: { label: "Project Management", who: (uid) => { const w = whoIs(uid); return !!w && can(w, "projects"); } },
+  projects: { label: "Project Management", who: (uid) => { const w = whoIs(uid); return !!w && (can(w, "projects") || booksOf(uid).length > 0); } }, // (a bid list given on Logins opens it: bidProjects.ts)
   costing: { label: "Job Costing", who: (uid) => { const w = whoIs(uid); return !!w && can(w, "costing") && seesMoney(w); } },
 };
 db.exec(`CREATE TABLE IF NOT EXISTS user_pins (

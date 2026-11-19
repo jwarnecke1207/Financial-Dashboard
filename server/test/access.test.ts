@@ -821,6 +821,53 @@ const fail = (s: string) => { fails.push(s); };
           await mustRefuse("Typing a bid price the Bids page already has", "PUT", `/dash/bid-projects/${np.id}/fill`, "polyPerson", "Poly Distribution", { price: 1 });
         }
         void jQ; }
+      // Poly's BID jobs from Jobs (the owner, 2026-11-19: "Please pull all of the Poly Distribution Bid Jobs into here ... their Job costing info + a
+      // place for the user to enter the bid price"), a won bid's job suggested from its address ("give suggestions of what job it belongs to"), a
+      // job marked complete ("a way to notate when the job is complete"), and the list given on Logins as the whole access ("an easy way to give access")
+      { INS("jobs", { job_number: "01-D04-07779", description: "BID - CANARY Elm Street - Ennis", subsidiary_id: polyId, active: 1, status: "open" });
+        INS("jobs", { job_number: "01-D04-07780", description: "HOURLY - Oak Street - Ennis", subsidiary_id: polyId, active: 1, status: "open" });
+        db.prepare("INSERT OR REPLACE INTO job_costs (project_number, description, revenue, costs, profit, company) VALUES ('01-D04-07779', 'BID job', 5000, 7000, -2000, 'Poly Distribution')").run();
+        type PJ = { id: number; name: string; jobNumber: string; source: string; bidPrice?: number; priceTyped?: boolean; cost?: number; done?: string | null; fill?: { price: boolean; job: boolean } | null; suggest?: { n: string; score: number }[] };
+        const all = async (key: string) => (await polyRows(key)).projects as PJ[];
+        const bj = (await all("polyPerson")).find((x) => x.jobNumber === "01-D04-07779");
+        if (!bj || bj.source !== "job" || bj.cost !== 7000 || !bj.fill?.price) fail(`An open Poly BID job isn't on Poly's list with its Job Costing numbers and a bid price to type: ${JSON.stringify(bj)}`);
+        if ((await all("polyPerson")).some((x) => x.jobNumber === "01-D04-07780")) fail("A Poly job that isn't a BID job is on Poly's bid list");
+        { const a = await ask("GET", "/dash/bid-projects", "bidOther", "Poly Distribution"); if (/CANARY Elm/.test(a.text)) fail("Someone not on Poly's list sees its BID jobs from Jobs"); }
+        if (bj) { const a = await ask("PUT", `/dash/bid-projects/${bj.id}/fill`, "polyPerson", "Poly Distribution", { price: 90000 }); if (a.status !== 200) fail(`Couldn't type a BID job's bid price (${a.status}): ${a.text.slice(0, 120)}`);
+          const g = (await all("polyPerson")).find((x) => x.jobNumber === "01-D04-07779"); if (g?.bidPrice !== 90000 || !g.priceTyped) fail(`A BID job's typed bid price didn't take: ${JSON.stringify(g)}`);
+          await mustRefuse("A job number typed on a BID job from Jobs", "PUT", `/dash/bid-projects/${bj.id}/fill`, "polyPerson", "Poly Distribution", { job: "01-D04-07778" }); }
+        // a won bid not made a job: its name and address suggest the BID job; nothing close = no suggestions (the page offers Request a job number)
+        INS("bids", { name: "Elm Street gas main", location: "Ennis", status: "won" }); INS("bids", { name: "Zzyzx Road", location: "Nowhere", status: "won" });
+        const wb = (await all("polyPerson")).find((x) => x.name === "Elm Street gas main"), wz = (await all("polyPerson")).find((x) => x.name === "Zzyzx Road");
+        if (!wb?.suggest?.length || wb.suggest[0].n !== "01-D04-07779") fail(`A won bid's address didn't suggest the BID job it matches: ${JSON.stringify(wb?.suggest)}`);
+        if (!wz || (wz.suggest ?? []).length) fail(`A won bid matching no job got suggestions: ${JSON.stringify(wz?.suggest)}`);
+        if (wb) { const a = await ask("PUT", `/dash/bid-projects/${wb.id}/fill`, "polyPerson", "Poly Distribution", { job: "01-D04-07779" }); if (a.status !== 200) fail(`Couldn't put the suggested job on a won bid (${a.status}): ${a.text.slice(0, 120)}`);
+          const lines = (await all("polyPerson")).filter((x) => x.jobNumber === "01-D04-07779");
+          if (lines.length !== 1 || lines[0].bidPrice !== 90000) fail(`A won bid put on a BID job didn't become one line keeping the typed price: ${JSON.stringify(lines)}`); }
+        // marked complete, by anyone who sees it; not by someone off the list; taken back
+        const line = (await all("polyPerson")).find((x) => x.jobNumber === "01-D04-07779");
+        if (line) {
+          await mustRefuse("Someone not on Poly's list marking a job complete", "PUT", `/dash/bid-projects/${line.id}/done`, "bidOther", "Poly Distribution", { done: true });
+          await mustRefuse("A job marked complete on a day still to come", "PUT", `/dash/bid-projects/${line.id}/done`, "polyPerson", "Poly Distribution", { done: true, date: "2999-01-01" });
+          const a = await ask("PUT", `/dash/bid-projects/${line.id}/done`, "polyPerson", "Poly Distribution", { done: true, date: "2026-11-02" });
+          if (a.status !== 200 || (await all("polyPerson")).find((x) => x.id === line.id)?.done !== "2026-11-02") fail(`Couldn't mark a bid job complete (${a.status}): ${a.text.slice(0, 120)}`);
+          const lg = await ask("GET", `/dash/bid-projects/${line.id}/log`, "polyPerson", "Poly Distribution"); if (!/Marked 01-D04-07779 complete \(11\/2\/2026\)/.test(lg.text)) fail(`Marking complete isn't in the job's log: ${lg.text.slice(0, 200)}`);
+          await ask("PUT", `/dash/bid-projects/${line.id}/done`, "polyPerson", "Poly Distribution", { done: false });
+          if ((await all("polyPerson")).find((x) => x.id === line.id)?.done) fail("The complete mark didn't come off");
+        }
+        // the list given on Logins is the whole access: a login with no page and no Money tag sees Poly's bid jobs and their dollars, nothing else
+        ids.polyGift = INS("users", { name: "polyGift", username: "polyGift", password_hash: "not-a-password", role: "employee", active: 1, mfa_on: 1, subsidiary_id: polyId, access: JSON.stringify({ pages: { overview: "view" }, limit: "company" }) });
+        { const r = await ask("POST", "/dash/pin/set", "polyGift", "", { area: "projects", pin: "4321" }); try { PASS.polyGift = String(JSON.parse(r.text).pass || ""); } catch { /* below */ } }
+        await mustRefuse("A login with no Project Management and no bid list opening it", "GET", "/dash/bid-projects", "polyGift", "Poly Distribution", undefined);
+        { const a = await ask("PUT", `/dash/gifts/${ids.polyGift}`, "owner", "", { on: { [`bid:${pBook}`]: true } }); if (a.status !== 200) fail(`The Architect couldn't give Poly's bid list on Logins (${a.status}): ${a.text.slice(0, 120)}`); }
+        { const r = await ask("POST", "/dash/pin/set", "polyGift", "", { area: "projects", pin: "4321" }); try { PASS.polyGift = String(JSON.parse(r.text).pass || "") || PASS.polyGift; } catch { /* below */ } }
+        { const g = (await all("polyGift")).find((x) => x.jobNumber === "01-D04-07779"); if (g?.bidPrice !== 90000) fail(`Poly's bid list given on Logins (no page, no Money tag) doesn't show its bid jobs with their dollars: ${JSON.stringify(g)}`); }
+        { const a = await ask("GET", "/dash/bid-projects", "polyGift", "Alpha Co"); if (/BQZ|777,?123/.test(a.text)) fail("A login given only Poly's list sees another list's bid jobs"); }
+        { const a = await ask("GET", "/dash/me", "polyGift", ""); if (!/"bidCos":\[[^\]]*"Poly Distribution"/.test(a.text)) fail("A login given Poly's list isn't told so (no menu item)"); }
+        await mustRefuse("A login given only a bid list opening the footage projects", "GET", "/dash/projects", "polyGift", "Poly Distribution", undefined);
+        await ask("PUT", `/dash/gifts/${ids.polyGift}`, "owner", "", { on: { [`bid:${pBook}`]: false } });
+        await mustRefuse("Poly's bid list taken away on Logins, opening it", "GET", "/dash/bid-projects", "polyGift", "Poly Distribution", undefined);
+      }
     }
   }
   /* ---- the security check, 2026-11-19 (Batch C: what's stored) ---- */

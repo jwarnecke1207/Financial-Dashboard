@@ -241,7 +241,16 @@ the technical background for working on the code.
   workbook into it. A line's key = the job's letters-number, else `BID-<bid id>`. Filling in (owner 2026-11-19: "any project that doesnt have a bid
   price, it can be edited by anyone who has access to this page but keep a log"): `PUT /dash/bid-projects/:id/fill` {price (Money), job} by anyone
   who sees the line, only while the Bids page has none (`bid_projects.price_typed`/`job_typed`, typed_by/at; the Bids page's own wins once it has
-  one), logged in bid_project_log; page: the panel's Fill in box (Save/Cancel) + a "To fill in" tile. `jobKey` also reads Poly's area codes (01-D04-00664 = D04-664).
+  one), logged in bid_project_log; page: the panel's Fill in box (Save/Cancel) + a "To fill in" tile.
+  More (owner 2026-11-19): "pull all of the Poly Distribution Bid Jobs into here": every open Poly job whose description starts with BID (the
+  rulebook's `isBidJob` / `jobKindCodes`: the job-kind codes moved from index.html to web/rules.js, so the Jobs tags and this agree) is on the list too
+  (source 'job', its bid price typed); a won bid on the same job shares the line. "cross reference [the bid's address] with the bid jobs and give
+  suggestions ... If there is no match even close, give it the option to request job number": bidProjects.ts `suggester` (share of the bid's
+  name+location words found in a BID job's description, 34%+, top 3); page buttons put one in the Job number box; none -> Request a job number
+  opens Job Requests pre-filled (`jr.prefill`). "a way to notate when the job is complete": `PUT /:id/done` (`bid_projects.done_at/done_by`,
+  logged); the list's Completed section + tile. "an easy way to give access ... an extra thing on the login": a bid list ticked on Logins > Given
+  just to them is the whole access: the page (menu `bidListHere`, bidProjects `me`, pins.ts projects PIN) and that list's dollars (`listMoney`),
+  no Project Management page or Money tag needed; footage projects still need the page. `jobKey` also reads Poly's area codes (01-D04-00664 = D04-664).
   Page: MODULES `cos: ['Pipeline', POLY_CO]`; in Poly no footage (no Work done column, Behind tile, + New project, job page Project card) and the
   menu shows it only to the Architect and people on a Poly list (`pmOff` in `polyOff`, /dash/me `bidCos` = `bidCosOf`), so Poly's supers and
   foremen (who have the page for Pipeline) don't get an empty page. Access test marker CANARY-POLYBID (654,321.98, job 01-D04-07777).
