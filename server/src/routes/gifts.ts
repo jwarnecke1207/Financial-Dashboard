@@ -40,7 +40,7 @@ function items(): Item[] {
   const inList = (b: number, uid: number) => !!db.prepare("SELECT 1 AS x FROM bid_book_people WHERE book_id = ? AND user_id = ?").get(b, uid);
   const meta = (k: string, now: number[], uid: number, on: boolean) => setMeta(k, on ? [...new Set([...now, uid])] : now.filter((x) => x !== uid));
   const out: Item[] = lists.map((b) => ({
-    key: `bid:${b.id}`, group: "Bid lists (Project Management)", label: b.name, note: `Project Management${b.co ? ` in ${b.co}` : ""}: this list's bid jobs and their dollars (no other page or tag needed)${b.auto ? ". Fills itself from Jobs (BID jobs) and the Bids page (won bids)" : ""}`,
+    key: `bid:${b.id}`, group: "Bid lists (Project Management)", label: b.name, note: `Project Management${b.co ? ` in ${b.co}` : ""}: this list's bid jobs and their dollars${b.co ? `, and every ${b.co} Per Foot and Neighborhood Replacement job (weekly updates, scope footage, price list)` : ""} (no other page or tag needed)${b.auto ? ". Fills itself from Jobs (BID jobs) and the Bids page (won bids)" : ""}`,
     on: (uid) => inList(b.id, uid),
     set: (uid, on) => {
       if (on) db.prepare("INSERT OR IGNORE INTO bid_book_people (book_id, user_id) VALUES (?, ?)").run(b.id, uid);

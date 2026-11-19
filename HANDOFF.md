@@ -319,10 +319,20 @@ invoices.ts; each added once and logged)
     job number** opens Job Requests with the address and town filled in.
   - **Mark complete** on a job's panel (with the day it finished). Each list shows two compact boxes on the same page, **Open** and
     **Completed** (owner 2026-11-19), each scrolling on its own; the Completed tile jumps to its box. Take the mark off the same way.
-  - **Giving access:** Logins → the person → Given just to them → tick **Poly Distribution** under Bid lists. That's all they need (no Project
-    Management page or Money tag): they see that list and its dollars only. Only the money view (no footage). Nobody sees it until you put them on the list (the page's **Bid lists** button, or Logins → the person
-  → Given just to them); they also need the Project Management page and the Money tag on their role. The menu item shows in Poly only to people on
-  the list (and you). Pipeline's lists don't show inside Poly, and Poly's don't show inside Pipeline.
+  - **Giving access:** Logins → the person → Given just to them → tick **Poly Distribution** under Bid lists (or the page's **Bid lists**
+    button). That's all they need (no Project Management page or Money tag): that list's bid jobs and dollars, and every Poly Per Foot and
+    Neighborhood Replacement job with its dollars. Nobody sees the Bid jobs tab until you put them on the list. Pipeline's lists don't show
+    inside Poly, and Poly's don't show inside Pipeline.
+  - **Per Foot and Neighborhood Replacement tabs** (owner 2026-11-19): Poly's Project Management has three tabs: Bid jobs (you and the Poly list),
+    **Per Foot** (open Poly jobs whose description starts with PER FOOT) and **Neighborhood Replacement** (PER FOOT jobs with NR in the name;
+    same prices). Superintendents and foremen with the page see the jobs in their areas. Each week the field fills the **weekly update** on the
+    job's panel (+ Weekly update): the template's fields (week, super, foreman, FCC, change order, work done, est. % and date, traffic control,
+    soil, pipe size and the feet laid THAT week, service lines short/long/insertion, steel plates each day, T&R). Foremen can enter or change this
+    week (and last week until 9 AM Monday), like time; superintendents and the office any week. The dashboard adds the weeks up against the
+    **scope footage** (set on the job's panel), flags jobs with no update last week, and (Money / the Poly list only) prices each update with
+    the **Price list** button (the form's prices to start; 8" dirt, 12" rock and T&R had none yet). A saved update keeps the prices it was billed
+    at. Revenue and cost come from Job Costing. Mark complete moves a job to the Completed box. **Upload** the form's Weekly Project Update sheet
+    (Submissions tab) to load its past updates once (preview first; a second load adds only new ones). Every change is in the job's log.
 
 **Job Costing** (from the NetSuite Job Profit report uploaded on the page; company by company since 2026-11-10: anyone with the Job Costing page who is held to a company sees only that company's jobs, totals and job-page card; uploading the report stays every-company only)
 - Job numbers ending **-00000** are non-billable overhead accounts (yard, shop, non-billable time), not jobs. They're kept out

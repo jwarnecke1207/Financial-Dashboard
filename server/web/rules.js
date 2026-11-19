@@ -293,5 +293,37 @@
     return d.trim();
   };
 
+  /* ---- Per Foot and Neighborhood Replacement on Poly's Project Management (the owner, 2026-11-19: "make tabs on the Poly Project Management page
+     called Per Foot and Neighborhood Replacement. For the per foot jobs, they have a footage on the scope and we charge by foot of pipe laid. They
+     have this weekly update template"; answers: NR in the name = Neighborhood Replacement, same prices as Per Foot). Which tab a job goes on, and a
+     weekly update's billed items from a price list. The prices themselves are money: only the server hands them out (routes/perFoot.ts). ---- */
+  /** 'nr' (Neighborhood Replacement: "PER FOOT - NR 401 AAE Ph. 1 - Terrell"), 'pf' (any other PER FOOT job) or null */
+  R.perFootTab = (jobNumber, desc) => {
+    const codes = R.jobKindCodes(jobNumber, desc), nr = /(^|[^a-z])NR(?![a-z])/i.test(R.jobKindLess(jobNumber, desc));
+    if (codes.includes('PER FOOT')) return nr ? 'nr' : 'pf';
+    return !codes.length && nr ? 'nr' : null;
+  };
+  R.PF_SIZES = ['2', '4', '6', '8', '12'];
+  R.PF_SOILS = ['Dirt', 'Rock'];
+  /** a weekly update's billed items. u = { soil: 'Dirt'|'Rock', pipe: [{ size, ft }], slShort, slLong, sl (the old form's plain count), slIns,
+      plateDays (steel plates x days), tr }; p = the price list { pipe: { '2': { Dirt, Rock }, ... }, sl: { Dirt, Rock }, slIns: { Dirt, Rock },
+      plate (a plate a day), tr }. -> { items: [{ label, qty, unit, amount }], total, missing: [items with no price yet] } */
+  R.pfAmount = (u, p) => {
+    const soil = u && u.soil === 'Rock' ? 'Rock' : 'Dirt', items = [], missing = [], n = v => Math.max(0, Number(v) || 0), P = p || {};
+    const add = (label, qty, unit) => {
+      if (!(qty > 0)) return;
+      if (unit == null || unit === '' || !Number.isFinite(Number(unit))) { missing.push(label); items.push({ label, qty, unit: null, amount: null }); return; }
+      items.push({ label, qty, unit: Number(unit), amount: Math.round(qty * Number(unit) * 100) / 100 });
+    };
+    for (const l of (u && u.pipe) || []) add(`${l.size}" pipe (${soil})`, n(l.ft), ((P.pipe || {})[l.size] || {})[soil]);
+    add(`Repl SL (Short) (${soil})`, n(u && u.slShort), (P.sl || {})[soil]);
+    add(`Repl SL (Long) (${soil})`, n(u && u.slLong), (P.sl || {})[soil]);
+    add(`Repl SL (${soil})`, n(u && u.sl), (P.sl || {})[soil]);
+    add(`Repl SL Insertion (${soil})`, n(u && u.slIns), (P.slIns || {})[soil]);
+    add('Steel Plates', n(u && u.plateDays), P.plate);
+    add('T&R', n(u && u.tr), P.tr);
+    return { items, total: Math.round(items.reduce((a, i) => a + (i.amount || 0), 0) * 100) / 100, missing };
+  };
+
   if (typeof module === 'object' && module.exports) module.exports = R; else root.RULES = R;
 })(typeof self !== 'undefined' ? self : this);

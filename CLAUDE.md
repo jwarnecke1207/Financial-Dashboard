@@ -255,6 +255,19 @@ the technical background for working on the code.
   Page: MODULES `cos: ['Pipeline', POLY_CO]`; in Poly no footage (no Work done column, Behind tile, + New project, job page Project card) and the
   menu shows it only to the Architect and people on a Poly list (`pmOff` in `polyOff`, /dash/me `bidCos` = `bidCosOf`), so Poly's supers and
   foremen (who have the page for Pipeline) don't get an empty page. Access test marker CANARY-POLYBID (654,321.98, job 01-D04-07777).
+  Per Foot and Neighborhood Replacement (owner, 2026-11-19: "make tabs on the Poly Project Management page called Per Foot and Neighborhood
+  Replacement. For the per foot jobs, they have a footage on the scope and we charge by foot of pipe laid. They have this weekly update template";
+  answers: the field fills it on the dashboard, the form's past updates load once, footage = feet laid THAT week, NR in the name = NR, same prices):
+  `routes/perFoot.ts` (`/dash/per-foot`, PIN "projects"; tables `pf_jobs` scope_ft/done, `pf_updates` one row per weekly update (week = Monday,
+  qty JSON: soil, pipe [{size, ft}], slShort/slLong/sl (old form)/slIns, plates by day / plateDays, tr; amount + detail = billed at the price list
+  when saved), `pf_log`; prices in meta `pf_prices`, START_PRICES = the form's on 2026-11-19, money only, never in rules.js). Which tab and the
+  dollars: the rulebook's `perFootTab` / `pfAmount`. Who: see = the Projects page held to `jobAllowed`, or a bid list in that company / the
+  Architect (every job); dollars = Money or that list; weekly update = Change on Projects, or View + `projfeet` (foremen, held to the rulebook's
+  `entryWindow` like time), or the list; scope, complete, fixing anyone's = Change or the list; price list + loading the form's Submissions sheet
+  (`POST /load` preview/apply, by Submission ID; newest revision only, test entries and BID/Hourly jobs left out, 1 ft = 0) = the Architect, the
+  list, or full reach + Money + Change. Page: in Poly, Project Management has tabs (`pfTab`/`pfTabBar`: Bid jobs only for the Architect and the
+  list, `pfBidTab`), `pfList`, `pfJobDrawer`, `pfUpdateDrawer` (the template's fields; live total for Money), `pfPricesDrawer`, `pfLoadSheet`;
+  `pmOff` now also lets anyone with the page in (`pmHas`). Access test: marker PER FOOT $ (24,680.13; jobs 91-A0x-0779x) + its own block.
   Logins' "Given just to them" (owner 2026-11-18: "even for full access, gives me the option to give and take specific things"): `routes/gifts.ts`
   (`/dash/gifts/:uid`, the Architect only): bid lists, Legal, Invoices, Upload time files (`timeup`, meta `time_upload_users`, importTime.ts `canTimeUpload`: check/load/revert time files on Import whatever their reach; owner 2026-11-19, Hannah Perkins; Import otherwise opens only for full access), RoboBid (while on) ticked person by person, Save/Cancel, "Make a bid list for them";
   logged with logAccess. A new thing given person by person gets an `items()` entry there.

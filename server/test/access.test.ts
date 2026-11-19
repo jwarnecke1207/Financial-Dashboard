@@ -30,9 +30,10 @@ const MARK: Record<string, RegExp> = {
   "A02 CREW": /CANARY-A02-CREW/, "BETA CREW": /CANARY-BETA-CREW/, // crews on the crew board (routes/crewRoster.ts): a login held to areas sees only its own
   "SAFETY FORM": /CANARY-SAFETYFORM/, // a safety form someone else filled in (routes/safety.ts): only its maker, full access and the Safety forms page see it
   "PROJECT $": /246,?813\.57|135,?791\.13/, // a project step's dollars and a change order (routes/projects.ts): Money only
+  "PER FOOT $": /24,?680\.13/, // what a Per Foot weekly update bills (routes/perFoot.ts): Money only (and the people on the company's bid list)
   "RENT CHECK": /CANARY-RENT/, // a Site Barricade contract on Traffic Control's rent check (routes/tcp.ts): anyone with the Permits page, in its company (the owner, 2026-11-18)
 };
-const MONEY = ["JOB COSTS $", "PER DIEM $", "INVOICE $", "CONTRACT PRICE $", "PROJECT $"];
+const MONEY = ["JOB COSTS $", "PER DIEM $", "INVOICE $", "CONTRACT PRICE $", "PROJECT $", "PER FOOT $"];
 const ALPHA = ["3D MODEL", "A01 JOB", "A02 JOB", "A01 PERMIT", "A02 PERMIT", "OTHER PERSON'S TIME (A01)", "A02 TIME", "ALPHA PERSON", "A02 CREW", "RENT CHECK"];
 const BETA = ["BETA JOB", "BETA PERMIT", "BETA TIME", "BETA PERSON", "BETA CREW"];
 type L = { key: string; label: string; forbid: string[]; mustSee?: string[]; cos: string[]; out?: boolean };
@@ -133,6 +134,11 @@ async function seed() {
   proj(jB, [["CANARY-BETA-JOB step", 1000, null]], "CANARY-BETA-JOB note");
   ins("project_cos", { project_id: pA1.p, number: "CO-1", description: "Extra bore", amount: 135791.13, status: "approved" });
   Object.assign(ids, { pjStepA1: pA1.s, pjStepA2: pA2.s });
+  // Per Foot / Neighborhood Replacement jobs (routes/perFoot.ts): one in A01, an NR one in A02, one in Beta, each with a weekly update billing 24,680.13
+  // (Money only); the A02 and Beta ones carry their job's marker, so a login held to A01 (or Beta) must never see them
+  await import("../src/routes/perFoot"); // (makes its tables)
+  ids.pfA1 = job("91-A01-07790", "PER FOOT - CANARY-A01-JOB Maple St", alpha); ids.pfA2 = job("91-A02-07791", "PER FOOT - NR CANARY-A02-JOB Oak Ph. 1", alpha); ids.pfB = job("92-B01-07792", "PER FOOT - CANARY-BETA-JOB Elm", beta);
+  for (const j of [ids.pfA1, ids.pfA2, ids.pfB]) ins("pf_updates", { job_id: j, week: dayOff(-14), foreman: "Seed Foreman", description: "seeded week", qty: JSON.stringify({ soil: "Dirt", pipe: [{ size: "2", ft: 395.13 }] }), feet: 395.13, amount: 24680.13, detail: JSON.stringify({ items: [], total: 24680.13, missing: [] }), by_name: "seed" });
   // the crew board: a crew in A01, A02 and B01, each with its area's made-up worker
   await import("../src/routes/crewRoster"); // (makes the board's tables)
   const crew = (area: string, label: string, uid: number) => { const c = ins("crew_roster_crews", { area, label }); ins("crew_roster_people", { user_id: uid, crew_id: c, area, position: "Labor", equip: label + " truck" }); };
@@ -869,6 +875,58 @@ const fail = (s: string) => { fails.push(s); };
         await mustRefuse("Poly's bid list taken away on Logins, opening it", "GET", "/dash/bid-projects", "polyGift", "Poly Distribution", undefined);
       }
     }
+  }
+  /* ---- Per Foot and Neighborhood Replacement (routes/perFoot.ts; the owner, 2026-11-19: "tabs on the Poly Project Management page called Per Foot
+     and Neighborhood Replacement ... we charge by foot of pipe laid. They have this weekly update template"; the field fills it, the form's past
+     updates load once, footage = that week's feet, NR in the name, same prices). The sweep above checks the A02/Beta jobs and the dollars. ---- */
+  { const { mondayOf, centralToday, addDays } = await import("../src/shared"), XLSX = await import("xlsx"), { db } = await import("../src/db");
+    const mon = mondayOf(centralToday()), old = addDays(mon, -21);
+    type PJ = { jobId: number; tab: string; feet: number; scopeFt: number | null; earned?: number };
+    const pfJobs = async (key: string) => { const a = await ask("GET", "/dash/per-foot", key, "Alpha Co"); try { return JSON.parse(a.text).jobs as PJ[]; } catch { return [] as PJ[]; } };
+    { const j = await pfJobs("foremanA"), a1 = j.find((x) => x.jobId === ids.pfA1);
+      if (!a1 || a1.tab !== "pf" || a1.feet !== 395.13 || a1.earned !== undefined) fail(`The A01 foreman doesn't see the A01 Per Foot job with its feet (and no dollars): ${JSON.stringify(a1)}`);
+      if (j.some((x) => x.jobId === ids.pfA2)) fail("The A01 foreman sees an A02 Per Foot job"); }
+    { const j = await pfJobs("owner"); if (j.find((x) => x.jobId === ids.pfA2)?.tab !== "nr") fail("A PER FOOT job with NR in the name isn't on Neighborhood Replacement"); }
+    await mustRefuse("A login without Project Management opening Per Foot", "GET", "/dash/per-foot", "estimator", "Alpha Co", undefined);
+    // the weekly update: the foreman enters this week; not a closed week, not another area's job, not the scope footage, not someone else's update
+    const body = (week: string, ft: number) => ({ week, sup: "Test Super", foreman: "Test Foreman", soil: "Dirt", pipe: [{ size: "2", ft }], slShort: 1, plates: [1, 1, 1, 1, 1, 0, 0], description: "laid pipe", pct: 40 });
+    { const a = await ask("POST", `/dash/per-foot/${ids.pfA1}/updates`, "foremanA", "Alpha Co", body(mon, 100)); if (a.status !== 200) fail(`The foreman couldn't enter this week's update (${a.status}): ${a.text.slice(0, 160)}`); }
+    await mustRefuse("A foreman entering a weekly update for a closed week", "POST", `/dash/per-foot/${ids.pfA1}/updates`, "foremanA", "Alpha Co", body(old, 50));
+    await mustRefuse("A foreman entering a weekly update on another area's job", "POST", `/dash/per-foot/${ids.pfA2}/updates`, "foremanA", "Alpha Co", body(mon, 50));
+    await mustRefuse("A foreman setting the scope footage", "PUT", `/dash/per-foot/${ids.pfA1}/scope`, "foremanA", "Alpha Co", { ft: 5000 });
+    const seeded = (db.prepare("SELECT id FROM pf_updates WHERE job_id = ? AND by_name = 'seed'").get(ids.pfA1) as { id: number }).id;
+    await mustRefuse("A foreman changing someone else's weekly update", "PUT", `/dash/per-foot/updates/${seeded}`, "foremanA", "Alpha Co", body(mon, 1));
+    { const a = await ask("POST", `/dash/per-foot/${ids.pfA1}/updates`, "superA", "Alpha Co", body(old, 50)); if (a.status !== 200) fail(`The superintendent couldn't enter an older week (${a.status}): ${a.text.slice(0, 160)}`); }
+    { const a = await ask("PUT", `/dash/per-foot/${ids.pfA1}/scope`, "superA", "Alpha Co", { ft: 5000 }); if (a.status !== 200) fail(`The superintendent couldn't set the scope footage (${a.status})`); }
+    // the dollars: priced with the list when saved (100 ft of 2" in dirt + a short service line + 5 plate-days = 8,491.87); the field never gets them
+    { const a = await ask("GET", `/dash/per-foot/${ids.pfA1}`, "owner", "Alpha Co"), d = JSON.parse(a.text), u = d.updates.find((x: { week: string; feet: number }) => x.week === mon && x.feet === 100);
+      if (u?.amount !== 8491.87) fail(`A weekly update isn't billed at the price list: ${JSON.stringify(u)}`);
+      if (d.job.scopeFt !== 5000 || !d.changes.some((c: { what: string }) => /Scope footage set to 5,000 ft/.test(c.what))) fail(`The scope footage isn't saved and logged: ${JSON.stringify(d.changes).slice(0, 200)}`); }
+    { const a = await ask("GET", `/dash/per-foot/${ids.pfA1}`, "superA", "Alpha Co"); if (/8491\.87|"amount"|"prices":\{/.test(a.text)) fail("The superintendent (no Money) gets a weekly update's dollars or the price list"); }
+    await mustRefuse("A superintendent (no Money) changing the price list", "PUT", "/dash/per-foot/prices", "superA", "Alpha Co", { prices: {} });
+    // taking an update off keeps it (Change puts it back)
+    { const id = (db.prepare("SELECT id FROM pf_updates WHERE job_id = ? AND week = ? AND feet = 50").get(ids.pfA1, old) as { id: number }).id;
+      await ask("DELETE", `/dash/per-foot/updates/${id}`, "superA", "Alpha Co");
+      if (!(db.prepare("SELECT removed_at FROM pf_updates WHERE id = ?").get(id) as { removed_at: string | null }).removed_at) fail("Taking a weekly update off didn't mark it (or erased it)");
+      await ask("POST", `/dash/per-foot/updates/${id}/back`, "superA", "Alpha Co");
+      if ((db.prepare("SELECT removed_at FROM pf_updates WHERE id = ?").get(id) as { removed_at: string | null }).removed_at) fail("A taken-off weekly update couldn't be put back"); }
+    // the form's Submissions sheet: the newest revision only, no test entries, only Per Foot / NR jobs, 1 ft = none; a second load adds nothing
+    const pl = (job: string, week: string, foot: number) => JSON.stringify({ jobNumber: job, weekOf: week, superintendent: "Sheet Super", foreman: "Sheet Foreman", description: "from the sheet", completionPct: "30", perFoot: { soil: "Dirt", pipeSize: "2", footage: foot, replSlShort: 0, steelPlatesByDay: [0, 0, 0, 0, 0, 0, 0] } });
+    const sh = XLSX.utils.aoa_to_sheet([["Timestamp", "Project / Job", "Project Type", "Job #", "Week Of", "Superintendent", "Foreman", "Description of Work", "Submission ID", "Revision Of", "Payload"],
+      [null, "PER FOOT - Maple", "Per Foot", "91-A01-07790", addDays(mon, -28), "Sheet Super", "Sheet Foreman", "from the sheet", "sub-1", null, pl("91-A01-07790", addDays(mon, -28), 210)],
+      [null, "PER FOOT - Maple", "Per Foot", "91-A01-07790", addDays(mon, -35), "Sheet Super", "Sheet Foreman", "older", "sub-old", null, pl("91-A01-07790", addDays(mon, -35), 999)],
+      [null, "PER FOOT - Maple", "Per Foot", "91-A01-07790", addDays(mon, -35), "Sheet Super", "Sheet Foreman", "newer", "sub-new", "sub-old", pl("91-A01-07790", addDays(mon, -35), 1)],
+      [null, "PER FOOT - Maple", "Per Foot", "91-A01-07790", addDays(mon, -35), "TEST", "TEST", "TEST", "sub-test", null, pl("91-A01-07790", addDays(mon, -35), 5)],
+      [null, "Main St", "BID", "91-A01-00001", addDays(mon, -35), "S", "F", "bid job", "sub-bid", null, "{}"],
+      [null, "Nowhere", "Per Foot", "91-ZZZ-99999", addDays(mon, -35), "S", "F", "x", "sub-none", null, "{}"]]);
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, sh, "Submissions"); const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer;
+    const load = (key: string, dry: boolean) => fetch(`${BASE}/dash/per-foot/load${dry ? "?dry=1" : ""}`, { method: "POST", headers: { Authorization: "Bearer " + tok(key), "Content-Type": "application/octet-stream", "X-Bobcat-Company": "Alpha%20Co", ...(PASS[key] ? { "X-Bobcat-Pin": PASS[key] } : {}) }, body: new Uint8Array(buf) }).then(async (r) => ({ status: r.status, text: await r.text() }));
+    { const a = await load("superA", true); if (a.status !== 403) fail(`A superintendent (not full reach) loaded the weekly update sheet (${a.status})`); }
+    { const a = await load("owner", true), r = JSON.parse(a.text);
+      if (r.load !== 2 || r.skip.older !== 1 || r.skip.test !== 1 || r.skip.other !== 1 || r.skip.notOnDash?.[0] !== "91-ZZZ-99999" || r.ones !== 1) fail(`The weekly update sheet's preview is wrong: ${a.text.slice(0, 300)}`); }
+    { const a = await load("owner", false); if (a.status !== 200) fail(`The Architect couldn't load the weekly update sheet (${a.status}): ${a.text.slice(0, 160)}`); }
+    { const r = JSON.parse((await load("owner", true)).text); if (r.load !== 0 || r.skip.already !== 2) fail(`Loading the weekly update sheet again would add rows twice: ${JSON.stringify(r).slice(0, 200)}`); }
+    { const j = (await pfJobs("owner")).find((x) => x.jobId === ids.pfA1); if (j?.feet !== Math.round((395.13 + 100 + 50 + 210 + 0) * 100) / 100) fail(`Feet laid doesn't add up every week's footage (the 1 ft placeholder as 0): ${JSON.stringify(j)}`); }
   }
   /* ---- the security check, 2026-11-19 (Batch C: what's stored) ---- */
   { const { db } = await import("../src/db");

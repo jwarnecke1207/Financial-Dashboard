@@ -33,6 +33,8 @@ const TELLTALE: [string, RegExp][] = [
   ["incident Safety review choices (INC_REVIEW)", /['"]Probe Rod Contact['"]/],
   ["permit locate over 14 days (permitLocateOld)", /locate_date\s*<\s*\w+\(\s*\w+\s*,\s*-\s*(14|R\.PERMIT_WARN_DAYS)\s*\)/],
   ["kinds of jobs from the description's code (JOB_KIND_RE)", /PER\\s\+FOOT\|MAN\\s\+HOUR\|BID\|HOURLY/],
+  ["Per Foot or Neighborhood Replacement tab (perFootTab)", /\(\^\|\[\^a-z\]\)NR\(\?!\[a-z\]\)/],
+  ["a weekly update's billed items (pfAmount)", /Repl SL Insertion \(\$\{/],
   ["permit expiring within 14 days (permitExpiring)", /expires\s*<=\s*\w+\(\s*\w+\s*,\s*(14|R\.PERMIT_WARN_DAYS)\s*\)/],
 ];
 const files: string[] = [path.join(root, "web", "index.html")];
@@ -109,6 +111,14 @@ same([RULES.permitExpiring({ status: "open", expires: "2026-12-01" }, "2026-11-1
 // kinds of jobs from the description's code (the user, 2026-11-06); Poly's bid jobs on Project Management are the BID ones (owner, 2026-11-19)
 same([["01-D04-00123", "BID - Power Way - Midlothian"], ["01-D04-00123", "01-D04-00123 VAC&BID - Main St"], ["x", "BIDDING Ave"], ["x", "PER FOOT Griggs Ave"], ["x", "Man hour job"]].map(([n, d]) => RULES.jobKindCodes(n, d)),
   [["BID"], ["VAC", "BID"], [], ["PER FOOT"], ["MAN HOUR"]], "job kind codes");
+// Per Foot and Neighborhood Replacement tabs (the owner, 2026-11-19: NR in the name = Neighborhood Replacement, same prices) and a weekly update's dollars
+same([["01-D06-00003", "PER FOOT - NR 401 AAE Ph. 3 - Terrell, TX"], ["01-D01-00019", "PER FOOT - Major St. - Ft. Worth, TX"], ["x", "PER FOOT - Monroe St"], ["x", "BID - NR 12 - Waco"], ["x", "NR 003L Ph. 13"], ["x", "Phase 13"]].map(([n, d]) => RULES.perFootTab(n, d)),
+  ["nr", "pf", "pf", null, "nr", null], "Per Foot / Neighborhood Replacement tab");
+{ const prices = { pipe: { "6": { Dirt: 115.46, Rock: 139.52 } }, sl: { Dirt: 2195.87, Rock: 2774.78 }, slIns: { Dirt: 1986.31, Rock: 2347.29 }, plate: 10, tr: null };
+  // the template's row: 6" pipe (Rock) x555 = $77433.60 | Repl SL (Rock) x1 = $2774.78 | Steel Plates x2 (plates) x7 (days) = $140.00 -> $80,348.38
+  const a = RULES.pfAmount({ soil: "Rock", pipe: [{ size: "6", ft: 555 }], sl: 1, plateDays: 14 }, prices);
+  same([a.total, a.items.map((i) => i.label), a.missing], [80348.38, ['6" pipe (Rock)', "Repl SL (Rock)", "Steel Plates"], []], "a weekly update's dollars");
+  same(RULES.pfAmount({ soil: "Dirt", pipe: [{ size: "8", ft: 10 }], tr: 2 }, prices).missing, ['8" pipe (Dirt)', "T&R"], "a weekly update item with no price yet"); }
 same([RULES.isBidJob("01-D04-00123", "BID - Power Way"), RULES.isBidJob("01-D04-00123", "HOURLY - Power Way"), RULES.jobKindLess("01-D04-00123", "BID - Power Way - Midlothian")], [true, false, "Power Way - Midlothian"], "a bid job and its description");
 
 /* ---- 4. today is Central time (the check-up, 2026-11-17): the server's clock is UTC, so these were TOMORROW from 6 or 7 PM Central on

@@ -13,6 +13,9 @@ type OqPerson = { list: string; title: string; rawTitle?: string; company: strin
 type OqTasks = { roles?: Record<string, string>; posTasks?: Record<string, string[]>; rankTasks?: Record<string, string[]>; personTasks?: Record<string, { add?: string[]; drop?: string[]; by?: string; at?: string }> };
 type ReqFor = { req: string[]; custom: boolean; customFor?: string; own?: { add: string[]; drop: string[]; by?: string; at?: string } };
 
+/** a Per Foot weekly update's quantities and the price list (web/rules.js pfAmount) */
+export type PfQty = { soil: string; pipe: { size: string; ft: number }[]; slShort?: number; slLong?: number; sl?: number; slIns?: number; plateDays?: number; tr?: number };
+export type PfPrices = { pipe: Record<string, { Dirt: number | null; Rock: number | null }>; sl: { Dirt: number | null; Rock: number | null }; slIns: { Dirt: number | null; Rock: number | null }; plate: number | null; tr: number | null };
 export type Rules = {
   entryWindow: (today: string, hour: number) => { from: string; to: string };
   entryOpen: (date: string, win: { from: string; to: string }) => boolean;
@@ -24,6 +27,10 @@ export type Rules = {
   jobKindCodes: (jobNumber: string, desc: string) => string[];
   isBidJob: (jobNumber: string, desc: string) => boolean;
   jobKindLess: (jobNumber: string, desc: string) => string;
+  perFootTab: (jobNumber: string, desc: string) => "pf" | "nr" | null;
+  PF_SIZES: string[];
+  PF_SOILS: string[];
+  pfAmount: (u: PfQty, p: PfPrices | null | undefined) => { items: { label: string; qty: number; unit: number | null; amount: number | null }[]; total: number; missing: string[] };
   permitStage: (p: { status?: string; locate_no?: unknown; no_permit?: unknown; submitted?: unknown; issued?: unknown }) => "done" | "cancelled" | "locates" | "ready" | "need" | "city";
   PERMIT_STAGES: [string, string][];
   PERMIT_WARN_DAYS: number;

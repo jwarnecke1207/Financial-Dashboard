@@ -1209,7 +1209,10 @@ const PIPE_CO = 'Pipeline', POLY_ONLY = new Set(['lineup', 'borelogs', 'invoices
    Poly list the Architect picks people for, the money view only): there it shows only to the Architect and the people on a Poly bid list, so Poly's
    superintendents and foremen (who have the page for Pipeline's footage) don't get an empty page. Server: bidBooks.ts bidCosOf -> /dash/me bidCos. */
 const POLY_CO = 'Poly Distribution';
-const pmOff = page => page === 'projects' && S.company === POLY_CO && !(S.architect && !S.previewing) && !(S.bidCos || []).some(c => c === POLY_CO || c === '*');
+/* (2026-11-19, the owner: tabs "Per Foot and Neighborhood Replacement" filled by the field each week) anyone with the page sees those tabs, held to
+   their own jobs; the Bid jobs tab stays with the Architect and the people on the Poly list (pfBidTab) */
+const pmHas = () => { const P = S.previewing; return P ? !!P.pages.projects : (S.full || !!S.access?.pages?.projects); };
+const pmOff = page => page === 'projects' && S.company === POLY_CO && !(S.architect && !S.previewing) && !(S.bidCos || []).some(c => c === POLY_CO || c === '*') && !pmHas();
 const polyOff = page => (S.company === PIPE_CO && POLY_ONLY.has(page)) || pmOff(page);
 /* a bid list given on Logins (Given just to them) opens Project Management in its company by itself (the owner, 2026-11-19: "an easy way to give
    access. Make it an extra thing on the login"); the server lets them see that list and its dollars only */
@@ -15766,9 +15769,195 @@ async function pjListsDrawer(after) {
   };
   bind();
 }
+/* ============ Per Foot and Neighborhood Replacement (Poly's Project Management; the owner, 2026-11-19: "make tabs on the Poly Project Management page
+   called Per Foot and Neighborhood Replacement. For the per foot jobs, they have a footage on the scope and we charge by foot of pipe laid. They have
+   this weekly update template"). The field fills the weekly update here (it replaces the form they used); the footage on it is the feet laid that
+   week; NR in the name = Neighborhood Replacement, same prices. Which tab and the dollars: the rulebook (perFootTab, pfAmount); the prices and every
+   total come from the server (routes/perFoot.ts), dollars only for Money and the Poly list. ============ */
+const PF_TABS = [['bids', 'Bid jobs'], ['pf', 'Per Foot'], ['nr', 'Neighborhood Replacement']];
+const pfBidTab = () => (S.architect && !S.previewing) || bidListHere();
+function pfTab(mod) {
+  const ok = PF_TABS.filter(t => t[0] !== 'bids' || pfBidTab()).map(t => t[0]);
+  if (!mod.tab) { try { mod.tab = localStorage.getItem('bobcat-pj-tab') || ''; } catch { /* this visit only */ } }
+  if (!ok.includes(mod.tab)) mod.tab = ok[0];
+  return mod.tab;
+}
+function pfTabBar(mod, root) {
+  root.insertAdjacentHTML('afterbegin', `<div class="bar" id="pj-tabs" style="margin-bottom:12px">${PF_TABS.filter(t => t[0] !== 'bids' || pfBidTab()).map(([k, l]) => `<button class="btn${mod.tab === k ? ' pri' : ''}" data-pjtab="${k}">${l}</button>`).join('')}</div>`);
+  $('#pj-tabs', root).onclick = e => { const b = e.target.closest('[data-pjtab]'); if (!b || b.dataset.pjtab === mod.tab) return; if (!drawerMayClose()) return; mod.tab = b.dataset.pjtab; try { localStorage.setItem('bobcat-pj-tab', mod.tab); } catch { /* this visit only */ } root.innerHTML = '<div class="empty small">Loading…</div>'; mod.list(); };
+}
+const pfCents = n => n == null ? '—' : (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const pfWeek = w => `week of ${fmtD(w)}`;
+async function pfList(mod, tab) {
+  const root = mod.root, label = PF_TABS.find(t => t[0] === tab)[1]; let F;
+  try { F = await api('/dash/per-foot'); } catch (e) { root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; pfTabBar(mod, root); return; }
+  if (S.view?.id !== 'projects' || mod.open != null || mod.tab !== tab) return;
+  const M = F.money, all = F.jobs.filter(j => j.tab === tab), going = all.filter(j => j.open && !j.done), doneL = all.filter(j => !j.open || j.done);
+  const missing = going.filter(j => j.missing), feet = all.reduce((a, j) => a + j.feet, 0), feetLast = all.reduce((a, j) => a + j.feetLast, 0), earned = M ? all.reduce((a, j) => a + (j.earned || 0), 0) : 0;
+  const reload = () => { if (S.view?.id === 'projects' && mod.open == null && mod.tab === tab) pfList(mod, tab); };
+  $('#head-actions').innerHTML = [F.canOffice ? '<button class="btn" id="pf-up">Upload</button><input type="file" id="pf-file" accept=".xlsx,.xlsm,.xls" hidden>' : '', M && F.canOffice ? '<button class="btn" id="pf-prices">Price list</button>' : ''].filter(Boolean).join(' ');
+  const red = n => n ? `<strong style="color:var(--bad);font:inherit">${n}</strong>` : '0';
+  const row = j => `<tr data-pfj="${j.jobId}" style="cursor:pointer"><td><b class="mono">${esc(j.jobNumber)}</b>${j.done ? `<div><span class="pill on">Complete ${fmtD(j.done)}</span></div>` : !j.open ? '<div><span class="pill">Closed on Jobs</span></div>' : j.missing ? '<div><span class="pill warn">No update last week</span></div>' : ''}</td>
+    <td>${esc(j.name)}<div class="small mute">${esc([j.area, j.last?.foreman, j.last ? 'last: ' + pfWeek(j.last.week) : 'no updates yet'].filter(Boolean).join(' · '))}</div></td>
+    <td class="num">${j.scopeFt ? pjFt(j.scopeFt) : '<span class="small mute">not set</span>'}</td><td class="num" style="min-width:110px">${pjFt(j.feet)}${j.pctScope != null ? `<div class="small mute">${pjPct(j.pctScope)} of scope</div>${pjBar(j.pctScope)}` : ''}</td>
+    <td class="num">${pjFt(j.feetLast)}</td><td style="min-width:90px">${j.last?.pct != null ? `${Math.round(j.last.pct)}%` : '—'}${j.last?.finish ? `<div class="small mute">done by ${fmtD(j.last.finish)}</div>` : ''}</td>
+    ${M ? `<td class="num">${money(j.earned || 0)}</td><td class="num">${j.revenue != null ? money(j.revenue) : '—'}</td><td class="num">${j.cost != null ? money(j.cost) : '—'}</td><td>${j.profitPct != null ? pjPctTxt(j.profitPct) : '—'}</td>` : ''}</tr>`;
+  const head = `<tr><th>Job</th><th>Project</th><th class="num">Scope ft</th><th class="num">Laid ft</th><th class="num">Last week ft</th><th>Est. done</th>${M ? '<th class="num">Billed (updates)</th><th class="num">Revenue</th><th class="num">Cost to date</th><th>Profit %</th>' : ''}</tr>`, cols = M ? 10 : 6;
+  root.innerHTML = `<div id="pf-in"><div class="kpis" id="pf-k">${tapTile('pft', 'jobs', `${label} jobs`, going.length.toLocaleString(), 'being worked')}${tapTile('pft', 'feet', 'Feet laid', pjFt(feet), `${pjFt(feetLast)} ft last week`)}${M ? tapTile('pft', 'earned', 'Billed (updates)', money(earned), 'from the weekly updates') : ''}${tapTile('pft', 'missing', 'Missing last week', red(missing.length), 'no update for the ' + pfWeek(F.lastWeek))}${doneL.length ? tapTile('pft', 'done', 'Completed', doneL.length.toLocaleString(), 'complete or closed') : ''}</div>
+    <div class="card" style="margin-bottom:14px"><h2 style="margin:0">${label}</h2>
+      <div class="csub">${tab === 'nr' ? 'PER FOOT jobs with NR in the name (Neighborhood Replacement).' : 'Open Poly jobs whose description starts with PER FOOT (not NR).'} Charged by the foot of pipe laid: each week the field fills a weekly update on the job (tap one). Feet laid = the weeks added up${F.canSetup ? '; set each job\'s scope footage on its panel' : ''}.${M ? ' Revenue and cost to date come from Job Costing.' : ''}</div>
+      <h3 class="pj-sec">Open <span class="pill">${going.length}</span></h3>
+      <div class="tablewrap pj-box"><table><thead>${head}</thead><tbody class="pf-rows">${going.map(row).join('') || `<tr><td colspan="${cols}" class="mute">No open ${label} jobs${S.full || S.unlimited ? '' : ' in your areas'}. A job comes on here by itself when its description on Jobs starts with PER FOOT${tab === 'nr' ? ' and has NR in it' : ''}.</td></tr>`}</tbody></table></div>
+      <h3 class="pj-sec" id="pf-done">Completed <span class="pill on">${doneL.length}</span></h3>
+      <div class="tablewrap pj-box pj-done"><table><thead>${head}</thead><tbody class="pf-rows">${doneL.map(row).join('') || `<tr><td colspan="${cols}" class="mute">Nothing complete yet. Tap a job, then Mark complete (or close it on Jobs).</td></tr>`}</tbody></table></div></div></div>`;
+  pfTabBar(mod, root);
+  root.querySelectorAll('.pf-rows').forEach(t => t.onclick = e => { const r = e.target.closest('[data-pfj]'); if (r) pfJobDrawer(+r.dataset.pfj, reload); });
+  if ($('#pf-prices')) $('#pf-prices').onclick = () => pfPricesDrawer(F.prices, reload);
+  if ($('#pf-file')) {
+    $('#pf-up').onclick = () => $('#pf-file').click();
+    $('#pf-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) pfLoadSheet(f, reload); };
+    pageDrop($('#pf-in'), { input: '#pf-file', text: 'Drag the Weekly Project Update sheet here, or click to pick it', busy: 'Drop the sheet to read it' });
+  }
+  const brow = j => ({ bid: j.jobId, cells: [`<b class="mono">${esc(j.jobNumber)}</b> <span class="small">${esc(j.name)}</span>`, { n: pjFt(j.feet) }, ...(M ? [{ n: money(j.earned || 0) }] : []), j.last ? fmtD(j.last.week) : '—'] });
+  const drill = (t, total, list, sub) => pjDrill(t, total, ['Job', 'Feet laid', ...(M ? ['Billed'] : []), 'Last update'], list.map(brow), sub, id => pfJobDrawer(id, reload));
+  $('#pf-k').onclick = e => {
+    const k = e.target.closest('[data-pft]')?.dataset.pft; if (!k) return;
+    if (k === 'jobs') drill(`${label} jobs`, going.length, going, 'Open, not marked complete.');
+    if (k === 'feet') drill('Feet laid', pjFt(feet), all.filter(j => j.feet), 'Every week\'s footage on the weekly updates, added up per job.');
+    if (k === 'earned') drill('Billed (updates)', money(earned), all.filter(j => j.earned), 'What the weekly updates bill: feet of pipe, service lines, steel plates... at the price list when each was saved.');
+    if (k === 'missing') drill('Missing last week', missing.length, missing, `Jobs being worked (an update before) with no update for the ${pfWeek(F.lastWeek)}.`);
+    if (k === 'done') { const el = $('#pf-done', root); if (el) { el.scrollIntoView({ block: 'start' }); el.nextElementSibling?.animate?.([{ boxShadow: '0 0 0 3px var(--bar)' }, { boxShadow: 'none' }], { duration: 1400 }); } }
+  };
+}
+/** one job: its numbers, scope footage, the weekly updates, complete, the log */
+async function pfJobDrawer(jobId, after) {
+  let J; try { J = await api('/dash/per-foot/' + jobId); } catch (e) { return toast(e.message); }
+  const j = J.job, M = J.money, live = J.updates.filter(u => !u.removed);
+  const canJob = !!S.JOBS?.get(j.jobNumber) && allowedModules().includes('job');
+  const fld = (k, v, note) => `<div><div class="mute small">${k}</div><div style="font-weight:700">${v}</div>${note ? `<div class="small mute">${note}</div>` : ''}</div>`;
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3><span class="mono">${esc(j.jobNumber)}</span> ${esc(j.name)}</h3><div class="small mute">${esc([j.tab === 'nr' ? 'Neighborhood Replacement' : 'Per Foot', j.area, j.last ? `${j.last.sup ? 'Super ' + j.last.sup : ''}${j.last.fcc ? ' · FCC ' + j.last.fcc : ''}` : ''].filter(Boolean).join(' · '))}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;margin:12px 0">${fld('Scope footage', j.scopeFt ? pjFt(j.scopeFt) + ' ft' : '—')}${fld('Feet laid', pjFt(j.feet) + ' ft', j.pctScope != null ? pjPct(j.pctScope) + ' of scope' : '')}${fld('Last week', pjFt(j.feetLast) + ' ft')}${fld('Est. done', j.last?.pct != null ? Math.round(j.last.pct) + '%' : '—', j.last?.finish ? 'by ' + fmtD(j.last.finish) : '')}
+      ${M ? `${fld('Billed (updates)', money(j.earned || 0))}${fld('Revenue', j.revenue != null ? money(j.revenue) : '—', 'Job Costing')}${fld('Cost to date', j.cost != null ? money(j.cost) : '—', j.costAsOf ? 'as of ' + fmtD(String(j.costAsOf).slice(0, 10)) : 'Job Costing')}${fld('Profit %', j.profitPct != null ? pjPctTxt(j.profitPct) : '—')}` : ''}</div>
+    ${j.pctScope != null ? pjBar(j.pctScope) : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:12px 0">${J.canEnter && j.open && !j.done ? '<button class="btn pri sm" id="pf-new">+ Weekly update</button>' : ''}${canJob ? '<button class="btn sm" id="pf-job">Open job</button>' : ''}</div>
+    ${J.canSetup ? `<div class="card" style="margin:0 0 12px"><h3 style="margin:0 0 4px">Scope footage</h3><div class="small mute">The feet of pipe on the job's scope. Feet laid is measured against it.</div><label class="f" style="margin-top:8px;max-width:220px">Feet<input id="pf-scope" type="number" min="0" step="any" inputmode="decimal" value="${j.scopeFt ?? ''}" placeholder="e.g. 4200"></label></div>` : ''}
+    <div class="card" style="margin:0 0 12px"><h3 style="margin:0 0 4px">Weekly updates</h3><div class="small mute">${J.window ? `You can enter or change the ${J.window.from < J.thisWeek ? 'last two weeks' : 'this week'} (each week closes at 9:00 AM Central on the Monday after).` : 'Newest first. Tap one to see all of it.'}</div>
+      <div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>Week of</th><th>Foreman</th><th class="num">Feet</th>${M ? '<th class="num">Billed</th>' : ''}<th>Est.</th><th>Work done</th></tr></thead><tbody id="pf-ups">
+      ${J.updates.map(u => `<tr data-pfu="${u.id}" style="cursor:pointer${u.removed ? ';opacity:.55' : ''}"><td><b>${fmtD(u.week)}</b>${u.removed ? '<div><span class="pill">Taken off</span></div>' : ''}${u.source === 'sheet' ? '<div class="small mute">from the form</div>' : ''}</td><td class="small">${esc(u.foreman || u.byName || '')}</td><td class="num">${pjFt(u.feet)}</td>${M ? `<td class="num">${pfCents(u.amount)}${u.missing?.length ? '<div><span class="pill warn">a price missing</span></div>' : ''}</td>` : ''}<td>${u.pct != null ? Math.round(u.pct) + '%' : '—'}</td><td class="small" style="min-width:180px">${esc((u.description || '').slice(0, 140))}${(u.description || '').length > 140 ? '…' : ''}</td></tr>`).join('') || `<tr><td colspan="${M ? 6 : 5}" class="mute">No weekly updates yet.</td></tr>`}</tbody></table></div></div>
+    ${J.canSetup ? `<div class="card" style="margin:0 0 12px"><h3 style="margin:0 0 4px">Complete</h3>${j.done ? `<div class="small"><span class="pill on">Complete ${fmtD(j.done)}</span>${j.doneBy ? ` <span class="mute">marked by ${esc(j.doneBy)}</span>` : ''}</div><div style="margin-top:8px"><button class="btn sm" type="button" id="pf-undone">Take the complete mark off</button></div>`
+      : `<div class="small mute">When the work is finished, mark it complete: it moves to the Completed box (kept in the log).</div><div class="row" style="align-items:end;margin-top:8px;flex-wrap:wrap"><label class="f" style="flex:0 1 180px">Finished on<input type="date" id="pf-dd" value="${TODAY}" max="${TODAY}"></label><button class="btn sm" type="button" id="pf-mark">Mark complete</button></div>`}</div>` : ''}
+    ${J.changes.length ? `<div class="small"><h3 style="margin:0 0 4px">Changes</h3>${J.changes.map(c => `<div style="padding:3px 0;border-bottom:1px solid var(--line)">${utcWhen(c.at)} · <b>${esc(c.byName || '?')}</b> · ${esc(c.what)}</div>`).join('')}</div>` : ''}`);
+  const again = () => { after?.(); pfJobDrawer(jobId, after); };
+  if ($('#pf-new', d)) $('#pf-new', d).onclick = () => pfUpdateDrawer(J, null, again);
+  if ($('#pf-job', d)) $('#pf-job', d).onclick = () => { closeDrawer(); openJob(j.jobNumber); };
+  $('#pf-ups', d).onclick = e => { const r = e.target.closest('[data-pfu]'); if (r) pfUpdateDrawer(J, J.updates.find(u => u.id === +r.dataset.pfu), again); };
+  const sc = $('#pf-scope', d); if (sc) sc.oninput = () => fieldSave(sc, async () => { await api(`/dash/per-foot/${jobId}/scope`, { method: 'PUT', body: { ft: sc.value } }); toast('Scope footage saved (kept in the log)'); setTimeout(again, 0); });
+  const doneSend = async body => { try { await api(`/dash/per-foot/${jobId}/done`, { method: 'PUT', body }); toast(body.done ? 'Marked complete (kept in the log)' : 'Complete mark taken off'); again(); } catch (er) { toast(er.message); } };
+  if ($('#pf-mark', d)) $('#pf-mark', d).onclick = () => doneSend({ done: true, date: $('#pf-dd', d).value });
+  if ($('#pf-undone', d)) $('#pf-undone', d).onclick = e => { const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again: take the complete mark off'; b.classList.add('danger'); return; } doneSend({ done: false }); };
+}
+/** the weekly update form (the template's fields); a saved one opens read only unless this login may change it. Nothing is saved until Save. */
+function pfUpdateDrawer(J, u, after) {
+  const j = J.job, M = J.money, last = J.updates.find(x => !x.removed), q0 = u ? u.qty || {} : {}, base = u || (last ? { sup: last.sup, foreman: last.foreman, fcc: last.fcc, traffic: last.traffic, qty: { soil: last.qty?.soil, pipe: (last.qty?.pipe || []).slice(0, 1).map(l => ({ size: l.size, ft: '' })) } } : {});
+  const edit = !u || u.mayFix, DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  // the weeks: a held login (foremen) gets the open window; everyone else the last 26 weeks
+  const weeks = []; for (let w = J.thisWeek, i = 0; i < 26; i++, w = addDays(w, -7)) { if (J.window && w < J.window.from) break; weeks.push(w); }
+  if (u && !weeks.includes(u.week)) weeks.push(u.week);
+  const st = { pipe: (u ? q0.pipe : base.qty?.pipe)?.length ? (u ? q0.pipe : base.qty.pipe).map(l => ({ ...l })) : [{ size: '2', ft: '' }] };
+  const val = (k, d = '') => esc(String((u ?? base)[k] ?? d));
+  const qv = k => u ? (q0[k] ?? '') : '';
+  const yn = (id, on, l) => `<label class="f">${l}<select id="${id}"${edit ? '' : ' disabled'}><option value="0">No</option><option value="1"${on ? ' selected' : ''}>Yes</option></select></label>`;
+  const num = (id, l, v, ph = '0') => `<label class="f" style="flex:1 1 120px">${l}<input id="${id}" type="number" min="0" step="1" inputmode="numeric" value="${esc(String(v ?? ''))}" placeholder="${ph}"${edit ? '' : ' disabled'}></label>`;
+  const plates = u ? (q0.plates || null) : null;
+  const pipeRows = () => st.pipe.map((l, i) => `<div class="row pf-pipe" data-i="${i}" style="align-items:end"><label class="f" style="flex:0 1 120px">Pipe size<select data-k="size"${edit ? '' : ' disabled'}>${RULES.PF_SIZES.map(z => `<option value="${z}"${String(l.size) === z ? ' selected' : ''}>${z}"</option>`).join('')}</select></label><label class="f" style="flex:1 1 140px">Feet laid this week<input data-k="ft" type="number" min="0" step="any" inputmode="decimal" value="${esc(String(l.ft ?? ''))}" placeholder="0"${edit ? '' : ' disabled'}></label>${edit && st.pipe.length > 1 ? `<button type="button" class="btn sm" data-rmpipe="${i}" style="margin-bottom:6px">Take off</button>` : ''}</div>`).join('');
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${u ? (edit ? 'Weekly update' : 'Weekly update (read only)') : 'New weekly update'}</h3><div class="small mute"><span class="mono">${esc(j.jobNumber)}</span> ${esc(j.name)}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    ${u ? `<div class="small mute" style="margin-top:6px">${u.source === 'sheet' ? 'From the weekly update form' : 'Entered by ' + esc(u.byName || '?')} · ${utcWhen(u.at)}${u.changedBy ? ` · changed by ${esc(u.changedBy)} ${utcWhen(u.changedAt)}` : ''}${u.removed ? ` · <b>taken off by ${esc(u.removedBy || '?')}</b>` : ''}</div>` : ''}
+    <form id="pfu"><div class="row" style="margin-top:12px">
+      <label class="f">Week of (Monday)<select id="pfu-week"${edit ? '' : ' disabled'}>${weeks.map(w => `<option value="${w}"${(u ? u.week : J.thisWeek) === w ? ' selected' : ''}>${fmtD(w)}${w === J.thisWeek ? ' (this week)' : w === J.lastWeek ? ' (last week)' : ''}</option>`).join('')}</select></label>
+      <label class="f">Superintendent<input id="pfu-sup" value="${val('sup')}"${edit ? '' : ' disabled'}></label>
+      <label class="f">Foreman<input id="pfu-fore" value="${u ? val('foreman') : esc(base.foreman || (J.window ? J.me : '') || '')}"${edit ? '' : ' disabled'}></label>
+      <label class="f">FCC<input id="pfu-fcc" value="${val('fcc')}"${edit ? '' : ' disabled'}></label>
+      ${yn('pfu-co', u?.changeOrder, 'Change order')}${yn('pfu-tc', (u ?? base).traffic, 'Traffic control')}
+      <label class="f" style="grid-column:1/-1">Description of work<textarea id="pfu-desc" rows="3"${edit ? '' : ' disabled'}>${esc(u?.description || '')}</textarea></label>
+      <label class="f">Est. completion %<input id="pfu-pct" type="number" min="0" max="100" step="1" inputmode="numeric" value="${u?.pct ?? ''}"${edit ? '' : ' disabled'}></label>
+      <label class="f">Est. completion date<input id="pfu-fin" type="date" value="${esc(u?.finish || '')}"${edit ? '' : ' disabled'}></label></div>
+    <h3 style="margin:14px 0 4px">Per foot</h3><div class="small mute">The feet of pipe laid THIS week (not the running total), and what else was done this week.</div>
+    <div class="row" style="margin-top:8px"><label class="f" style="flex:0 1 140px">Soil<select id="pfu-soil"${edit ? '' : ' disabled'}>${RULES.PF_SOILS.map(x => `<option${((u ? q0.soil : base.qty?.soil) || 'Dirt') === x ? ' selected' : ''}>${x}</option>`).join('')}</select></label></div>
+    <div id="pfu-pipe">${pipeRows()}</div>${edit ? '<button type="button" class="btn sm" id="pfu-addpipe" style="margin-top:4px">+ Another pipe size</button>' : ''}
+    <div class="row" style="margin-top:8px">${num('pfu-sls', 'Repl SL (Short)', qv('slShort'))}${num('pfu-sll', 'Repl SL (Long)', qv('slLong'))}${num('pfu-sli', 'Repl SL Insertion', qv('slIns'))}${num('pfu-tr', 'T&R', qv('tr'))}${u && q0.sl ? `<div class="small mute" style="align-self:center">Repl SL (old form, no length): ${q0.sl}</div>` : ''}</div>
+    <div class="small" style="margin-top:8px"><b>Steel plates on each day</b> <span class="mute">(how many plates were out that day)</span></div>
+    <div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:4px">${DAYS.map((x, i) => `<label class="f" style="margin:0;font-size:12px">${x}<input data-plate="${i}" type="number" min="0" step="1" inputmode="numeric" value="${plates ? plates[i] ?? '' : ''}" placeholder="0" style="padding:6px 4px"${edit ? '' : ' disabled'}></label>`).join('')}</div>
+    ${u && !plates && q0.plateDays ? `<div class="small mute" style="margin-top:4px">Old form: ${q0.plateDays} plate-days in all.</div>` : ''}
+    ${M ? '<div class="card" id="pfu-tot" style="margin:12px 0 0;padding:10px"></div>' : ''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">${edit ? `<button class="btn pri" type="submit">Save</button><button class="btn" type="button" id="pfu-cancel">Cancel</button>${u ? '<button class="btn" type="button" id="pfu-rm" style="margin-left:auto">Take this update off</button>' : ''}` : u?.removed && J.canSetup ? '<button class="btn" type="button" id="pfu-back">Put it back</button>' : ''}</div></form>`);
+  let dirty = false;
+  d._canClose = () => !dirty || confirm('Leave without saving this weekly update?');
+  const read = () => ({ week: $('#pfu-week', d).value, sup: $('#pfu-sup', d).value, foreman: $('#pfu-fore', d).value, fcc: $('#pfu-fcc', d).value, changeOrder: $('#pfu-co', d).value === '1', traffic: $('#pfu-tc', d).value === '1',
+    description: $('#pfu-desc', d).value, pct: $('#pfu-pct', d).value, finish: $('#pfu-fin', d).value, soil: $('#pfu-soil', d).value,
+    pipe: [...d.querySelectorAll('.pf-pipe')].map(r => ({ size: $('[data-k="size"]', r).value, ft: $('[data-k="ft"]', r).value })).filter(l => l.ft !== ''),
+    slShort: $('#pfu-sls', d).value, slLong: $('#pfu-sll', d).value, slIns: $('#pfu-sli', d).value, tr: $('#pfu-tr', d).value, plates: [...d.querySelectorAll('[data-plate]')].map(x => x.value),
+    ...(u && q0.sl ? { sl: q0.sl } : {}), ...(u && !plates && q0.plateDays ? { plateDays: q0.plateDays } : {}) }); // (the old form's counts are kept)
+  const total = () => {
+    const box = $('#pfu-tot', d); if (!box) return;
+    const r = read(), q = { soil: r.soil, pipe: r.pipe.map(l => ({ size: l.size, ft: +l.ft || 0 })), slShort: +r.slShort || 0, slLong: +r.slLong || 0, slIns: +r.slIns || 0, tr: +r.tr || 0, sl: +(r.sl || 0), plateDays: r.plates.reduce((a, x) => a + (+x || 0), 0) || (u && !plates ? +q0.plateDays || 0 : 0) };
+    const a = edit ? RULES.pfAmount(q, J.prices) : { items: u?.items || [], total: u?.amount ?? 0, missing: u?.missing || [] };
+    box.innerHTML = `<div class="small">${a.items.map(i => `<div style="display:flex;justify-content:space-between;gap:8px"><span>${esc(i.label)} × ${i.qty.toLocaleString()}</span><span>${i.amount == null ? '<span class="pill warn">no price yet</span>' : pfCents(i.amount)}</span></div>`).join('') || '<span class="mute">Nothing billed yet.</span>'}</div><div style="display:flex;justify-content:space-between;margin-top:6px;font-weight:700"><span>This week's total${edit ? '' : ' (as billed)'}</span><span>${pfCents(a.total)}</span></div>${a.missing.length ? `<div class="small mute" style="margin-top:4px">No price yet for ${esc(a.missing.join(', '))}: set it on the Price list.</div>` : ''}`;
+  };
+  total();
+  const form = $('#pfu', d);
+  form.addEventListener('input', () => { dirty = true; total(); });
+  form.addEventListener('change', () => { dirty = true; total(); });
+  form.addEventListener('click', e => { const b = e.target.closest('[data-rmpipe]'); if (!b) return; st.pipe = [...d.querySelectorAll('.pf-pipe')].map(x => ({ size: $('[data-k="size"]', x).value, ft: $('[data-k="ft"]', x).value })); st.pipe.splice(+b.dataset.rmpipe, 1); $('#pfu-pipe', d).innerHTML = pipeRows(); dirty = true; total(); });
+  if ($('#pfu-addpipe', d)) $('#pfu-addpipe', d).onclick = () => { st.pipe = [...d.querySelectorAll('.pf-pipe')].map(x => ({ size: $('[data-k="size"]', x).value, ft: $('[data-k="ft"]', x).value })); st.pipe.push({ size: st.pipe[st.pipe.length - 1]?.size || '2', ft: '' }); $('#pfu-pipe', d).innerHTML = pipeRows(); };
+  if ($('#pfu-cancel', d)) $('#pfu-cancel', d).onclick = () => { dirty = false; after?.(); };
+  form.onsubmit = async e => {
+    e.preventDefault(); if (!edit) return;
+    const b = e.submitter; if (b) b.disabled = true;
+    try { await api(u ? `/dash/per-foot/updates/${u.id}` : `/dash/per-foot/${j.jobId}/updates`, { method: u ? 'PUT' : 'POST', body: read() }); dirty = false; toast(u ? 'Weekly update changed (kept in the log)' : 'Weekly update saved'); after?.(); }
+    catch (er) { toast(er.message); if (b) b.disabled = false; }
+  };
+  if ($('#pfu-rm', d)) $('#pfu-rm', d).onclick = async e => { const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again: take it off (kept, can be put back)'; b.classList.add('danger'); return; } try { await api(`/dash/per-foot/updates/${u.id}`, { method: 'DELETE' }); dirty = false; toast('Taken off (kept)'); after?.(); } catch (er) { toast(er.message); } };
+  if ($('#pfu-back', d)) $('#pfu-back', d).onclick = async () => { try { await api(`/dash/per-foot/updates/${u.id}/back`, { method: 'POST' }); toast('Put back'); after?.(); } catch (er) { toast(er.message); } };
+}
+/** the price list (money): a price per foot of pipe by size and soil, per service line, per plate a day; Save / Cancel */
+async function pfPricesDrawer(P, after) {
+  let L = []; try { L = (await api('/dash/per-foot/prices/log')).log; } catch { /* no log */ }
+  const box = (k, v, l) => `<label class="f" style="flex:1 1 110px;margin:0">${l}<input data-pp="${k}" type="number" min="0" step="0.01" inputmode="decimal" value="${v ?? ''}" placeholder="no price"></label>`;
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Per Foot price list</h3><div class="small mute">Per Foot and Neighborhood Replacement. A new or changed weekly update is billed at these prices; saved ones keep the prices they were billed at.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <form id="pfp"><div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>Item</th><th>Dirt</th><th>Rock</th></tr></thead><tbody>
+      ${RULES.PF_SIZES.map(z => `<tr><td>${z}" pipe, a foot</td><td>${box(`pipe.${z}.Dirt`, P.pipe?.[z]?.Dirt)}</td><td>${box(`pipe.${z}.Rock`, P.pipe?.[z]?.Rock)}</td></tr>`).join('')}
+      <tr><td>Repl SL (short or long), each</td><td>${box('sl.Dirt', P.sl?.Dirt)}</td><td>${box('sl.Rock', P.sl?.Rock)}</td></tr>
+      <tr><td>Repl SL Insertion, each</td><td>${box('slIns.Dirt', P.slIns?.Dirt)}</td><td>${box('slIns.Rock', P.slIns?.Rock)}</td></tr>
+      <tr><td>Steel plate, a day</td><td colspan="2">${box('plate', P.plate)}</td></tr><tr><td>T&amp;R, each</td><td colspan="2">${box('tr', P.tr)}</td></tr></tbody></table></div>
+      <div style="display:flex;gap:8px;margin-top:12px"><button class="btn pri" type="submit">Save</button><button class="btn" type="button" data-close>Cancel</button></div></form>
+    ${L.length ? `<div class="small" style="margin-top:14px"><h3 style="margin:0 0 4px">Changes</h3>${L.map(c => `<div style="padding:3px 0;border-bottom:1px solid var(--line)">${utcWhen(c.at)} · <b>${esc(c.byName || '?')}</b> · ${esc(c.what)}</div>`).join('')}</div>` : ''}`);
+  let dirty = false; d._canClose = () => !dirty || confirm('Leave without saving the price list?');
+  $('#pfp', d).oninput = () => { dirty = true; };
+  $('#pfp', d).onsubmit = async e => {
+    e.preventDefault(); const out = { pipe: {}, sl: {}, slIns: {} };
+    d.querySelectorAll('[data-pp]').forEach(x => { const k = x.dataset.pp.split('.'); if (k.length === 1) out[k[0]] = x.value; else if (k.length === 2) out[k[0]][k[1]] = x.value; else { out.pipe[k[1]] = out.pipe[k[1]] || {}; out.pipe[k[1]][k[2]] = x.value; } });
+    try { await api('/dash/per-foot/prices', { method: 'PUT', body: { prices: out } }); dirty = false; toast('Price list saved (kept in the log)'); closeDrawer(true); after?.(); } catch (er) { toast(er.message); }
+  };
+}
+/** the form's Submissions sheet: preview, then load (matched by Submission ID: a second load adds only new rows) */
+async function pfLoadSheet(file, after) {
+  const buf = await file.arrayBuffer();
+  const send = dry => fetch(`/dash/per-foot/load${dry ? '?dry=1' : ''}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: buf }).then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Upload failed'); return j; });
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Load past weekly updates</h3><div class="small mute">${esc(file.name)}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div><div id="pfl" style="margin-top:12px"><div class="empty small">Reading…</div></div>`);
+  let r; try { r = await send(true); } catch (e) { $('#pfl', d).innerHTML = `<div class="notice">${esc(e.message)}</div>`; return; }
+  const k = r.skip, line = (n, t) => n ? `<div>${t}: <b>${n.toLocaleString()}</b></div>` : '';
+  $('#pfl', d).innerHTML = `<div class="small"><div>${r.rows.toLocaleString()} rows in the sheet. <b>${r.load.toLocaleString()}</b> weekly update${r.load === 1 ? '' : 's'} to load on ${r.jobs.length} job${r.jobs.length === 1 ? '' : 's'}:</div>
+    <div class="tablewrap" style="margin:6px 0"><table><thead><tr><th>Job</th><th>Tab</th><th class="num">Updates</th><th class="num">Feet</th></tr></thead><tbody>${r.jobs.map(x => `<tr><td><b class="mono">${esc(x.n)}</b> <span class="small">${esc(x.name)}</span></td><td class="small">${x.tab === 'nr' ? 'Neighborhood Repl.' : 'Per Foot'}</td><td class="num">${x.count}</td><td class="num">${pjFt(x.feet)}</td></tr>`).join('') || '<tr><td colspan="4" class="mute">Nothing new to load.</td></tr>'}</tbody></table></div>
+    <div class="mute">Left out:</div>${line(k.already, 'Already loaded')}${line(k.older, 'Older revisions (the newest one loads)')}${line(k.other, 'BID, Hourly and other jobs (not these tabs)')}${line(k.test, 'The form\'s test entries')}${line(k.noId, 'Rows with no Submission ID or week')}
+    ${k.notOnDash.length ? `<div>Job numbers not on Jobs: <b>${k.notOnDash.length}</b> <span class="mute">${esc(k.notOnDash.slice(0, 12).join(', '))}</span></div>` : ''}${k.notYours.length ? `<div>Outside your jobs: <b>${k.notYours.length}</b></div>` : ''}
+    ${r.ones ? `<div style="margin-top:6px">${r.ones} update${r.ones === 1 ? '' : 's'} had 1 ft (the old form's way of saying none was laid): loaded as 0 ft.</div>` : ''}
+    <div class="mute" style="margin-top:6px">Each update's footage counts as that week's feet; a job's feet laid adds them up. Fix a week on the job's panel (logged).</div></div>
+    <div style="display:flex;gap:8px;margin-top:12px">${r.load ? `<button class="btn pri" id="pfl-go">Load ${r.load.toLocaleString()} updates</button>` : ''}<button class="btn" data-close>Cancel</button></div>`;
+  if ($('#pfl-go', d)) $('#pfl-go', d).onclick = async e => { e.currentTarget.disabled = true; try { const x = await send(false); toast(`Loaded ${x.load} weekly updates`); closeDrawer(true); after?.(); } catch (er) { toast(er.message); e.currentTarget.disabled = false; } };
+}
 MODULES.push({
   id: 'projects', pin: 'projects', cos: ['Pipeline', POLY_CO], label: 'Project Management', title: 'Project Management',
-  get sub() { return S.company === POLY_CO ? 'Bids won by Bobcat (Bids page): the bid price, the target profit, and cost used against the target cost and revenue from Job Costing.' : 'Bid jobs awarded to Bobcat: the bid price, the target profit, cost used against the target cost (Job Costing), and the footage done.'; },
+  get sub() { return S.company === POLY_CO ? 'Bid jobs (Bids page and Job Costing), Per Foot and Neighborhood Replacement jobs (scope footage, the weekly updates and what they bill).' : 'Bid jobs awarded to Bobcat: the bid price, the target profit, cost used against the target cost (Job Costing), and the footage done.'; },
   mount(root) {
     this.open = PJ.want != null ? PJ.want : S.navBack ? (this.open ?? null) : null; PJ.want = null; this.root = root;
     root.innerHTML = '<div class="empty small">Loading…</div>';
@@ -15776,6 +15965,7 @@ MODULES.push({
   },
   async list() {
     const root = this.root; let d, B;
+    if (S.company === POLY_CO) { const t = pfTab(this); if (t !== 'bids') return pfList(this, t); } // Poly: tabs (Bid jobs, Per Foot, Neighborhood Replacement)
     const foot = S.company !== POLY_CO; // Poly: the bid jobs' money only, no footage (the owner, 2026-11-19)
     try { [d, B] = await Promise.all([foot && may('projects') ? api('/dash/projects' + (this.stopped ? '?removed=1' : '')) : { projects: [], canSetup: false }, api('/dash/bid-projects')]); } catch (e) { root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     if (S.view?.id !== 'projects' || this.open != null) return;
@@ -15812,6 +16002,7 @@ MODULES.push({
       <div class="csub">Projects set up before Project Management became bid jobs only. They're kept; new ones go on bid jobs.</div>
       <div class="tablewrap"><table><thead><tr><th>Job</th><th>Done</th><th>Schedule</th><th class="num">Feet, last 7 days</th></tr></thead><tbody id="pj-rows">
       ${P.map(p => `<tr data-pj="${p.jobId}" style="cursor:pointer"><td><b class="mono">${esc(p.jobNumber)}</b>${p.removed ? ' <span class="pill">Not tracked</span>' : ''}<div class="small mute">${esc(p.desc)}</div></td><td style="min-width:130px">${pjPct(p.overall)}${pjBar(p.overall, p.expected)}</td><td>${pjPill(p.schedule)}</td><td class="num">${pjFt(p.feet7)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}</div>`;
+    if (S.company === POLY_CO) pfTabBar(this, root);
     root.querySelectorAll('.pj-brows').forEach(t => t.onclick = e => { const r = e.target.closest('[data-pjb]'); if (r) pjBidDrawer(bids.find(p => p.id === +r.dataset.pjb), B, reload); });
     if ($('#pj-rows')) $('#pj-rows').onclick = e => { const r = e.target.closest('[data-pj]'); if (r) openProject(+r.dataset.pj); };
     if ($('#pj-stopped')) $('#pj-stopped').onchange = e => { this.stopped = e.target.checked; this.list(); };
@@ -15885,6 +16076,15 @@ MODULES.push({
   },
 });
 HELP.projects = {
+  'Feet laid': 'Per Foot / Neighborhood Replacement: the footage on every weekly update (feet laid that week), added up. The small line: last week\'s.',
+  'Scope ft': 'The feet of pipe on the job\'s scope, set on the job\'s panel. Laid ft is measured against it.',
+  'Laid ft': 'Every weekly update\'s footage (feet laid that week), added up; the bar is the share of the scope footage.',
+  'Last week ft': 'Feet laid on the weekly updates for last week (Monday to Sunday).',
+  'Est. done': 'The estimated completion % and date on the newest weekly update.',
+  'Billed (updates)': 'What the weekly updates bill: feet of pipe by size and soil, service lines, insertions, steel plate days and T&R, at the price list when each was saved.',
+  'Missing last week': 'Open jobs that had weekly updates before but none for last week.',
+  'Per Foot jobs': 'Open Poly jobs whose description starts with PER FOOT (without NR), not marked complete or closed on Jobs.',
+  'Neighborhood Replacement jobs': 'Open PER FOOT jobs with NR in the name, not marked complete or closed on Jobs.',
   'Bid jobs': 'Jobs on your bid lists: rows of the Bid Projects workbook awarded to Bobcat with a number in Bid Price (T&M left out), and won bids with a price put on a list. Poly\'s list: every open Poly job whose description starts with BID, and every bid marked Won on the Bids page (a Poly job, or not made a job yet). Not counting the ones marked complete.',
   'To fill in': 'Bid jobs with no bid price (BID jobs from Jobs, or won bids without one on the Bids page), or won bids not made a job yet (so Job Costing cannot match them). Anyone with this page fills them in on the job panel; every change is logged.',
   'Completed': 'Bid jobs marked complete on their panel (with the day they were finished). They sit in each list\'s Completed box, below the Open one, and are left out of the other tiles. Tap the tile to jump there.',

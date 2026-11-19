@@ -46,6 +46,7 @@ import { boreLogsRouter } from "./routes/boreLogs";
 import { jobMapsRouter } from "./routes/jobMaps";
 import { projectsRouter } from "./routes/projects";
 import { bidProjectsRouter } from "./routes/bidProjects";
+import { perFootRouter } from "./routes/perFoot";
 import { giftsRouter } from "./routes/gifts";
 import { pipeTimeRouter } from "./routes/pipeTime";
 import { invoicesRouter } from "./routes/invoices";
@@ -148,6 +149,7 @@ app.use("/dash/invoices", requireAuth, requireMoney, invoicesRouter); // the own
 app.use("/dash/job-map", requireAuth, jobMapsRouter); // pipe routes and welds / tie-ins drawn on each job's map
 app.use("/dash/pipe-time", requireAuth, pipeTimeRouter); // Pipeline's week calendar on Time Entry: days tapped for a crew, the daily ticket, per diem asks for payroll (2026-11-18)
 app.use("/dash/bid-projects", requireAuth, needPin("projects"), bidProjectsRouter);
+app.use("/dash/per-foot", requireAuth, needPin("projects"), perFootRouter); // Poly's Per Foot and Neighborhood Replacement jobs: weekly updates, scope footage, price list (routes/perFoot.ts, 2026-11-19)
 app.use("/dash/gifts", requireAuth, giftsRouter); // Logins: things given person by person on top of their access, full access too (the Architect; routes/gifts.ts, 2026-11-18) // bid jobs on Project Management, by bid list (routes/bidProjects.ts, 2026-11-18)
 app.use("/dash/projects", requireAuth, needPin("projects"), projectsRouter); // Pipeline projects: footage by step, schedule, milestones, change orders (routes/projects.ts, 2026-11-17)
 app.use("/dash/bore-logs", requireAuth, boreLogsRouter); // the drilling team's bore logs (Poly Distribution)
