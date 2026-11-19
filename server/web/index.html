@@ -1201,7 +1201,12 @@ const NOT_ROLLED_OUT = new Set(); // pages built but hidden from everyone (empty
    keep them. Also off in Pipeline: the Crew board tab, the leak-sheet loader and Leak timing, and the leak field ticket (rulebook ticketFor). */
 // requests, jobrequests (the owner, 2026-11-17): "Pipeline guys don't request their own permits and job numbers"
 const PIPE_CO = 'Pipeline', POLY_ONLY = new Set(['lineup', 'borelogs', 'invoices', 'requests', 'jobrequests']);
-const polyOff = page => S.company === PIPE_CO && POLY_ONLY.has(page);
+/* Project Management in Poly (the owner, 2026-11-19: "a project management tab for Poly Distribution ... only need the bid jobs"; owner's answers: one
+   Poly list the Architect picks people for, the money view only): there it shows only to the Architect and the people on a Poly bid list, so Poly's
+   superintendents and foremen (who have the page for Pipeline's footage) don't get an empty page. Server: bidBooks.ts bidCosOf -> /dash/me bidCos. */
+const POLY_CO = 'Poly Distribution';
+const pmOff = page => page === 'projects' && S.company === POLY_CO && !(S.architect && !S.previewing) && !(S.bidCos || []).some(c => c === POLY_CO || c === '*');
+const polyOff = page => (S.company === PIPE_CO && POLY_ONLY.has(page)) || pmOff(page);
 const may = (page, level = 'view') => { if (NOT_ROLLED_OUT.has(page) || polyOff(page)) return false; const P = S.previewing; if (P) { const v = P.pages[page]; return level === 'view' ? !!v : v === 'edit'; } const v = S.access?.pages?.[page]; return S.full || v === 'edit' || (level === 'view' && v === 'view'); };
 const PAGE_OF = { job: 'jobs', employee: 'employees', dupes: 'employees', customer: 'customers' };
 /* Fleet and Safety have their own pages (a page's cos lists the companies it belongs to): Fleet the assets and its vehicle accidents, Safety
@@ -2989,7 +2994,7 @@ MODULES.push({
     const h1 = $('#main h1'); if (h1) { h1.textContent = j.id; if (jobTags(j)) h1.insertAdjacentHTML('beforeend', ` <span class="jk h">${jobTags(j)}</span>`); }
     const sub = $('#main .head p'); if (sub) sub.textContent = [jobDesc(j), j.comp, j.status ? (j.status === 'open' ? 'Open' : 'Closed') : ''].filter(Boolean).join(' · ');
     $('#head-actions').innerHTML = `<button class="btn" id="jp-back">← Back</button> <button class="btn" id="jp-csv">Export CSV</button>${may('jobs', 'edit') ? ' <button class="btn pri" id="jp-edit">Edit details</button>' + (j.closed ? ' <button class="btn" id="jp-open">Reopen job</button>' : ' <button class="btn" id="jp-close" title="Archive this job: it keeps its time and files but leaves Time Entry">Close job</button>') : ''}`;
-    root.innerHTML = `<div id="jp-leak"></div>${may('projects') ? '<div id="jp-proj"></div>' : ''}<div class="kpis" id="jp-k"></div>
+    root.innerHTML = `<div id="jp-leak"></div>${may('projects') && S.company !== POLY_CO ? '<div id="jp-proj"></div>' : ''}<div class="kpis" id="jp-k"></div>
       <div class="charts"><div class="card cbox"><h2>Job details</h2><div id="jp-det"></div></div><div class="card cbox"><h2>Hours by week</h2><div class="csub">The last 12 weeks with time on this job.</div><div id="jp-wk"></div></div></div>
       <div class="card" style="margin:14px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Map: pipe route and events</h2><span id="jm-head"></span></div><div class="csub" id="jm-sub"></div><div id="jm-map" class="jm-map"></div><div id="jm-where" class="small mute" style="margin-top:6px"></div><div id="jm-list"></div></div>
       ${may('permits') || may('tcpask') ? '<div class="card" style="margin:14px 0"><h2>Traffic control</h2><div class="csub">Barricade setups on this job (Traffic Control).</div><div id="jp-tcpb"><div class="empty small">Loading…</div></div></div>' : ''}
@@ -4874,7 +4879,7 @@ async function startPreview(company, codes, o = {}) {
     const orig = { access: S.access, full: S.full, unlimited: S.unlimited, isAdmin: S.isAdmin, kind: S.kind, multi: S.multi, home: S.home, homeTiles: S.homeTiles, attOff: S.attOff, uid: S.uid, userName: S.userName, companies: COMPANIES, myScope: S.myScope, canInvoice: S.canInvoice, canTimeUp: S.canTimeUp, canModels: S.canModels, canLegal: S.canLegal };
     S.previewing = { uid: o.uid, acc: o.access ? encodeURIComponent(JSON.stringify(o.access)) : '', pages: {}, mva: false, who: o.who || 'this person', note: o.note || '', back: o.back || 'logins', orig };
     let me; try { me = await api('/dash/me'); } catch (e) { S.previewing = false; return toast(e.message); }
-    S.access = me.access; S.full = !!me.access.full; S.isAdmin = S.full; S.unlimited = S.full || me.access.limit === 'none'; S.kind = me.user.kind; S.multi = !!me.multi; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.canInvoice = !!me.user.invoices; S.canTimeUp = !!me.user.timeUpload; S.canModels = !!me.user.models; S.canLegal = !!me.user.legal; // (their own one-person pages, as they see them)
+    S.access = me.access; S.full = !!me.access.full; S.isAdmin = S.full; S.unlimited = S.full || me.access.limit === 'none'; S.kind = me.user.kind; S.multi = !!me.multi; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.canInvoice = !!me.user.invoices; S.canTimeUp = !!me.user.timeUpload; S.canModels = !!me.user.models; S.canLegal = !!me.user.legal; S.bidCos = me.user.bidCos || []; // (their own one-person pages, as they see them)
     S.previewing.pages = S.full ? Object.fromEntries(ACCESS_PAGES.map(p => [p.id, 'edit'])) : me.access.pages || {}; S.previewing.mva = !!me.access.mva;
     S.myScope = me.scope; if (me.companies?.length) COMPANIES = me.companies;
     if (COMPANIES.length > 1) { loadPmAlerts(); return showLanding(); } // several companies: Choose a company, as they see it when they sign in (the owner, 2026-11-16)
@@ -8291,7 +8296,7 @@ const ACCESS_PAGES = [
   { id: 'asbuilt', sw: 1, g: 'Jobs', label: 'Load as-built reports', edit: '', note: 'a tag: the Load as-built reports button on Jobs (read WDR reports and draw them on the jobs this login sees), without Change on Job maps (everyone above a foreman)' },
   { id: 'jsanew', sw: 1, g: 'Safety', label: 'New JSA button', edit: '', note: 'a tag: the + New JSA button on Choose a company and in the sidebar (foremen and superintendents)' },
   { id: 'jobenter', sw: 1, g: 'Jobs', label: 'Enter job requests', edit: '', note: 'a tag (with Change on Job Requests): see every job request in the company, enter them as jobs (their files go to the job\'s Files), mark Missing Info and send them to Permits' },
-  { id: 'projects', g: 'Jobs', label: 'Project Management', edit: 'set projects up (dates, steps with planned feet, milestones) and fix the footage anyone entered; with the Money tag also step amounts and change orders', note: 'Pipeline' },
+  { id: 'projects', g: 'Jobs', label: 'Project Management', edit: 'set projects up (dates, steps with planned feet, milestones) and fix the footage anyone entered; with the Money tag also step amounts and change orders', note: 'Pipeline; Poly: bid jobs, only for the people on its bid list' },
   { id: 'projfeet', sw: 1, g: 'Jobs', label: 'Enter project footage', edit: '', note: 'a tag (with Projects): enter the feet their crew did on each step each day, inside the Time Entry window for foremen; the Foreman role has it' },
   { id: 'borelogs', g: 'Jobs', label: 'Bore Logs', edit: 'fill in, save and submit bore logs', note: 'Poly Distribution' },
   { id: 'customers', g: 'Jobs', label: 'Customers', edit: 'edit customer details' },
@@ -15652,8 +15657,9 @@ function pjBidDrawer(p, B, after) {
       ${fld('Revenue', (p.revenue != null ? money(p.revenue) : '—') + pjRevBar(p.revUsed), p.revUsed != null ? `${pjPctTxt(p.revUsed)} of the bid price (Job Costing)` : 'not in Job Costing yet')}
       ${fld('Profit so far', p.profit != null ? `<span style="color:var(--${p.profit < 0 ? 'bad' : 'good'})">${money(p.profit)}</span>` : '—', p.profitPct != null ? pjPctTxt(p.profitPct) + ' of revenue' : '')}</div>` : ''}
     <div class="small" style="margin:8px 0">${p.sup ? `Sup/Foreman: <b>${esc(p.sup)}</b> · ` : ''}${p.fcc ? `FCC/Analyst: <b>${esc(p.fcc)}</b>` : ''}</div>
-    <div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 6px">Work done</h3>${p.project ? `<b>${pjPct(p.project.overall)} done</b>${p.project.expected != null ? ` <span class="small mute">(${pjPct(p.project.expected)} by today)</span>` : ''} ${pjPill(p.project.schedule)}${pjBar(p.project.overall, p.project.expected)}` : `<div class="small mute">${p.jobId ? 'No footage tracked on this job yet.' : `Job ${esc(p.sheetJob)} isn't on the dashboard yet; it's matched as soon as it is.`}</div>`}
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${p.project ? '<button class="btn sm" id="pjb-open">Open footage project</button>' : p.jobId && canSetup ? '<button class="btn sm" id="pjb-setup">Set up footage tracking</button>' : ''}${p.jobId && S.JOBS?.get(p.jobNumber) && allowedModules().includes('job') ? '<button class="btn sm" id="pjb-job">Open job</button>' : ''}</div></div>
+    ${S.company === POLY_CO ? '' : `<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 6px">Work done</h3>${p.project ? `<b>${pjPct(p.project.overall)} done</b>${p.project.expected != null ? ` <span class="small mute">(${pjPct(p.project.expected)} by today)</span>` : ''} ${pjPill(p.project.schedule)}${pjBar(p.project.overall, p.project.expected)}` : `<div class="small mute">${p.jobId ? 'No footage tracked on this job yet.' : `Job ${esc(p.sheetJob)} isn't on the dashboard yet; it's matched as soon as it is.`}</div>`}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${p.project ? '<button class="btn sm" id="pjb-open">Open footage project</button>' : p.jobId && canSetup ? '<button class="btn sm" id="pjb-setup">Set up footage tracking</button>' : ''}${p.jobId && S.JOBS?.get(p.jobNumber) && allowedModules().includes('job') ? '<button class="btn sm" id="pjb-job">Open job</button>' : ''}</div></div>`}
+    ${S.company === POLY_CO && p.jobId && S.JOBS?.get(p.jobNumber) && allowedModules().includes('job') ? '<div style="margin-bottom:12px"><button class="btn sm" id="pjb-job">Open job</button></div>' : ''}
     ${B.architect ? `<div class="card" style="margin-bottom:12px"><h3 style="margin:0 0 6px">Bid list</h3><div class="row" style="align-items:end"><label class="f">On the list<select id="pjb-book">${B.books.map(b => `<option value="${b.id}"${b.id === p.bookId ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn sm" id="pjb-move">Move</button><button class="btn sm" id="pjb-off">Take off the list</button></div></div>` : ''}
     <div id="pjb-log" class="small"></div>`);
@@ -15733,7 +15739,8 @@ async function pjListsDrawer(after) {
   bind();
 }
 MODULES.push({
-  id: 'projects', pin: 'projects', cos: ['Pipeline'], label: 'Project Management', title: 'Project Management', sub: 'Bid jobs awarded to Bobcat: the bid price, the target profit, cost used against the target cost (Job Costing), and the footage done.',
+  id: 'projects', pin: 'projects', cos: ['Pipeline', POLY_CO], label: 'Project Management', title: 'Project Management',
+  get sub() { return S.company === POLY_CO ? 'Bids won by Bobcat (Bids page): the bid price, the target profit, and cost used against the target cost and revenue from Job Costing.' : 'Bid jobs awarded to Bobcat: the bid price, the target profit, cost used against the target cost (Job Costing), and the footage done.'; },
   mount(root) {
     this.open = PJ.want != null ? PJ.want : S.navBack ? (this.open ?? null) : null; PJ.want = null; this.root = root;
     root.innerHTML = '<div class="empty small">Loading…</div>';
@@ -15741,11 +15748,12 @@ MODULES.push({
   },
   async list() {
     const root = this.root; let d, B;
-    try { [d, B] = await Promise.all([api('/dash/projects' + (this.stopped ? '?removed=1' : '')), api('/dash/bid-projects')]); } catch (e) { root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    const foot = S.company !== POLY_CO; // Poly: the bid jobs' money only, no footage (the owner, 2026-11-19)
+    try { [d, B] = await Promise.all([foot ? api('/dash/projects' + (this.stopped ? '?removed=1' : '')) : { projects: [], canSetup: false }, api('/dash/bid-projects')]); } catch (e) { root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     if (S.view?.id !== 'projects' || this.open != null) return;
     const M = B.money, bids = B.projects, P = d.projects.filter(p => !p.bid), live = P.filter(p => !p.removed), reload = () => { if (S.view?.id === 'projects' && this.open == null) this.list(); };
     const loadable = M ? B.books.filter(b => b.canLoad) : [];
-    $('#head-actions').innerHTML = [loadable.length || (M && B.architect) ? '<button class="btn" id="pj-up">Upload</button><input type="file" id="pj-file" accept=".xlsx,.xlsm,.xls" hidden>' : '', B.architect ? '<button class="btn" id="pj-lists">Bid lists</button>' : '', d.canSetup ? '<button class="btn pri" id="pj-new">+ New project</button>' : ''].filter(Boolean).join(' ');
+    $('#head-actions').innerHTML = [loadable.length || (M && B.architect && foot) ? '<button class="btn" id="pj-up">Upload</button><input type="file" id="pj-file" accept=".xlsx,.xlsm,.xls" hidden>' : '', B.architect ? '<button class="btn" id="pj-lists">Bid lists</button>' : '', d.canSetup ? '<button class="btn pri" id="pj-new">+ New project</button>' : ''].filter(Boolean).join(' ');
     if ($('#pj-new')) $('#pj-new').onclick = pjNewDrawer;
     if ($('#pj-lists')) $('#pj-lists').onclick = () => pjListsDrawer(reload);
     const over = bids.filter(p => p.used != null && p.used > 1), behind = bids.filter(p => p.project && (p.project.schedule === 'behind' || p.project.schedule === 'past target'));
@@ -15756,15 +15764,15 @@ MODULES.push({
     const profBar = (v, t) => v == null ? '' : `<div class="pj-bar"><i style="width:${Math.round(Math.min(1, Math.max(0, v)) * 100)}%${t != null && v * 100 < t ? ';background:var(--bad)' : ''}"></i>${t != null ? `<b style="left:${Math.min(100, t)}%" title="The target profit"></b>` : ''}</div>`;
     const row = p => `<tr data-pjb="${p.id}" style="cursor:pointer"><td><b class="mono">${esc(p.jobNumber)}</b><div class="small mute">${esc(p.customer)}</div></td><td>${esc(p.name)}<div class="small mute">${esc(p.location)}</div></td>
       ${M ? `<td class="num">${money(p.bidPrice)}</td><td style="min-width:110px" class="num">${p.revenue != null ? money(p.revenue) : '—'}${pjRevBar(p.revUsed)}</td><td class="num">${p.targetCost != null ? money(p.targetCost) : '—'}</td><td class="num">${p.cost != null ? money(p.cost) : '—'}</td><td style="min-width:110px">${pjUsedTxt(p.used)}${pjUsed(p.used)}</td><td style="min-width:100px">${p.profitPct != null ? `<span${p.targetPct != null && p.profitPct * 100 < p.targetPct ? ' style="color:var(--bad);font-weight:700"' : ''}>${pjPctTxt(p.profitPct)}</span>` : '—'}${profBar(p.profitPct, p.targetPct)}</td>` : ''}
-      <td style="min-width:120px">${p.project ? `${pjPct(p.project.overall)} ${pjPill(p.project.schedule)}${pjBar(p.project.overall, p.project.expected)}` : '<span class="small mute">Not tracked</span>'}</td></tr>`;
-    const head = `<tr><th>Job</th><th>Project</th>${M ? '<th class="num">Bid price</th><th class="num">Revenue</th><th class="num">Target cost</th><th class="num">Cost to date</th><th>Cost used</th><th>Profit %</th>' : ''}<th>Work done</th></tr>`;
+      ${foot ? `<td style="min-width:120px">${p.project ? `${pjPct(p.project.overall)} ${pjPill(p.project.schedule)}${pjBar(p.project.overall, p.project.expected)}` : '<span class="small mute">Not tracked</span>'}</td>` : ''}</tr>`;
+    const head = `<tr><th>Job</th><th>Project</th>${M ? '<th class="num">Bid price</th><th class="num">Revenue</th><th class="num">Target cost</th><th class="num">Cost to date</th><th>Cost used</th><th>Profit %</th>' : ''}${foot ? '<th>Work done</th>' : ''}</tr>`;
     // one target profit % per list, set at the top like Fleet's fuel price (the owner, 2026-11-18: "apply to the whole page"); Save / Cancel beside it
     const tbox = bk => !M || !bk ? '' : `<div style="display:flex;gap:10px;align-items:end;flex-wrap:wrap"><label class="f" style="flex:0 1 190px;margin:0">Target profit (%)<input data-btarget="${bk.id}" type="number" min="0" max="99.9" step="0.1" inputmode="decimal" placeholder="e.g. 30" value="${bk.targetPct ?? ''}"></label>
       <span class="small mute" style="padding-bottom:8px">${bk.targetPct != null ? `Every job on this list: target cost = bid price less ${pjPctTxt(bk.targetPct / 100)}.${bk.targetBy ? ` Set by ${esc(bk.targetBy)}${bk.targetAt ? ' ' + utcWhen(bk.targetAt) : ''}.` : ''}` : 'Set it to see each job\'s target cost and how much of it is used.'}</span></div>`;
-    root.innerHTML = `<div id="pj-in"><div class="kpis" id="pj-k">${tapTile('pjt', 'bids', 'Bid jobs', bids.length.toLocaleString(), lists.length > 1 ? `on ${lists.length} lists` : 'awarded to Bobcat')}${M ? `${tapTile('pjt', 'rev', 'Revenue', money(revSum), 'to date, from Job Costing')}${tapTile('pjt', 'over', 'Over target cost', red(over.length), 'cost to date past the target cost')}` : ''}${tapTile('pjt', 'behind', 'Behind schedule', red(behind.length), 'footage behind the straight line')}</div>
+    root.innerHTML = `<div id="pj-in"><div class="kpis" id="pj-k">${tapTile('pjt', 'bids', 'Bid jobs', bids.length.toLocaleString(), lists.length > 1 ? `on ${lists.length} lists` : 'awarded to Bobcat')}${M ? `${tapTile('pjt', 'rev', 'Revenue', money(revSum), 'to date, from Job Costing')}${tapTile('pjt', 'over', 'Over target cost', red(over.length), 'cost to date past the target cost')}` : ''}${foot ? tapTile('pjt', 'behind', 'Behind schedule', red(behind.length), 'footage behind the straight line') : ''}</div>
       ${lists.map(([id, name, bk]) => `<div class="card" style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;gap:10px;align-items:end;flex-wrap:wrap"><h2 style="margin:0">${lists.length > 1 ? esc(name) : 'Bid jobs'}</h2>${tbox(bk)}</div>
-        <div class="csub">Jobs bid at a price and awarded to Bobcat. Tap one for its numbers.${M ? ' Revenue and cost to date come from Job Costing.' : ''}</div>
-        <div class="tablewrap"><table><thead>${head}</thead><tbody class="pj-brows">${bids.filter(p => !id || p.bookId === id).map(row).join('') || `<tr><td colspan="${M ? 9 : 3}" class="mute">${B.books.length ? 'No bid jobs on your lists yet.' + (loadable.length ? ' Upload the Bid Projects workbook to fill it.' : '') : B.architect ? 'No bid lists yet. Press Bid lists to make one for a person, then upload their workbook.' : 'No bid jobs have been given to you.'}</td></tr>`}</tbody></table></div></div>`).join('')}
+        <div class="csub">${bk?.auto ? 'Every bid marked Won with a price on the Bids page, once it is a job. It fills itself.' : 'Jobs bid at a price and awarded to Bobcat.'} Tap one for its numbers.${M ? ' Revenue and cost to date come from Job Costing.' : ''}</div>
+        <div class="tablewrap"><table><thead>${head}</thead><tbody class="pj-brows">${bids.filter(p => !id || p.bookId === id).map(row).join('') || `<tr><td colspan="${(M ? 8 : 2) + (foot ? 1 : 0)}" class="mute">${bk?.auto ? 'No won bids with a price yet. A bid marked Won with a price on the Bids page comes on here once it is made a job.' : B.books.length ? 'No bid jobs on your lists yet.' + (loadable.length ? ' Upload the Bid Projects workbook to fill it.' : '') : B.architect ? 'No bid lists yet. Press Bid lists to make one for a person, then upload their workbook.' : 'No bid jobs have been given to you.'}</td></tr>`}</tbody></table></div></div>`).join('')}
       ${B.won.length ? `<div class="card" style="margin-bottom:14px"><h2>Won bids not on a list</h2><div class="csub">Bids marked Won with a price on the Bids page. Put each on the list of the person it belongs to.</div><div class="tablewrap"><table><thead><tr><th>Bid</th><th>Job</th><th class="num">Price</th><th>List</th></tr></thead><tbody id="pj-won">
         ${B.won.map(b => `<tr><td>${esc(b.name)}<div class="small mute">${esc([b.customer, b.location].filter(Boolean).join(' · '))}</div></td><td class="mono">${esc(b.n || '—')}</td><td class="num">${money(b.amount)}</td><td>${b.ok && B.books.length ? `<select data-wl="${b.id}"><option value="">Pick…</option>${B.books.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select> <button class="btn sm" data-won="${b.id}">Put on list</button>` : `<span class="small mute">${b.ok ? 'Make a bid list first' : 'Make it a job first (Bids page)'}</span>`}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
       ${P.length ? `<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">Not a bid job</h2>${d.canSetup ? `<label class="small" style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pj-stopped"${this.stopped ? ' checked' : ''}> Show projects no longer tracked</label>` : ''}</div>
@@ -15781,8 +15789,8 @@ MODULES.push({
       pageDrop($('#pj-in'), { input: '#pj-file', text: 'Drag a Bid Projects workbook here, or click to pick it', busy: 'Drop the workbook to read it' });
     }
     root.querySelectorAll('[data-btarget]').forEach(inp => { inp.onchange = inp.oninput = () => fieldSave(inp, async () => { await api(`/dash/bid-projects/books/${inp.dataset.btarget}/target`, { method: 'PUT', body: { pct: inp.value } }); toast(inp.value ? 'Target profit saved for the whole list' : 'Target profit cleared'); setTimeout(reload, 0); }); });
-    const brow = p => ({ bid: p.id, cells: [`<b class="mono">${esc(p.jobNumber)}</b> <span class="small">${esc(p.name)}</span>`, ...(M ? [p.revenue != null ? { n: money(p.revenue) } : '—', pjUsedTxt(p.used), p.profitPct != null ? pjPctTxt(p.profitPct) : '—'] : []), p.project ? pjPct(p.project.overall) : '—'] });
-    const bhead = ['Job', ...(M ? ['Revenue', 'Cost used', 'Profit %'] : []), 'Work done'];
+    const brow = p => ({ bid: p.id, cells: [`<b class="mono">${esc(p.jobNumber)}</b> <span class="small">${esc(p.name)}</span>`, ...(M ? [p.revenue != null ? { n: money(p.revenue) } : '—', pjUsedTxt(p.used), p.profitPct != null ? pjPctTxt(p.profitPct) : '—'] : []), ...(foot ? [p.project ? pjPct(p.project.overall) : '—'] : [])] });
+    const bhead = ['Job', ...(M ? ['Revenue', 'Cost used', 'Profit %'] : []), ...(foot ? ['Work done'] : [])];
     $('#pj-k').onclick = e => {
       const k = e.target.closest('[data-pjt]')?.dataset.pjt; if (!k) return;
       const open = (t, list, sub) => pjDrill(t, list.length, bhead, list.map(brow), sub, p => pjBidDrawer(bids.find(x => x.id === p), B, reload));
@@ -15842,10 +15850,10 @@ MODULES.push({
   },
 });
 HELP.projects = {
-  'Bid jobs': 'Jobs on your bid lists: rows of the Bid Projects workbook awarded to Bobcat with a number in Bid Price (T&M left out), and won bids with a price put on a list.',
+  'Bid jobs': 'Jobs on your bid lists: rows of the Bid Projects workbook awarded to Bobcat with a number in Bid Price (T&M left out), and won bids with a price put on a list. Poly\'s list: every bid marked Won with a price on the Bids page, once it is a Poly job.',
   'Over target cost': 'Bid jobs whose cost to date (Job Costing) is more than the target cost.',
   'Revenue': 'From Job Costing (the NetSuite report, plus invoices recorded since it). The bar is revenue as a share of the bid price.',
-  'Bid price': 'The Bid Price on the workbook (or the won bid\'s price on the Bids page).',
+  'Bid price': 'The Bid Price on the workbook (or the won bid\'s price on the Bids page; Poly: always the Bids page\'s price).',
   'Target profit (%)': 'One for the whole list, set by someone on it (like the fuel price on Fleet). Every job on the list uses it for its target cost. A workbook load never changes it.',
   'Target cost': 'Bid price less the target profit: bid price × (1 − target profit %).',
   'Cost used': 'Cost to date ÷ target cost. Over 100% = spent more than the target allows.',
@@ -16091,7 +16099,7 @@ const rushBanner = () => (S.newReq ? `<div class="notice" style="display:flex;ju
 document.addEventListener('click', e => { if (e.target.closest('[data-gorush]')) { pq.view = 'open'; go('permits'); } });
 async function start() {
   const me = await api('/dash/me');
-  S.uid = me.user.id; S.entryHeld = !!me.user.entryHeld; S.canInvoice = !!me.user.invoices; S.canTimeUp = !!me.user.timeUpload; S.canModels = !!me.user.models; S.canLegal = !!me.user.legal; S.kind = me.user.kind; S.userName = me.user.name; S.userExt = me.user.ext || ''; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.tilePrefs = me.user.tilePrefs || {};
+  S.uid = me.user.id; S.entryHeld = !!me.user.entryHeld; S.canInvoice = !!me.user.invoices; S.canTimeUp = !!me.user.timeUpload; S.canModels = !!me.user.models; S.canLegal = !!me.user.legal; S.bidCos = me.user.bidCos || []; S.kind = me.user.kind; S.userName = me.user.name; S.userExt = me.user.ext || ''; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.tilePrefs = me.user.tilePrefs || {};
   // Light/Dark follows the login (the owner, 2026-11-12): the one saved on it wins; never picked on the login yet, this device's pick is saved to it
   if (me.user.theme) themeSet(me.user.theme);
   else { let t0 = null; try { t0 = localStorage.getItem('bobcat-theme'); } catch {} if (t0 === 'light' || t0 === 'dark') api('/dash/me/theme', { method: 'PUT', body: { theme: t0 } }).catch(() => {}); }

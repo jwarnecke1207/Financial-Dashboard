@@ -24,6 +24,7 @@ import { syncIsnQuiet } from "../isnSync";
 import { checkEntryDays, timeHeld } from "../entryWindow";
 import { markEdited, baseOf } from "../editReview";
 import { forgetReach } from "../access";
+import { bidCosOf } from "../bidBooks";
 
 /*
   API behind the web dashboard. Every request is scoped on the server by the caller's data limit (see access.ts):
@@ -179,7 +180,7 @@ dashRouter.get("/me", wrap((req) => {
   const legalCo = comps.find((x) => x.name.toLowerCase() === "legal"), legal = canLegal(c.id);
   if (legalCo) list = comps.filter((x) => x.id === legalCo.id ? legal : list.includes(x));
   return {
-    user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, entryHeld: timeHeld(c.w), invoices: canInvoice(c.id), timeUpload: canTimeUpload(c.id), models: canModels(c.id), architect: isArchitect(c.id), legal: canLegal(c.id),
+    user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, entryHeld: timeHeld(c.w), invoices: canInvoice(c.id), timeUpload: canTimeUpload(c.id), models: canModels(c.id), architect: isArchitect(c.id), legal: canLegal(c.id), bidCos: bidCosOf(c.id),
       attOff: !!(db.prepare("SELECT home_att_off AS v FROM users WHERE id = ?").get(c.id) as { v: number | null } | undefined)?.v,
       theme: (db.prepare("SELECT theme AS v FROM users WHERE id = ?").get(c.id) as { v: string | null } | undefined)?.v || null,
       tilePrefs: ((r) => { try { const v = JSON.parse(r?.t || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })(db.prepare("SELECT tile_prefs AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined),

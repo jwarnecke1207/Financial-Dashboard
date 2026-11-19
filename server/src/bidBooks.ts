@@ -48,11 +48,81 @@ db.exec(`
 // page on the fleet tab lets you input the gas price"); bid_projects.target_pct (one job at a time) is no longer used
 for (const c of ["target_pct REAL", "target_by TEXT", "target_at TEXT"]) { try { db.exec(`ALTER TABLE bid_books ADD COLUMN ${c}`); } catch { /* already there */ } }
 
-/** ATM4029, JBC-1161, 01-ATM-04029 -> "ATM-4029" (null when it isn't letters and a number) */
+/*
+  Bid lists by company (the owner, 2026-11-19: "I want to make a project management tab for Poly Distribution. Again, we really only need the bid
+  jobs. I want it to be very similar. Use the bids page and the job costing"; owner's answers: one Poly list that the owner picks people for, every
+  won Poly bid with a price goes on it by itself; the money view only, no footage). bid_books.subsidiary_id = the company the list belongs to (its
+  page shows only that company's lists; null = every company); bid_books.auto = the list fills itself from the Bids page (syncAutoBooks).
+*/
+for (const c of ["subsidiary_id INTEGER", "auto INTEGER NOT NULL DEFAULT 0"]) { try { db.exec(`ALTER TABLE bid_books ADD COLUMN ${c}`); } catch { /* already there */ } }
+const coIdOf = (name: string) => (db.prepare("SELECT id FROM subsidiaries WHERE name = ? COLLATE NOCASE").get(name) as { id: number } | undefined)?.id ?? null;
+/* one time: the lists made before (David Latimer's) are Pipeline's */
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'bid_books_company_2026'").get()) {
+  const pl = coIdOf("Pipeline"), n = pl ? Number(db.prepare("UPDATE bid_books SET subsidiary_id = ? WHERE subsidiary_id IS NULL").run(pl).changes) : 0;
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('bid_books_company_2026', ?)").run(JSON.stringify({ at: new Date().toISOString(), pipeline: n }));
+  if (n) console.log(`Bid lists: ${n} list(s) made before lists had a company set to Pipeline`);
+}
+/* one time: Poly Distribution's list, filled from the Bids page; nobody on it until the Architect picks them */
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = 'poly_bid_book'").get()) {
+  const poly = coIdOf("Poly Distribution");
+  if (poly) {
+    const id = Number(db.prepare("INSERT INTO bid_books (name, created_by, subsidiary_id, auto) VALUES ('Poly Distribution', 'Dashboard update', ?, 1)").run(poly).lastInsertRowid);
+    db.prepare("INSERT INTO bid_project_log (book_id, by_name, what) VALUES (?, 'Dashboard update', ?)").run(id, "Made Poly Distribution's bid list: every won Poly bid with a price goes on it by itself (Bids page)");
+    db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('poly_bid_book', ?)").run(JSON.stringify({ at: new Date().toISOString(), id }));
+  }
+}
+
+/** ATM4029, JBC-1161, 01-ATM-04029 -> "ATM-4029"; Poly's area codes too: 01-D04-00664, D02-114 -> "D04-664" (null when it isn't letters and a number) */
 export const jobKey = (v: unknown): string | null => {
-  const m = String(v ?? "").trim().toUpperCase().match(/^(?:\d{2}-)?([A-Z]{2,5})[-\s]?0*(\d{1,7})$/);
+  const m = String(v ?? "").trim().toUpperCase().match(/^(?:\d{2}-)?([A-Z]{2,5}|[A-Z]\d{2})[-\s]?0*(\d{1,7})$/);
   return m ? `${m[1]}-${Number(m[2])}` : null;
 };
+
+/** the companies of the lists this login is on ("*" = a list for every company): the page shows Project Management in Poly only to them */
+export const bidCosOf = (uid: number): string[] => {
+  const ids = booksOf(uid); if (!ids.length) return [];
+  return [...new Set((db.prepare(`SELECT s.name FROM bid_books b LEFT JOIN subsidiaries s ON s.id = b.subsidiary_id WHERE b.id IN (${ids.map(() => "?").join(",")})`).all(...ids) as { name: string | null }[]).map((r) => r.name ?? "*"))];
+};
+
+/** the lists that fill themselves (Poly's): every won bid with a price on the Bids page whose job is in the list's company goes on it; one that is
+    no longer won, priced or there comes off (kept). One the Architect took off or moved to another list by hand stays where they put it. */
+const AUTO_OFF = "Bids page (no longer a won bid with a price)";
+export function syncAutoBooks() {
+  try { syncBooks(); } catch (e) { console.error("Bid lists: the Bids page sync failed", e); } // (the bids table is made by routes/bids.ts: not there yet at the very first start)
+}
+function syncBooks() {
+  const books = db.prepare("SELECT id, name, subsidiary_id AS co FROM bid_books WHERE auto = 1 AND removed_at IS NULL AND subsidiary_id IS NOT NULL").all() as { id: number; name: string; co: number }[];
+  if (!books.length) return;
+  const bids = db.prepare(`SELECT b.id, b.name, b.customer, b.location, b.amount, b.job_number AS n, b.bid_date AS d, b.analyst, COALESCE(j.subsidiary_id, (SELECT subsidiary_id FROM jobs WHERE job_number = b.job_number COLLATE NOCASE)) AS sub
+    FROM bids b LEFT JOIN jobs j ON j.id = b.job_id WHERE b.status = 'won' AND b.amount > 0 AND b.removed_at IS NULL ORDER BY b.id`).all() as { id: number; name: string; customer: string; location: string; amount: number; n: string | null; d: string | null; analyst: string; sub: number | null }[];
+  const log = db.prepare("INSERT INTO bid_project_log (book_id, bid_project_id, by_name, what, before, after) VALUES (?, ?, 'Bids page', ?, ?, ?)");
+  db.exec("BEGIN");
+  try {
+    for (const bk of books) {
+      const elsewhere = new Set((db.prepare("SELECT p.job_key AS k FROM bid_projects p JOIN bid_books b ON b.id = p.book_id WHERE p.removed_at IS NULL AND b.removed_at IS NULL AND p.book_id <> ?").all(bk.id) as { k: string }[]).map((r) => r.k));
+      const want = new Map<string, (typeof bids)[number]>();
+      for (const b of bids) { const k = jobKey(b.n); if (k && b.sub === bk.co && !elsewhere.has(k)) want.set(k, b); }
+      const have = new Map((db.prepare("SELECT id, job_key AS k, job_text, customer, name, location, bid_date, bid_price, fcc, bid_id, source, removed_at, removed_by FROM bid_projects WHERE book_id = ?").all(bk.id) as Record<string, any>[]).map((r) => [String(r.k), r]));
+      for (const [k, b] of want) {
+        const o = have.get(k), v = { job_text: b.n ?? "", customer: b.customer || "", name: b.name || "", location: b.location || "", bid_date: String(b.d || "").slice(0, 10), bid_price: Number(b.amount), fcc: b.analyst || "", bid_id: b.id };
+        if (!o) {
+          const id = Number(db.prepare("INSERT INTO bid_projects (job_text, customer, name, location, bid_date, bid_price, fcc, bid_id, source, book_id, job_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'bid', ?, ?)").run(v.job_text, v.customer, v.name, v.location, v.bid_date, v.bid_price, v.fcc, v.bid_id, bk.id, k).lastInsertRowid);
+          log.run(bk.id, id, `The won bid "${b.name}" (${b.n}) came on the list from the Bids page`, null, JSON.stringify(v)); continue;
+        }
+        if (o.removed_at && o.removed_by !== AUTO_OFF) continue; // taken off by hand: stays off
+        const diff = (Object.keys(v) as (keyof typeof v)[]).filter((c) => String(o[c] ?? "") !== String(v[c] ?? ""));
+        if (!o.removed_at && !diff.length && o.source === "bid") continue;
+        db.prepare("UPDATE bid_projects SET job_text = ?, customer = ?, name = ?, location = ?, bid_date = ?, bid_price = ?, fcc = ?, bid_id = ?, source = 'bid', removed_at = NULL, removed_by = NULL, updated_at = datetime('now') WHERE id = ?").run(v.job_text, v.customer, v.name, v.location, v.bid_date, v.bid_price, v.fcc, v.bid_id, o.id);
+        log.run(bk.id, o.id, o.removed_at ? `Back on the list: "${b.name}" is a won bid with a price again (Bids page)` : `Changed on the Bids page: ${diff.join(", ")}`, JSON.stringify(Object.fromEntries(diff.map((c) => [c, o[c]]))), JSON.stringify(Object.fromEntries(diff.map((c) => [c, v[c]]))));
+      }
+      for (const [k, o] of have) if (!o.removed_at && o.source === "bid" && !want.has(k) && !elsewhere.has(k)) {
+        db.prepare("UPDATE bid_projects SET removed_at = datetime('now'), removed_by = ? WHERE id = ?").run(AUTO_OFF, o.id);
+        log.run(bk.id, o.id, `Came off the list: ${o.job_text || k} is no longer a won bid with a price on the Bids page (kept)`, null, null);
+      }
+    }
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+}
 
 /** the lists this login sees: every live one for the Architect, else the ones it was given */
 export const booksOf = (uid: number): number[] => (isArchitect(uid)

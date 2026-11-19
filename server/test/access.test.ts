@@ -748,6 +748,52 @@ const fail = (s: string) => { fails.push(s); };
       { const a = await ask("PUT", `/dash/pipe-time/ticket/${t}`, "pipeHand", "Alpha Co", { desc: "rewritten" }); if (a.status < 400 || !/someone else/.test(a.text)) fail(`Someone else on the job changed a Pipeline ticket (${a.status}): ${a.text.slice(0, 120)}`); }
       { const a = await ask("PUT", `/dash/pipe-time/ticket/${t}`, "admin2", "Alpha Co", { desc: "office fix" }); if (a.status !== 200) fail(`The office couldn't change a Pipeline ticket (${a.status}): ${a.text.slice(0, 120)}`); }
       if (ro == null) db.prepare("DELETE FROM meta WHERE key = 'entry_rollout'").run(); else db.prepare("UPDATE meta SET value = ? WHERE key = 'entry_rollout'").run(ro); }
+    // Poly Distribution's Project Management (the owner, 2026-11-19: "a project management tab for Poly Distribution ... only need the bid jobs ...
+    // Use the bids page and the job costing"; owner's answers: one Poly list the Architect picks people for, filled by itself from the won bids with
+    // a price; the money view only). Marker: the won bid CANARY-POLYBID at 654,321.98 on Poly job 01-D04-07777 (a Poly area code: D04)
+    { const polyId = (db.prepare("SELECT id FROM subsidiaries WHERE name = 'Poly Distribution'").get() as { id: number }).id;
+      const pBook = (db.prepare("SELECT id FROM bid_books WHERE auto = 1 AND subsidiary_id = ? AND removed_at IS NULL").get(polyId) as { id: number } | undefined)?.id ?? 0;
+      if (!pBook) fail("Poly Distribution's bid list wasn't made at start");
+      const jP = INS("jobs", { job_number: "01-D04-07777", description: "Poly bid job", subsidiary_id: polyId, active: 1, status: "open" });
+      const bidP = INS("bids", { name: "CANARY-POLYBID", status: "won", amount: 654321.98, job_id: jP, job_number: "01-D04-07777" });
+      db.prepare("INSERT OR REPLACE INTO job_costs (project_number, description, revenue, costs, profit, company) VALUES ('01-D04-07777', 'Poly bid job', 100000, 200000, -100000, 'Poly Distribution')").run();
+      ids.polyPerson = INS("users", { name: "polyPerson", username: "polyPerson", password_hash: "not-a-password", role: "employee", active: 1, mfa_on: 1, subsidiary_id: polyId, access: JSON.stringify({ pages: { projects: "edit", money: "view", overview: "view" }, limit: "company" }) });
+      { const r = await ask("POST", "/dash/pin/set", "polyPerson", "", { area: "projects", pin: "4321" }); try { PASS.polyPerson = String(JSON.parse(r.text).pass || ""); } catch { fail("A Poly login with Project Management couldn't choose a PIN"); } }
+      const POLYMARK = /CANARY-POLYBID|654,?321/;
+      const polyRows = async (key: string, co = "Poly Distribution") => { const a = await ask("GET", "/dash/bid-projects", key, co); try { return JSON.parse(a.text) as { books: { id: number; auto?: boolean; canLoad?: boolean }[]; projects: { id: number; jobNumber: string; bidPrice?: number; revenue?: number; cost?: number; targetCost?: number; used?: number }[] }; } catch { return { books: [], projects: [], status: a.status } as never; } };
+      // the Architect sees it inside Poly, with Job Costing's numbers; the list isn't loadable from a workbook
+      { const r = await polyRows("owner"), p = r.projects.find((x) => x.jobNumber === "01-D04-07777");
+        if (!p || p.bidPrice !== 654321.98 || p.revenue !== 100000 || p.cost !== 200000) fail(`The Architect doesn't see Poly's won bid on Poly's Project Management with its bid price, revenue and cost: ${JSON.stringify(p)}`);
+        const bk = r.books.find((b) => b.id === pBook); if (!bk?.auto || bk.canLoad) fail(`Poly's bid list should say it fills itself and take no workbook: ${JSON.stringify(bk)}`); }
+      // nobody else until the Architect puts them on the list: the Poly login, someone on another list, full access that isn't the Architect
+      for (const key of ["polyPerson", "bidPerson", "admin2"]) { const a = await ask("GET", "/dash/bid-projects", key, "Poly Distribution"); if (POLYMARK.test(a.text)) fail(`${key} (not on Poly's bid list) sees Poly's bid job`); }
+      { const a = await ask("GET", "/dash/me", "polyPerson", ""); if (/"bidCos":\[[^\]]*Poly/.test(a.text)) fail("A login not on Poly's list is told it has Poly's bid list (the page would show it Project Management)"); }
+      // Poly's bid job never shows inside another company, even to the Architect
+      { const a = await ask("GET", "/dash/bid-projects", "owner", "Alpha Co"); if (POLYMARK.test(a.text)) fail("Poly's bid job shows on another company's Project Management"); }
+      { const a = await ask("GET", "/dash/bid-projects", "owner", "Poly Distribution"); if (a.text.includes("01-BQZ-04029")) fail("Another company's bid job shows on Poly's Project Management"); }
+      await mustRefuse("Full access (not the Architect) putting someone on Poly's bid list", "PUT", `/dash/bid-projects/books/${pBook}`, "admin2", "Poly Distribution", { people: [ids.polyPerson] });
+      { const a = await ask("PUT", `/dash/bid-projects/books/${pBook}`, "owner", "Poly Distribution", { people: [ids.polyPerson] }); if (a.status !== 200) fail(`The Architect couldn't put someone on Poly's bid list (${a.status}): ${a.text.slice(0, 120)}`); }
+      { const a = await ask("GET", "/dash/me", "polyPerson", ""); if (!/"bidCos":\[[^\]]*"Poly Distribution"/.test(a.text)) fail("Someone on Poly's list isn't told so (the page wouldn't show Project Management in Poly)"); }
+      const own = (await polyRows("polyPerson")).projects.find((x) => x.jobNumber === "01-D04-07777");
+      if (!own) fail("Someone put on Poly's bid list doesn't see its bid job");
+      for (const key of ["bidPerson", "admin2"]) { const a = await ask("GET", "/dash/bid-projects", key, "Poly Distribution"); if (POLYMARK.test(a.text)) fail(`${key} sees Poly's bid job once someone else is on its list`); }
+      // one target profit % for the list: 40% of 654,321.98 = target cost 392,593.19; cost 200,000 of it used
+      await mustRefuse("Someone not on Poly's bid list setting its target profit", "PUT", `/dash/bid-projects/books/${pBook}/target`, "bidPerson", "", { pct: 10 });
+      { const a = await ask("PUT", `/dash/bid-projects/books/${pBook}/target`, "polyPerson", "Poly Distribution", { pct: 40 }); if (a.status !== 200) fail(`Someone on Poly's list couldn't set its target profit (${a.status}): ${a.text.slice(0, 120)}`); }
+      { const p = (await polyRows("polyPerson")).projects.find((x) => x.jobNumber === "01-D04-07777");
+        if (p?.targetCost !== 392593.19 || Math.abs((p?.used ?? 0) - 200000 / 392593.19) > 1e-9) fail(`Poly's target cost / cost used worked out wrong: ${JSON.stringify(p)}`); }
+      // no workbook into the list that fills itself
+      { const r = await fetch(`${BASE}/dash/bid-projects/books/${pBook}/import?dry=1`, { method: "POST", headers: { Authorization: "Bearer " + tok("owner"), "Content-Type": "application/octet-stream", "X-Bobcat-Pin": PASS.owner, "X-Bobcat-Company": "Poly%20Distribution" }, body: new Uint8Array(buf) });
+        if (r.status !== 400) fail(`A workbook was taken into Poly's list, which fills itself from the Bids page (${r.status})`); }
+      // it follows the Bids page: a bid no longer won comes off (kept), won again comes back; taken off by hand stays off
+      db.prepare("UPDATE bids SET status = 'lost' WHERE id = ?").run(bidP);
+      if ((await polyRows("polyPerson")).projects.some((x) => x.jobNumber === "01-D04-07777")) fail("A bid no longer won still shows on Poly's Project Management");
+      db.prepare("UPDATE bids SET status = 'won' WHERE id = ?").run(bidP);
+      const back = (await polyRows("polyPerson")).projects.find((x) => x.jobNumber === "01-D04-07777");
+      if (!back) fail("A bid won again didn't come back on Poly's Project Management");
+      if (back) { const a = await ask("PUT", `/dash/bid-projects/${back.id}/list`, "owner", "Poly Distribution", { remove: true }); if (a.status !== 200) fail(`The Architect couldn't take a bid job off Poly's list (${a.status})`); }
+      if ((await polyRows("owner")).projects.some((x) => x.jobNumber === "01-D04-07777")) fail("A bid job the Architect took off Poly's list came back by itself");
+    }
   }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);

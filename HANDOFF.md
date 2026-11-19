@@ -301,6 +301,14 @@ invoices.ts; each added once and logged)
 - Superintendent roles were given Change on Projects and Foreman roles View + "Enter project footage" (once, logged). Nothing is erased:
   stopping a project, taking off a step, a footage line or a change order keeps it, and every change is listed on the project.
 - Not built yet (owner said later): customer progress reports, daily reports, materials, inspections/test records.
+- **Bid jobs only** (owner 2026-11-18): the page shows bid jobs from **bid lists**. A list is one person's (David Latimer's first); only you (the
+  Architect) and the people you put on it see it, other full-access logins included. Each list has one **target profit %** at the top; each job
+  shows bid price, revenue, target cost (bid price less the target), cost to date and cost used (from Job Costing), and profit %, with bars.
+- **Poly Distribution** (owner 2026-11-19, PIN like Pipeline's): Poly has its own Project Management with one list, **"Poly Distribution"**. It
+  fills itself: every bid marked **Won with a price** on the Bids page, once it's made a Poly job, goes on it; a bid that's no longer won comes off
+  (kept). Only the money view (no footage). Nobody sees it until you put them on the list (the page's **Bid lists** button, or Logins → the person
+  → Given just to them); they also need the Project Management page and the Money tag on their role. The menu item shows in Poly only to people on
+  the list (and you). Pipeline's lists don't show inside Poly, and Poly's don't show inside Pipeline.
 
 **Job Costing** (from the NetSuite Job Profit report uploaded on the page; company by company since 2026-11-10: anyone with the Job Costing page who is held to a company sees only that company's jobs, totals and job-page card; uploading the report stays every-company only)
 - Job numbers ending **-00000** are non-billable overhead accounts (yard, shop, non-billable time), not jobs. They're kept out

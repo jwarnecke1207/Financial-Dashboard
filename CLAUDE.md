@@ -227,6 +227,15 @@ the technical background for working on the code.
   top of the list like Fleet's fuel price, Money; a load never touches it): target cost = bid price x (1 - %), cost used = Job Costing's cost / target
   cost; revenue = Job Costing's revenue (+ invoices since), with bars on each line (revenue of bid, cost used, profit % with the target marked). projects.ts: a footage project on a bid job follows its list
   (`mayJob`); a NEW project only on a bid job; projects on other jobs are kept ("Not a bid job"). Access test: the "Bid jobs" block.
+  Poly Distribution (owner, 2026-11-19: "a project management tab for Poly Distribution ... only need the bid jobs ... Use the bids page and the job
+  costing"; answers: one Poly list the owner picks people for, filled by itself; money view only, no footage): lists have a company
+  (`bid_books.subsidiary_id`; the ones before = Pipeline, meta `bid_books_company_2026`; inside a company only its lists show, a list made there is
+  its own; null = every company). Poly's list "Poly Distribution" (`bid_books.auto`, made once: meta `poly_bid_book`) fills itself: `syncAutoBooks`
+  (bidBooks.ts, run when /dash/bid-projects opens) puts every won bid with a price whose job is a Poly job on it, takes off (kept) one no longer won/
+  priced, keeps one the Architect took off or moved by hand; no workbook into it. `jobKey` also reads Poly's area codes (01-D04-00664 = D04-664).
+  Page: MODULES `cos: ['Pipeline', POLY_CO]`; in Poly no footage (no Work done column, Behind tile, + New project, job page Project card) and the
+  menu shows it only to the Architect and people on a Poly list (`pmOff` in `polyOff`, /dash/me `bidCos` = `bidCosOf`), so Poly's supers and
+  foremen (who have the page for Pipeline) don't get an empty page. Access test marker CANARY-POLYBID (654,321.98, job 01-D04-07777).
   Logins' "Given just to them" (owner 2026-11-18: "even for full access, gives me the option to give and take specific things"): `routes/gifts.ts`
   (`/dash/gifts/:uid`, the Architect only): bid lists, Legal, Invoices, Upload time files (`timeup`, meta `time_upload_users`, importTime.ts `canTimeUpload`: check/load/revert time files on Import whatever their reach; owner 2026-11-19, Hannah Perkins; Import otherwise opens only for full access), RoboBid (while on) ticked person by person, Save/Cancel, "Make a bid list for them";
   logged with logAccess. A new thing given person by person gets an `items()` entry there.

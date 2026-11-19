@@ -4,7 +4,7 @@ import { db } from "../db";
 import { whoIs, can, deniedMessage, seesMoney, isArchitect, requestCompanyName, Who } from "../access";
 import { logAccess } from "../accessLog";
 import { HttpError } from "../shared";
-import { jobKey, booksOf, jobsByKey, keyAllowed } from "../bidBooks";
+import { jobKey, booksOf, jobsByKey, keyAllowed, syncAutoBooks } from "../bidBooks";
 import { projOf, summary } from "./projects";
 import { pendingInvoices } from "./jobCosts";
 
@@ -18,6 +18,9 @@ import { pendingInvoices } from "./jobCosts";
   Who: the Projects page (View) and a bid list given to them, or the Architect (every list). Dollars and the target need the Money tag.
   The Architect makes the lists, picks who sees each, puts won bids from the Bids page on a list, moves or takes a bid job off.
   Loading a person's Bid Projects workbook (preview, then apply): the Architect, or someone on that list with Change on Projects.
+  Company by company (the owner, 2026-11-19, Poly Distribution's Project Management): inside a company the page shows only that company's lists
+  (bid_books.subsidiary_id; a list made inside a company is that company's). Poly's list fills itself from the Bids page (bidBooks.ts
+  syncAutoBooks, run when the page opens): no workbook for it.
 */
 export const bidProjectsRouter = Router();
 
@@ -36,7 +39,11 @@ const arch = (req: Request) => { const w = me(req); if (!isArchitect(w.id)) thro
 const str = (v: unknown, n = 200) => (v == null ? "" : String(v)).replace(/\s+/g, " ").trim().slice(0, n);
 const log = (w: Who, book: number | null, bp: number | null, what: string, before: unknown, after: unknown) =>
   db.prepare("INSERT INTO bid_project_log (book_id, bid_project_id, by_id, by_name, what, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)").run(book, bp, w.id, w.name, what, before == null ? null : JSON.stringify(before), after == null ? null : JSON.stringify(after));
-const bookOf = (id: number) => db.prepare("SELECT id, name FROM bid_books WHERE id = ? AND removed_at IS NULL").get(id) as { id: number; name: string } | undefined;
+const bookOf = (id: number) => db.prepare("SELECT id, name, subsidiary_id AS co, auto FROM bid_books WHERE id = ? AND removed_at IS NULL").get(id) as { id: number; name: string; co: number | null; auto: number } | undefined;
+/** the page's company (null = none picked: every list) */
+const pageCo = () => { const n = requestCompanyName(); return n ? (db.prepare("SELECT id FROM subsidiaries WHERE name = ? COLLATE NOCASE").get(n) as { id: number } | undefined)?.id ?? -1 : null; };
+/** is this list shown inside the page's company? (a list with no company shows in every one) */
+const inPageCo = (co: number | null, page = pageCo()) => page == null || co == null || co === page;
 const people = (book: number) => db.prepare("SELECT u.id, u.name FROM bid_book_people p JOIN users u ON u.id = p.user_id WHERE p.book_id = ? ORDER BY u.name").all(book) as { id: number; name: string }[];
 /** what a person on a list is missing to use it: the page, the Money tag */
 const lacks = (uid: number) => { const w = whoIs(uid); if (!w) return ["their login is off"]; const out: string[] = []; if (!can(w, "projects")) out.push("the Project Management page"); if (!seesMoney(w)) out.push("the Money tag"); return out; };
@@ -44,7 +51,7 @@ const lacks = (uid: number) => { const w = whoIs(uid); if (!w) return ["their lo
 /* ---- the bid jobs this login sees, with the numbers ---- */
 type Row = { id: number; book_id: number; book: string; job_key: string; job_text: string; customer: string; name: string; location: string; bid_date: string; bid_price: number; awarded: number | null; sup: string; fcc: string; source: string; target_pct: number | null };
 function rowsFor(w: Who, ids?: number[]) {
-  const books = booksOf(w.id); if (!books.length) return [];
+  const page = pageCo(), books = booksOf(w.id).filter((id) => inPageCo(bookOf(id)?.co ?? null, page)); if (!books.length) return [];
   return db.prepare(`SELECT p.id, p.book_id, b.name AS book, p.job_key, p.job_text, p.customer, p.name, p.location, p.bid_date, p.bid_price, p.awarded, p.sup, p.fcc, p.source, b.target_pct
     FROM bid_projects p JOIN bid_books b ON b.id = p.book_id WHERE p.removed_at IS NULL AND b.removed_at IS NULL AND p.book_id IN (${books.map(() => "?").join(",")})${ids ? ` AND p.id IN (${ids.map(() => "?").join(",") || "NULL"})` : ""}
     ORDER BY b.name, p.bid_date DESC, p.id`).all(...books, ...(ids ?? [])) as unknown as Row[];
@@ -94,9 +101,11 @@ function wonNotListed() {
 }
 
 bidProjectsRouter.get("/", handle((req) => {
-  const w = me(req), A = isArchitect(w.id), money = seesMoney(w), mine = new Set(booksOf(w.id));
-  const books = (db.prepare("SELECT id, name, target_pct AS t, target_by AS tb, target_at AS ta FROM bid_books WHERE removed_at IS NULL ORDER BY name").all() as { id: number; name: string; t: number | null; tb: string | null; ta: string | null }[]).filter((b) => mine.has(b.id))
-    .map(({ t, tb, ta, ...b }) => ({ ...b, ...(money ? { targetPct: t, targetBy: tb, targetAt: ta } : {}), ...(A ? { people: people(b.id).map((p) => ({ ...p, lacks: lacks(p.id) })) } : {}), canLoad: A || can(w, "projects", "edit") }));
+  const w = me(req), A = isArchitect(w.id), money = seesMoney(w), mine = new Set(booksOf(w.id)), page = pageCo();
+  syncAutoBooks(); // Poly's list: the won bids on the Bids page right now
+  const books = (db.prepare("SELECT id, name, target_pct AS t, target_by AS tb, target_at AS ta, subsidiary_id AS co, auto FROM bid_books WHERE removed_at IS NULL ORDER BY name").all() as { id: number; name: string; t: number | null; tb: string | null; ta: string | null; co: number | null; auto: number }[])
+    .filter((b) => mine.has(b.id) && inPageCo(b.co, page))
+    .map(({ t, tb, ta, co: _c, auto, ...b }) => ({ ...b, auto: !!auto, ...(money ? { targetPct: t, targetBy: tb, targetAt: ta } : {}), ...(A ? { people: people(b.id).map((p) => ({ ...p, lacks: lacks(p.id) })) } : {}), canLoad: !auto && (A || can(w, "projects", "edit")) }));
   return { books, projects: shape(rowsFor(w), money), money, architect: A, won: A && money ? wonNotListed() : [], canSetTarget: money };
 }));
 
@@ -105,6 +114,7 @@ bidProjectsRouter.put("/books/:id(\\d+)/target", handle((req) => {
   const w = me(req); if (!seesMoney(w)) throw new HttpError(403, "The target profit is money: only full access and roles with the Money tag");
   const b = db.prepare("SELECT id, name, target_pct AS t FROM bid_books WHERE id = ? AND removed_at IS NULL").get(Number(req.params.id)) as { id: number; name: string; t: number | null } | undefined;
   if (!b || !booksOf(w.id).includes(b.id)) throw new HttpError(404, "That bid list isn't one of yours");
+  if (!inPageCo((bookOf(b.id)?.co) ?? null)) throw new HttpError(404, "That bid list belongs to another company");
   const v = req.body?.pct, pct = v === "" || v == null ? null : Number(String(v).replace(/[%\s]/g, ""));
   if (pct != null && (!Number.isFinite(pct) || pct < 0 || pct >= 100)) throw new HttpError(400, "The target profit is a percent from 0 to 99.9");
   const val = pct == null ? null : Math.round(pct * 10) / 10;
@@ -123,8 +133,8 @@ bidProjectsRouter.get("/:id(\\d+)/log", handle((req) => {
 bidProjectsRouter.post("/books", handle((req) => {
   const w = arch(req), name = str(req.body?.name, 80); if (!name) throw new HttpError(400, "Name the list (e.g. the person's name)");
   if (db.prepare("SELECT 1 AS x FROM bid_books WHERE name = ? COLLATE NOCASE AND removed_at IS NULL").get(name)) throw new HttpError(400, "There's already a list with that name");
-  const id = Number(db.prepare("INSERT INTO bid_books (name, created_by) VALUES (?, ?)").run(name, w.name).lastInsertRowid);
-  log(w, id, null, `Made the bid list "${name}"`, null, { name });
+  const co = pageCo(), id = Number(db.prepare("INSERT INTO bid_books (name, created_by, subsidiary_id) VALUES (?, ?, ?)").run(name, w.name, co != null && co > 0 ? co : null).lastInsertRowid);
+  log(w, id, null, `Made the bid list "${name}"${requestCompanyName() ? ` (${requestCompanyName()})` : ""}`, null, { name, company: requestCompanyName() || null });
   return { ok: true, id };
 }));
 bidProjectsRouter.put("/books/:id(\\d+)", handle((req) => {
@@ -181,6 +191,7 @@ bidProjectsRouter.put("/:id(\\d+)/list", handle((req) => {
   }
   const b = bookOf(Number(req.body?.bookId)); if (!b) throw new HttpError(400, "Pick the bid list");
   if (b.id === r.book_id) return { ok: true };
+  { const from = bookOf(r.book_id)?.co ?? null; if (from != null && b.co != null && from !== b.co) throw new HttpError(400, "That list belongs to another company"); }
   if (db.prepare("SELECT 1 AS x FROM bid_projects WHERE book_id = ? AND job_key = ? AND removed_at IS NULL").get(b.id, r.job_key)) throw new HttpError(400, `That job is already on "${b.name}"`);
   db.prepare("DELETE FROM bid_projects WHERE book_id = ? AND job_key = ? AND removed_at IS NOT NULL").run(b.id, r.job_key); // a taken-off copy there gives way (its history stays in the log)
   db.prepare("UPDATE bid_projects SET book_id = ?, updated_at = datetime('now') WHERE id = ?").run(b.id, r.id);
@@ -235,6 +246,7 @@ bidProjectsRouter.post("/books/:id(\\d+)/import", express.raw({ type: () => true
   const w = me(req), A = isArchitect(w.id), b = bookOf(Number(req.params.id)); if (!b) throw new HttpError(404, "That bid list isn't there any more");
   if (!A && !(booksOf(w.id).includes(b.id) && can(w, "projects", "edit"))) throw new HttpError(403, "Loading a bid list's workbook: the Architect, or someone on that list with Change on Project Management");
   if (!seesMoney(w)) throw new HttpError(403, "The workbook has bid prices: only full access and roles with the Money tag");
+  if (b.auto) throw new HttpError(400, `"${b.name}" fills itself from the Bids page (won bids with a price): no workbook for it`);
   const dry = req.query.dry === "1", f = readBook(req.body as Buffer), byKey = jobsByKey();
   const have = new Map((db.prepare("SELECT * FROM bid_projects WHERE book_id = ?").all(b.id) as Record<string, unknown>[]).map((r) => [String(r.job_key), r]));
   const add: unknown[] = [], change: unknown[] = [], back: unknown[] = [], drop: unknown[] = [], keys = new Set(f.rows.map((r) => r.key));

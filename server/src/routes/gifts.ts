@@ -36,11 +36,11 @@ const setMeta = (k: string, v: unknown) => db.prepare("INSERT OR REPLACE INTO me
 
 type Item = { key: string; group: string; label: string; note: string; on: (uid: number) => boolean; set: (uid: number, on: boolean, name: string) => string };
 function items(): Item[] {
-  const lists = db.prepare("SELECT id, name FROM bid_books WHERE removed_at IS NULL ORDER BY name").all() as { id: number; name: string }[];
+  const lists = db.prepare("SELECT b.id, b.name, b.auto, s.name AS co FROM bid_books b LEFT JOIN subsidiaries s ON s.id = b.subsidiary_id WHERE b.removed_at IS NULL ORDER BY b.name").all() as { id: number; name: string; auto: number; co: string | null }[];
   const inList = (b: number, uid: number) => !!db.prepare("SELECT 1 AS x FROM bid_book_people WHERE book_id = ? AND user_id = ?").get(b, uid);
   const meta = (k: string, now: number[], uid: number, on: boolean) => setMeta(k, on ? [...new Set([...now, uid])] : now.filter((x) => x !== uid));
   const out: Item[] = lists.map((b) => ({
-    key: `bid:${b.id}`, group: "Bid lists (Project Management)", label: b.name, note: "See and work this bid list's jobs",
+    key: `bid:${b.id}`, group: "Bid lists (Project Management)", label: b.name, note: `See and work this bid list's jobs${b.co ? ` (${b.co}'s Project Management${b.auto ? "; every won bid with a price goes on it by itself" : ""})` : ""}`,
     on: (uid) => inList(b.id, uid),
     set: (uid, on) => {
       if (on) db.prepare("INSERT OR IGNORE INTO bid_book_people (book_id, user_id) VALUES (?, ?)").run(b.id, uid);
