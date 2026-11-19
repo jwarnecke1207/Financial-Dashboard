@@ -685,6 +685,69 @@ const fail = (s: string) => { fails.push(s); };
     await mustRefuse("Someone not on the bid list opening the bid job's project", "GET", `/dash/projects/${jB}`, "bidOther", "Alpha Co", undefined);
     await mustRefuse("Full access (not the Architect, not on the list) opening the bid job's project", "GET", `/dash/projects/${jB}`, "admin2", "Alpha Co", undefined);
     for (const key of ["bidOther", "admin2"]) { const a = await ask("GET", "/dash/projects", key, "Alpha Co"); if (a.text.includes("01-BQZ-04029")) fail(`${key} sees the bid job's project on the Projects list`); }
+    /* ---- the security check, 2026-11-19 (Batch A) ---- */
+    const betaId = (db.prepare("SELECT id FROM subsidiaries WHERE name = 'Beta Co'").get() as { id: number }).id;
+    // a bid list's person loading a workbook takes only their own company's jobs (bidBooks.ts keyAllowed); the Architect takes any
+    { INS("jobs", { job_number: "01-BQV-00007", description: "Beta job someone tries to load", subsidiary_id: betaId, active: 1, status: "open" });
+      db.prepare("INSERT OR REPLACE INTO job_costs (project_number, description, revenue, costs, profit, company) VALUES ('01-BQV-00007', 'Beta job', 999001, 500, 998501, 'Beta Co')").run();
+      db.prepare("INSERT OR REPLACE INTO job_costs (project_number, description, revenue, costs, profit, company) VALUES ('03-BQU-00008', 'Beta job not on the dashboard', 999002, 500, 998502, 'Beta Co')").run();
+      const ws2 = XLSX.utils.aoa_to_sheet([["Due Date", "Project Name", "Location", "Bid Price", "Awarded to", "Awarded $", "Job Number", "Sup/Forman"],
+        [new Date("2026-05-01"), "Test bid line", "Testville", 777123.4, "Bobcat ", 777123.4, "BQZ4029", "Test Super"], [new Date("2026-05-04"), "Another company's job", "Testville", 5000, "Bobcat", 5000, "BQV7", ""],
+        [new Date("2026-05-05"), "Another company's costs", "Testville", 6000, "Bobcat", 6000, "BQU8", ""]]);
+      const wb2 = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb2, ws2, "Atmos"); const buf2 = XLSX.write(wb2, { type: "buffer", bookType: "xlsx" }) as Buffer;
+      const load2 = (key: string, dry: boolean) => fetch(`${BASE}/dash/bid-projects/books/${book}/import${dry ? "?dry=1" : ""}`, { method: "POST", headers: { Authorization: "Bearer " + tok(key), "Content-Type": "application/octet-stream", ...(PASS[key] ? { "X-Bobcat-Pin": PASS[key] } : {}) }, body: buf2, signal: AbortSignal.timeout(30000) }).then(async (r) => ({ status: r.status, text: await r.text() }));
+      { const a = await load2("bidPerson", false); let j: { notYours?: { job: string }[] } = {}; try { j = JSON.parse(a.text); } catch { /* below */ }
+        if (a.status !== 200 || !j.notYours?.some((x) => x.job === "01-BQV-00007") || !j.notYours?.some((x) => x.job === "BQU8")) fail(`A bid list's person loading another company's jobs: not left out (${a.status}): ${a.text.slice(0, 200)}`); }
+      if (db.prepare("SELECT 1 AS x FROM bid_projects WHERE book_id = ? AND job_key IN ('BQV-7', 'BQU-8') AND removed_at IS NULL").get(book)) fail("A bid list's person put another company's job on their list");
+      { const a = await ask("GET", "/dash/bid-projects", "bidPerson", ""); if (/BQV|BQU|99900[12]/.test(a.text)) fail("A bid list's person sees another company's job (or its costs) after loading it"); }
+      if ((await mine("bidPerson")).every((p) => p.jobNumber !== "01-BQZ-04029")) fail("The bid list's own job came off when another company's rows were left out");
+      { const a = await load2("owner", true); let j: { add?: { job: string }[] } = {}; try { j = JSON.parse(a.text); } catch { /* below */ }
+        if (!j.add?.some((x) => x.job === "01-BQV-00007")) fail(`The Architect's workbook load can't take another company's job (${a.status}): ${a.text.slice(0, 200)}`); } }
+    // Ask the dashboard's job costing: only with the Job Costing PIN typed (agent/ask.ts)
+    { const acc = (db.prepare("SELECT access FROM users WHERE id = ?").get(ids.estimator) as { access: string }).access, o = JSON.parse(acc);
+      db.prepare("UPDATE users SET access = ? WHERE id = ?").run(JSON.stringify({ ...o, pages: { ...o.pages, ask: "view" } }), ids.estimator);
+      const look = async (extra: Record<string, string>) => { const a = await ask("GET", "/dash/ask", "estimator", "", undefined, extra); try { return { s: a.status, l: (JSON.parse(a.text).lookups ?? []) as string[] }; } catch { return { s: a.status, l: [] as string[] }; } };
+      const no = await look({ "X-Bobcat-Pin": "" }), yes = await look({});
+      if (no.s !== 200 || no.l.includes("job_costing")) fail(`Ask the dashboard offers job costing without the Job Costing PIN (${no.s}: ${no.l.join(",")})`);
+      if (yes.s !== 200 || !yes.l.includes("job_costing")) fail(`Ask the dashboard doesn't offer job costing with the PIN typed (${yes.s}: ${yes.l.join(",")}): the check above proves nothing`);
+      db.prepare("UPDATE users SET access = ? WHERE id = ?").run(acc, ids.estimator); }
+    // safety forms (routes/safety.ts): a form never turned in is its maker's (and full access's) only; a turned-in form's PDF goes only into a
+    // job its maker may see; a library link stops after a forced sign-out
+    { ids.sfTeam = INS("users", { name: "Safety Teamer", username: "sfTeam", password_hash: "not-a-password", role: "employee", active: 1, mfa_on: 1, subsidiary_id: alphaId, access: JSON.stringify({ pages: { safetyforms: "edit", jsas: "edit", overview: "view" }, limit: "none" }) });
+      const today = new Date().toISOString().slice(0, 10);
+      const draft = INS("safety_forms", { form: "damage", form_date: today, job: "", data: JSON.stringify({ dmg_date: today, how: "CANARY-DRAFT not turned in" }), status: "draft", created_by: "Test Employee", created_by_id: ids.emp });
+      { const a = await ask("GET", `/dash/safety/${draft}`, "sfTeam", ""); if (a.status !== 403 || /CANARY-DRAFT/.test(a.text)) fail(`The Safety forms team opened someone's draft that was never turned in (${a.status})`); }
+      await mustRefuse("The Safety forms team changing someone's draft", "PUT", `/dash/safety/${draft}`, "sfTeam", "", { data: { dmg_date: today, how: "changed" } });
+      await mustRefuse("The Safety forms team voiding someone's draft", "POST", `/dash/safety/${draft}/status`, "sfTeam", "", { status: "void" });
+      { const a = await ask("GET", "/dash/safety/list?all=1", "sfTeam", ""); if (/CANARY-DRAFT/.test(a.text)) fail("The Safety forms list shows someone's draft"); }
+      { const a = await ask("GET", `/dash/safety/${draft}`, "emp", ""); if (a.status !== 200) fail(`A form's maker can't open their own draft (${a.status})`); }
+      { const a = await ask("GET", `/dash/safety/${draft}`, "admin2", ""); if (a.status !== 200) fail(`Full access can't open a draft (${a.status})`); }
+      { const a = await ask("GET", `/dash/safety/${ids.sform}`, "sfTeam", ""); if (a.status !== 200) fail(`The Safety forms team can't open a turned-in form (${a.status})`); }
+      const jBeta = INS("jobs", { job_number: "02-SFB-00001", description: "Beta job for a safety form", subsidiary_id: betaId, active: 1, status: "open" });
+      const jOwn = INS("jobs", { job_number: "01-A01-77001", description: "Alpha A01 job for a safety form", subsidiary_id: alphaId, active: 1, status: "open" });
+      // (new forms can't be made since 2026-11-19, the Safety button gives blank PDFs; a draft saved before can still be turned in)
+      const turnIn = async (job: string) => { const id = INS("safety_forms", { form: "damage", form_date: today, job: "", data: JSON.stringify({ dmg_date: today }), status: "draft", created_by: "Test Super", created_by_id: ids.superA });
+        const a = await ask("PUT", `/dash/safety/${id}`, "superA", "Alpha Co", { submit: true, data: { dmg_date: today, job, how: "test" } }); if (a.status !== 200) { fail(`A superintendent couldn't turn in a saved safety form (${a.status}): ${a.text.slice(0, 120)}`); return 0; } return id; };
+      const filedIn = (form: number) => (db.prepare("SELECT job_id AS j FROM job_files WHERE safety_form_id = ? AND removed_at IS NULL").get(form) as { j: number } | undefined)?.j ?? null;
+      const f1 = await turnIn("02-SFB-00001"); if (f1 && filedIn(f1) === jBeta) fail("A safety form put its PDF into another company's job's Files");
+      const f2 = await turnIn("01-A01-77001"); if (f2 && filedIn(f2) !== jOwn) fail("A turned-in safety form's PDF didn't go into its own job's Files: the check above proves nothing");
+      ids.sdUser = INS("users", { name: "Safety Linker", username: "sdUser", password_hash: "not-a-password", role: "employee", active: 1, mfa_on: 1, subsidiary_id: alphaId, access: JSON.stringify({ pages: { overview: "view" }, limit: "own" }) });
+      const doc = INS("safety_docs", { title: "Test manual", name: "manual.pdf", stored: "nothing-here", size: 1 });
+      const o = await ask("GET", `/dash/safety/docs/${doc}/open`, "sdUser", ""); let url = ""; try { url = JSON.parse(o.text).url; } catch { fail(`A safety library link couldn't be made (${o.status})`); }
+      if (url) { const before = (await fetch(BASE + url)).status; if (before === 401) fail("A fresh safety library link was refused");
+        db.prepare("UPDATE users SET tokens_after = ? WHERE id = ?").run(Math.floor(Date.now() / 1000) + 5, ids.sdUser);
+        const after = (await fetch(BASE + url)).status; if (after !== 401) fail(`A safety library link kept working after a forced sign-out (${after})`); } }
+    // a Pipeline day's ticket is changed by its maker, a superintendent or the office, not by anyone else on the job (pipeTime.ts)
+    { const today = new Date().toISOString().slice(0, 10);
+      const t = INS("pipe_tickets", { job_id: ids.jA1, date: today, data: JSON.stringify({ crew: [], desc: "CANARY-TICKET" }), created_by: ids.emp });
+      // a crew lead with Time Entry (Change) on the job's area, kept on through the Time Entry roll-out pause for this check
+      ids.pipeHand = INS("users", { name: "Pipe Hand", username: "pipeHand", password_hash: "not-a-password", role: "employee", active: 1, mfa_on: 1, subsidiary_id: alphaId, access: JSON.stringify({ pages: { entry: "edit", overview: "view" }, limit: "company" }) });
+      db.prepare("INSERT INTO scopes (user_id, subsidiary_id, codes) VALUES (?, ?, ?)").run(ids.pipeHand, alphaId, JSON.stringify(["A01"]));
+      const ro = (db.prepare("SELECT value FROM meta WHERE key = 'entry_rollout'").get() as { value: string } | undefined)?.value ?? null, R = ro ? JSON.parse(ro) : { paused: true, keep: [] };
+      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('entry_rollout', ?)").run(JSON.stringify({ ...R, keep: [...(R.keep ?? []), ids.pipeHand] }));
+      { const a = await ask("PUT", `/dash/pipe-time/ticket/${t}`, "pipeHand", "Alpha Co", { desc: "rewritten" }); if (a.status < 400 || !/someone else/.test(a.text)) fail(`Someone else on the job changed a Pipeline ticket (${a.status}): ${a.text.slice(0, 120)}`); }
+      { const a = await ask("PUT", `/dash/pipe-time/ticket/${t}`, "admin2", "Alpha Co", { desc: "office fix" }); if (a.status !== 200) fail(`The office couldn't change a Pipeline ticket (${a.status}): ${a.text.slice(0, 120)}`); }
+      if (ro == null) db.prepare("DELETE FROM meta WHERE key = 'entry_rollout'").run(); else db.prepare("UPDATE meta SET value = ? WHERE key = 'entry_rollout'").run(ro); }
   }
   const pv = await ask("GET", "/dash/me", "owner", "", undefined, { "X-Bobcat-Preview": String(ids.emp) });
   if (pv.status !== 200) fail(`The Architect's preview didn't open (${pv.status}): the preview check above proves nothing`);

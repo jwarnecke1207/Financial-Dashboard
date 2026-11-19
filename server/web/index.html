@@ -2726,6 +2726,8 @@ const PW = {
         ${can ? '<div style="margin-top:12px"><button class="btn pri" type="submit">Save ticket</button> <button class="btn" type="button" data-close>Cancel</button></div>' : ''}</form>`).join('') || '<div class="empty">No ticket for this day.</div>'}`;
     const d = openDrawer(html());
     if (!can) d.querySelectorAll('input,textarea').forEach(i => { i.disabled = true; });
+    // someone else's ticket: only they, a superintendent or the office change it (the server checks too)
+    for (const t of tix) if (t.canEdit === false) { const f = d.querySelector(`form[data-tid="${+t.id}"]`); if (!f) continue; f.querySelector('button[type=submit]')?.parentElement?.remove(); f.querySelectorAll('input,textarea,select,button').forEach(i => { i.disabled = true; }); f.insertAdjacentHTML('beforeend', '<div class="small mute" style="margin-top:8px">Saved by someone else: they, a superintendent or the office can change it.</div>'); }
     d.addEventListener('click', e => { if (e.target.closest('form [data-close]')) return closeDrawer(); const a = e.target.closest('[data-addmat]'); if (!a) return; const box = a.closest('[data-matbox]'); const m = pwMatRead(box); m.push({ vendor: '', desc: '' }); box.innerHTML = pwMatHtml(m); });
     let changed = false; d.addEventListener('input', () => { changed = true; }); d.addEventListener('change', () => { changed = true; });
     d._canClose = () => { if (!changed || d.dataset.armed) return true; d.dataset.armed = '1'; toast('This ticket has changes that aren\'t saved. Save, or close again to drop them.'); return false; };
@@ -15683,6 +15685,7 @@ async function pjLoadBook(file, lists, after, arch) {
       ${sec('Left out: no usable job number', r.skipped, x => `<div>${esc(x.tab)} row ${x.row}: ${esc(x.name)} (${esc(x.why)})</div>`)}
       ${sec('In the file twice (the last row is used)', r.twice.map(j => ({ j })), x => `<div class="mono">${esc(x.j)}</div>`)}
       ${sec('Also on another list', r.alsoOn, x => `<div><b class="mono">${esc(x.job)}</b> · ${esc(x.list)}</div>`)}
+      ${sec("Left out: another company's jobs (the owner can put them on)", r.notYours || [], job)}
       ${n ? '' : '<div class="small mute" style="margin-top:8px">Nothing changes: the list already matches this file.</div>'}
       <div class="small mute" style="margin-top:8px">The target profit % set on the dashboard is never changed by a load.</div>
       <div style="display:flex;gap:8px;margin-top:12px">${n ? `<button class="btn pri" id="pjl-go">Load it into ${esc(r.list)}</button>` : ''}<button class="btn" id="pjl-no">Cancel</button></div>`;

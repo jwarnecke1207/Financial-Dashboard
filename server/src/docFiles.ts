@@ -108,6 +108,12 @@ export function addDocRoutes(router: Router, o: { table: string; fk: string; par
     .map((f) => ({ ...f, path: path.join(root, String(id), f.stored) }));
 }
 
+/** a link's login is still good: not turned off, dismissed or merged, and the link was made after its last forced sign-out (endSignIns) */
+export function linkUserOk(uid: number, iat: number): boolean {
+  const u = db.prepare("SELECT login_off AS off, active, merged_into AS merged, tokens_after AS after FROM users WHERE id = ?").get(uid) as { off: number; active: number; merged: number | null; after: number | null } | undefined;
+  return !!u && !u.off && !!u.active && !u.merged && !(u.after && iat < u.after);
+}
+
 /** GET /file-stream/:folder/:fid/:t (index.ts, before sign-in: the ticket is the sign-in): a file from GET /files/:fileId/link, in pieces */
 export function fileStream(req: Request, res: Response) {
   const text = (status: number, msg: string) => res.status(status).type("text/plain").send(msg);
@@ -115,8 +121,7 @@ export function fileStream(req: Request, res: Response) {
     const folder = String(req.params.folder || ""), fid = Number(req.params.fid), s = STREAMS.get(folder);
     const t = s && Number.isInteger(fid) ? readTicket(String(req.params.t || ""), `doc:${folder}:${fid}`) : null;
     if (!s || !t) return text(401, "This link ran out. Open the file again from the dashboard.");
-    const u = db.prepare("SELECT login_off AS off, active, merged_into AS merged, tokens_after AS after FROM users WHERE id = ?").get(t.uid) as { off: number; active: number; merged: number | null; after: number | null } | undefined;
-    if (!u || u.off || !u.active || u.merged || (u.after && t.iat < u.after)) return text(401, "This link stopped working. Sign in and open the file again.");
+    if (!linkUserOk(t.uid, t.iat)) return text(401, "This link stopped working. Sign in and open the file again.");
     webCol(s);
     const f = db.prepare(`SELECT name, stored, ${s.fk} AS parent, web_copy FROM ${s.table} WHERE id = ? AND removed_at IS NULL`).get(fid) as { name: string; stored: string; parent: number; web_copy: string | null } | undefined;
     let p = f ? path.join(s.root, String(f.parent), f.stored) : "";

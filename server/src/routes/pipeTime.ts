@@ -1,6 +1,6 @@
 import { Router, Request } from "express";
 import { db, jobArea } from "../db";
-import { whoIs, can, jobAllowed, deniedMessage, seesMoney, unlimited, Who } from "../access";
+import { whoIs, can, jobAllowed, deniedMessage, seesMoney, unlimited, positionsOf, Who } from "../access";
 import { splitIntoBillingSegments } from "../hours";
 import { checkEntryDays } from "../entryWindow";
 import { reviewsPay } from "../editReview";
@@ -57,6 +57,9 @@ const handle = (fn: (req: Request) => unknown) => (req: Request, res: any) => {
     console.error(e); res.status(500).json({ error: "Server error" });
   }
 };
+/** who changes a saved day's ticket (the security check, 2026-11-19: anyone with the job could rewrite another person's ticket and its per diem
+    asks): the person who saved it, superintendents (a role whose name says superintendent) and the office (full access or every company) */
+const editsTicket = (w: Who, createdBy: number) => createdBy === w.id || !!w.full || unlimited(w) || positionsOf(w.id).some((p) => /superintendent/i.test(p.name));
 const me = (req: Request, level: "view" | "edit" = "view"): Who => {
   const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
   if (!can(w, "entry", level)) throw new HttpError(403, deniedMessage("entry", level));
@@ -107,7 +110,7 @@ pipeTimeRouter.get("/job/:job", handle((req) => {
   const w = me(req), j = jobOf(w, req.params.job);
   const rows = db.prepare(`SELECT t.id, t.date, t.data, t.created_by AS byId, u.name AS by FROM pipe_tickets t LEFT JOIN users u ON u.id = t.created_by
     WHERE t.job_id = ? AND t.removed_at IS NULL AND t.date >= date((SELECT MAX(date) FROM pipe_tickets WHERE job_id = ?), '-120 days') ORDER BY t.date, t.id`).all(j.id, j.id) as unknown as { id: number; date: string; data: string; byId: number; by: string | null }[];
-  const ids = new Set<number>(); const tickets = rows.map((r) => { const d = readData(r.data); d.crew.forEach((c) => ids.add(c.uid)); return { id: r.id, date: r.date, by: r.by ?? "", mine: r.byId === w.id, ...d }; });
+  const ids = new Set<number>(); const tickets = rows.map((r) => { const d = readData(r.data); d.crew.forEach((c) => ids.add(c.uid)); return { id: r.id, date: r.date, by: r.by ?? "", mine: r.byId === w.id, canEdit: editsTicket(w, r.byId), ...d }; });
   const last = [...tickets].reverse().find((t) => t.mine) ?? tickets[tickets.length - 1] ?? null;
   const people = ids.size ? db.prepare(`SELECT id, name, external_id AS ext, active, rank FROM users WHERE id IN (${[...ids].map(() => "?").join(",")})`).all(...ids) as unknown as { id: number; name: string; ext: string | null; active: number; rank: string | null }[] : [];
   const dates = [...new Set(tickets.map((t) => t.date))];
@@ -185,8 +188,9 @@ pipeTimeRouter.post("/week", handle((req) => {
 /* a saved day's ticket: change its description, equipment, materials and who asks for per diem (the time itself is changed on Time History) */
 pipeTimeRouter.put("/ticket/:id(\\d+)", handle((req) => {
   const w = me(req, "edit"), b = (req.body ?? {}) as Record<string, unknown>;
-  const t = db.prepare("SELECT t.id, t.job_id AS jid, t.date, t.data, j.job_number AS jn FROM pipe_tickets t JOIN jobs j ON j.id = t.job_id WHERE t.id = ? AND t.removed_at IS NULL").get(Number(req.params.id)) as { id: number; jid: number; date: string; data: string; jn: string } | undefined;
+  const t = db.prepare("SELECT t.id, t.job_id AS jid, t.date, t.data, t.created_by AS byId, j.job_number AS jn FROM pipe_tickets t JOIN jobs j ON j.id = t.job_id WHERE t.id = ? AND t.removed_at IS NULL").get(Number(req.params.id)) as { id: number; jid: number; date: string; data: string; byId: number; jn: string } | undefined;
   if (!t || !jobAllowed(w, t.jid)) throw new HttpError(404, "Ticket not found");
+  if (!editsTicket(w, t.byId)) throw new HttpError(403, "This ticket was saved by someone else. They, a superintendent or the office can change it.");
   checkEntryDays(w, [t.date]);
   const p = parts(b); if (!p.desc) throw new HttpError(400, "The daily job description is required");
   const d = readData(t.data), pd = (b.pd && typeof b.pd === "object" ? b.pd : {}) as Record<string, unknown>;

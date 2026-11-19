@@ -4,7 +4,7 @@ import { db } from "../db";
 import { whoIs, can, deniedMessage, seesMoney, isArchitect, requestCompanyName, Who } from "../access";
 import { logAccess } from "../accessLog";
 import { HttpError } from "../shared";
-import { jobKey, booksOf, jobsByKey } from "../bidBooks";
+import { jobKey, booksOf, jobsByKey, keyAllowed } from "../bidBooks";
 import { projOf, summary } from "./projects";
 import { pendingInvoices } from "./jobCosts";
 
@@ -238,7 +238,9 @@ bidProjectsRouter.post("/books/:id(\\d+)/import", express.raw({ type: () => true
   const dry = req.query.dry === "1", f = readBook(req.body as Buffer), byKey = jobsByKey();
   const have = new Map((db.prepare("SELECT * FROM bid_projects WHERE book_id = ?").all(b.id) as Record<string, unknown>[]).map((r) => [String(r.job_key), r]));
   const add: unknown[] = [], change: unknown[] = [], back: unknown[] = [], drop: unknown[] = [], keys = new Set(f.rows.map((r) => r.key));
-  for (const r of f.rows) {
+  // only jobs this person may see go on (or change on) the list; the Architect's own picks stay as they are (bidBooks.ts keyAllowed)
+  const notYours = f.rows.filter((r) => !keyAllowed(w, r.key, byKey)), rows = f.rows.filter((r) => keyAllowed(w, r.key, byKey));
+  for (const r of rows) {
     const o = have.get(r.key), job = byKey.get(r.key), line = { job: job?.n ?? r.job, sheetJob: r.job, name: r.name, tab: r.tab, bid: r.bid, onDash: !!job };
     if (!o) { add.push(line); continue; }
     const diffs = FIELDS.filter(([k, c]) => String(o[c] ?? "") !== String(r[k] ?? "")).map(([k, c, l]) => ({ what: l, from: o[c], to: r[k] }));
@@ -247,11 +249,11 @@ bidProjectsRouter.post("/books/:id(\\d+)/import", express.raw({ type: () => true
   for (const [k, o] of have) if (!o.removed_at && o.source === "workbook" && !keys.has(k)) drop.push({ job: byKey.get(k)?.n ?? o.job_text, name: o.name, bid: o.bid_price });
   const other = new Map<string, string>();
   for (const r of db.prepare("SELECT p.job_key AS k, b.name FROM bid_projects p JOIN bid_books b ON b.id = p.book_id WHERE p.removed_at IS NULL AND b.removed_at IS NULL AND p.book_id <> ?").all(b.id) as { k: string; name: string }[]) if (keys.has(r.k)) other.set(r.k, r.name);
-  const out = { list: b.name, tabs: f.tabs, skipped: f.skipped, twice: f.twice, add, change, back, drop, alsoOn: [...other].map(([k, name]) => ({ job: byKey.get(k)?.n ?? k, list: name })), notOnDash: f.rows.filter((r) => !byKey.has(r.key)).map((r) => r.job) };
+  const out = { list: b.name, tabs: f.tabs, skipped: f.skipped, twice: f.twice, add, change, back, drop, alsoOn: [...other].map(([k, name]) => ({ job: byKey.get(k)?.n ?? k, list: name })), notOnDash: rows.filter((r) => !byKey.has(r.key)).map((r) => r.job), notYours: notYours.map((r) => ({ job: byKey.get(r.key)?.n ?? r.job, name: r.name })) };
   if (dry) return out;
   db.exec("BEGIN");
   try {
-    for (const r of f.rows) {
+    for (const r of rows) {
       const o = have.get(r.key), vals = [r.job, r.customer, r.name, r.location, r.date, r.bid, r.awarded, r.sup, r.fcc];
       if (o) db.prepare("UPDATE bid_projects SET job_text = ?, customer = ?, name = ?, location = ?, bid_date = ?, bid_price = ?, awarded = ?, sup = ?, fcc = ?, source = 'workbook', removed_at = NULL, removed_by = NULL, updated_at = datetime('now') WHERE id = ?").run(...vals, Number(o.id));
       else db.prepare("INSERT INTO bid_projects (job_text, customer, name, location, bid_date, bid_price, awarded, sup, fcc, source, book_id, job_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'workbook', ?, ?)").run(...vals, b.id, r.key);

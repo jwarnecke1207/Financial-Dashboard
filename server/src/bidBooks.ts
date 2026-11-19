@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { isArchitect, Who } from "./access";
+import { isArchitect, unlimited, Who } from "./access";
 
 /*
   Bid jobs and who sees them (the owner, 2026-11-18: project management "will really only be for Bid jobs (jobs that have a number in the bid
@@ -91,6 +91,19 @@ export function hiddenBidJobs(w: Who): (jobNumber: string) => boolean {
   if (isArchitect(w.id)) return () => false;
   const keys = bidKeys(), mine = new Set(booksOf(w.id));
   return (n: string) => { const k = jobKey(n), lists = k ? keys.get(k) : undefined; return !!lists && ![...lists].some((b) => mine.has(b)); };
+}
+
+/** may this login put the job with this key on a list by loading a workbook (the security check, 2026-11-19: a list's person could load any
+    job, in any company, and then see its costs and project while everyone else lost sight of it)? The Architect: any job. Anyone else: a
+    job of their own company (or companies), whatever their job codes (a list's jobs are seen "whatever their job codes", the owner 2026-11-18);
+    a job not on the dashboard yet only when Job Costing has no line for it in another company. */
+export function keyAllowed(w: Who, key: string, byKey: ReturnType<typeof jobsByKey>): boolean {
+  if (isArchitect(w.id) || unlimited(w)) return true;
+  const mine = new Set([w.company, ...(w.allowed ?? [])].filter((x): x is number => x != null));
+  const job = byKey.get(key); if (job) return job.sub != null && mine.has(job.sub);
+  const names = new Set((db.prepare(`SELECT name FROM subsidiaries WHERE id IN (${[...mine].map(() => "?").join(",") || "NULL"})`).all(...mine) as { name: string }[]).map((r) => r.name.toLowerCase()));
+  return (db.prepare("SELECT project_number AS n, company AS c FROM job_costs").all() as { n: string; c: string | null }[])
+    .every((r) => jobKey(r.n) !== key || names.has(String(r.c ?? "").toLowerCase()));
 }
 
 /** the bid jobs on this login's lists that are dashboard jobs: their job ids */

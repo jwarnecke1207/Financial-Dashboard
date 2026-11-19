@@ -5,7 +5,7 @@ import path from "path";
 import { db, dataDir } from "../db";
 import { findJobs } from "../jobSearch";
 import { whoIs, can, Who, unlimited, jobAllowed, requestCompanyName } from "../access";
-import { addDocRoutes, DocError } from "../docFiles";
+import { addDocRoutes, DocError, linkUserOk } from "../docFiles";
 import { signTicket, readTicket } from "../auth";
 import { SAFETY_FORMS, SafetyForm, formOf, fieldsOf, formsForPage } from "../safetyForms";
 import { safetyFormPdf } from "../safetyPdf";
@@ -142,7 +142,7 @@ function sendDoc(res: Response, d: DocRow, inline: boolean) {
 export function safetyDocView(req: Request, res: Response) {
   try {
     const id = Number(req.params.id), t = readTicket(String(req.params.t || ""), `sdoc:${id}`);
-    if (!t || !whoIs(t.uid)) return res.status(401).send("This link has run out. Open the document again from the dashboard.");
+    if (!t || !whoIs(t.uid) || !linkUserOk(t.uid, t.iat)) return res.status(401).send("This link has run out. Open the document again from the dashboard.");
     sendDoc(res, docRow(id), true);
   } catch (e) { if (e instanceof DocError) return res.status(e.status).send(e.message); console.error(e); res.status(500).send("Server error"); }
 }
@@ -218,8 +218,13 @@ safetyRouter.get("/search", handle((req) => {
 type FormRow = { id: number; form: string; form_date: string | null; job: string | null; company: string | null; data: string; status: string; created_by: string | null; created_by_id: number | null; created_at: string; updated_by: string | null; updated_at: string | null; submitted_by: string | null; submitted_at: string | null };
 const formRow = (id: unknown) => { const r = db.prepare("SELECT * FROM safety_forms WHERE id = ?").get(Number(id)) as FormRow | undefined; if (!r) throw new DocError(404, "Form not found"); return r; };
 const mine = (w: Who, r: FormRow) => r.created_by_id === w.id;
-const mayView = (w: Who, r: FormRow) => mine(w, r) || seesAll(w);
-const mayEdit = (w: Who, r: FormRow) => changesAll(w) || (mine(w, r) && r.status === "draft");
+/* a form never turned in is its maker's own: only they and full access see or change it; the Safety team sees and changes forms once they were
+   turned in, even when one is opened again as a draft (the security check, 2026-11-19: the Safety team could open anyone's unfinished draft) */
+const turnedIn = (r: FormRow) => !!r.submitted_at || r.status === "submitted";
+const teamSees = (w: Who, r: FormRow) => w.full || (turnedIn(r) && seesAll(w));
+const teamChanges = (w: Who, r: FormRow) => w.full || (turnedIn(r) && changesAll(w));
+const mayView = (w: Who, r: FormRow) => mine(w, r) || teamSees(w, r);
+const mayEdit = (w: Who, r: FormRow) => teamChanges(w, r) || (mine(w, r) && r.status === "draft");
 
 /** the answers kept: only the form's own fields, each in its own shape */
 function clean(f: SafetyForm, d: Record<string, any>) {
@@ -253,7 +258,7 @@ const listOut = (r: FormRow, files: number) => ({ id: r.id, form: r.form, title:
 safetyRouter.get("/list", handle((req) => {
   const w = anyone(req), all = req.query.all === "1" && seesAll(w);
   const rows = db.prepare(`SELECT f.*, (SELECT COUNT(*) FROM safety_form_files x WHERE x.safety_form_id = f.id AND x.removed_at IS NULL) AS nfiles FROM safety_forms f
-    WHERE ${all ? "(f.status <> 'draft' OR f.created_by_id = ?)" : "f.created_by_id = ?"} ORDER BY COALESCE(f.form_date, substr(f.created_at, 1, 10)) DESC, f.id DESC LIMIT ${all ? 5000 : 200}`).all(w.id) as (FormRow & { nfiles: number })[];
+    WHERE ${all ? "((f.status <> 'draft' AND (f.submitted_at IS NOT NULL OR f.status = 'submitted' OR ? = 1)) OR f.created_by_id = ?)" : "f.created_by_id = ?"} ORDER BY COALESCE(f.form_date, substr(f.created_at, 1, 10)) DESC, f.id DESC LIMIT ${all ? 5000 : 200}`).all(...(all ? [w.full ? 1 : 0, w.id] : [w.id])) as (FormRow & { nfiles: number })[];
   return { forms: rows.map((r) => ({ ...listOut(r, r.nfiles), byMe: r.created_by_id === w.id })), seesAll: seesAll(w), changesAll: changesAll(w) };
 }));
 safetyRouter.get("/:id(\\d+)", handle((req) => {
@@ -293,7 +298,7 @@ function ready(f: SafetyForm, d: Record<string, unknown>) {
 safetyRouter.post("/:id(\\d+)/status", express.json(), handle(async (req) => {
   const w = anyone(req), r = formRow(req.params.id), s = String(req.body?.status ?? "");
   const own = mine(w, r) && r.status === "draft" && s === "void";
-  if (!own && !changesAll(w)) throw new DocError(403, "Only the Safety team or full access can do that to a turned-in form.");
+  if (!own && !teamChanges(w, r)) throw new DocError(403, "Only the Safety team or full access can do that to a turned-in form.");
   if (s === "void") db.prepare("UPDATE safety_forms SET status = 'void', updated_by = ?, updated_at = datetime('now') WHERE id = ?").run(w.name, r.id);
   else if (s === "restore") db.prepare("UPDATE safety_forms SET status = CASE WHEN submitted_at IS NULL THEN 'draft' ELSE 'submitted' END, updated_by = ?, updated_at = datetime('now') WHERE id = ?").run(w.name, r.id);
   else if (s === "draft") db.prepare("UPDATE safety_forms SET status = 'draft', updated_by = ?, updated_at = datetime('now') WHERE id = ?").run(w.name, r.id);
@@ -308,7 +313,7 @@ const docWho = (req: Request, edit = false, id?: number, act?: string): Who => {
   const w = anyone(req); const r = id != null ? formRow(id) : null;
   if (!r) throw new DocError(404, "Form not found");
   if (!edit) { if (mayView(w, r)) return w; throw new DocError(403, "That form is someone else's."); }
-  if (changesAll(w)) return w;
+  if (teamChanges(w, r)) return w;
   if (mine(w, r) && (r.status === "draft" || (act === "upload" && r.status === "submitted" && Date.parse((r.submitted_at || "").replace(" ", "T") + "Z") > Date.now() - 864e5))) return w;
   throw new DocError(403, act === "remove" ? "Only the Safety team can take a file off a turned-in form." : "This form was turned in. Only the Safety team can add to it now.");
 };
@@ -349,8 +354,11 @@ async function toJobFile(id: number, by: string) {
   const r = db.prepare("SELECT * FROM safety_forms WHERE id = ?").get(id) as FormRow | undefined; if (!r) return;
   const f = formOf(r.form); if (!f) return;
   const jobNo = String(r.job ?? "").trim().split(/\s+/)[0];
-  const job = r.status === "submitted" && jobNo ? db.prepare("SELECT id FROM jobs WHERE job_number = ? COLLATE NOCASE").get(jobNo) as { id: number } | undefined : undefined;
   const cur = db.prepare("SELECT id, job_id, stored FROM job_files WHERE safety_form_id = ? AND removed_at IS NULL").all(id) as { id: number; job_id: number; stored: string }[];
+  let job = r.status === "submitted" && jobNo ? db.prepare("SELECT id FROM jobs WHERE job_number = ? COLLATE NOCASE").get(jobNo) as { id: number } | undefined : undefined;
+  // only into a job its maker may see (the security check, 2026-11-19: the Job # is typed, so anyone could put a PDF into any company's job);
+  // a copy already filed in that job stays up to date
+  if (job && !cur.some((x) => x.job_id === job!.id)) { const mk = r.created_by_id ? whoIs(r.created_by_id) : null; if (!mk || !jobAllowed(mk, job.id)) job = undefined; }
   for (const x of cur) if (!job || x.job_id !== job.id) {
     try { const to = path.join(jobFilesDir, "_removed"); fs.mkdirSync(to, { recursive: true }); const from = path.join(jobFilesDir, String(x.job_id), x.stored); if (fs.existsSync(from)) fs.renameSync(from, path.join(to, `${x.job_id}-${x.stored}`)); } catch { /* hidden either way */ }
     db.prepare("UPDATE job_files SET removed_at = datetime('now'), removed_by = ? WHERE id = ?").run(by, x.id);

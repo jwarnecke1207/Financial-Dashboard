@@ -5,6 +5,8 @@ import { betaTool } from "@anthropic-ai/sdk/helpers/beta/json-schema";
 import { db } from "../db";
 import { whoIs, can, unlimited, seesMoney, jobAllowed, deniedMessage, Who } from "../access";
 import { HttpError, mondayOf } from "../shared";
+import { pinUnlocked } from "../auth";
+import { hiddenBidJobs } from "../bidBooks";
 
 /*
   Ask the dashboard (the agents review, item 5; the owner, 2026-11-12: "ask the dashboard"). A person types a question in plain words
@@ -98,8 +100,10 @@ export function askLookups(w: Who, used: string[]) { // (exported for the tests)
     },
   }));
 
-  if (can(w, "costing") && seesMoney(w)) {
-    const co = unlimited(w) ? null : coName(w.company);
+  // Job Costing has a PIN (the owner, 2026-11-18): the look-up is offered only when this question came with the person's PIN pass (asked
+  // from a PIN page they opened), and leaves out bid jobs on lists that aren't theirs (bidBooks.ts) (the security check, 2026-11-19)
+  if (can(w, "costing") && seesMoney(w) && pinUnlocked(w.id)) {
+    const co = unlimited(w) ? null : coName(w.company), hid = hiddenBidJobs(w);
     if (unlimited(w) || co) list.push(betaTool({
       name: "job_costing",
       description: "Job costing from the NetSuite Job Profit report (job to date): revenue, costs, profit and margin by job, with filters. Job numbers ending -00000 are overhead accounts, not jobs, and are left out unless asked for.",
@@ -116,7 +120,7 @@ export function askLookups(w: Who, used: string[]) { // (exported for the tests)
         note("job_costing", i);
         const rows = (db.prepare(`SELECT c.project_number AS n, c.description AS d, c.revenue AS rev, c.costs AS cost, c.profit AS profit, c.manager AS pm, c.inactive, c.company AS comp, c.class AS cls, c.last_update AS lu,
           EXISTS(SELECT 1 FROM cost_exclusions x WHERE x.project_number = c.project_number) AS excl FROM job_costs c`).all() as { n: string; d: string; rev: number; cost: number; profit: number; pm: string; inactive: number; comp: string; cls: string; lu: string | null; excl: number }[])
-          .filter((r) => !r.excl && (!co || r.comp === co) && (co || !i.company || r.comp.toLowerCase() === String(i.company).toLowerCase())
+          .filter((r) => !r.excl && !hid(r.n) && (!co || r.comp === co) && (co || !i.company || r.comp.toLowerCase() === String(i.company).toLowerCase())
             && (i.active_only === false || !r.inactive) && (!!i.overhead === /-00000$/.test(r.n))
             && (!i.area || areaOf(r.n) === String(i.area).toUpperCase()) && (!i.text || `${r.n} ${r.d}`.toLowerCase().includes(String(i.text).toLowerCase()))
             && (!i.manager || r.pm.toLowerCase().includes(String(i.manager).toLowerCase())));
@@ -187,7 +191,7 @@ askRouter.post("/", express.json(), handle(async (req) => {
       system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }], tools: T,
       cache_control: { type: "ephemeral" },
       messages: [{ role: "user", content: [
-        { type: "text", text: `Today is ${dow} ${today} (Central time). The person asking: ${w.name}${unlimited(w) ? " (sees every company)" : ` (held to ${w.limit === "own" ? "their own time" : coName(w.company) || "their company"})`}. The look-ups they can use: ${T.map((t) => t.name).join(", ") || "none"}${seesMoney(w) ? "" : " (no dollar amounts)"}.` },
+        { type: "text", text: `Today is ${dow} ${today} (Central time). The person asking: ${w.name}${unlimited(w) ? " (sees every company)" : ` (held to ${w.limit === "own" ? "their own time" : coName(w.company) || "their company"})`}. The look-ups they can use: ${T.map((t) => t.name).join(", ") || "none"}${seesMoney(w) ? "" : " (no dollar amounts)"}.${can(w, "costing") && seesMoney(w) && !T.some((t) => t.name === "job_costing") ? " Job costing needs their PIN: if they ask about it, tell them to open Job Costing, type their PIN, and ask again from there." : ""}` },
         { type: "text", text: q }] }],
     });
     // each turn of the loop (Claude asks for look-ups, gets them, answers): the tokens add up for the log

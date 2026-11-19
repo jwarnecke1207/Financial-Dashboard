@@ -223,7 +223,7 @@ the technical background for working on the code.
   `myBidJobIds`) + `routes/bidProjects.ts` (`/dash/bid-projects`). A bid list = one person's sheet; the Architect makes it and picks who sees it (logged with
   logAccess); only the Architect and the list's people see its bid jobs, whatever their job codes (other full-access logins don't). Filled by uploading
   that person's Bid Projects workbook (preview, then load; rows awarded to Bobcat with a number in Bid Price; T&M left out; jobs no longer in the file
-  come off, kept) or by putting a won bid with a price (Bids page) on a list. Target profit % is ONE per list (`bid_books.target_pct`, set at the
+  come off, kept; a load by anyone but the Architect takes only their own company's jobs, `keyAllowed` in bidBooks.ts, security check 2026-11-19) or by putting a won bid with a price (Bids page) on a list. Target profit % is ONE per list (`bid_books.target_pct`, set at the
   top of the list like Fleet's fuel price, Money; a load never touches it): target cost = bid price x (1 - %), cost used = Job Costing's cost / target
   cost; revenue = Job Costing's revenue (+ invoices since), with bars on each line (revenue of bid, cost used, profit % with the target marked). projects.ts: a footage project on a bid job follows its list
   (`mayJob`); a NEW project only on a bid job; projects on other jobs are kept ("Not a bid job"). Access test: the "Bid jobs" block.
@@ -248,13 +248,13 @@ the technical background for working on the code.
   (`safety_docs`, PDFs added by full access only, never in git; pages read once into `safety_doc_pages` + chapters from a "Title .... 87-1" table of contents;
   opened by `/safety-doc/:id/:ticket/:name`, a 2-hour pass, so #page= works) and the forms (`safety_forms`, `safety_form_files`). Forms: `src/safetyForms.ts`
   (fields + where each answer prints), drawn on the paper's measured layout `src/safetyLayouts.ts` (generated from the owner's blank forms; don't hand-edit)
-  by `src/safetyPdf.ts`. Owner 2026-11-19: "take the fillable forms out. just make it so they can download the blank pdfs": the Safety button's forms are Download blank PDF only (`/blank/:form`, status "blank": no number, no DRAFT mark); POST /dash/safety refuses (410); the forms saved before stay. (Before: Save = draft (maker + full access see it); Turn it in locks it (then full access / Change on `safetyforms`); a turned-in form's
+  by `src/safetyPdf.ts`. Owner 2026-11-19: "take the fillable forms out. just make it so they can download the blank pdfs": the Safety button's forms are Download blank PDF only (`/blank/:form`, status "blank": no number, no DRAFT mark); POST /dash/safety refuses (410); the forms saved before stay. (Before: Save = draft (maker + full access see it; the Safety forms team only once it was turned in: `turnedIn`/`teamSees` in safety.ts); Turn it in locks it (then full access / Change on `safetyforms`); a turned-in form's
   PDF is kept in its job's Files ("Safety form", job_files.safety_form_id). Page `safetyforms` (Safety company) lists every one turned in; given once to
   roles with JSAs that aren't foreman/superintendent roles (meta `safetyforms_page`). Download reports kind `safety`. Access test marker SAFETY FORM.
 - Pipeline time (owner, 2026-11-18: the paper Daily Timesheet; "a weekly view that looks like a calendar that they can just tap the days"): in Pipeline,
   Time Entry opens on the week calendar (`PW` in index.html; tab "One entry" = the old form). `routes/pipeTime.ts`: POST /week (job, days, crew with
   letter/start/end/pd, `days[date]` = that day's desc/equipment/materials (page: `S.pw.base` + `own[day]`, "Same as" the day before, `pwEff`); desc = each line's note; overlapping time is skipped), tickets in `pipe_tickets` (one per job/day/saver,
-  soft remove), PUT /ticket/:id. Letters and the sheet's equipment are the rulebook's `PIPE_LETTERS`/`pipeRank`/`pipeLetter`/`PIPE_EQUIPMENT`.
+  soft remove), PUT /ticket/:id (its maker, superintendents and the office only: `editsTicket`). Letters and the sheet's equipment are the rulebook's `PIPE_LETTERS`/`pipeRank`/`pipeLetter`/`PIPE_EQUIPMENT`.
   Per diem ticked = `per_diem_asks` (pending); payroll (`reviewsPay` + Money) approves with an amount (-> `per_diem_extra`) or denies; Payroll page
   `loadPdAsks`, attention key `pdask`.
 - Time edits reviewed by payroll (owner, 2026-11-13: "the person doing payroll gets a tag that says edited and the ability to accept or deny"):
@@ -279,7 +279,7 @@ the technical background for working on the code.
   set/lock/reset logged with logAccess. Typing it gives a pass (auth.ts `signPinPass`, 4 h, stops on reset/lock) sent as X-Bobcat-Pin by the page's fetch
   wrapper (`PIN.pass`), dropped when they leave (go/showLanding/signOut). Server: `needPin(area)` on the area's router (index.ts) + `pinUnlocked(uid)`
   (Legal's reach in access.ts needs it too). Pages with a PIN: `PIN_AREAS` = Legal (the whole company: `chooseCompany` asks; the incident panel's Legal
-  box has Type your PIN; Legal's Home tiles show only inside Legal) and Bids (owner 2026-11-16; MODULES `pin: 'bids'`, go() asks; Home's Upcoming bids tile shows a lock). Project Management (`/dash/projects`, `/dash/bid-projects`) and Job Costing (`/dash/job-costs`) (owner 2026-11-18, the same PIN; the job page's Project and Job costing cards show Type your PIN). One PIN per login opens them all. A new PIN page: a PIN_AREAS entry, needPin on its router, the page asks with
+  box has Type your PIN; Legal's Home tiles show only inside Legal) and Bids (owner 2026-11-16; MODULES `pin: 'bids'`, go() asks; Home's Upcoming bids tile shows a lock). Project Management (`/dash/projects`, `/dash/bid-projects`) and Job Costing (`/dash/job-costs`) (owner 2026-11-18, the same PIN; the job page's Project and Job costing cards show Type your PIN). One PIN per login opens them all. Ask the dashboard's job costing look-up is offered only with the PIN pass (`pinUnlocked`, agent/ask.ts; security check 2026-11-19). A new PIN page: a PIN_AREAS entry, needPin on its router, the page asks with
   `pinAsk(area)`, and anything else that calls its router must handle `e.pin`. Access test checks no PIN = 423, someone else's pass, the lock, the reset.
 - Buttons (owner, 2026-11-12): anything that does something is a button (`btn sm`, or `<a href="#" class="btn sm">`), never an
   underlined text link; plain links are only for names and numbers you open (a job number, a person). Side by side, no dots between.
