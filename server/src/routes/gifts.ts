@@ -5,13 +5,14 @@ import { logAccess } from "../accessLog";
 import { HttpError } from "../shared";
 import { invoiceUsers } from "./invoices";
 import { modelUsers, ROBOBID_ON } from "./models";
+import { timeUploaders } from "./importTime";
 import "../bidBooks";
 
 /*
   Given just to them (the owner, 2026-11-18: "give me the ability to add people and make it not hard. I want there to be a thing on the logins page
   that even for full access, gives me the option to give and take specific things"): on a person's Logins panel, the Architect ticks the things
   that are given person by person, on top of their access, full access included: each bid list (Project Management, bidBooks.ts), Legal,
-  Invoices and RoboBid (while it's switched on). "Make a bid list for them" makes a list named after the person with them on it.
+  Invoices, Upload time files and RoboBid (while it's switched on). "Make a bid list for them" makes a list named after the person with them on it.
   Changes wait for Save; every one is on the person's History (logAccess). The Architect has all of them already.
 */
 export const giftsRouter = Router();
@@ -51,6 +52,8 @@ function items(): Item[] {
     set: (uid, on) => { const now = legalUsers(); setLegalUsers(on ? [...now, uid] : now.filter((x) => x !== uid)); return on ? "Can open Legal (given by the Architect)" : "Legal taken away (by the Architect)"; } });
   out.push({ key: "invoices", group: "Pages given person by person", label: "Invoices", note: "Build the Atmos man-hour invoices", on: (uid) => invoiceUsers().includes(uid),
     set: (uid, on) => { meta("invoice_users", invoiceUsers(), uid, on); return on ? "Can open Invoices (given by the Architect)" : "Invoices taken away (by the Architect)"; } });
+  out.push({ key: "timeup", group: "Pages given person by person", label: "Upload time files", note: "Load the FileMaker time files on Import (check, load, undo the last one), whatever their company or areas", on: (uid) => timeUploaders().includes(uid),
+    set: (uid, on) => { meta("time_upload_users", timeUploaders(), uid, on); return on ? "Can upload time files on Import (given by the Architect)" : "Upload time files taken away (by the Architect)"; } });
   if (ROBOBID_ON) out.push({ key: "models", group: "Pages given person by person", label: "RoboBid", note: "Open the 3D job models", on: (uid) => modelUsers().includes(uid),
     set: (uid, on) => { meta("model_users", modelUsers(), uid, on); return on ? "Can open RoboBid (given by the Architect)" : "RoboBid taken away (by the Architect)"; } });
   return out;

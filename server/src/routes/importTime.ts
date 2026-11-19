@@ -33,6 +33,17 @@ function needAdmin(req: Request, page: string, level: Level = "view") {
   if (!unlimited(w)) throw new HttpError(403, `${PAGE_LABEL[page]} needs a login that sees every company`);
   return w;
 }
+/* Upload time files (the owner, 2026-11-19: Hannah Perkins couldn't load the FileMaker time files: the Import page opens only for full access;
+   "add an upload time files tick"): a login ticked on Logins > Given just to them (gifts.ts, meta time_upload_users) checks, loads and reverts
+   time files on Import, whatever its own access (company, areas). Jobs and team member loads stay Change on Import + every company. */
+export const timeUploaders = (): number[] => {
+  try { const v = JSON.parse((db.prepare("SELECT value FROM meta WHERE key = 'time_upload_users'").get() as { value: string } | undefined)?.value || "[]"); return Array.isArray(v) ? v.map(Number) : []; } catch { return []; }
+};
+export const canTimeUpload = (uid: number) => timeUploaders().includes(uid);
+function needTimeUp(req: Request) {
+  const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
+  return canTimeUpload(w.id) ? w : needAdmin(req, "import", "edit");
+}
 
 const pad = (n: number) => String(n).padStart(2, "0");
 const text = (v: unknown) => (v == null ? "" : String(v).trim());
@@ -70,14 +81,14 @@ const companyOf = (jobNumber: string) => {
 
 /** Everyone in the app (every company), for picking who an unmatched employee in a time file is. */
 importTimeRouter.get("/people", handle((req) => {
-  needAdmin(req, "import", "edit");
+  needTimeUp(req);
   return (db.prepare(`SELECT u.id, u.name, COALESCE(u.external_id, '') AS ext, COALESCE(s.name, '') AS comp, CASE WHEN u.active = 1 AND u.dismissed_at IS NULL THEN 0 ELSE 1 END AS term,
       (SELECT MAX(date) FROM time_entries te WHERE te.user_id = u.id) AS last
     FROM users u LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE u.merged_into IS NULL ORDER BY u.name`).all() as unknown as { id: number; name: string; ext: string; comp: string; term: number; last: string | null }[]);
 }));
 
 importTimeRouter.post("/time", express.raw({ type: () => true, limit: "40mb" }), handle((req) => {
-  needAdmin(req, "import", "edit");
+  needTimeUp(req);
   const dry = req.query.dry === "1", addJobs = req.query.addJobs === "1", addEmps = req.query.addEmployees === "1";
   const buf = req.body as Buffer;
   if (!Buffer.isBuffer(buf) || !buf.length) throw new HttpError(400, "No file received");
@@ -728,10 +739,11 @@ importTimeRouter.post("/team-revert/:id", handle((req) => {
 /** The latest time file imports (Payroll and Import show the last one). Before this log existed, only the last one's summary was kept. */
 importTimeRouter.get("/time-history", handle((req) => {
   const w = whoIs(req.user!.id); if (!w) throw new HttpError(401, "Account is inactive");
-  if (!unlimited(w) || (!can(w, "payroll") && !can(w, "import"))) throw new HttpError(403, "Needs Payroll or Import, every company");
+  const up = canTimeUpload(w.id);
+  if (!up && (!unlimited(w) || (!can(w, "payroll") && !can(w, "import")))) throw new HttpError(403, "Needs Payroll or Import, every company");
   const rows = db.prepare("SELECT id, at, by, file, date_from AS dateFrom, date_to AS dateTo, summary, reverted_at, reverted_by FROM time_imports ORDER BY id DESC LIMIT 15").all() as unknown as { id: number; summary: string; reverted_at: string | null }[];
   const next = rows.find((r) => !r.reverted_at)?.id ?? null;
-  const list = rows.map((r) => ({ ...r, summary: JSON.parse(r.summary), canRevert: r.id === next && can(w, "import", "edit") }));
+  const list = rows.map((r) => ({ ...r, summary: JSON.parse(r.summary), canRevert: r.id === next && (up || (unlimited(w) && can(w, "import", "edit"))) }));
   const meta = db.prepare("SELECT value FROM meta WHERE key = 'last_time_import'").get() as { value: string } | undefined;
   return { list, older: !list.length && meta ? JSON.parse(meta.value) : null };
 }));
@@ -741,7 +753,7 @@ importTimeRouter.get("/time-history", handle((req) => {
  *  a namesake go back to them, the job notes it added are removed, and people it created who have no time left are turned off.
  *  Imports are reverted newest first. */
 importTimeRouter.post("/time-revert/:id", handle((req) => {
-  const w = needAdmin(req, "import", "edit");
+  const w = needTimeUp(req);
   const id = Number(req.params.id), t = db.prepare("SELECT * FROM time_imports WHERE id = ?").get(id) as { id: number; snapshot: string; reverted_at: string | null } | undefined;
   if (!t) throw new HttpError(404, "That import isn't here");
   if (t.reverted_at) throw new HttpError(409, "That import was already reverted");

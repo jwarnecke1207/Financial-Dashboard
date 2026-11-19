@@ -598,6 +598,19 @@ const fail = (s: string) => { fails.push(s); };
     if ((await mine("bidOther")).some((p) => p.jobNumber === "01-BQZ-04029")) fail("A bid list taken away on Logins still shows for them");
     { const a = await ask("PUT", `/dash/gifts/${ids.admin2}`, "owner", "", { newBidList: true }); let it: { key: string; label: string; on: boolean }[] = []; try { it = JSON.parse(a.text).items; } catch { /* below */ }
       if (!it.some((i) => i.key.startsWith("bid:") && i.on && i.label === "Test Admin")) fail(`"Make a bid list for them" didn't make a list with them on it (${a.status}): ${a.text.slice(0, 160)}`); }
+    // Upload time files (gifts.ts "timeup", the owner 2026-11-19: Hannah Perkins couldn't load the FileMaker time files): ticked on Logins, a login
+    // held to one company checks and loads time files on Import; loading jobs or team members still needs full reach
+    { INS("jobs", { job_number: "01-TUP-00001", description: "Time upload test job", subsidiary_id: (db.prepare("SELECT id FROM subsidiaries WHERE name = 'Beta Co'").get() as { id: number }).id, active: 1, status: "open" });
+      const csv = "TDate,_fkEmpListID,EmpName,_fkJobsID,TStart,TEnd,TTotalHours\n2026-11-16,E400,Canary Betaworker,01-TUP-00001,07:00,15:00,8\n";
+      const up = (kind: string) => fetch(`${BASE}/dash/import/${kind}?dry=1`, { method: "POST", headers: { Authorization: "Bearer " + tok("betaOnly"), "Content-Type": "application/octet-stream", "X-Bobcat-Company": "Beta%20Co" }, body: csv, signal: AbortSignal.timeout(30000) }).then((r) => r.status).catch(() => 0);
+      if ((await up("time")) !== 403) fail("A login held to one company (not ticked) could check a time file on Import");
+      await mustRefuse("Full access (not the Architect) giving Upload time files", "PUT", `/dash/gifts/${ids.betaOnly}`, "admin2", "", { on: { timeup: true } });
+      { const a = await ask("PUT", `/dash/gifts/${ids.betaOnly}`, "owner", "", { on: { timeup: true } }); if (a.status !== 200) fail(`The Architect couldn't tick Upload time files (${a.status}): ${a.text.slice(0, 120)}`); }
+      { const s = await up("time"); if (s !== 200) fail(`Ticked Upload time files, a login still couldn't check a time file (${s})`); }
+      if ((await up("jobs")) !== 403) fail("Upload time files let a login held to one company load a jobs file");
+      { const a = await ask("GET", "/dash/me", "betaOnly", "Beta Co"); if (!/"timeUpload":true/.test(a.text)) fail("The page isn't told a login has Upload time files (so Import wouldn't show)"); }
+      await ask("PUT", `/dash/gifts/${ids.betaOnly}`, "owner", "", { on: { timeup: false } });
+      if ((await up("time")) !== 403) fail("Upload time files taken away on Logins, the login could still check a time file"); }
     // won bids are company by company (the owner, 2026-11-18: "The poly bids should not carry over to the pipeline page"): a Beta job's won bid
     // shows inside Beta Co, not inside Alpha Co
     { const betaId = (db.prepare("SELECT id FROM subsidiaries WHERE name = 'Beta Co'").get() as { id: number }).id;

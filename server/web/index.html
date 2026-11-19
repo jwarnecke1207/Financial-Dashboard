@@ -1212,7 +1212,7 @@ const mvaLogin = () => S.previewing ? !!S.previewing.mva : !S.full && !!S.access
 const cosOf = id => MODULES.find(m => m.id === id)?.cos, ownsPage = id => !!cosOf(id)?.includes(S.company);
 const OQ_SHARED = ['jobs', 'job', 'employees', 'employee', 'dupes']; // Jobs and Employees in OQs, every company's (the user asked 2026-11-05)
 const MONEY_MODS = new Set(['costing', 'inbox', 'invoices', 'payroll', 'bids']); // money pages: full access or the Money tag (the owner, 2026-11-11)
-const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'overview' ? true : m.id === 'invoices' ? !!S.canInvoice : m.id === 'models' ? !!S.canModels : m.id === 'logins' || m.arch ? !!S.architect && !S.previewing : m.legal ? !!S.canLegal : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id) || (S.company === LEGAL_CO && !!S.canLegal && LEGAL_SAFETY.includes(m.id))).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
+const allowedModules = () => MODULES.filter(m => MONEY_MODS.has(m.id) && !seesMoney() ? false : m.id === 'overview' ? true : m.id === 'import' && S.canTimeUp ? true : m.id === 'invoices' ? !!S.canInvoice : m.id === 'models' ? !!S.canModels : m.id === 'logins' || m.arch ? !!S.architect && !S.previewing : m.legal ? !!S.canLegal : m.id === 'backup' || m.admin ? S.full && !S.previewing : may(m.page || PAGE_OF[m.id] || m.id) || (S.company === LEGAL_CO && !!S.canLegal && LEGAL_SAFETY.includes(m.id))).map(m => m.id) // admin: pages only full access opens; page: the access page a page goes by (the OQ pages: OQs)
   .filter(id => !NOT_ROLLED_OUT.has(id) && !polyOff(id))
   .filter(id => OWN_PAGES_CO.includes(S.company) ? ownsPage(id) || id === 'logins' || id === 'backup' || (S.company === OQ_CO && OQ_SHARED.includes(id)) : !(S.company && cosOf(id) && !cosOf(id).includes(S.company)))
   .sort((a, b) => OWN_PAGES_CO.includes(S.company) ? ownsPage(b) - ownsPage(a) || (S.company === LEGAL_CO ? !!MODULES.find(m => m.id === b)?.legal - !!MODULES.find(m => m.id === a)?.legal : 0) : 0); // Fleet and Safety open on their own first page (Legal: on Injury rates)
@@ -4869,10 +4869,10 @@ document.addEventListener('change', e => { if (e.target.classList?.contains('arc
 async function startPreview(company, codes, o = {}) {
   if (o.uid) {
     // as that person: the server answers every request as them (look only), so the pages, companies and data are exactly theirs
-    const orig = { access: S.access, full: S.full, unlimited: S.unlimited, isAdmin: S.isAdmin, kind: S.kind, multi: S.multi, home: S.home, homeTiles: S.homeTiles, attOff: S.attOff, uid: S.uid, userName: S.userName, companies: COMPANIES, myScope: S.myScope, canInvoice: S.canInvoice, canModels: S.canModels, canLegal: S.canLegal };
+    const orig = { access: S.access, full: S.full, unlimited: S.unlimited, isAdmin: S.isAdmin, kind: S.kind, multi: S.multi, home: S.home, homeTiles: S.homeTiles, attOff: S.attOff, uid: S.uid, userName: S.userName, companies: COMPANIES, myScope: S.myScope, canInvoice: S.canInvoice, canTimeUp: S.canTimeUp, canModels: S.canModels, canLegal: S.canLegal };
     S.previewing = { uid: o.uid, acc: o.access ? encodeURIComponent(JSON.stringify(o.access)) : '', pages: {}, mva: false, who: o.who || 'this person', note: o.note || '', back: o.back || 'logins', orig };
     let me; try { me = await api('/dash/me'); } catch (e) { S.previewing = false; return toast(e.message); }
-    S.access = me.access; S.full = !!me.access.full; S.isAdmin = S.full; S.unlimited = S.full || me.access.limit === 'none'; S.kind = me.user.kind; S.multi = !!me.multi; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.canInvoice = !!me.user.invoices; S.canModels = !!me.user.models; S.canLegal = !!me.user.legal; // (their own one-person pages, as they see them)
+    S.access = me.access; S.full = !!me.access.full; S.isAdmin = S.full; S.unlimited = S.full || me.access.limit === 'none'; S.kind = me.user.kind; S.multi = !!me.multi; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.canInvoice = !!me.user.invoices; S.canTimeUp = !!me.user.timeUpload; S.canModels = !!me.user.models; S.canLegal = !!me.user.legal; // (their own one-person pages, as they see them)
     S.previewing.pages = S.full ? Object.fromEntries(ACCESS_PAGES.map(p => [p.id, 'edit'])) : me.access.pages || {}; S.previewing.mva = !!me.access.mva;
     S.myScope = me.scope; if (me.companies?.length) COMPANIES = me.companies;
     if (COMPANIES.length > 1) { loadPmAlerts(); return showLanding(); } // several companies: Choose a company, as they see it when they sign in (the owner, 2026-11-16)
@@ -4883,7 +4883,7 @@ async function startPreview(company, codes, o = {}) {
 }
 function exitPreview() {
   const P = S.previewing, back = P?.back || 'logins';
-  if (P?.orig) { const o = P.orig; Object.assign(S, { access: o.access, full: o.full, unlimited: o.unlimited, isAdmin: o.isAdmin, kind: o.kind, multi: o.multi, home: o.home, homeTiles: o.homeTiles, attOff: o.attOff, canInvoice: o.canInvoice, canModels: o.canModels, canLegal: o.canLegal }); COMPANIES = o.companies; }
+  if (P?.orig) { const o = P.orig; Object.assign(S, { access: o.access, full: o.full, unlimited: o.unlimited, isAdmin: o.isAdmin, kind: o.kind, multi: o.multi, home: o.home, homeTiles: o.homeTiles, attOff: o.attOff, canInvoice: o.canInvoice, canTimeUp: o.canTimeUp, canModels: o.canModels, canLegal: o.canLegal }); COMPANIES = o.companies; }
   S.previewing = false; S.myScope = P?.orig ? P.orig.myScope : null; chooseCompany(null).then(() => { go(back); loadPmAlerts(); });
 }
 const pvBar = () => S.previewing ? `<div class="pvbar"><span><b>Preview${S.previewing.uid ? ', look only' : ''}.</b> What ${esc(S.previewing.who)} sees${S.company ? ': ' + esc(S.company) : S.chosen ? ': every company' : ': Choose a company'}${S.myScope?.codes?.length ? ' · ' + esc(S.myScope.codes.join(', ')) : ''}.${S.previewing.note ? ' ' + esc(S.previewing.note) : ''} Nothing here changes their access.</span><button class="btn sm" data-exit-preview>Exit preview</button></div>` : '';
@@ -10665,12 +10665,12 @@ async function invRates() {
 
 /* ============ MODULE: Import (admins): time entries, jobs and team members ============ */
 MODULES.push({
-  id: 'import', admin: 1, label: 'Import', title: 'Import', sub: 'Load time entries, jobs or team members from a file. Nothing changes until you confirm. Admins only.',
-  mount(root) { this.kind = this.kind && this.kind !== 'email' ? this.kind : 'time'; this.shell(root); }, // (emailed reports: Document Inbox)
+  id: 'import', admin: 1, label: 'Import', title: 'Import', sub: 'Load time entries, jobs or team members from a file. Nothing changes until you confirm.',
+  mount(root) { this.kind = this.kind && this.kind !== 'email' && S.full ? this.kind : 'time'; this.shell(root); }, // (emailed reports: Document Inbox; given only Upload time files (Logins > Given just to them): time files only)
   shell(root) {
     this.buf = null; this.tm = { matches: {}, cands: {} }; const t = this.kind === 'time';
     root = root || $('#body');
-    const tabs = `<div class="att-ctl" style="margin-bottom:14px"><button class="btn ${this.kind === 'time' ? 'pri' : ''}" data-kind="time">Time entries</button><button class="btn ${this.kind === 'jobs' ? 'pri' : ''}" data-kind="jobs">Jobs</button><button class="btn ${this.kind === 'team' ? 'pri' : ''}" data-kind="team">Team members</button></div>`;
+    const tabs = !S.full ? '' : `<div class="att-ctl" style="margin-bottom:14px"><button class="btn ${this.kind === 'time' ? 'pri' : ''}" data-kind="time">Time entries</button><button class="btn ${this.kind === 'jobs' ? 'pri' : ''}" data-kind="jobs">Jobs</button><button class="btn ${this.kind === 'team' ? 'pri' : ''}" data-kind="team">Team members</button></div>`;
     // (emailed reports moved to the Document Inbox's Reports tab, 2026-11-11)
     /* Team members: one update screen for the whole app, the Employees page's "Update from file" window (teamUpdateDrawer). This tab
        used to have its own copy with different defaults (efficiency audit, 2026-11-10: "yes start on it"). */
@@ -16038,7 +16038,7 @@ const rushBanner = () => (S.newReq ? `<div class="notice" style="display:flex;ju
 document.addEventListener('click', e => { if (e.target.closest('[data-gorush]')) { pq.view = 'open'; go('permits'); } });
 async function start() {
   const me = await api('/dash/me');
-  S.uid = me.user.id; S.entryHeld = !!me.user.entryHeld; S.canInvoice = !!me.user.invoices; S.canModels = !!me.user.models; S.canLegal = !!me.user.legal; S.kind = me.user.kind; S.userName = me.user.name; S.userExt = me.user.ext || ''; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.tilePrefs = me.user.tilePrefs || {};
+  S.uid = me.user.id; S.entryHeld = !!me.user.entryHeld; S.canInvoice = !!me.user.invoices; S.canTimeUp = !!me.user.timeUpload; S.canModels = !!me.user.models; S.canLegal = !!me.user.legal; S.kind = me.user.kind; S.userName = me.user.name; S.userExt = me.user.ext || ''; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.tilePrefs = me.user.tilePrefs || {};
   // Light/Dark follows the login (the owner, 2026-11-12): the one saved on it wins; never picked on the login yet, this device's pick is saved to it
   if (me.user.theme) themeSet(me.user.theme);
   else { let t0 = null; try { t0 = localStorage.getItem('bobcat-theme'); } catch {} if (t0 === 'light' || t0 === 'dark') api('/dash/me/theme', { method: 'PUT', body: { theme: t0 } }).catch(() => {}); }

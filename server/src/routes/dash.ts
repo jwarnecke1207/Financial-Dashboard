@@ -12,6 +12,7 @@ import { accessSnap, accessDiff, logAccess, logAccessChange, Snap } from "../acc
 import { toV2, checkSame, v2Words, roleStart } from "../access2";
 import { mapsOn, jobPoints, geocodePermits, tilePass } from "../maps";
 import { canInvoice, invoiceUsers } from "./invoices";
+import { canTimeUpload } from "./importTime";
 import { canModels } from "./models";
 import { roleNotify, setRoleNotify } from "./attention";
 import { HttpError, centralToday, addDays } from "../shared";
@@ -178,7 +179,7 @@ dashRouter.get("/me", wrap((req) => {
   const legalCo = comps.find((x) => x.name.toLowerCase() === "legal"), legal = canLegal(c.id);
   if (legalCo) list = comps.filter((x) => x.id === legalCo.id ? legal : list.includes(x));
   return {
-    user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, entryHeld: timeHeld(c.w), invoices: canInvoice(c.id), models: canModels(c.id), architect: isArchitect(c.id), legal: canLegal(c.id),
+    user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, entryHeld: timeHeld(c.w), invoices: canInvoice(c.id), timeUpload: canTimeUpload(c.id), models: canModels(c.id), architect: isArchitect(c.id), legal: canLegal(c.id),
       attOff: !!(db.prepare("SELECT home_att_off AS v FROM users WHERE id = ?").get(c.id) as { v: number | null } | undefined)?.v,
       theme: (db.prepare("SELECT theme AS v FROM users WHERE id = ?").get(c.id) as { v: string | null } | undefined)?.v || null,
       tilePrefs: ((r) => { try { const v = JSON.parse(r?.t || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })(db.prepare("SELECT tile_prefs AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined),
