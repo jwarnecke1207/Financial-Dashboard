@@ -309,8 +309,10 @@ invoices.ts; each added once and logged)
   Architect) and the people you put on it see it, other full-access logins included. Each list has one **target profit %** at the top; each job
   shows bid price, revenue, target cost (bid price less the target), cost to date and cost used (from Job Costing), and profit %, with bars.
 - **Poly Distribution** (owner 2026-11-19, PIN like Pipeline's): Poly has its own Project Management with one list, **"Poly Distribution"**. It
-  fills itself: every bid marked **Won with a price** on the Bids page, once it's made a Poly job, goes on it; a bid that's no longer won comes off
-  (kept). Only the money view (no footage). Nobody sees it until you put them on the list (the page's **Bid lists** button, or Logins → the person
+  fills itself: every bid marked **Won** on the Bids page goes on it (a Poly job, or not made a job yet); a bid that's no longer won comes off
+  (kept). A won bid with no price or no job number shows "Needs a price" / "No job # yet" and the **To fill in** tile: anyone who can open the page
+  types them on the job's panel (Fill in, then Save); every change is kept in that job's log. Once the Bids page has a price or a job, the Bids
+  page's wins. Only the money view (no footage). Nobody sees it until you put them on the list (the page's **Bid lists** button, or Logins → the person
   → Given just to them); they also need the Project Management page and the Money tag on their role. The menu item shows in Poly only to people on
   the list (and you). Pipeline's lists don't show inside Poly, and Poly's don't show inside Pipeline.
 

@@ -49,10 +49,10 @@ const people = (book: number) => db.prepare("SELECT u.id, u.name FROM bid_book_p
 const lacks = (uid: number) => { const w = whoIs(uid); if (!w) return ["their login is off"]; const out: string[] = []; if (!can(w, "projects")) out.push("the Project Management page"); if (!seesMoney(w)) out.push("the Money tag"); return out; };
 
 /* ---- the bid jobs this login sees, with the numbers ---- */
-type Row = { id: number; book_id: number; book: string; job_key: string; job_text: string; customer: string; name: string; location: string; bid_date: string; bid_price: number; awarded: number | null; sup: string; fcc: string; source: string; target_pct: number | null };
+type Row = { id: number; book_id: number; book: string; job_key: string; job_text: string; customer: string; name: string; location: string; bid_date: string; bid_price: number; awarded: number | null; sup: string; fcc: string; source: string; target_pct: number | null; bid_id: number | null; price_typed: number | null; job_typed: string | null; typed_by: string | null; typed_at: string | null };
 function rowsFor(w: Who, ids?: number[]) {
   const page = pageCo(), books = booksOf(w.id).filter((id) => inPageCo(bookOf(id)?.co ?? null, page)); if (!books.length) return [];
-  return db.prepare(`SELECT p.id, p.book_id, b.name AS book, p.job_key, p.job_text, p.customer, p.name, p.location, p.bid_date, p.bid_price, p.awarded, p.sup, p.fcc, p.source, b.target_pct
+  return db.prepare(`SELECT p.id, p.book_id, b.name AS book, p.job_key, p.job_text, p.customer, p.name, p.location, p.bid_date, p.bid_price, p.awarded, p.sup, p.fcc, p.source, b.target_pct, p.bid_id, p.price_typed, p.job_typed, p.typed_by, p.typed_at
     FROM bid_projects p JOIN bid_books b ON b.id = p.book_id WHERE p.removed_at IS NULL AND b.removed_at IS NULL AND p.book_id IN (${books.map(() => "?").join(",")})${ids ? ` AND p.id IN (${ids.map(() => "?").join(",") || "NULL"})` : ""}
     ORDER BY b.name, p.bid_date DESC, p.id`).all(...books, ...(ids ?? [])) as unknown as Row[];
 }
@@ -63,22 +63,27 @@ function shape(rows: Row[], money: boolean) {
   for (const r of db.prepare("SELECT project_number AS n, costs, revenue, last_update AS at FROM job_costs ORDER BY CASE WHEN project_number LIKE '01-%' THEN 1 ELSE 0 END").all() as { n: string; costs: number; revenue: number; at: string | null }[]) {
     const k = jobKey(r.n); if (k) jcByKey.set(k, r);
   }
+  // a won bid from the Bids page with no price or not made a job yet: the page fills those in (/fill)
+  const bidIds = rows.map((r) => r.bid_id).filter((x): x is number => x != null);
+  const bidsBy = new Map((bidIds.length ? db.prepare(`SELECT id, amount, job_id, job_number FROM bids WHERE id IN (${bidIds.map(() => "?").join(",")})`).all(...bidIds) as { id: number; amount: number | null; job_id: number | null; job_number: string | null }[] : []).map((b) => [b.id, b]));
   const out = [];
   for (const r of rows) {
-    const job = byKey.get(r.job_key);
+    const job = byKey.get(r.job_key), bid = r.source === "bid" && r.bid_id != null ? bidsBy.get(r.bid_id) : undefined;
     if (co != null && job && job.sub != null && job.sub !== co) continue; // another company's job: shown inside that company
     const jc = jcByKey.get(r.job_key), n = job?.n ?? jc?.n ?? r.job_text;
     const proj = job ? projOf(job.id) : undefined, s = proj ? summary(proj, false) : null;
     const x: Record<string, unknown> = {
       id: r.id, bookId: r.book_id, book: r.book, jobNumber: n, jobId: job?.id ?? null, sheetJob: r.job_text, customer: r.customer, name: r.name, location: r.location, bidDate: r.bid_date,
       sup: r.sup, fcc: r.fcc, source: r.source, inCosting: !!jc,
+      fill: bid ? { price: money && !(Number(bid.amount) > 0), job: !bid.job_id && !bid.job_number } : null, jobTyped: !!r.job_typed && !!bid && !bid.job_id && !bid.job_number,
+      typedBy: r.typed_by, typedAt: r.typed_at,
       project: s ? { overall: s.overall, expected: s.expected, schedule: s.schedule } : null,
     };
     if (money) {
       const revenue = jc || P.has(n) ? (jc?.revenue ?? 0) + (P.get(n)?.amount ?? 0) : null, cost = jc ? jc.costs : null;
       const targetCost = r.target_pct != null ? Math.round(r.bid_price * (1 - r.target_pct / 100) * 100) / 100 : null;
       Object.assign(x, {
-        bidPrice: r.bid_price, awarded: r.awarded, targetPct: r.target_pct, targetCost,
+        bidPrice: r.bid_price, priceTyped: r.price_typed != null && !!bid && !(Number(bid.amount) > 0), awarded: r.awarded, targetPct: r.target_pct, targetCost,
         cost, revenue, costAsOf: jc?.at ?? null, used: targetCost && cost != null ? cost / targetCost : null, revUsed: revenue != null && r.bid_price > 0 ? revenue / r.bid_price : null,
         profit: revenue != null && cost != null ? revenue - cost : null, profitPct: revenue && cost != null ? (revenue - cost) / revenue : null,
         left: targetCost != null && cost != null ? targetCost - cost : null,
@@ -120,6 +125,45 @@ bidProjectsRouter.put("/books/:id(\\d+)/target", handle((req) => {
   const val = pct == null ? null : Math.round(pct * 10) / 10;
   db.prepare("UPDATE bid_books SET target_pct = ?, target_by = ?, target_at = datetime('now') WHERE id = ?").run(val, w.name, b.id);
   log(w, b.id, null, val == null ? `Cleared the target profit for "${b.name}"` : `Target profit for "${b.name}" set to ${val}%`, { targetPct: b.t }, { targetPct: val });
+  return { ok: true };
+}));
+
+/* ---- fill in what the Bids page doesn't have (the owner, 2026-11-19: "any project that doesnt have a bid price, it can be edited by anyone who has
+   access to this page but keep a log"): a won bid's bid price (Money) and its job number (so Job Costing's numbers match), by anyone who sees the
+   line (Project Management + on its list, or the Architect). Only while the Bids page has none; blank clears it. Logged in bid_project_log. ---- */
+bidProjectsRouter.put("/:id(\\d+)/fill", handle((req) => {
+  const w = me(req), r = rowsFor(w, [Number(req.params.id)])[0]; if (!r) throw new HttpError(404, "That bid job isn't on your bid lists");
+  const bid = r.source === "bid" && r.bid_id != null ? db.prepare("SELECT id, name, amount, job_id, job_number FROM bids WHERE id = ?").get(r.bid_id) as { id: number; name: string; amount: number | null; job_id: number | null; job_number: string | null } | undefined : undefined;
+  if (!bid) throw new HttpError(400, "Only a won bid from the Bids page is filled in here (a workbook line comes from its workbook)");
+  const b = req.body ?? {}, before: Record<string, unknown> = {}, after: Record<string, unknown> = {};
+  let price = r.price_typed, jobT = r.job_typed;
+  if ("price" in b) {
+    if (!seesMoney(w)) throw new HttpError(403, "The bid price is money: only full access and roles with the Money tag");
+    if (Number(bid.amount) > 0) throw new HttpError(400, "This bid has its price on the Bids page: change it there");
+    const v = b.price === "" || b.price == null ? null : Number(String(b.price).replace(/[$,\s]/g, ""));
+    if (v != null && (!Number.isFinite(v) || v <= 0 || v > 1e10)) throw new HttpError(400, "The bid price must be a dollar amount more than 0");
+    price = v == null ? null : Math.round(v * 100) / 100;
+    if (price !== r.price_typed) { before.bidPrice = r.price_typed; after.bidPrice = price; }
+  }
+  if ("job" in b) {
+    if (bid.job_id || bid.job_number) throw new HttpError(400, `This bid is job ${bid.job_number || ""} on the Bids page`);
+    const t = str(b.job, 40).toUpperCase();
+    if (t && !jobKey(t)) throw new HttpError(400, "That isn't a job number (like 01-D04-00664)");
+    if (t) {
+      const j = db.prepare("SELECT job_number AS n, subsidiary_id AS sub FROM jobs WHERE job_number = ? COLLATE NOCASE").get(t) as { n: string; sub: number | null } | undefined;
+      const co = bookOf(r.book_id)?.co ?? null;
+      if (j && co != null && j.sub != null && j.sub !== co) throw new HttpError(400, `Job ${j.n} belongs to another company`);
+      const k = jobKey(t)!, other = db.prepare("SELECT 1 AS x FROM bid_projects WHERE job_key = ? AND removed_at IS NULL AND id <> ?").get(k, r.id);
+      if (other) throw new HttpError(400, `Job ${t} is already a bid job on a list`);
+    }
+    jobT = t || null;
+    if (jobT !== r.job_typed) { before.job = r.job_typed; after.job = jobT; }
+  }
+  if (!Object.keys(after).length) return { ok: true };
+  db.prepare("UPDATE bid_projects SET price_typed = ?, job_typed = ?, typed_by = ?, typed_at = datetime('now') WHERE id = ?").run(price, jobT, w.name, r.id);
+  const said = [("bidPrice" in after) && (after.bidPrice == null ? "cleared the bid price" : `bid price ${Number(after.bidPrice).toLocaleString("en-US", { style: "currency", currency: "USD" })}`), ("job" in after) && (after.job == null ? "cleared the job number" : `job number ${after.job}`)].filter(Boolean).join(", ");
+  log(w, r.book_id, r.id, `Filled in on Project Management for "${bid.name}": ${said}`, before, after);
+  syncAutoBooks();
   return { ok: true };
 }));
 

@@ -793,6 +793,34 @@ const fail = (s: string) => { fails.push(s); };
       if (!back) fail("A bid won again didn't come back on Poly's Project Management");
       if (back) { const a = await ask("PUT", `/dash/bid-projects/${back.id}/list`, "owner", "Poly Distribution", { remove: true }); if (a.status !== 200) fail(`The Architect couldn't take a bid job off Poly's list (${a.status})`); }
       if ((await polyRows("owner")).projects.some((x) => x.jobNumber === "01-D04-07777")) fail("A bid job the Architect took off Poly's list came back by itself");
+      // a won bid with no price and not made a job yet is on Poly's list too; anyone who sees the line fills in its bid price and job number, logged
+      // (the owner, 2026-11-19: "theres nothing on it ... any project that doesnt have a bid price, it can be edited by anyone who has access to this
+      // page but keep a log")
+      { const jQ = INS("jobs", { job_number: "01-D04-07778", description: "Poly job typed on a bid", subsidiary_id: polyId, active: 1, status: "open" });
+        db.prepare("INSERT OR REPLACE INTO job_costs (project_number, description, revenue, costs, profit, company) VALUES ('01-D04-07778', 'Poly job typed on a bid', 10000, 30000, -20000, 'Poly Distribution')").run();
+        INS("bids", { name: "CANARY-POLYNOPRICE", status: "won" });
+        type PR = { id: number; name: string; jobNumber: string; bidPrice?: number; priceTyped?: boolean; cost?: number; targetCost?: number; fill?: { price: boolean; job: boolean } | null };
+        const find = async (key: string) => ((await polyRows(key)).projects as PR[]).find((x) => x.name === "CANARY-POLYNOPRICE");
+        const np = await find("polyPerson");
+        if (!np || !np.fill?.price || !np.fill?.job || np.jobNumber) fail(`A won bid with no price and no job isn't on Poly's list to fill in: ${JSON.stringify(np)}`);
+        { const a = await ask("GET", "/dash/bid-projects", "owner", "Alpha Co"); if (a.text.includes("CANARY-POLYNOPRICE")) fail("A won bid not made a job yet shows on another company's Project Management"); }
+        if (np) {
+          for (const key of ["bidOther", "admin2"]) await mustRefuse(`${key} (not on Poly's list) filling in a Poly bid job`, "PUT", `/dash/bid-projects/${np.id}/fill`, key, "Poly Distribution", { price: 1 });
+          await mustRefuse("A job number in another company typed on Poly's bid", "PUT", `/dash/bid-projects/${np.id}/fill`, "polyPerson", "Poly Distribution", { job: "01-BQY-00001" });
+          await mustRefuse("A bid price of nothing", "PUT", `/dash/bid-projects/${np.id}/fill`, "polyPerson", "Poly Distribution", { price: "-5" });
+          const a = await ask("PUT", `/dash/bid-projects/${np.id}/fill`, "polyPerson", "Poly Distribution", { price: "$50,000", job: "01-d04-07778" });
+          if (a.status !== 200) fail(`Someone on Poly's list couldn't fill in a won bid's price and job (${a.status}): ${a.text.slice(0, 160)}`);
+          const f = await find("polyPerson");
+          if (f?.bidPrice !== 50000 || !f.priceTyped || f.jobNumber !== "01-D04-07778" || f.cost !== 30000 || f.targetCost !== 30000 || f.fill?.price !== true) fail(`The filled-in bid job didn't take its price, job and Job Costing numbers: ${JSON.stringify(f)}`);
+          const lg = await ask("GET", `/dash/bid-projects/${f?.id ?? np.id}/log`, "polyPerson", "Poly Distribution");
+          if (!/Filled in on Project Management.*\$50,000.*01-D04-07778/.test(lg.text) || !lg.text.includes("polyPerson")) fail(`Filling in a bid job isn't in its log with who did it: ${lg.text.slice(0, 200)}`);
+          // the Bids page's price wins once it has one, and then it isn't typed here any more
+          db.prepare("UPDATE bids SET amount = 60000 WHERE name = 'CANARY-POLYNOPRICE'").run();
+          const g = await find("polyPerson");
+          if (g?.bidPrice !== 60000 || g.priceTyped || g.fill?.price) fail(`The Bids page's price didn't take over from the typed one: ${JSON.stringify(g)}`);
+          await mustRefuse("Typing a bid price the Bids page already has", "PUT", `/dash/bid-projects/${np.id}/fill`, "polyPerson", "Poly Distribution", { price: 1 });
+        }
+        void jQ; }
     }
   }
   /* ---- the security check, 2026-11-19 (Batch C: what's stored) ---- */

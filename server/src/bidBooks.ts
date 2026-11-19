@@ -84,40 +84,66 @@ export const bidCosOf = (uid: number): string[] => {
   return [...new Set((db.prepare(`SELECT s.name FROM bid_books b LEFT JOIN subsidiaries s ON s.id = b.subsidiary_id WHERE b.id IN (${ids.map(() => "?").join(",")})`).all(...ids) as { name: string | null }[]).map((r) => r.name ?? "*"))];
 };
 
-/** the lists that fill themselves (Poly's): every won bid with a price on the Bids page whose job is in the list's company goes on it; one that is
-    no longer won, priced or there comes off (kept). One the Architect took off or moved to another list by hand stays where they put it. */
-const AUTO_OFF = "Bids page (no longer a won bid with a price)";
+/** the lists that fill themselves (Poly's): every bid marked Won on the Bids page goes on it when its job is in the list's company, or when it isn't a
+    job yet (the Bids page is Poly's bid schedule: the owner, 2026-11-18, "The poly bids should not carry over to the pipeline page"). The owner,
+    2026-11-19 ("theres nothing on it ... any project that doesnt have a bid price, it can be edited by anyone who has access to this page but keep
+    a log"): a won bid with no price, or not made a job yet, is on the list too; the page fills in its bid price (price_typed) and job number
+    (job_typed), logged (bidProjects.ts /fill). The Bids page's own price and job win once it has them. A bid no longer won comes off (kept). One the
+    Architect took off or moved to another list by hand stays where they put it. A line's key is its job's letters and number, or BID-<bid id>. */
+const AUTO_OFF = "Bids page (no longer a won bid)";
+const WORD: Record<string, string> = { job_key: "job number", job_text: "job number", customer: "customer", name: "bid name", location: "location", bid_date: "bid date", bid_price: "bid price", fcc: "analyst" };
+for (const c of ["price_typed REAL", "job_typed TEXT", "typed_by TEXT", "typed_at TEXT"]) { try { db.exec(`ALTER TABLE bid_projects ADD COLUMN ${c}`); } catch { /* already there */ } }
 export function syncAutoBooks() {
   try { syncBooks(); } catch (e) { console.error("Bid lists: the Bids page sync failed", e); } // (the bids table is made by routes/bids.ts: not there yet at the very first start)
 }
 function syncBooks() {
   const books = db.prepare("SELECT id, name, subsidiary_id AS co FROM bid_books WHERE auto = 1 AND removed_at IS NULL AND subsidiary_id IS NOT NULL").all() as { id: number; name: string; co: number }[];
   if (!books.length) return;
-  const bids = db.prepare(`SELECT b.id, b.name, b.customer, b.location, b.amount, b.job_number AS n, b.bid_date AS d, b.analyst, COALESCE(j.subsidiary_id, (SELECT subsidiary_id FROM jobs WHERE job_number = b.job_number COLLATE NOCASE)) AS sub
-    FROM bids b LEFT JOIN jobs j ON j.id = b.job_id WHERE b.status = 'won' AND b.amount > 0 AND b.removed_at IS NULL ORDER BY b.id`).all() as { id: number; name: string; customer: string; location: string; amount: number; n: string | null; d: string | null; analyst: string; sub: number | null }[];
+  const POLY = coIdOf("Poly Distribution");
+  const bids = db.prepare(`SELECT b.id, b.name, b.customer, b.location, b.amount, COALESCE(NULLIF(b.job_number, ''), j.job_number) AS n, b.bid_date AS d, b.analyst,
+      COALESCE(j.subsidiary_id, (SELECT subsidiary_id FROM jobs WHERE job_number = b.job_number COLLATE NOCASE)) AS sub
+    FROM bids b LEFT JOIN jobs j ON j.id = b.job_id WHERE b.status = 'won' AND b.removed_at IS NULL ORDER BY b.id`).all() as { id: number; name: string; customer: string; location: string; amount: number | null; n: string | null; d: string | null; analyst: string; sub: number | null }[];
+  const jobCo = db.prepare("SELECT subsidiary_id AS sub FROM jobs WHERE job_number = ? COLLATE NOCASE");
   const log = db.prepare("INSERT INTO bid_project_log (book_id, bid_project_id, by_name, what, before, after) VALUES (?, ?, 'Bids page', ?, ?, ?)");
+  const put = db.prepare("UPDATE bid_projects SET job_key = ?, job_text = ?, customer = ?, name = ?, location = ?, bid_date = ?, bid_price = ?, fcc = ?, bid_id = ?, source = 'bid', removed_at = NULL, removed_by = NULL, updated_at = datetime('now') WHERE id = ?");
   db.exec("BEGIN");
   try {
     for (const bk of books) {
       const elsewhere = new Set((db.prepare("SELECT p.job_key AS k FROM bid_projects p JOIN bid_books b ON b.id = p.book_id WHERE p.removed_at IS NULL AND b.removed_at IS NULL AND p.book_id <> ?").all(bk.id) as { k: string }[]).map((r) => r.k));
-      const want = new Map<string, (typeof bids)[number]>();
-      for (const b of bids) { const k = jobKey(b.n); if (k && b.sub === bk.co && !elsewhere.has(k)) want.set(k, b); }
-      const have = new Map((db.prepare("SELECT id, job_key AS k, job_text, customer, name, location, bid_date, bid_price, fcc, bid_id, source, removed_at, removed_by FROM bid_projects WHERE book_id = ?").all(bk.id) as Record<string, any>[]).map((r) => [String(r.k), r]));
-      for (const [k, b] of want) {
-        const o = have.get(k), v = { job_text: b.n ?? "", customer: b.customer || "", name: b.name || "", location: b.location || "", bid_date: String(b.d || "").slice(0, 10), bid_price: Number(b.amount), fcc: b.analyst || "", bid_id: b.id };
+      const rows = db.prepare("SELECT id, job_key, job_text, customer, name, location, bid_date, bid_price, fcc, bid_id, source, price_typed, job_typed, removed_at, removed_by FROM bid_projects WHERE book_id = ?").all(bk.id) as Record<string, any>[];
+      const byBid = new Map(rows.filter((r) => r.bid_id != null).map((r) => [Number(r.bid_id), r])), byKey = new Map(rows.map((r) => [String(r.job_key), r]));
+      const keep = new Set<number>();
+      for (const b of bids) {
+        let o = byBid.get(b.id);
+        const typed = !b.n && o?.job_typed ? String(o.job_typed) : "", jn = b.n || typed;
+        const sub = b.n ? b.sub : typed ? ((jobCo.get(typed) as { sub: number | null } | undefined)?.sub ?? null) : null;
+        if (!(sub == null ? bk.co === POLY : sub === bk.co)) continue; // another company's job
+        const k = jobKey(jn) ?? `BID-${b.id}`;
+        if (elsewhere.has(k)) continue; // on another list by hand
+        const holder = byKey.get(k);
+        if (o && holder && holder.id !== o.id) { // made a job that already has its own line here: that line carries on, this one is taken off (kept)
+          db.prepare("UPDATE bid_projects SET removed_at = datetime('now'), removed_by = ? WHERE id = ? AND removed_at IS NULL").run(`Bids page (now ${jn}, on its own line)`, o.id);
+          if (holder.price_typed == null && o.price_typed != null) db.prepare("UPDATE bid_projects SET price_typed = ?, typed_by = ?, typed_at = ? WHERE id = ?").run(o.price_typed, o.typed_by ?? null, o.typed_at ?? null, holder.id);
+          holder.price_typed ??= o.price_typed; o = holder;
+        }
+        o ??= holder;
+        const price = Number(b.amount) > 0 ? Number(b.amount) : Number(o?.price_typed ?? 0);
+        const v = { job_key: k, job_text: jn, customer: b.customer || "", name: b.name || "", location: b.location || "", bid_date: String(b.d || "").slice(0, 10), bid_price: price, fcc: b.analyst || "", bid_id: b.id };
         if (!o) {
           const id = Number(db.prepare("INSERT INTO bid_projects (job_text, customer, name, location, bid_date, bid_price, fcc, bid_id, source, book_id, job_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'bid', ?, ?)").run(v.job_text, v.customer, v.name, v.location, v.bid_date, v.bid_price, v.fcc, v.bid_id, bk.id, k).lastInsertRowid);
-          log.run(bk.id, id, `The won bid "${b.name}" (${b.n}) came on the list from the Bids page`, null, JSON.stringify(v)); continue;
+          keep.add(id); log.run(bk.id, id, `The won bid "${b.name}"${jn ? ` (${jn})` : ""} came on the list from the Bids page`, null, JSON.stringify(v)); continue;
         }
-        if (o.removed_at && o.removed_by !== AUTO_OFF) continue; // taken off by hand: stays off
-        const diff = (Object.keys(v) as (keyof typeof v)[]).filter((c) => String(o[c] ?? "") !== String(v[c] ?? ""));
+        keep.add(Number(o.id));
+        if (o.removed_at && !String(o.removed_by ?? "").startsWith("Bids page")) continue; // taken off by hand: stays off
+        const diff = (Object.keys(v) as (keyof typeof v)[]).filter((c) => String(o![c] ?? "") !== String(v[c] ?? ""));
         if (!o.removed_at && !diff.length && o.source === "bid") continue;
-        db.prepare("UPDATE bid_projects SET job_text = ?, customer = ?, name = ?, location = ?, bid_date = ?, bid_price = ?, fcc = ?, bid_id = ?, source = 'bid', removed_at = NULL, removed_by = NULL, updated_at = datetime('now') WHERE id = ?").run(v.job_text, v.customer, v.name, v.location, v.bid_date, v.bid_price, v.fcc, v.bid_id, o.id);
-        log.run(bk.id, o.id, o.removed_at ? `Back on the list: "${b.name}" is a won bid with a price again (Bids page)` : `Changed on the Bids page: ${diff.join(", ")}`, JSON.stringify(Object.fromEntries(diff.map((c) => [c, o[c]]))), JSON.stringify(Object.fromEntries(diff.map((c) => [c, v[c]]))));
+        put.run(v.job_key, v.job_text, v.customer, v.name, v.location, v.bid_date, v.bid_price, v.fcc, v.bid_id, o.id);
+        log.run(bk.id, o.id, o.removed_at ? `Back on the list: "${b.name}" is a won bid again (Bids page)` : `Changed: ${[...new Set(diff.map((c) => WORD[c]).filter(Boolean))].join(", ")}`, JSON.stringify(Object.fromEntries(diff.map((c) => [c, o![c]]))), JSON.stringify(Object.fromEntries(diff.map((c) => [c, v[c]]))));
+        byKey.set(k, o);
       }
-      for (const [k, o] of have) if (!o.removed_at && o.source === "bid" && !want.has(k) && !elsewhere.has(k)) {
+      for (const o of rows) if (!o.removed_at && o.source === "bid" && !keep.has(Number(o.id)) && !elsewhere.has(String(o.job_key))) {
         db.prepare("UPDATE bid_projects SET removed_at = datetime('now'), removed_by = ? WHERE id = ?").run(AUTO_OFF, o.id);
-        log.run(bk.id, o.id, `Came off the list: ${o.job_text || k} is no longer a won bid with a price on the Bids page (kept)`, null, null);
+        log.run(bk.id, o.id, `Came off the list: ${o.job_text || o.name} is no longer a won bid on the Bids page (kept)`, null, null);
       }
     }
     db.exec("COMMIT");

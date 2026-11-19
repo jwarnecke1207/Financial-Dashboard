@@ -236,8 +236,12 @@ the technical background for working on the code.
   costing"; answers: one Poly list the owner picks people for, filled by itself; money view only, no footage): lists have a company
   (`bid_books.subsidiary_id`; the ones before = Pipeline, meta `bid_books_company_2026`; inside a company only its lists show, a list made there is
   its own; null = every company). Poly's list "Poly Distribution" (`bid_books.auto`, made once: meta `poly_bid_book`) fills itself: `syncAutoBooks`
-  (bidBooks.ts, run when /dash/bid-projects opens) puts every won bid with a price whose job is a Poly job on it, takes off (kept) one no longer won/
-  priced, keeps one the Architect took off or moved by hand; no workbook into it. `jobKey` also reads Poly's area codes (01-D04-00664 = D04-664).
+  (bidBooks.ts, run when /dash/bid-projects opens) puts every bid marked Won whose job is a Poly job, or that isn't a job yet (the Bids page is Poly's
+  schedule; its workbook-loaded wins never became jobs), on it; takes off (kept) one no longer won, keeps one the Architect took off or moved by hand; no
+  workbook into it. A line's key = the job's letters-number, else `BID-<bid id>`. Filling in (owner 2026-11-19: "any project that doesnt have a bid
+  price, it can be edited by anyone who has access to this page but keep a log"): `PUT /dash/bid-projects/:id/fill` {price (Money), job} by anyone
+  who sees the line, only while the Bids page has none (`bid_projects.price_typed`/`job_typed`, typed_by/at; the Bids page's own wins once it has
+  one), logged in bid_project_log; page: the panel's Fill in box (Save/Cancel) + a "To fill in" tile. `jobKey` also reads Poly's area codes (01-D04-00664 = D04-664).
   Page: MODULES `cos: ['Pipeline', POLY_CO]`; in Poly no footage (no Work done column, Behind tile, + New project, job page Project card) and the
   menu shows it only to the Architect and people on a Poly list (`pmOff` in `polyOff`, /dash/me `bidCos` = `bidCosOf`), so Poly's supers and
   foremen (who have the page for Pipeline) don't get an empty page. Access test marker CANARY-POLYBID (654,321.98, job 01-D04-07777).
