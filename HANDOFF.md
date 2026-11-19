@@ -317,7 +317,8 @@ invoices.ts; each added once and logged)
     numbers and a box to type its bid price.
   - A won bid with no job #: its panel suggests the BID jobs its name and address look like (tap one, Save). If nothing is close, **Request a
     job number** opens Job Requests with the address and town filled in.
-  - **Mark complete** on a job's panel (with the day it finished): it moves to the list's Completed section; take the mark off the same way.
+  - **Mark complete** on a job's panel (with the day it finished). Each list shows two compact boxes on the same page, **Open** and
+    **Completed** (owner 2026-11-19), each scrolling on its own; the Completed tile jumps to its box. Take the mark off the same way.
   - **Giving access:** Logins → the person → Given just to them → tick **Poly Distribution** under Bid lists. That's all they need (no Project
     Management page or Money tag): they see that list and its dollars only. Only the money view (no footage). Nobody sees it until you put them on the list (the page's **Bid lists** button, or Logins → the person
   → Given just to them); they also need the Project Management page and the Money tag on their role. The menu item shows in Poly only to people on

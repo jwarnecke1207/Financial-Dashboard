@@ -248,7 +248,8 @@ the technical background for working on the code.
   suggestions ... If there is no match even close, give it the option to request job number": bidProjects.ts `suggester` (share of the bid's
   name+location words found in a BID job's description, 34%+, top 3); page buttons put one in the Job number box; none -> Request a job number
   opens Job Requests pre-filled (`jr.prefill`). "a way to notate when the job is complete": `PUT /:id/done` (`bid_projects.done_at/done_by`,
-  logged); the list's Completed section + tile. "an easy way to give access ... an extra thing on the login": a bid list ticked on Logins > Given
+  logged); each list = two compact boxes that scroll on their own, Open then Completed (`.pj-box`, owner 2026-11-19: "two compact,
+  scrollable sections ... still being easily accesible"); the Completed tile jumps to its box. "an easy way to give access ... an extra thing on the login": a bid list ticked on Logins > Given
   just to them is the whole access: the page (menu `bidListHere`, bidProjects `me`, pins.ts projects PIN) and that list's dollars (`listMoney`),
   no Project Management page or Money tag needed; footage projects still need the page. `jobKey` also reads Poly's area codes (01-D04-00664 = D04-664).
   Page: MODULES `cos: ['Pipeline', POLY_CO]`; in Poly no footage (no Work done column, Behind tile, + New project, job page Project card) and the
