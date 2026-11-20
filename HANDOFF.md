@@ -64,6 +64,8 @@ All from this folder in PowerShell, on a PC with the SSH key.
 | Look at the live database (read-only) | `ssh -i ~/.ssh/bobcat_azure bobcat@bobcat-dashboard.southcentralus.cloudapp.azure.com "sudo sqlite3 -readonly /srv/bobcat/data/timeentry.db 'SELECT ...'"` — never `SELECT *` on `users` (password hashes). |
 | Server logs | `ssh ... "sudo docker logs --tail 200 bobcat-app-1"` |
 | Test on a PC | `cd server`, `npm install`, set `DATA_DIR` to a test folder (never the live data), `npx tsx src/index.ts` → http://localhost:4000 (or `PORT`). Restart it after editing `index.html` (the page is cached at start). |
+| Change everyone's password at once | Logins → Sign-in security → **Everyone picks a new password** (type NEW PASSWORDS): everyone is signed out and must pick a new password at their next sign-in; you never see them. **Take it back** clears whoever hasn't yet |
+| Change my own password | **Password** next to Sign out (bottom of the menu) |
 | Lock someone out / reset two-step | Logins page → the person → Turn off login / Reset two-step sign-in / Unlock |
 
 **Backups that exist:** Azure Backup of the whole server every night at about 8:30 PM Central (vault

@@ -621,6 +621,7 @@ async function api(path, { method = 'GET', body } = {}) {
   const r = await fetch(path, { method, headers: { 'Content-Type': 'application/json', 'X-Bobcat-MFA': '1', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) }, body: body ? JSON.stringify(body) : undefined });
   if (r.status === 401 && S.token) { signOut(); throw new Error('Please sign in again'); }
   const j = r.status === 204 ? {} : await r.json().catch(() => ({}));
+  if (r.status === 428 && j.pwChange && S.token) { pwScreen(true); throw new Error(j.error || 'Pick a new password first.'); } // (asked to pick a new password: Logins)
   if (!r.ok) { const er = new Error(j.error || r.statusText); er.status = r.status; er.pin = j.pin || ''; throw er; } // (pin: a page that needs the PIN: pinAsk)
   return j;
 }
@@ -8651,7 +8652,8 @@ MODULES.push({
     el.innerHTML = `<div class="card" style="margin-bottom:14px"><h2>Sign-in security</h2>
       <div class="small" style="margin:6px 0 10px">Everyone signs in with their password and a code from an authenticator app (set up at their first sign-in). Five wrong passwords or codes in a row lock a login for 15 minutes.</div>
       <div class="kpis" style="margin-bottom:10px">${tapTile('lsec', 'mfa', 'Two-step set up', `${d.mfa.toLocaleString()}`, `of ${d.active.toLocaleString()} logins that are on`)}${tapTile('lsec', 'locked', 'Locked right now', `${d.locked ? `<b style="color:var(--bad)">${d.locked}</b>` : 0}`, 'wrong password or code 5 times')}${tapTile('lsec', 'failed', 'Failed tries', `${d.failedToday ? `<b style="color:var(--warn)">${d.failedToday}</b>` : 0}`, 'in the last 24 hours')}</div>
-      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="l-log">Sign-in log</button><button class="btn sm" id="l-alog">Access change log</button></div></div>`;
+      <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" id="l-log">Sign-in log</button><button class="btn sm" id="l-alog">Access change log</button>${S.architect && !S.previewing ? '<button class="btn sm" id="l-newpw">Everyone picks a new password</button>' : ''}</div></div>`;
+    if ($('#l-newpw')) $('#l-newpw').onclick = () => this.newPasswords();
     $('#l-log').onclick = () => this.signInLog();
     $('#l-alog').onclick = () => this.accessLog();
     el.querySelector('.kpis').onclick = e => {
@@ -8659,6 +8661,20 @@ MODULES.push({
       if (b.dataset.lsec === 'failed') return this.signInLog(true);
       this.f.q = ''; this.f.status = 'on'; this.f.mfa = b.dataset.lsec === 'mfa' ? 'on' : 'locked'; if ($('#l-mfa')) $('#l-mfa').value = this.f.mfa; if ($('#l-st')) $('#l-st').value = 'on'; if ($('#l-q')) $('#l-q').value = ''; this.draw(); scrollToEl('#l-list');
     };
+  },
+  /* everyone picks a new password (the owner, 2026-11-20): signs everyone out now; each person picks a new one at their next sign-in */
+  async newPasswords() {
+    let d; try { d = await api('/dash/logins/new-passwords'); } catch (e) { return toast(e.message); }
+    const x = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Everyone picks a new password</h3><div class="small mute">${d.people.toLocaleString()} logins sign in with a password (on, not Microsoft-only), not counting you.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+      <div class="small" style="margin-top:12px;line-height:1.6"><b>What happens:</b><ol style="padding-left:18px;margin:4px 0 10px"><li>All ${d.people.toLocaleString()} are signed out right away, on every phone and computer.</li><li>At their next sign-in (old password + their code, or Microsoft) they must pick a new password before anything else opens.</li><li>You never see their passwords. It's on each person's History. Your own login isn't touched (use Password, next to Sign out).</li></ol></div>
+      ${d.waiting.length ? `<div class="notice small" style="margin-bottom:10px"><b>${d.waiting.length.toLocaleString()} still haven't picked one</b> from the last time${d.lastAsked ? ` (${utcWhen(d.lastAsked)})` : ''}: ${esc(d.waiting.slice(0, 25).join(', '))}${d.waiting.length > 25 ? '…' : ''}<div style="margin-top:6px"><button class="btn sm" id="np-cancel">Take it back (they keep their old password)</button></div></div>` : ''}
+      <form id="np-f"><label class="f">Type NEW PASSWORDS to confirm<input id="np-c" autocomplete="off" placeholder="NEW PASSWORDS"></label>
+      <div style="display:flex;gap:8px;margin-top:10px"><button class="btn danger" type="submit">Sign everyone out and ask for new passwords</button><button class="btn" type="button" data-close>Cancel</button></div></form>`);
+    $('#np-f', x).onsubmit = async e => { e.preventDefault(); const b = e.submitter; if (b) b.disabled = true;
+      try { const r = await api('/dash/logins/new-passwords', { method: 'POST', body: { confirm: $('#np-c', x).value.trim().toUpperCase() } }); toast(`${r.asked.toLocaleString()} logins signed out; each picks a new password at their next sign-in`); closeDrawer(true); this.drawSecurity(); }
+      catch (er) { toast(er.message); if (b) b.disabled = false; } };
+    if ($('#np-cancel', x)) $('#np-cancel', x).onclick = async e => { const b = e.currentTarget; if (b.dataset.armed !== '1') { b.dataset.armed = '1'; b.textContent = 'Click again: take it back'; b.classList.add('danger'); return; }
+      try { const r = await api('/dash/logins/new-passwords/cancel', { method: 'POST', body: {} }); toast(`${r.cleared} no longer asked`); closeDrawer(true); } catch (er) { toast(er.message); } };
   },
   /* the access change log: who changed whose access, when, and what (everyone, or one person's history) */
   async accessLog(person) {
@@ -16228,13 +16244,45 @@ function buildRail() {
   const canSwitch = COMPANIES.length > 0 && (!S.previewing || (!!S.previewing.uid && COMPANIES.length > 1)); // everyone can go back to Choose a company (their companies, New JSA...); a preview of a person too
   $('#rail').innerHTML = `<div class="brand"><button type="button" class="home-logo" data-home title="Home" aria-label="Go to your Home page"><img src="logo.png" alt="Bobcat Contracting L.L.C."></button><small>${esc(sub)}</small></div><div class="gsearch"><input id="gs" type="search" placeholder="Search everything" aria-label="Search everything (Ctrl+K)" title="Ctrl+K or / to search from anywhere" autocomplete="off"></div>${canSwitch ? '<button data-switch class="switch">← Switch company</button>' : ''}${S.company === FLEET_CO ? flYardSel() : jsaBtn() ? '<button data-jsanew class="switch" title="Fill in and submit a Job Safety Analysis">+ New JSA</button>' : ''}` +
     railMenu() +
-    `<div class="foot">${archBox()}${nameBox()}</div><div class="foot" id="foot" style="margin-top:0">${esc(S.userName)} <a href="#" class="btn sm" data-signout style="color:inherit">Sign out</a></div>`;
-  $('#rail').onclick = e => { if (e.target.closest('[data-signout]')) { e.preventDefault(); return signOut(); } if (e.target.closest('[data-switch]')) return showLanding(); if (e.target.closest('[data-home]')) return goHome(); const g = e.target.closest('button[data-grp]'); if (g) return railGroup(g.dataset.grp, g.getAttribute('aria-expanded') !== 'true'); const b = e.target.closest('button[data-id]'); if (b) go(b.dataset.id); };
+    `<div class="foot">${archBox()}${nameBox()}</div><div class="foot" id="foot" style="margin-top:0">${esc(S.userName)} <a href="#" class="btn sm" data-signout style="color:inherit">Sign out</a> ${S.previewing ? '' : '<a href="#" class="btn sm" data-mypw style="color:inherit" title="Change my password">Password</a>'}</div>`;
+  $('#rail').onclick = e => { if (e.target.closest('[data-signout]')) { e.preventDefault(); return signOut(); } if (e.target.closest('[data-mypw]')) { e.preventDefault(); return pwScreen(false); } if (e.target.closest('[data-switch]')) return showLanding(); if (e.target.closest('[data-home]')) return goHome(); const g = e.target.closest('button[data-grp]'); if (g) return railGroup(g.dataset.grp, g.getAttribute('aria-expanded') !== 'true'); const b = e.target.closest('button[data-id]'); if (b) go(b.dataset.id); };
   $('#rail').querySelectorAll('button[data-id]').forEach(b => b.setAttribute('aria-current', S.view && b.dataset.id === (S.view.parent || S.view.id) ? 'page' : 'false'));
   gsWire();
 }
 
 /* ---- sign in ---- */
+/* a new password (the owner, 2026-11-20: everyone at once, from Logins): forced = asked by the Architect, a full page they can't leave (only Sign out);
+   otherwise Change my password in a side panel (current one first). The server (dash.ts /me/password) checks it and ends their other sign-ins. */
+function pwScreen(forced) {
+  if (forced && $('#pwf')) return;
+  const form = `<form id="pwf" autocomplete="on">${forced ? '' : '<label class="f" style="margin-bottom:12px">Current password<input id="pw-cur" type="password" autocomplete="current-password" required></label>'}
+    <label class="f" style="margin-bottom:12px">New password<input id="pw-new" type="password" autocomplete="new-password" minlength="8" required${forced ? ' autofocus' : ''}></label>
+    <label class="f" style="margin-bottom:6px">New password again<input id="pw-again" type="password" autocomplete="new-password" minlength="8" required></label>
+    <div class="small mute" style="margin-bottom:14px">At least 8 characters, not your username, not your old one. A few words together is easy to remember and hard to guess.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn pri" type="submit" id="pw-go">Save my new password</button>${forced ? '<button class="btn" type="button" id="pw-out">Sign out</button>' : '<button class="btn" type="button" data-close>Cancel</button>'}<span class="small" id="pw-err" style="color:var(--bad)"></span></div></form>`;
+  let d;
+  if (forced) {
+    askFabSync(true); sdFabSync(true); tbSync(true); $('#rail').hidden = true; $('.app').classList.add('landing'); closeDrawer(true);
+    $('#main').onclick = null;
+    $('#main').innerHTML = `<div class="landing-wrap" style="max-width:420px"><img class="logo-big" src="logo.png" alt="Bobcat Contracting L.L.C."><h1>Pick a new password</h1>
+      <p class="small" style="margin:8px 0 14px">Everyone is being asked to pick a new password. Choose one now to go on; after this, sign in with the new one on your other phones and computers.</p>${form}</div>`;
+    d = $('#main');
+    $('#pw-out').onclick = () => signOut();
+  } else {
+    d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Change my password</h3><div class="small mute">${esc(S.userName || '')}. Your other phones and computers sign in again with the new one.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div><div style="margin-top:12px">${form}</div>`);
+  }
+  $('#pwf', d).onsubmit = async e => {
+    e.preventDefault(); const err = $('#pw-err', d); err.textContent = '';
+    const next = $('#pw-new', d).value; if (next !== $('#pw-again', d).value) { err.textContent = "The two new passwords don't match"; return; }
+    $('#pw-go', d).disabled = true;
+    try {
+      const r = await api('/dash/me/password', { method: 'POST', body: { next, current: forced ? undefined : $('#pw-cur', d).value } });
+      S.token = r.token; try { localStorage.setItem('bobcat-token', r.token); } catch {}
+      toast('New password saved');
+      if (forced) await start(); else closeDrawer(true);
+    } catch (er) { err.textContent = er.message; $('#pw-go', d).disabled = false; }
+  };
+}
 function signOut() {
   askFabSync(true); sdFabSync(true); tbSync(true); // (the Ask and top-right buttons go with the sign-in)
   S.token = ''; pinDrop(); try { localStorage.removeItem('bobcat-token'); sessionStorage.removeItem('bobcat-tab'); } catch {}
@@ -16352,6 +16400,7 @@ const rushBanner = () => (S.newReq ? `<div class="notice" style="display:flex;ju
 document.addEventListener('click', e => { if (e.target.closest('[data-gorush]')) { pq.view = 'open'; go('permits'); } });
 async function start() {
   const me = await api('/dash/me');
+  if (me.user?.pwChange) return pwScreen(true); // (asked to pick a new password: nothing else until they do)
   S.uid = me.user.id; S.entryHeld = !!me.user.entryHeld; S.canInvoice = !!me.user.invoices; S.canTimeUp = !!me.user.timeUpload; S.canModels = !!me.user.models; S.canLegal = !!me.user.legal; S.bidCos = me.user.bidCos || []; S.kind = me.user.kind; S.userName = me.user.name; S.userExt = me.user.ext || ''; S.home = me.user.home || ''; S.homeTiles = me.user.tiles || null; S.attOff = !!me.user.attOff; S.tilePrefs = me.user.tilePrefs || {};
   // Light/Dark follows the login (the owner, 2026-11-12): the one saved on it wins; never picked on the login yet, this device's pick is saved to it
   if (me.user.theme) themeSet(me.user.theme);

@@ -3,7 +3,7 @@ import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { db, dataDir, customerChain, liveRev, histRev } from "../db";
-import { hashPassword, verifyPassword, endSignIns } from "../auth";
+import { hashPassword, verifyPassword, endSignIns, signToken } from "../auth";
 import { lockedFor, logAttempt } from "../mfa";
 import { uniqueUsername } from "../usernames";
 import { splitIntoBillingSegments } from "../hours";
@@ -180,7 +180,7 @@ dashRouter.get("/me", wrap((req) => {
   const legalCo = comps.find((x) => x.name.toLowerCase() === "legal"), legal = canLegal(c.id);
   if (legalCo) list = comps.filter((x) => x.id === legalCo.id ? legal : list.includes(x));
   return {
-    user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, entryHeld: timeHeld(c.w), invoices: canInvoice(c.id), timeUpload: canTimeUpload(c.id), models: canModels(c.id), architect: isArchitect(c.id), legal: canLegal(c.id), bidCos: bidCosOf(c.id),
+    user: { id: c.id, name: c.name, ext: c.w.ext, kind: c.kind, pwChange: !!(db.prepare("SELECT pw_change AS v FROM users WHERE id = ?").get(c.id) as { v: number } | undefined)?.v, entryHeld: timeHeld(c.w), invoices: canInvoice(c.id), timeUpload: canTimeUpload(c.id), models: canModels(c.id), architect: isArchitect(c.id), legal: canLegal(c.id), bidCos: bidCosOf(c.id),
       attOff: !!(db.prepare("SELECT home_att_off AS v FROM users WHERE id = ?").get(c.id) as { v: number | null } | undefined)?.v,
       theme: (db.prepare("SELECT theme AS v FROM users WHERE id = ?").get(c.id) as { v: string | null } | undefined)?.v || null,
       tilePrefs: ((r) => { try { const v = JSON.parse(r?.t || "{}"); return v && typeof v === "object" && !Array.isArray(v) ? v : {}; } catch { return {}; } })(db.prepare("SELECT tile_prefs AS t FROM users WHERE id = ?").get(c.id) as { t: string | null } | undefined),
@@ -1755,6 +1755,57 @@ dashRouter.post("/logins/:id/password", wrap((req) => {
   endSignIns(uid); // anyone already signed in as them is signed out (the check-up, 2026-11-17)
   logAccess(c, uid, "Password reset", supplied ? "set to one typed by the admin" : "a new one made up");
   return { username: u.username, password };
+}));
+
+/* ---- Everyone picks a new password (the owner, 2026-11-20: "if i need to change everyone's password at once, what would be the best way to do it?";
+   chose the button that signs everyone out and has each person pick a new one at their next sign-in). The Architect presses it on Logins: every
+   login that signs in with a password (on, not dismissed or merged, not Microsoft-only; not the Architect pressing it) is signed out at once and
+   flagged (users.pw_change). Their next sign-in (password + code, or Microsoft) shows only the new-password screen until they pick one (auth.ts
+   requireAuth answers 428). Nobody sees anyone's password. Logged on each person's History. "Take it back" clears the flags still waiting. ---- */
+const pwPeople = (me: number) => db.prepare(`SELECT id, name, pw_change AS waiting FROM users WHERE active = 1 AND COALESCE(login_off, 0) = 0 AND merged_into IS NULL
+  AND COALESCE(username, '') <> '' AND password_hash IS NOT NULL AND password_hash <> '' AND COALESCE(ms_only, 0) = 0 AND id <> ? ORDER BY name`).all(me) as { id: number; name: string; waiting: number }[];
+dashRouter.get("/logins/new-passwords", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  const p = pwPeople(c.id), done = db.prepare("SELECT COUNT(*) AS n FROM users WHERE pw_changed_at IS NOT NULL AND pw_change_at IS NOT NULL AND pw_changed_at >= pw_change_at").get() as { n: number };
+  const at = (db.prepare("SELECT MAX(pw_change_at) AS at FROM users").get() as { at: string | null }).at;
+  return { people: p.length, waiting: p.filter((x) => x.waiting).map((x) => x.name), picked: done.n, lastAsked: at };
+}));
+dashRouter.post("/logins/new-passwords", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  if (req.body?.confirm !== "NEW PASSWORDS") throw new HttpError(400, 'Type NEW PASSWORDS to confirm');
+  const p = pwPeople(c.id);
+  db.exec("BEGIN");
+  try {
+    const set = db.prepare("UPDATE users SET pw_change = 1, pw_change_at = datetime('now') WHERE id = ?");
+    for (const x of p) { set.run(x.id); endSignIns(x.id); logAccess(c, x.id, "Asked to pick a new password", "everyone at once (Logins); signed out"); }
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { asked: p.length };
+}));
+dashRouter.post("/logins/new-passwords/cancel", wrap((req) => {
+  const c = ctxOf(req); needArchitect(c);
+  const w = db.prepare("SELECT id FROM users WHERE pw_change = 1").all() as { id: number }[];
+  for (const x of w) { db.prepare("UPDATE users SET pw_change = 0 WHERE id = ?").run(x.id); logAccess(c, x.id, "No longer asked to pick a new password", "taken back on Logins (they keep their old one)"); }
+  return { cleared: w.length };
+}));
+/** pick a new password: their own, on the new-password screen (asked by the Architect; no current password needed, they just signed in with it or
+    with Microsoft) or any time from the menu (Change my password: the current one first). Every other sign-in of theirs ends; this one gets a new token. */
+dashRouter.post("/me/password", wrap((req) => {
+  const c = ctxOf(req);
+  if (req.headers["x-bobcat-preview"]) throw new HttpError(403, "Not while previewing someone");
+  const u = db.prepare("SELECT id, name, username, role, subsidiary_id, password_hash AS h, pw_change AS asked, COALESCE(ms_only, 0) AS ms FROM users WHERE id = ?").get(c.id) as { id: number; name: string; username: string; role: string; subsidiary_id: number | null; h: string | null; asked: number; ms: number } | undefined;
+  if (!u) throw new HttpError(404, "Login not found");
+  if (u.ms && !u.asked) throw new HttpError(400, "This login signs in with Microsoft: change the password on your Microsoft account");
+  const next = typeof req.body?.next === "string" ? req.body.next : "", cur = typeof req.body?.current === "string" ? req.body.current : "";
+  if (!u.asked && !(u.h && verifyPassword(cur, u.h))) throw new HttpError(403, "Your current password isn't right");
+  if (next.length < 8) throw new HttpError(400, "Your new password needs at least 8 characters");
+  if (next.length > 200) throw new HttpError(400, "That password is too long");
+  if (next.trim().toLowerCase() === String(u.username || "").trim().toLowerCase()) throw new HttpError(400, "Your password can't be your username");
+  if (u.h && verifyPassword(next, u.h)) throw new HttpError(400, "Pick a password different from your old one");
+  db.prepare("UPDATE users SET password_hash = ?, pw_change = 0, pw_changed_at = datetime('now') WHERE id = ?").run(hashPassword(next), u.id);
+  endSignIns(u.id); // (their other phones and computers sign in again with the new one)
+  logAccess(c, u.id, "Password changed", u.asked ? "picked a new one after being asked (everyone at once)" : "changed it themselves");
+  return { token: signToken({ id: u.id, name: u.name, username: u.username, role: u.role, subsidiary_id: u.subsidiary_id } as never, "mfa") };
 }));
 
 /** Check a password against a login without signing in (so an admin can tell whether the password they set works). */

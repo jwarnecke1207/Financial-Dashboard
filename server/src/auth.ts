@@ -73,9 +73,11 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
     req.user = decoded;
     // a login turned off on Logins, or dismissed / merged away, is signed out at once (its next request), not when its sign-in runs out;
     // so is a sign-in made before the login's password or two-step sign-in was reset (the check-up, 2026-11-17: endSignIns)
-    const st = require("./db").db.prepare("SELECT login_off AS off, active, merged_into AS merged, tokens_after AS after FROM users WHERE id = ?").get(decoded.id) as { off: number; active: number; merged: number | null; after: number | null } | undefined;
+    const st = require("./db").db.prepare("SELECT login_off AS off, active, merged_into AS merged, tokens_after AS after, pw_change AS pw FROM users WHERE id = ?").get(decoded.id) as { off: number; active: number; merged: number | null; after: number | null; pw: number } | undefined;
     if (!st || st.off || !st.active || st.merged) return res.status(401).json({ error: "This login is turned off. Ask an admin to turn it back on." });
     if (st.after && (Number((decoded as { iat?: number }).iat) || 0) < st.after) return res.status(401).json({ error: "Your sign-in ended because your password or two-step sign-in was reset. Please sign in again." });
+    // asked to pick a new password (Logins, the Architect: everyone at once): nothing else answers until they do (the page shows the new-password screen)
+    if (st.pw) { const path = String(req.originalUrl || "").split("?")[0]; if (!(path === "/dash/me" && req.method === "GET") && path !== "/dash/me/password") return res.status(428).json({ error: "Pick a new password first.", pwChange: true }); }
     // Preview: a full-access login looking at the dashboard as someone else (X-Bobcat-Preview: their user id). Everything answers as that
     // person, look only: nothing can be changed while previewing.
     const pv = Number(req.headers["x-bobcat-preview"] || 0);

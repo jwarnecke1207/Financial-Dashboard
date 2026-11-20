@@ -729,7 +729,12 @@ addColumn("users", "login_off_by", "TEXT");
 addColumn("users", "login_off_at", "TEXT");
 addColumn("users", "ms_only", "INTEGER NOT NULL DEFAULT 0");
 addColumn("users", "architect", "INTEGER NOT NULL DEFAULT 0"); // the Architect: the only login that opens Logins (access.ts isArchitect); set by code only
-addColumn("users", "tokens_after", "INTEGER"); // sign-ins made before this (unix seconds) no longer work: set on a password or two-step reset (auth.ts endSignIns)
+addColumn("users", "tokens_after", "INTEGER");
+// everyone picks a new password (the owner, 2026-11-20: "if i need to change everyone's password at once"): set by the Architect's button on Logins
+// (dash.ts /logins/new-passwords); while it's on, the login answers only /dash/me and /dash/me/password (auth.ts requireAuth) until they pick one
+addColumn("users", "pw_change", "INTEGER NOT NULL DEFAULT 0");
+addColumn("users", "pw_change_at", "TEXT");
+addColumn("users", "pw_changed_at", "TEXT"); // sign-ins made before this (unix seconds) no longer work: set on a password or two-step reset (auth.ts endSignIns)
 // Positions (access.ts, the Logins page): page boxes shared by everyone in the position; user_positions are the ones a login is in
 // (one or more). users.access_pos held a single one before 2026-11-04 and is no longer used.
 db.exec(`CREATE TABLE IF NOT EXISTS access_positions (

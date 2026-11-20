@@ -928,6 +928,27 @@ const fail = (s: string) => { fails.push(s); };
     { const r = JSON.parse((await load("owner", true)).text); if (r.load !== 0 || r.skip.already !== 2) fail(`Loading the weekly update sheet again would add rows twice: ${JSON.stringify(r).slice(0, 200)}`); }
     { const j = (await pfJobs("owner")).find((x) => x.jobId === ids.pfA1); if (j?.feet !== Math.round((395.13 + 100 + 50 + 210 + 0) * 100) / 100) fail(`Feet laid doesn't add up every week's footage (the 1 ft placeholder as 0): ${JSON.stringify(j)}`); }
   }
+  /* ---- everyone picks a new password (dash.ts /logins/new-passwords, auth.ts requireAuth; the owner, 2026-11-20): only the Architect presses it; everyone
+     else is signed out at once and answers nothing but /dash/me until they pick a new one; the Architect isn't touched; taking it back clears it ---- */
+  { const { db } = await import("../src/db");
+    await mustRefuse("Full access (not the Architect) asking everyone for new passwords", "POST", "/dash/logins/new-passwords", "admin2", "", { confirm: "NEW PASSWORDS" });
+    await mustRefuse("Asking everyone for new passwords without typing the confirm words", "POST", "/dash/logins/new-passwords", "owner", "", {});
+    const old = jwt.sign({ id: ids.emp, name: "emp", username: "emp", role: "employee", amr: "mfa", iat: Math.floor(Date.now() / 1000) - 120 }, "dev-only-secret-change-me");
+    { const a = await ask("POST", "/dash/logins/new-passwords", "owner", "", { confirm: "NEW PASSWORDS" }); if (a.status !== 200 || !(JSON.parse(a.text).asked > 3)) fail(`The Architect couldn't ask everyone for new passwords (${a.status}): ${a.text.slice(0, 120)}`); }
+    { const r = await fetch(`${BASE}/dash/me`, { headers: { Authorization: "Bearer " + old } }); if (r.status !== 401) fail(`A sign-in from before "everyone picks a new password" still works (${r.status})`); }
+    { const a = await ask("GET", "/dash/data", "emp", ""); if (a.status !== 428) fail(`Someone asked to pick a new password could still open the dashboard (${a.status})`); }
+    { const a = await ask("GET", "/dash/me", "emp", ""); if (a.status !== 200 || !/"pwChange":true/.test(a.text)) fail(`Someone asked to pick a new password isn't told so by /dash/me (${a.status})`); }
+    { const a = await ask("GET", "/dash/data", "owner", ""); if (a.status !== 200) fail(`The Architect who pressed it was asked for a new password too (${a.status})`); }
+    for (const [next, why] of [["short", "under 8 characters"], ["emp", "the username"]]) { const a = await ask("POST", "/dash/me/password", "emp", "", { next }); if (a.status !== 400) fail(`A new password ${why} was taken (${a.status})`); }
+    { const a = await ask("POST", "/dash/me/password", "emp", "", { next: "Long enough password 1" }); if (a.status !== 200 || !JSON.parse(a.text).token) fail(`Picking a new password didn't work (${a.status}): ${a.text.slice(0, 120)}`); }
+    { const a = await ask("GET", "/dash/data", "emp", ""); if (a.status !== 200) fail(`After picking a new password the dashboard still doesn't open (${a.status})`); }
+    // Change my password any time: the current one first
+    { const a = await ask("POST", "/dash/me/password", "emp", "", { current: "wrong one", next: "Another long password 2" }); if (a.status !== 403) fail(`Change my password took a wrong current password (${a.status})`); }
+    { const a = await ask("POST", "/dash/me/password", "emp", "", { current: "Long enough password 1", next: "Another long password 2" }); if (a.status !== 200) fail(`Change my password with the right current password didn't work (${a.status}): ${a.text.slice(0, 120)}`); }
+    // taking it back: nobody is still asked
+    { const a = await ask("POST", "/dash/logins/new-passwords/cancel", "owner", "", {}); if (a.status !== 200) fail(`Taking back "everyone picks a new password" didn't work (${a.status})`); }
+    if ((db.prepare("SELECT COUNT(*) AS n FROM users WHERE pw_change = 1").get() as { n: number }).n) fail("Logins are still asked for a new password after it was taken back");
+  }
   /* ---- the security check, 2026-11-19 (Batch C: what's stored) ---- */
   { const { db } = await import("../src/db");
     // backups: only the Architect downloads one (routes/backup.ts); other full access still sees the page

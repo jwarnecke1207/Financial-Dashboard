@@ -335,6 +335,12 @@ the technical background for working on the code.
 - The deploy test loads the page in a simulated browser (jsdom, test/access.test.ts end): signed in, Choose a company, a company's Home; any
   script error fails the deploy (2026-11-17: a const used before its line stopped the live page on "Loading").
 - The server refuses to start in production without its own `JWT_SECRET` (auth.ts); never set it to the dev key.
+- Everyone picks a new password (owner, 2026-11-20: "if i need to change everyone's password at once"): Logins > Sign-in security, the Architect only
+  (`POST /dash/logins/new-passwords`, confirm "NEW PASSWORDS"; `/cancel` takes it back): every password login (on, not Microsoft-only, not the presser)
+  gets `users.pw_change` + `endSignIns`, logged. While the flag is on, `requireAuth` answers 428 {pwChange} to everything but GET /dash/me and
+  /dash/me/password; the page (`api()` on 428, `start()` on me.user.pwChange) shows `pwScreen(true)`. `POST /dash/me/password` {next, current}: 8+ chars,
+  not the username, not the old one; current needed unless asked; ends their other sign-ins and returns a new token. "Password" next to Sign out
+  (`data-mypw`) = Change my password (`pwScreen(false)`). Access test block "everyone picks a new password".
 - Sign-ins end at once (check-up, 2026-11-17): `requireAuth` refuses a login that's turned off, dismissed or merged away, and a sign-in older than
   `users.tokens_after`; a new way of resetting a password or two-step sign-in must call `endSignIns(uid)`. Only the Architect changes the Architect's
   record, dismisses or moves a full-access login, merges into a full-access record, or moves a username/password in a merge; `isArchitect`'s
