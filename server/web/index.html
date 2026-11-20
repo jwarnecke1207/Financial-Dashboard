@@ -572,6 +572,19 @@ function fieldSave(el, save) {
   sv.onclick = async ev => { ev.preventDefault(); ev.stopPropagation(); sv.disabled = true; try { await save(); keep(); span.remove(); } catch (e) { sv.disabled = false; toast(e.message); } };
   cn.onclick = ev => { ev.preventDefault(); ev.stopPropagation(); reset(); };
 }
+/** redraw without losing the person's place (the owner, 2026-11-20: "Anywhere that a line expands to more info, keep the screen on that. dont send
+    it to the top"): the page, the open side panel and every table box (.tablewrap scrolls on its own) are put back where they were after fn
+    redraws them, also when fn is async (it loads first). Boxes are matched in page order. */
+function keepPlace(fn) {
+  const boxes = () => [...document.querySelectorAll('#main .tablewrap, #layer .tablewrap')], dr = () => $('#drawer');
+  const was = boxes().map(b => [b.scrollTop, b.scrollLeft]), wx = window.scrollX, wy = window.scrollY, dy = dr()?.scrollTop ?? null;
+  const put = () => { boxes().forEach((b, i) => { const k = was[i]; if (k) { b.scrollTop = k[0]; b.scrollLeft = k[1]; } }); if (dy != null && dr()) dr().scrollTop = dy; window.scrollTo(wx, wy); };
+  // and once more just after: the page's helpers (column and help marks) touch the new table a moment later and the browser nudges the box
+  const putTwice = () => { put(); setTimeout(put, 80); };
+  const out = fn();
+  if (out && typeof out.then === 'function') return out.then(v => { putTwice(); return v; }, er => { putTwice(); throw er; });
+  putTwice(); return out;
+}
 const fieldsWaiting = () => !!document.querySelector('#main .fs-btns, #layer .fs-btns');
 const toast = msg => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.append(t); setTimeout(() => t.remove(), 2600); };
 const debounce = (fn, ms = 160) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
@@ -4005,13 +4018,13 @@ function drillDrawer(o) {
     const oj = e.target.closest('[data-pljob]'); if (oj) { e.preventDefault(); e.stopPropagation(); closeDrawer(); return openJob(oj.dataset.pljob); }
     const by = e.target.closest('[data-plby]'); if (by) { st.by = by.dataset.plby; st.open.clear(); return draw(); }
     if (e.target.closest('[data-plall]')) { e.preventDefault(); const ql = st.q.toLowerCase(); st.d.lines.filter(l => match(l, ql)).forEach(l => st.open.add(keyOf(l))); return draw(); }
-    if (e.target.closest('[data-plnone]')) { e.preventDefault(); st.open.clear(); return draw(); }
+    if (e.target.closest('[data-plnone]')) { e.preventDefault(); st.open.clear(); return keepPlace(draw); }
     if (e.target.closest('[data-plcsv]')) {
       const qq = csvCell;
       const rows = [['Date', 'Employee number', 'Employee', 'Job', 'Job description', 'Area', ...(showPay ? ['Pay'] : []), o.whyLabel || 'Why', 'Hours', ...(SPLIT ? ['Per diem', 'Rig'] : ['Amount'])], ...st.d.lines.map(l => [l.date, l.empNo, l.employee, l.job, l.jobDesc, l.area, ...(showPay ? [l.payId] : []), l.why, l.units ?? '', ...(SPLIT ? [l.amount != null && !isRig(l) ? l.amount : '', l.amount != null && isRig(l) ? l.amount : ''] : [l.amount ?? ''])])];
       saveBlob(new Blob(['﻿' + rows.map(r => r.map(qq).join(',')).join('\r\n')], { type: 'text/csv' }), `${o.title}.csv`); return;
     }
-    const row = e.target.closest('[data-plk]'); if (row) { const k = row.dataset.plk; st.open.has(k) ? st.open.delete(k) : st.open.add(k); draw(); }
+    const row = e.target.closest('[data-plk]'); if (row) { const k = row.dataset.plk; st.open.has(k) ? st.open.delete(k) : st.open.add(k); keepPlace(draw); }
   });
   Promise.resolve(o.lines ? { lines: o.lines } : o.load()).then(r => { st.d = r; draw(); }).catch(e => { st.err = e.message; draw(); });
 }
@@ -5762,9 +5775,8 @@ MODULES.push({
     }
     // opening or closing a crew redraws the table: keep the table box and the page where they were (the owner, 2026-11-20: "when you click on a crew,
     // it sends you all the back to the top. I would like it to stay on the crew that is clicked on")
-    const tw0 = keepFocus ? $('#lc-grid .tablewrap') : null, keep = tw0 ? [tw0.scrollTop, tw0.scrollLeft, window.scrollX, window.scrollY] : null;
-    $('#lc-grid').innerHTML = rows.size ? `<div class="tablewrap"><table><thead><tr><th style="padding:8px;position:sticky;left:0;z-index:2">Crew</th>${head}</tr></thead><tbody>${body || '<tr><td colspan="8" class="empty">No crews match.</td></tr>'}</tbody></table></div>` : '<div class="card"><div class="empty">No lineup entered this week.</div></div>';
-    const tw1 = keep && $('#lc-grid .tablewrap'); if (tw1) { tw1.scrollTop = keep[0]; tw1.scrollLeft = keep[1]; window.scrollTo(keep[2], keep[3]); }
+    const grid = () => { $('#lc-grid').innerHTML = rows.size ? `<div class="tablewrap"><table><thead><tr><th style="padding:8px;position:sticky;left:0;z-index:2">Crew</th>${head}</tr></thead><tbody>${body || '<tr><td colspan="8" class="empty">No crews match.</td></tr>'}</tbody></table></div>` : '<div class="card"><div class="empty">No lineup entered this week.</div></div>'; };
+    if (keepFocus) keepPlace(grid); else grid();
   },
   /* ---- bore rigs ---- */
   drawBore() {
@@ -5923,7 +5935,7 @@ MODULES.push({
       const tr = e.target.closest('[data-pid]'); if (tr) this.open(+tr.dataset.pid);
     };
     $('#pm-stages').onclick = e => { const b = e.target.closest('[data-pst]'); if (b) { pq.stage = pq.stage === b.dataset.pst ? '' : b.dataset.pst; pq.shown = 200; this.update(); } };
-    $('#pm-more').onclick = e => { if (e.target.closest('[data-more]')) { pq.shown += 200; this.update(); } };
+    $('#pm-more').onclick = e => { if (e.target.closest('[data-more]')) { pq.shown += 200; keepPlace(() => this.update()); } };
     wireSort($('#pm-t'), () => pq.sort, st => { pq.sort = st; this.update(); }, ['req_date', 'locate_date'], e => {
       if (e.target.closest('input[type=checkbox]')) return;
       const tr = e.target.closest('tr[data-pid]'); if (tr) this.open(+tr.dataset.pid);
@@ -8118,7 +8130,7 @@ MODULES.push({
     if (t.closest('a,button,input,select')) return rowClicks(e);
     const row = t.closest('[data-aopen]'); if (row) {
       const id = +row.dataset.aopen, r = this.d.data.rows.find(x => x.id === id), caret = row.querySelector('span[aria-hidden]'); if (!r) return;
-      if (row.classList.contains('ap-card')) { if (t.closest('.ap-in')) return; aq.open.has(id) ? aq.open.delete(id) : aq.open.add(id); return this.draw(); }
+      if (row.classList.contains('ap-card')) { if (t.closest('.ap-in')) return; aq.open.has(id) ? aq.open.delete(id) : aq.open.add(id); return keepPlace(() => this.draw()); }
       if (aq.open.has(id)) { aq.open.delete(id); if (row.nextElementSibling?.classList.contains('ap-lines')) row.nextElementSibling.remove(); if (caret) caret.textContent = '▸'; }
       else { aq.open.add(id); row.insertAdjacentHTML('afterend', this.lines(r, this.d.data.area)); if (caret) caret.textContent = '▾'; }
       return;
@@ -9635,7 +9647,7 @@ MODULES.push({
     root.addEventListener('click', e => {
       const v = e.target.closest('[data-tcv],[data-tck]'); if (v) { tq.view = v.dataset.tcv || v.dataset.tck; tq.shown = 200; return this.update(); }
       const r = e.target.closest('tr[data-tcp]'); if (r && !e.target.closest('input,button,a,select,textarea')) return this.open(+r.dataset.tcp);
-      if (e.target.closest('[data-tcmore]')) { tq.shown += 200; return this.update(); }
+      if (e.target.closest('[data-tcmore]')) { tq.shown += 200; return keepPlace(() => this.update()); }
     });
     root.addEventListener('change', async e => {
       const st = e.target.closest('[data-tcst]'); if (st) return fieldSave(st, () => tcpSetStatus(+st.dataset.tcst, st.value, () => this.load()));
@@ -11504,7 +11516,7 @@ MODULES.push({
     $('#fl-csv').onclick = () => this.csv();
     if (imp) { $('#fl-imp').onclick = () => $('#fl-file').click(); $('#fl-file').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) flLoadFiles(fs, () => this.load()); }; }
     if (imp) pageDrop(root, { input: '#fl-file', text: 'Drag Tenna reports here (one or several), or click to pick them', busy: 'Drop the reports to load them' });
-    $('#fl-more').onclick = e => { if (e.target.closest('[data-more]')) { fq.shown += 200; this.update(); } };
+    $('#fl-more').onclick = e => { if (e.target.closest('[data-more]')) { fq.shown += 200; keepPlace(() => this.update()); } };
     wireSort($('#fl-t'), () => fq.sort, st => { fq.sort = st; this.update(); }, [], e => { const tr = e.target.closest('tr[data-fid]'); if (tr) this.open(+tr.dataset.fid); });
     this.load();
   },
@@ -11792,7 +11804,7 @@ MODULES.push({
       <div class="tablewrap" id="fs-t"><div class="empty small">Loading…</div></div><div id="fs-more"></div><div id="fs-iv" style="margin-top:16px"></div>`;
     flTabsWire(root);
     $('#fs-k').onclick = e => { const b = e.target.closest('[data-fsk]'); if (!b) return; fsq.show = b.dataset.fsk === 'all' ? '' : b.dataset.fsk; this.drawFilters(); this.update(); scrollToEl('#fs-t'); };
-    $('#fs-more').onclick = e => { if (e.target.closest('[data-more]')) { fsq.shown += 200; this.update(); } };
+    $('#fs-more').onclick = e => { if (e.target.closest('[data-more]')) { fsq.shown += 200; keepPlace(() => this.update()); } };
     wireSort($('#fs-t'), () => fsq.sort, st => { fsq.sort = st; this.update(); }, [], e => { const tr = e.target.closest('tr[data-fid]'); if (tr) fleetOpen(+tr.dataset.fid); });
     $('#fs-iv').onchange = $('#fs-iv').oninput = e => { // saved with the Save beside it (the owner, 2026-11-13)
       const el = e.target.closest('[data-fsiv],[data-fsiu]'); if (!el) return; const key = el.dataset.fsiv || el.dataset.fsiu, [category, sub1] = JSON.parse(key), row = el.closest('tr');
@@ -12191,7 +12203,7 @@ const fleetDocPage = (id, doc, plural, sub, more = {}) => {
       root.querySelectorAll('[data-fdtab]').forEach(b => b.onclick = () => go(b.dataset.fdtab));
       $('#fd-csv').onclick = () => this.csv();
       flDocUpload(root, imp, () => this.load());
-      $('#fd-more').onclick = e => { if (e.target.closest('[data-more]')) { f.shown += 200; this.update(); } };
+      $('#fd-more').onclick = e => { if (e.target.closest('[data-more]')) { f.shown += 200; keepPlace(() => this.update()); } };
       wireSort($('#fd-t'), () => f.sort, st => { f.sort = st; this.update(); }, [], e => { const tr = e.target.closest('tr[data-fid]'); if (tr) MODULES.find(m => m.id === 'fleet').open.call(this, +tr.dataset.fid); });
       this.load();
     },
@@ -12272,7 +12284,7 @@ MODULES.push({
     };
     $('#fp-csv').onclick = () => this.csv();
     if (edit) $('#fp-add').onclick = () => this.add();
-    $('#fp-more').onclick = e => { if (e.target.closest('[data-more]')) { fpq.shown += 200; this.update(); } };
+    $('#fp-more').onclick = e => { if (e.target.closest('[data-more]')) { fpq.shown += 200; keepPlace(() => this.update()); } };
     wireSort($('#fp-t'), () => fpq.sort, st => { fpq.sort = st; this.update(); }, [], e => { const tr = e.target.closest('tr[data-fpk]'); if (tr) this.open(tr.dataset.fpk); });
     this.load();
   },
@@ -12480,7 +12492,7 @@ MODULES.push({
         onFolders: fs => { const parts = fs.map(f => (f.relPath || f.name).split('/')), one = parts.every(p => p.length >= 3 && p[0] === parts[0][0]); fs.forEach((f, i) => { try { Object.defineProperty(f, 'inPath', { value: one ? parts[i].join('/') : 'drop/' + parts[i].join('/') }); } catch { /* fine */ } }); this.loadFolders(fs); } });
       if (box) box.addEventListener('click', e => { if (e.target.closest('[data-indir]')) { e.preventDefault(); $('#in-dir').click(); } });
       $('#in-loadf').onclick = () => $('#in-forms').click(); $('#in-forms').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) this.loadForms(fs); }; }
-    $('#in-more').onclick = e => { if (e.target.closest('[data-more]')) { inq.shown += 200; this.update(); } };
+    $('#in-more').onclick = e => { if (e.target.closest('[data-more]')) { inq.shown += 200; keepPlace(() => this.update()); } };
     wireSort($('#in-t'), () => inq.sort, st => { inq.sort = st; this.update(); }, ['date'], e => { const tr = e.target.closest('tr[data-iid]'); if (tr) this.open(+tr.dataset.iid); });
     this.load();
   },
@@ -12932,7 +12944,7 @@ MODULES.push({
     $('#au-csv').onclick = () => this.csv();
     if (edit) { $('#au-new').onclick = () => this.open(null); $('#au-load').onclick = () => $('#au-pdfs').click(); $('#au-pdfs').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) this.loadPdfs(fs); }; }
     if (edit) pageDrop(root, { input: '#au-pdfs', text: 'Drag Daily Safety Audit PDFs here (one or several), or click to pick them', busy: 'Drop the audits to load them' });
-    $('#au-more').onclick = e => { if (e.target.closest('[data-more]')) { auq.shown += 200; this.update(); } };
+    $('#au-more').onclick = e => { if (e.target.closest('[data-more]')) { auq.shown += 200; keepPlace(() => this.update()); } };
     wireSort($('#au-t'), () => auq.sort, st => { auq.sort = st; this.update(); }, ['date'], e => { const tr = e.target.closest('tr[data-aid]'); if (tr) this.open(+tr.dataset.aid); });
     this.load();
   },
@@ -13223,7 +13235,7 @@ MODULES.push({
     };
     $('#js-csv').onclick = () => this.csv();
     if (edit) $('#js-new').onclick = () => this.open(null);
-    $('#js-more').onclick = e => { if (e.target.closest('[data-more]')) { jsq.shown += 200; this.update(); } };
+    $('#js-more').onclick = e => { if (e.target.closest('[data-more]')) { jsq.shown += 200; keepPlace(() => this.update()); } };
     wireSort($('#js-t'), () => jsq.sort, st => { jsq.sort = st; this.update(); }, ['date'], e => { const tr = e.target.closest('tr[data-jid]'); if (tr) this.open(+tr.dataset.jid); });
     this.load();
   },
@@ -13455,7 +13467,7 @@ MODULES.push({
     };
     $('#bl-csv').onclick = () => this.csv();
     if (edit) $('#bl-new').onclick = () => this.startNew(); // the pre-bore checklist comes first
-    $('#bl-more').onclick = e => { if (e.target.closest('[data-more]')) { bq.shown += 200; this.update(); } };
+    $('#bl-more').onclick = e => { if (e.target.closest('[data-more]')) { bq.shown += 200; keepPlace(() => this.update()); } };
     root.querySelectorAll('[data-blv]').forEach(b => b.onclick = () => { bq.view = b.dataset.blv; root.querySelectorAll('[data-blv]').forEach(x => x.classList.toggle('pri', x === b)); bq.shown = 200; this.update(); });
     wireSort($('#bl-t'), () => (bq.view === 'list' ? bq.sort : (bq.gsort ||= { key: 'added', dir: 'desc' })), st => { if (bq.view === 'list') bq.sort = st; else bq.gsort = st; this.update(); }, ['date', 'last', 'n', 'ft', 'added'], async e => {
       const t = e.target, v = t.closest('[data-blview]'), pdf = t.closest('[data-blpdfq]'), scan = t.closest('[data-blscan]');
@@ -13463,7 +13475,7 @@ MODULES.push({
       if (pdf) { pdf.disabled = true; try { const id = +pdf.dataset.blpdfq, b = this.byId.get(id), res = await fetch(`/dash/bore-logs/${id}/pdf`, { headers: { Authorization: 'Bearer ' + S.token } }); if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not make the PDF');
         saveBlob(await res.blob(), `Bore Log ${b?.address || ''} ${b?.log_date || ''}`.trim().slice(0, 120) + '.pdf'); } catch (er) { toast(er.message); } pdf.disabled = false; return; }
       if (scan) { try { const res = await fetch(`/dash/bore-logs/files/${scan.dataset.blscan}?view=1`, { headers: { Authorization: 'Bearer ' + S.token } }); if (!res.ok) throw new Error('Could not open it'); window.open(URL.createObjectURL(await res.blob()), '_blank'); } catch (er) { toast(er.message); } return; }
-      const g = t.closest('tr[data-blg]'); if (g) { const k = g.dataset.blg; bq.open ||= new Set(); bq.open.has(k) ? bq.open.delete(k) : bq.open.add(k); return this.update(); }
+      const g = t.closest('tr[data-blg]'); if (g) { const k = g.dataset.blg; bq.open ||= new Set(); bq.open.has(k) ? bq.open.delete(k) : bq.open.add(k); return keepPlace(() => this.update()); }
       const tr = t.closest('tr[data-blid]'); if (tr) this.open(+tr.dataset.blid);
     });
     this.load();
@@ -14090,7 +14102,7 @@ MODULES.push({
     if ($('#oq-imp')) $('#oq-imp').onclick = () => $('#oq-file').click();
     if ($('#oq-file')) $('#oq-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) oqUpload(f, () => this.load(true)); };
     if ($('#oq-file')) pageDrop(root, { input: '#oq-file', text: "Drag the OQ tracker workbook or ISN's Qualification Summary here, or click to pick it", busy: 'Drop the file to upload it' });
-    $('#oq-more').onclick = e => { if (e.target.closest('[data-more]')) { oqq.shown += 200; this.update(); } };
+    $('#oq-more').onclick = e => { if (e.target.closest('[data-more]')) { oqq.shown += 200; keepPlace(() => this.update()); } };
     wireSort($('#oq-t'), () => oqq.view === 'tasks' ? oqq.tsort : oqq.sort, st => { if (oqq.view === 'tasks') oqq.tsort = st; else oqq.sort = st; this.update(); }, [], e => { const tr = e.target.closest('tr[data-oqid]'); if (tr) oqPerson(+tr.dataset.oqid); });
     this.load();
   },
@@ -16066,7 +16078,7 @@ MODULES.push({
           + ns.map((n, i) => `<tr><td>${fs.length || i ? '' : `<b>${fmtD(day)}</b>`}</td><td class="small">${esc(n.byName || '')}</td><td colspan="3" class="small" style="white-space:pre-wrap">📝 ${esc(n.note)}</td></tr>`).join(''); }).join('') || '<tr><td colspan="5" class="mute">No footage entered yet.</td></tr>'}</tbody></table></div>
         ${days.length > shown.length ? `<button class="btn sm" id="pj-alldays" style="margin-top:8px">Show all ${days.length} days</button>` : ''}</div>
       ${d.changes.length ? `<div class="card"><h2>Changes</h2><div class="csub">Who changed this project and when (the last 60).</div><div class="small">${d.changes.map(c => `<div style="padding:3px 0;border-bottom:1px solid var(--line)">${utcWhen(c.at)} · <b>${esc(c.byName || '?')}</b> · ${esc(c.what)}</div>`).join('')}</div></div>` : ''}`;
-    if ($('#pj-alldays')) $('#pj-alldays').onclick = () => { this.allDays = true; this.detail(); };
+    if ($('#pj-alldays')) $('#pj-alldays').onclick = () => { this.allDays = true; keepPlace(() => this.detail()); };
     if ($('#pj-co')) $('#pj-co').onclick = () => pjCoDrawer(jid, null, reload);
     $('#pj-cos')?.addEventListener('click', e => { const b = e.target.closest('[data-coid]'); if (b) pjCoDrawer(jid, m.cos.find(c => c.id === +b.dataset.coid), reload); });
     $('#pj-feetrows').onclick = e => { const b = e.target.closest('[data-fix]'); if (!b) return; const f = d.feet.find(x => x.id === +b.dataset.fix); if (f) pjFixDrawer(jid, f, stepName.get(f.stepId) || 'a step taken off', reload); };

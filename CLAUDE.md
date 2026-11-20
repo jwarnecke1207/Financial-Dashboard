@@ -356,6 +356,11 @@ the technical background for working on the code.
 - Daily Safety Audits (owner, 2026-11-19: "the safety guys to be able to edit their own entries"): audits.ts `mineAudit` (created_by_id) + Change on Audits
   changes the audit, adds and takes off its files, any time; void/bring back/delete stay full access. Every change keeps the row before in `audit_edits`.
 - Invoice rates are per fiscal year (Oct 1 - Sep 30): `rates(date)` in invoices.ts; saving a new `fy` keeps the old set in meta `invoice_rates_years`.
+- Keep the person's place (owner, 2026-11-20: "Anywhere that a line expands to more info, keep the screen on that. dont send it to the top"): a click
+  that opens/closes a line or shows more lines and redraws a list goes through `keepPlace(fn)` (index.html, by fieldSave): the page, the side panel and
+  every `.tablewrap` (each scrolls on its own, so a redraw resets it) are put back after fn, also after an async fn, and again 80 ms later. Used by the
+  Lineup calendar, pay lines, Payroll Approval cards, Bore Logs groups, every Show more, a project's Show all days. Better still: open the line in place
+  (insert the rows after it, like Payroll Approval's table).
 - Spreadsheet downloads: every CSV cell goes through `csvCell()` (index.html, next to `saveBlob`), which defuses cells starting with = + - @.
 - Background jobs (Document Inbox mail, phone notifications, payroll checker, geocoder) start only on the REAL server: `src/primary.ts`
   asks the public address (`/health/self`) for this process's random id; a restored copy hears the live server's id and stays quiet
