@@ -50,6 +50,12 @@ the technical background for working on the code.
   Loading the workbook stays Change + every company.
   `permits.no_permit` = locates only (no city permit; the leak sheet load's Locates box): the step skips the permit stages. The step rule
   is the rulebook's `permitStage` (web/rules.js); the page (`pmStage`), permits.ts, permitAlerts.ts and Ask all use it.
+- OQ dates typed on the dashboard (owner, 2026-11-20: "on the OQs page, i need the user to be able to edit the dates"; every kind: expiration by
+  customer, each ISN task's date, Orientations, Evaluations, Testing Schedule; Change on the OQ pages; next upload: the newer date wins): `src/oqEdits.ts`
+  writes the date where the uploads keep theirs (oq_people / oq_tasks / oq_lists data) and keeps `oq_date_edits` (value + base = the uploaded date it
+  replaced); both importers pass their dates through `incoming().take()` first (a typed date stays unless the upload has a different, LATER date, which
+  wins and closes the edit). `PUT /dash/oq/dates`. Page: the person panel's Edit dates (`oqDateEdits`, `oqDatesWire`: fieldSave per date; a customer
+  ISN decides "follows the task dates below"; `p.wb` = the tracker's own dates), a list line for someone not on the tracker opens `oqListDates`.
 - `server/src/oqIsn.ts` — ISN exports, rank tasks (`meta oq_rank_tasks`), re-prints (`oq_reprints`).
 - `server/src/fleetHours.ts` — Tenna hours/miles/PM/work orders/fuel/idling imports.
 - `server/web/index.html` — the entire front end (~9k lines, vanilla JS). Key pieces: `S` (state), `api()` (fetch

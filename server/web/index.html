@@ -14000,6 +14000,7 @@ function oqPrep(d) {
   for (const p of d.people) {
     const rp = new Map(); for (const k of [p.emp_no && 'e' + p.emp_no, p.isn && 'i' + rpKey(p.isn)].filter(Boolean)) for (const r of rpBy.get(k) || []) rp.set(r.id, r);
     p.reprints = [...rp.values()]; p.reprintDue = p.reprints.filter(r => r.expires <= TODAY);
+    p.wb = { atmos: p.atmos, enterprise: p.enterprise, etc: p.etc, oneok: p.oneok, fusion: p.fusion }; // (the tracker's own dates: Edit dates types these)
     oqTaskPerson(d, p); // ISN's task dates (Atmos) and the tasks their position needs
     p.dates = oqAllCust(d).filter(([k]) => p[k] && oqCustOk(p, k) && !p.noneCols.has(k)).map(([k, l]) => ({ k, l, d: p[k] })).sort((a, b) => a.d.localeCompare(b.d));
     p.soon = p.dates[0]?.d || ''; p.win = oqWin(p.soon); p.on = on.get(p.emp_no) || []; p.status = oqStatus(p);
@@ -14051,7 +14052,7 @@ async function oqUpload(file, after) {
 }
 
 /* one person: their IDs, every expiration, where the OQ Department is with them, and what the uploads have changed */
-const OQ_FIELD = { list: 'Tracker', name: 'Name', emp_no: 'Emp #', title: 'Position', phone: 'Phone', isn: 'ISN ID', ewn: 'EWN ID', nccer: 'NCCER #', veriforce: 'Veriforce ID', atmos: 'Atmos', enterprise: 'Enterprise', etc: 'ETC', oneok: 'OneOK', fusion: 'Fusion', contacted: 'Contacted', evals_ready: 'Evals ready', isn_photo: 'ISN photo', notes: 'Notes', in_sheet: 'Workbook' };
+const OQ_FIELD = { list: 'Tracker', name: 'Name', emp_no: 'Emp #', title: 'Position', phone: 'Phone', isn: 'ISN ID', ewn: 'EWN ID', nccer: 'NCCER #', veriforce: 'Veriforce ID', atmos: 'Atmos', enterprise: 'Enterprise', etc: 'ETC', oneok: 'OneOK', fusion: 'Fusion', contacted: 'Contacted', evals_ready: 'Evals ready', isn_photo: 'ISN photo', notes: 'Notes', in_sheet: 'Workbook', 'evals:test': 'Evaluations test date', 'evals:evalDate': 'Evaluations eval date', 'orient:expires': 'Orientation expires', 'orient:date': 'Orientation class date', 'sched:test': 'Testing Schedule date' };
 function oqListLine(l) {
   const d = l.data, flags = ks => ks.filter(k => d[k]).join(', ');
   if (l.kind === 'evals') return `<b>Evaluations</b>: ${[d.test && 'test ' + oqWhen(d.test), flags(['Atmos', 'Poly', 'ETC', 'Enterprise', 'OneOK', 'Explorer']) && 'for ' + flags(['Atmos', 'Poly', 'ETC', 'Enterprise', 'OneOK', 'Explorer']), d.foreman && 'foreman ' + esc(d.foreman), d.done ? 'test complete' : 'test not complete', d.evaluated ? 'evaluated' + (d.evalDate ? ' ' + oqWhen(d.evalDate) : '') : 'not evaluated yet'].filter(Boolean).join(' · ')}${d.notes ? `<div class="mute">${esc(d.notes)}</div>` : ''}`;
@@ -14060,19 +14061,60 @@ function oqListLine(l) {
   if (l.kind === 'sched') return `<b>Testing Schedule</b>: ${[d.test && oqWhen(d.test), flags(['EWN', 'Veriforce', 'Orientations', 'Enterprise']), d.evaluator && 'evaluator ' + esc(d.evaluator), d.foreman && 'foreman ' + esc(d.foreman)].filter(Boolean).join(' · ')}${d.notes ? `<div class="mute">${esc(d.notes)}</div>` : ''}`;
   return '';
 }
-async function oqPerson(id) {
+/* typing OQ dates (the owner, 2026-11-20: "on the OQs page, i need the user to be able to edit the dates"; every kind of date, Change on the OQ pages,
+   the next upload: the newer date wins). Each date saves on its own (Save / Cancel beside it); server: routes/oq.ts PUT /dates, src/oqEdits.ts. */
+const OQ_LIST_DATES = { evals: [['test', 'Evaluations: test date'], ['evalDate', 'Evaluations: eval date']], orient: [['expires', 'Orientation expires'], ['date', 'Orientation class date']], sched: [['test', 'Testing Schedule: testing date']] };
+const oqDayIn = (v, attrs) => `<input type="date" value="${/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? esc(v) : ''}" ${attrs} style="max-width:180px">${v && !/^\d{4}-\d{2}-\d{2}$/.test(v) ? `<div class="small mute">now: ${esc(v)}</div>` : ''}`;
+function oqListDateRows(l) {
+  return (OQ_LIST_DATES[l.kind] || []).map(([f, lbl]) => `<label class="f" style="margin:0">${esc(lbl)}${oqDayIn(l.data[f], `data-oqd="list" data-lid="${l.id}" data-f="${f}"`)}</label>`).join('');
+}
+function oqDateEdits(p) {
+  const cust = [['atmos', 'Atmos'], ['enterprise', 'Enterprise'], ['etc', 'ETC'], ['oneok', 'OneOK'], ...(p.list === 'Poly' ? [['fusion', 'Fusion']] : [])];
+  const byTasks = k => (p.tk || []).some(z => z.t && z.m && (z.m.col === k || (k === 'fusion' && z.m.col === 'atmos' && z.fusion)));
+  const exp = p.isnOnly ? '' : `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px">${cust.map(([k, l]) => byTasks(k)
+    ? `<div><div class="small mute">${l}</div><div>${p[k] ? fmtD(p[k]) : '—'}</div><div class="small mute">follows the task dates below</div></div>`
+    : `<label class="f" style="margin:0">${l}${oqDayIn(p.wb?.[k], `data-oqd="person" data-pid="${p.id}" data-f="${k}"`)}</label>`).join('')}</div>`;
+  const tasks = (p.tk || []).filter(z => z.t?.tasks?.length).map(z => `<div style="margin-top:12px"><b class="small">${esc(z.m?.client || z.t.client)} tasks</b><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:4px">
+    ${z.t.tasks.map(([c, e]) => `<label class="f" style="margin:0"><span class="mono">${esc(c)}</span>${oqDayIn(e, `data-oqd="task" data-src="${esc(z.t.source)}" data-cl="${esc(z.t.client)}" data-ext="${esc(z.t.ext)}" data-task="${esc(c)}" data-nm="${esc(p.name)}"`)}</label>`).join('')}</div></div>`).join('');
+  const lists = (p.on || []).filter(l => OQ_LIST_DATES[l.kind]).map(l => `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:8px">${oqListDateRows(l)}</div>`).join('');
+  return `<div class="card" style="margin:0 0 14px;padding:12px;border-color:var(--accent)"><h4 style="margin:0 0 4px">Edit dates</h4><div class="small mute" style="margin-bottom:10px">Change a date, then Save beside it. An upload later keeps these unless it has a later date.</div>
+    ${exp}${tasks}${lists ? `<div style="margin-top:12px"><b class="small">On the OQ lists</b>${lists}</div>` : ''}${!exp && !tasks && !lists ? '<div class="small mute">No dates to edit.</div>' : ''}</div>`;
+}
+/** each date input saves on its own; after: draw again with the new data */
+function oqDatesWire(el, after) {
+  el.querySelectorAll('[data-oqd]').forEach(inp => { inp.oninput = inp.onchange = () => fieldSave(inp, async () => {
+    const k = inp.dataset.oqd, body = { kind: k, value: inp.value };
+    if (k === 'person') Object.assign(body, { id: +inp.dataset.pid, field: inp.dataset.f });
+    if (k === 'task') Object.assign(body, { source: inp.dataset.src, client: inp.dataset.cl, ext: inp.dataset.ext, task: inp.dataset.task, name: inp.dataset.nm });
+    if (k === 'list') Object.assign(body, { id: +inp.dataset.lid, field: inp.dataset.f });
+    const r = await api('/dash/oq/dates', { method: 'PUT', body });
+    toast(r.same ? 'No change' : 'Date saved (kept in the history)');
+    setTimeout(async () => { try { await oqData(true); } catch { /* shown next time */ } keepPlace(() => after()); keepPlace(() => S.view?.load ? S.view.load() : S.view?.update?.()); }, 0); // (the OQ pages keep their own copy: load() takes the new one)
+  }); });
+}
+/** a line on Evaluations, Orientations or the Testing Schedule for someone not on the OQ tracker: its dates */
+function oqListDates(lid) {
+  const l = OQ.d?.lists.find(x => x.id === lid); if (!l) return;
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(l.name)}</h3><div class="small mute">${esc({ evals: 'Evaluations', orient: 'Orientations', sched: 'Testing Schedule' }[l.kind] || '')}${l.emp_no ? ' · #' + esc(l.emp_no) : ''}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <div class="card" style="margin:12px 0;padding:12px"><h4 style="margin:0 0 4px">Edit dates</h4><div class="small mute" style="margin-bottom:10px">Change a date, then Save beside it. An upload later keeps these unless it has a later date.</div><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px">${oqListDateRows(l)}</div></div>
+    ${l.uid ? `<button class="btn sm" data-oqlemp="${l.uid}">Open their Employees page</button>` : ''}`);
+  const b = d.querySelector('[data-oqlemp]'); if (b) b.onclick = () => { closeDrawer(); openEmp(b.dataset.oqlemp); };
+  oqDatesWire(d, () => oqListDates(lid));
+}
+async function oqPerson(id, o = {}) {
   const p = OQ.d?.byId.get(id); if (!p) return;
-  let hist = null, all = !oqq.cust; // a Customer picked on the tracker: just that customer until "Show every customer"
+  let hist = null, all = !oqq.cust, editing = !!o.edit && may('oq', 'edit'); // a Customer picked on the tracker: just that customer until "Show every customer"
   const fk = oqq.cust, on = k => all || k === fk, others = p.dates.filter(x => !on(x.k)).length + OQ.d.T.clients.filter(m => !on(m.col || 'x:' + m.client) && p.tk.find(z => z.m === m && z.t)).length;
   const fact = (l, v) => v ? `<div><div class="small mute">${l}</div><div>${v}</div></div>` : '';
   const val = (f, v) => v == null || v === '' ? '<span class="mute">blank</span>' : ['atmos', 'enterprise', 'etc', 'oneok', 'fusion'].includes(f) ? fmtD(v) : ['contacted', 'evals_ready', 'isn_photo'].includes(f) ? (v === '1' ? 'yes' : 'no') : esc(v);
-  const html = () => `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(p.name)}</h3><div class="small mute">${p.isnOnly ? '<b>Not on the OQ tracker</b>' : (p.list === 'Poly' ? 'Poly' : 'Bobcat') + (p.in_sheet ? '' : ' · <b>no longer on the OQ tracker</b>')}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+  const html = () => `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>${esc(p.name)}</h3>${may('oq', 'edit') ? `<button class="btn sm${editing ? ' pri' : ''}" data-oqedit style="margin:2px 0 4px">${editing ? 'Done editing dates' : 'Edit dates'}</button>` : ''}<div class="small mute">${p.isnOnly ? '<b>Not on the OQ tracker</b>' : (p.list === 'Poly' ? 'Poly' : 'Bobcat') + (p.in_sheet ? '' : ' · <b>no longer on the OQ tracker</b>')}</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin:14px 0">
       ${fact('Emp #', p.emp_no ? `<span class="mono">${esc(p.emp_no)}</span>` : '<span class="mute">none</span>')}
       ${fact('In Employees', p.uid ? `${esc(p.ename)}${p.active === false ? ' <span class="pill warn">terminated</span>' : ''} <a href="#" data-oqemp="${p.uid}" class="btn sm">open</a>` : `<span style="color:var(--warn)">Not found by ${p.isnOnly ? 'name' : 'that number'}</span>`)}
       ${fact('Company', esc([p.company, p.areas.join(', ')].filter(Boolean).join(' · ')))}${fact('Rank', p.rank ? `<b>${esc(p.rank)}</b> <span class="small mute">${esc(oqRank(p))} · from their Employees profile</span>` : `${esc(oqRank(p))} <span class="small mute">· no rank on their Employees profile, read from their position</span>`)}${fact('Position', esc(p.title || '') + (p.rawTitle && p.rawTitle !== p.title ? `<div class="small mute">workbook: ${esc(p.rawTitle)}</div>` : ''))}${fact('Phone', esc(p.phone || ''))}
       ${fact('ISN ID', `<span class="mono">${esc(p.isn || '')}</span>`.replace('<span class="mono"></span>', ''))}${fact('EWN ID', p.ewn ? `<span class="mono">${esc(p.ewn)}</span>` : '')}${fact('NCCER #', p.nccer ? `<span class="mono">${esc(p.nccer)}</span>` : '')}${fact('Veriforce ID', p.veriforce ? `<span class="mono">${esc(p.veriforce)}</span>` : '')}
       ${p.list === 'Poly' ? fact('Evals ready', p.evals_ready ? 'Yes' : 'No') + fact('ISN photo', p.isn_photo ? 'Yes' : 'No') : ''}</div>
+    ${editing ? oqDateEdits(p) : ''}
     <h4 style="margin:6px 0;display:flex;gap:8px;align-items:baseline">OQ Expirations${!all ? ` <span class="small mute" style="font-weight:400">${esc(oqAllCust(OQ.d).find(c => c[0] === fk)?.[1] || '')} only</span>${others ? ` <a href="#" class="btn sm" data-oqall style="font-weight:400">Show every customer (${others} more)</a>` : ''}` : ''}</h4>
     ${p.dates.filter(x => on(x.k)).length ? `<div class="tablewrap"><table><thead><tr><th>Customer</th><th>Next Expiration</th><th></th></tr></thead><tbody>${p.dates.filter(x => on(x.k)).map(x => `<tr><td>${esc(x.l)}</td><td>${fmtD(x.d)}</td><td class="small" style="color:${oqColor(x.d) || 'inherit'}">${oqLeft(x.d)}</td></tr>`).join('')}</tbody></table></div>` : `<div class="small mute">${all ? 'No expiration dates.' : 'No date for this customer.'}</div>`}
     ${oqTaskBlock(p, all ? '' : fk)}
@@ -14082,7 +14124,9 @@ async function oqPerson(id) {
     ${!S.full ? '' : `<h4 style="margin:16px 0 6px">History</h4>`}${!S.full ? '' : !hist ? '<div class="small mute">Loading…</div>' : hist.length ? `<div class="tablewrap"><table><tbody>${hist.map(h => `<tr><td class="small" style="white-space:nowrap">${utcWhen(h.at)}</td><td class="small">${h.isn ? `<b>${esc(h.client || '')} ${esc(h.task)}</b> ${h.before ? fmtD(h.before) : 'new'} → ${h.after ? fmtD(h.after) : 'dropped off (expired or taken off)'}` : h.field === 'added' ? 'Added' : h.field === 'in_sheet' ? esc(h.after || '') : `<b>${esc(OQ_FIELD[h.field] || h.field)}</b> ${val(h.field, h.before)} → ${val(h.field, h.after)}`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="small mute">Nothing yet.</div>'}`;
   const d = openDrawer(html()); d.style.width = 'min(720px, 100%)';
   const wire = () => { const sa = d.querySelector('[data-oqall]'); if (sa) sa.onclick = e => { e.preventDefault(); all = true; const y = d.scrollTop; d.innerHTML = html(); d.scrollTop = y; wire(); };
-    d.querySelector('[data-close]').onclick = closeDrawer; d.querySelectorAll('[data-oqemp]').forEach(a => a.onclick = e => { e.preventDefault(); closeDrawer(); openEmp(a.dataset.oqemp); }); };
+    d.querySelector('[data-close]').onclick = closeDrawer; d.querySelectorAll('[data-oqemp]').forEach(a => a.onclick = e => { e.preventDefault(); closeDrawer(); openEmp(a.dataset.oqemp); });
+    const eb = d.querySelector('[data-oqedit]'); if (eb) eb.onclick = () => { if (editing && fieldsWaiting()) return toast('Save or cancel the date you changed first'); editing = !editing; const y = d.scrollTop; d.innerHTML = html(); d.scrollTop = y; wire(); };
+    if (editing) oqDatesWire(d, () => oqPerson(id, { edit: true })); };
   wire();
   try { const r = await api(`/dash/oq/people/${p.id}/changes`); hist = [...r.changes, ...r.tasks.map(t => ({ ...t, isn: true }))].sort((a, b) => String(b.at).localeCompare(String(a.at))); } catch (e) { hist = []; }
   if ($('#drawer') === d) { const y = d.scrollTop; d.innerHTML = html(); d.scrollTop = y; wire(); }
@@ -14331,7 +14375,7 @@ const oqListPage = o => {
       $('#ol-q').oninput = debounce(e => { f.q = e.target.value; this.update(); }, 200);
       if (o.filter) $('#ol-x').onchange = e => { f.x = e.target.value; this.update(); };
       $('#ol-k').onclick = e => { const b = e.target.closest('[data-olk]'); if (!b) return; f.x = b.dataset.olk === 'all' ? '' : b.dataset.olk; const x = $('#ol-x'); if (x) x.value = f.x; this.update(); scrollToEl('#ol-t'); };
-      wireSort($('#ol-t'), () => f.sort, st => { f.sort = st; this.update(); }, [], e => { const tr = e.target.closest('tr[data-pid],tr[data-uid]'); if (!tr) return; if (tr.dataset.pid) oqPerson(+tr.dataset.pid); else openEmp(tr.dataset.uid); });
+      wireSort($('#ol-t'), () => f.sort, st => { f.sort = st; this.update(); }, [], e => { const tr = e.target.closest('tr[data-pid],tr[data-uid],tr[data-lid]'); if (!tr) return; if (tr.dataset.pid) oqPerson(+tr.dataset.pid); else if (tr.dataset.lid) oqListDates(+tr.dataset.lid); else openEmp(tr.dataset.uid); });
       this.load();
     },
     async load() {
@@ -14345,7 +14389,7 @@ const oqListPage = o => {
       $('#ol-k').innerHTML = o.tiles(rows).map(([k, a, b, c]) => tapTile('olk', k, a, b, c)).join('');
       const sorted = sortList(list, f.sort, Object.fromEntries(o.cols.filter(c => c[3]).map(c => [c[0], c[3]])));
       $('#ol-count').textContent = `${list.length.toLocaleString()} on the list`;
-      $('#ol-t').innerHTML = list.length ? `<table><thead><tr>${o.cols.map(c => c[3] ? thSort(f.sort, c[0], c[1]) : `<th>${c[1]}</th>`).join('')}</tr></thead><tbody>${sorted.map(l => `<tr${l.person ? ` class="click" data-pid="${l.person.id}"` : l.uid ? ` class="click" data-uid="${l.uid}"` : ''}>${o.cols.map(c => `<td class="${c[4] || 'small'}">${c[2](l)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+      $('#ol-t').innerHTML = list.length ? `<table><thead><tr>${o.cols.map(c => c[3] ? thSort(f.sort, c[0], c[1]) : `<th>${c[1]}</th>`).join('')}</tr></thead><tbody>${sorted.map(l => `<tr${l.person ? ` class="click" data-pid="${l.person.id}"` : may('oq', 'edit') && OQ_LIST_DATES[l.kind] ? ` class="click" data-lid="${l.id}"` : l.uid ? ` class="click" data-uid="${l.uid}"` : ''}>${o.cols.map(c => `<td class="${c[4] || 'small'}">${c[2](l)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
         : `<div class="empty">${rows.length ? 'Nothing matches.' : 'Nothing on this list yet. Upload the OQ tracker on the OQ Tracker page.'}</div>`;
     },
   });
@@ -14380,7 +14424,7 @@ MODULES.push({
     root.querySelectorAll('[data-oov]').forEach(b => b.onclick = () => { ooq.show = b.dataset.oov; this.update(); });
     $('#oo-k').onclick = e => { const b = e.target.closest('[data-ook]'); if (!b) return; ooq.show = b.dataset.ook; this.update(); scrollToEl('#oo-t'); };
     $('#oo-csv').onclick = () => this.csv();
-    wireSort($('#oo-t'), () => ooq.sort, st => { ooq.sort = st; this.update(); }, [], e => { const tr = e.target.closest('tr[data-pid],tr[data-uid]'); if (!tr) return; if (tr.dataset.pid) oqPerson(+tr.dataset.pid); else openEmp(tr.dataset.uid); });
+    wireSort($('#oo-t'), () => ooq.sort, st => { ooq.sort = st; this.update(); }, [], e => { const tr = e.target.closest('tr[data-pid],tr[data-uid],tr[data-lid]'); if (!tr) return; if (tr.dataset.pid) oqPerson(+tr.dataset.pid); else if (tr.dataset.lid) oqListDates(+tr.dataset.lid); else openEmp(tr.dataset.uid); });
     this.load();
   },
   async load() {
@@ -14435,7 +14479,7 @@ MODULES.push({
     const list = sortList(L.filter(l => keep(l) && coOk(l.person) && (!ooq.sch || !!l.data.scheduled === (ooq.sch === 'yes')) && hitP(l.name, l.emp_no, [l.data.council, l.data.notes, l.data.email, l.person?.title, l.person?.company])), ooq.sort,
       { name: l => sortName(l.name), council: l => l.data.council || '', exp: l => l.data.expires || '', st: l => ['expired', '30', '60', '90', 'none', 'ok'].indexOf(ooWin(l)), ent: l => l.person?.enterprise || '', sch: l => (l.data.scheduled ? '0' : '1') + oqWhenKey(l.data.date) });
     $('#oo-count').textContent = `${list.length} ${list.length === 1 ? 'person' : 'people'}`;
-    $('#oo-t').innerHTML = list.length ? `<table><thead><tr>${thSort(ooq.sort, 'name', 'Name')}${thSort(ooq.sort, 'st', 'Status')}${thSort(ooq.sort, 'exp', 'Expires')}${thSort(ooq.sort, 'sch', 'Class Scheduled')}${thSort(ooq.sort, 'council', 'Council ID')}${thSort(ooq.sort, 'ent', 'Enterprise OQs')}<th>Contact</th><th>Notes</th></tr></thead><tbody>${list.map(l => `<tr${l.person ? ` class="click" data-pid="${l.person.id}"` : l.uid ? ` class="click" data-uid="${l.uid}"` : ''}>
+    $('#oo-t').innerHTML = list.length ? `<table><thead><tr>${thSort(ooq.sort, 'name', 'Name')}${thSort(ooq.sort, 'st', 'Status')}${thSort(ooq.sort, 'exp', 'Expires')}${thSort(ooq.sort, 'sch', 'Class Scheduled')}${thSort(ooq.sort, 'council', 'Council ID')}${thSort(ooq.sort, 'ent', 'Enterprise OQs')}<th>Contact</th><th>Notes</th></tr></thead><tbody>${list.map(l => `<tr${l.person ? ` class="click" data-pid="${l.person.id}"` : may('oq', 'edit') && OQ_LIST_DATES[l.kind] ? ` class="click" data-lid="${l.id}"` : l.uid ? ` class="click" data-uid="${l.uid}"` : ''}>
       <td>${who(l.name, l.emp_no, l.person)}</td><td>${pill(ooWin(l))}</td><td class="small">${l.data.expires ? oqDate(l.data.expires, true) : '<span class="mute">—</span>'}</td>
       <td class="small">${l.data.scheduled ? `<span style="color:var(--good);font-weight:700">Yes</span>${l.data.date ? ` · ${oqWhen(l.data.date)}` : ''}` : '<span class="mute">No</span>'}</td><td class="mono small">${esc(l.data.council || '')}</td>
       <td class="small">${l.person?.enterprise ? oqDate(l.person.enterprise) : '<span class="mute">—</span>'}</td><td class="small">${[l.data.phone, l.data.email].filter(Boolean).map(esc).join('<br>')}</td><td class="small" style="max-width:240px">${esc(l.data.notes || '')}</td></tr>`).join('')}</tbody></table>`
@@ -14489,7 +14533,7 @@ MODULES.push({
     $('#os-q').oninput = debounce(e => { oqs.q = e.target.value; this.update(); }, 200);
     $('#os-nav').onclick = e => { const b = e.target.closest('[data-osm]'); if (b) { oqs.month = b.dataset.osm; this.update(); } };
     $('#os-k').onclick = e => { const b = e.target.closest('[data-osk]'); if (!b) return; oqs.view = 'list'; this.update(); const t = document.getElementById(b.dataset.osk === 'nodate' ? 'os-nodate' : 'os-up'); if (t) t.scrollIntoView({ block: 'start' }); };
-    $('#os-body').onclick = e => { const x = e.target.closest('[data-pid],[data-uid]'); if (!x) return; if (x.dataset.pid) oqPerson(+x.dataset.pid); else openEmp(x.dataset.uid); };
+    $('#os-body').onclick = e => { const x = e.target.closest('[data-pid],[data-uid],[data-lid]'); if (!x) return; if (x.dataset.pid) oqPerson(+x.dataset.pid); else if (x.dataset.lid) oqListDates(+x.dataset.lid); else openEmp(x.dataset.uid); };
     this.load();
   },
   async load() {
@@ -14509,7 +14553,7 @@ MODULES.push({
       + tapTile('osk', 'up', 'Next 7 Days', ev.filter(e => e.day >= TODAY && e.day <= wk).length.toLocaleString(), 'tests')
       + tapTile('osk', 'up', 'Coming Up', up.length.toLocaleString(), 'today or later')
       + (noDate.length ? tapTile('osk', 'nodate', 'No Date', `<b style="color:var(--warn)">${noDate.length}</b>`, 'no testing date yet') : '');
-    const attr = l => l.person ? ` data-pid="${l.person.id}"` : l.uid ? ` data-uid="${l.uid}"` : '';
+    const attr = l => l.person ? ` data-pid="${l.person.id}"` : may('oq', 'edit') && OQ_LIST_DATES[l.kind] ? ` data-lid="${l.id}"` : l.uid ? ` data-uid="${l.uid}"` : '';
     const who = l => `<b>${esc(l.name)}</b>${l.emp_no ? ` <span class="mono mute">#${esc(l.emp_no)}</span>` : ''}`;
     const nodateCard = noDate.length ? `<div class="card" id="os-nodate" style="margin-top:14px"><h2>No Date</h2><div class="csub">No testing date yet, or one that couldn't be read as a date.</div>${noDate.map(r => `<div class="click" style="padding:8px 0;border-top:1px solid var(--line);cursor:pointer"${attr(r.l)}>${who(r.l)} <span class="small mute">${esc(r.l.data.test || 'blank')}</span>${r.l.data.notes ? `<div class="small mute">${esc(r.l.data.notes)}</div>` : ''}</div>`).join('')}</div>` : '';
     if (oqs.view === 'list') {

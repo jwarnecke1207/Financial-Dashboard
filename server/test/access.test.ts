@@ -928,6 +928,23 @@ const fail = (s: string) => { fails.push(s); };
     { const r = JSON.parse((await load("owner", true)).text); if (r.load !== 0 || r.skip.already !== 2) fail(`Loading the weekly update sheet again would add rows twice: ${JSON.stringify(r).slice(0, 200)}`); }
     { const j = (await pfJobs("owner")).find((x) => x.jobId === ids.pfA1); if (j?.feet !== Math.round((395.13 + 100 + 50 + 210 + 0) * 100) / 100) fail(`Feet laid doesn't add up every week's footage (the 1 ft placeholder as 0): ${JSON.stringify(j)}`); }
   }
+  /* ---- OQ dates typed on the dashboard (routes/oq.ts PUT /dates, src/oqEdits.ts; the owner, 2026-11-20: "on the OQs page, i need the user to be able
+     to edit the dates"; Change on the OQ pages; the next upload: the newer date wins) ---- */
+  { const { db } = await import("../src/db"), XLSX = await import("xlsx");
+    const book = (atmos: string) => { const ws = XLSX.utils.aoa_to_sheet([["Name", "Emp #", "Atmos"], ["Oq Testperson", "E777", atmos]]); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Master"); return new Uint8Array(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }) as Buffer); };
+    const load = (atmos: string) => fetch(`${BASE}/dash/oq/import`, { method: "POST", headers: { Authorization: "Bearer " + tok("owner"), "Content-Type": "application/octet-stream" }, body: book(atmos) }).then(async (r) => ({ status: r.status, text: await r.text() }));
+    { const a = await load("12/01/2026"); if (a.status !== 200) fail(`The OQ workbook didn't load for the typed-dates check (${a.status}): ${a.text.slice(0, 160)}`); }
+    const pid = (db.prepare("SELECT id FROM oq_people WHERE pkey = 'E777'").get() as { id: number } | undefined)?.id ?? 0;
+    const atmos = () => (db.prepare("SELECT atmos FROM oq_people WHERE pkey = 'E777'").get() as { atmos: string | null }).atmos;
+    await mustRefuse("A login without Change on the OQ pages typing an OQ date", "PUT", "/dash/oq/dates", "permits", "OQs", { kind: "person", id: pid, field: "atmos", value: "2027-05-01" });
+    { const a = await ask("PUT", "/dash/oq/dates", "oqEdit", "OQs", { kind: "person", id: pid, field: "atmos", value: "2027-05-01" }); if (a.status !== 200 || atmos() !== "2027-05-01") fail(`The OQ team couldn't type an OQ date (${a.status}): ${a.text.slice(0, 120)}`); }
+    { const a = await ask("PUT", "/dash/oq/dates", "oqEdit", "OQs", { kind: "person", id: pid, field: "atmos", value: "not a date" }); if (a.status !== 400) fail(`Something that isn't a date was taken as an OQ date (${a.status})`); }
+    // the same workbook again: the typed date stays; a workbook with a later date: that date wins
+    await load("12/01/2026"); if (atmos() !== "2027-05-01") fail(`An upload with the old date replaced a typed OQ date (now ${atmos()})`);
+    await load("01/15/2028"); if (atmos() !== "2028-01-15") fail(`An upload with a later date didn't win over the typed one (now ${atmos()})`);
+    await load("12/01/2026"); if (atmos() !== "2026-12-01") fail(`After the upload won, the typed date still held on (now ${atmos()}); the edit should be closed`);
+    if (!(db.prepare("SELECT COUNT(*) AS n FROM oq_changes WHERE person_id = ? AND by LIKE '%(typed)'").get(pid) as { n: number }).n) fail("A typed OQ date isn't in the person's history");
+  }
   /* ---- everyone picks a new password (dash.ts /logins/new-passwords, auth.ts requireAuth; the owner, 2026-11-20): only the Architect presses it; everyone
      else is signed out at once and answers nothing but /dash/me until they pick a new one; the Architect isn't touched; taking it back clears it ---- */
   { const { db } = await import("../src/db");

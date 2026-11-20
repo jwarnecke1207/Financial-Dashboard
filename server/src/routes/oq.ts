@@ -6,10 +6,12 @@ import { db } from "../db";
 import { whoIs, positionsOf, splitAreas, Who, can, deniedMessage, Level } from "../access";
 import { isIsnExport, importIsn, taskData, taskLog, setRole, setPosMerge, setRankTasks, reprintDone, setCustomTask, setPersonTasks, TaskError } from "../oqIsn";
 import { HttpError } from "../shared";
+import { incoming, setDate, openEdits, listRef, LIST_DATES, PERSON_DATES } from "../oqEdits";
 
 /*
   OQs (the OQs company's pages): operator qualifications, from the OQ Department's "Bobcat Master OQ Tracker" workbook. The workbook stays
-  the master for now (the user, 2026-11-04): each upload of it updates the dashboard, so nothing here is typed in.
+  the master for now (the user, 2026-11-04): each upload of it updates the dashboard. Dates can be typed on the dashboard (2026-11-20, src/oqEdits.ts):
+  they stay through later uploads unless an upload has a later date.
   - Master (Bobcat people) and Poly (Poly people): one row per person, ID numbers (ISN, EWN, NCCER, Veriforce) and the soonest expiration
     for each customer (Atmos, Enterprise, ETC, OneOK; Poly also Fusion). People are matched to Employees by employee number. An upload
     adds and updates; someone who drops off the workbook is kept, marked as not on the latest one. Every change an upload makes to a
@@ -207,6 +209,10 @@ oqRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), handl
   let book: XLSX.WorkBook; try { book = XLSX.read(req.body, { type: "buffer" }); } catch { throw new HttpError(400, "That file could not be read as Excel"); }
   if (isIsnExport(book)) return importIsn(book, w.name, dry, fileName(req)); // ISN's Qualification Summary: every task's date (oqIsn.ts)
   const wb = readWorkbook(book), emps = empIndex();
+  // dates typed on the dashboard (oqEdits.ts): they stay unless this workbook has a later date for them (the owner, 2026-11-20: "newer date wins")
+  const inc = incoming();
+  for (const p of wb.people) for (const f of DATE_KEYS) p[f] = inc.take("person", p.pkey, f, (p[f] as string | null) ?? null);
+  for (const l of wb.lists) for (const r of l.rows) for (const f of LIST_DATES[l.kind] ?? []) { const v = inc.take("list", listRef(l.kind, r.emp_no, r.name), f, (r.data[f] as string | undefined) ?? null); if (v) r.data[f] = v; else delete r.data[f]; }
   const have = new Map((db.prepare("SELECT * FROM oq_people").all() as unknown as (Person & { id: number; in_sheet: number })[]).map((p) => [p.pkey, p]));
   const inFile = new Set(wb.people.map((p) => p.pkey));
   let added = 0, changed = 0, same = 0, renewed = 0; const samples: string[] = [], changes: [number | null, string, string, unknown, unknown][] = [];
@@ -229,6 +235,7 @@ oqRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), handl
     tabs: wb.tabs, people: wb.people.length, bobcat: wb.people.filter((p) => p.list === "Bobcat").length, poly: wb.people.filter((p) => p.list === "Poly").length,
     added, changed, same, renewed, samples, dropped: dropped.length, droppedList: dropped.slice(0, 20).map((p) => p.name),
     notFound: notFound.length, notFoundList: notFound.slice(0, 30).map((p) => `${p.name} #${p.emp_no}`), noNumber: noNumber.length, noNumberList: noNumber.slice(0, 20).map((p) => p.name),
+    typedWon: inc.won.map((x) => `${x.e.label || x.e.ref}: ${x.e.field} ${x.e.value || "blank"} typed, the workbook's ${x.to} is later`).slice(0, 20),
     dupes: wb.dupes.slice(0, 20), lists: wb.lists.map((l) => [l.label, l.rows.length]), matrix: wb.matrix.map((c) => [c.name, c.roles.length, c.roles.reduce((t, r) => t + r.items.filter((i) => i.id).length, 0)]),
   };
   if (dry) return summary;
@@ -252,6 +259,7 @@ oqRouter.post("/import", express.raw({ type: () => true, limit: "30mb" }), handl
     }
     if (wb.matrix.length) db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('oq_matrix', ?)").run(JSON.stringify(wb.matrix));
     db.prepare("INSERT INTO oq_imports (by, file, summary) VALUES (?, ?, ?)").run(w.name, fileName(req), JSON.stringify(summary));
+    inc.done(`${w.name} (workbook upload)`);
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   console.log(`OQ workbook loaded by ${w.name}: ${summary.people} people (${added} new, ${changed} changed)`);
@@ -294,7 +302,24 @@ oqRouter.get("/", handle((req) => {
       const foreman = ps.some((p) => /^foreman/i.test(p));
       return { id: u.id, name: u.name, super: ps.some((p) => /^superintendent/i.test(p)), foreman, company: sid != null ? (db.prepare("SELECT name FROM subsidiaries WHERE id = ?").get(sid) as { name: string } | undefined)?.name ?? null : null, codes, crew: foreman ? crewOf(u.id) : [] };
     });
-  return { people, lists, matrix, last, leads, tasks: taskData() };
+  return { people, lists, matrix, last, leads, tasks: taskData(), typed: openEdits() };
+}));
+
+/** type an OQ date (the owner, 2026-11-20: "on the OQs page, i need the user to be able to edit the dates"): Change on the OQ pages. person {id, field}
+    (an expiration by customer), task {source, client, ext, task}, list {id, field} (Evaluations, Orientations, Testing Schedule); value '' = blank */
+oqRouter.put("/dates", handle((req) => {
+  const w = admin(req, "edit"), b = req.body ?? {}, value = String(b.value ?? "").trim();
+  if (b.kind === "person") {
+    const p = db.prepare("SELECT pkey, name FROM oq_people WHERE id = ?").get(Number(b.id)) as { pkey: string; name: string } | undefined; if (!p) throw new HttpError(404, "That person isn't on the OQ tracker");
+    if (!(PERSON_DATES as readonly string[]).includes(String(b.field))) throw new HttpError(400, "Not an OQ expiration");
+    return setDate(w.name, "person", p.pkey, String(b.field), value, p.name);
+  }
+  if (b.kind === "task") return setDate(w.name, "task", [b.source, b.client, b.ext].map((x) => String(x ?? "")).join("|"), String(b.task ?? ""), value, String(b.name ?? ""));
+  if (b.kind === "list") {
+    const l = db.prepare("SELECT kind, emp_no, name FROM oq_lists WHERE id = ?").get(Number(b.id)) as { kind: string; emp_no: string | null; name: string } | undefined; if (!l) throw new HttpError(404, "That line isn't on the list any more");
+    return setDate(w.name, "list", listRef(l.kind, l.emp_no, l.name), String(b.field), value, l.name);
+  }
+  throw new HttpError(400, "Which date?");
 }));
 
 /** What uploads have changed for one person, newest first */

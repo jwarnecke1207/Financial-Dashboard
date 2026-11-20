@@ -2,6 +2,7 @@ import * as XLSX from "xlsx";
 import { centralToday } from "./shared";
 import { db } from "./db";
 import { norm } from "./fuzzy";
+import { incoming } from "./oqEdits";
 
 /*
   OQ task exports (routes/oq.ts): ISN's Qualification Summary for Atmos ("Project Requirement Report Details", Owner Client Atmos Energy
@@ -109,6 +110,9 @@ export function matchers() {
 /** Load an ISN export (dry: only say what it would change). */
 export function importIsn(wb: XLSX.WorkBook, by: string, dry: boolean, file: string) {
   const x = readIsn(wb), source = "ISN", { byIsn, byName } = matchers();
+  // task dates typed on the dashboard (oqEdits.ts) stay unless this export has a later one (the owner, 2026-11-20: "newer date wins")
+  const inc = incoming();
+  for (const p of x.people) for (const [t, d] of p.tasks) p.tasks.set(t, inc.take("task", `${source}|${x.client}|${p.ext}`, t, d) || d);
   const before = new Map<string, Map<string, string>>();
   for (const t of db.prepare("SELECT ext_id, task, expires FROM oq_tasks WHERE source = ? AND client = ?").all(source, x.client) as unknown as { ext_id: string; task: string; expires: string }[]) (before.get(t.ext_id) ?? before.set(t.ext_id, new Map()).get(t.ext_id)!).set(t.task, t.expires);
   const first = before.size === 0, log: [string, string, string, string | null, string | null][] = [];
@@ -147,6 +151,7 @@ export function importIsn(wb: XLSX.WorkBook, by: string, dry: boolean, file: str
     if (!first) { const l = db.prepare("INSERT INTO oq_task_log (source, client, ext_id, name, task, before, after, by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"); for (const r of log) l.run(source, x.client, ...r, by); }
     db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(`oq_tasks_${source}_${x.client}`, JSON.stringify({ source, client: x.client, col: x.col, clientName: x.clientName, project: x.project, asOf: x.asOf, soc: x.soc, codes: x.codes, at: new Date().toISOString(), by, file }));
     db.prepare("INSERT INTO oq_imports (by, file, summary) VALUES (?, ?, ?)").run(by, file, JSON.stringify(summary));
+    inc.done(`${by} (ISN upload)`);
     db.exec("COMMIT");
   } catch (e) { db.exec("ROLLBACK"); throw e; }
   console.log(`ISN ${x.client} OQ tasks loaded by ${by}: ${summary.people} people, ${summary.tasks} tasks`);
