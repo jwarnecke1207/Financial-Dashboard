@@ -5760,7 +5760,11 @@ MODULES.push({
         <span class="small mute" style="align-self:end;margin-bottom:10px"><span style="border-left:3px solid var(--good);padding-left:5px">submitted</span> &nbsp; <span style="border-left:3px solid var(--warn);padding-left:5px">filled in, not submitted</span> &nbsp; <span class="lc-changed" style="padding:1px 6px">changed from the day before</span> (hover to see what) &nbsp; Click a crew to see all of its info; click a day at the top to open it.</span>
         <span style="align-self:end;margin-bottom:8px;display:inline-flex;gap:4px"><button class="btn sm" type="button" data-cexp="all">Open all</button><button class="btn sm" type="button" data-cexp="none">Close all</button></span></div><div id="lc-grid"></div>`;
     }
+    // opening or closing a crew redraws the table: keep the table box and the page where they were (the owner, 2026-11-20: "when you click on a crew,
+    // it sends you all the back to the top. I would like it to stay on the crew that is clicked on")
+    const tw0 = keepFocus ? $('#lc-grid .tablewrap') : null, keep = tw0 ? [tw0.scrollTop, tw0.scrollLeft, window.scrollX, window.scrollY] : null;
     $('#lc-grid').innerHTML = rows.size ? `<div class="tablewrap"><table><thead><tr><th style="padding:8px;position:sticky;left:0;z-index:2">Crew</th>${head}</tr></thead><tbody>${body || '<tr><td colspan="8" class="empty">No crews match.</td></tr>'}</tbody></table></div>` : '<div class="card"><div class="empty">No lineup entered this week.</div></div>';
+    const tw1 = keep && $('#lc-grid .tablewrap'); if (tw1) { tw1.scrollTop = keep[0]; tw1.scrollLeft = keep[1]; window.scrollTo(keep[2], keep[3]); }
   },
   /* ---- bore rigs ---- */
   drawBore() {
