@@ -55,7 +55,7 @@ export const ATT_CATS: { id: string; label: string; keys: string[] }[] = [
   { id: "safety", label: "Safety: open incident reports and audits", keys: ["inc", "aud"] },
   { id: "newjobs", label: "New job numbers in my areas", keys: ["newjobs"] },
   { id: "oqdue", label: "OQs running out for my people (this week, or already out)", keys: ["oqdue"] },
-  { id: "legal", label: "Legal: injury cases to classify or settle, corrective actions overdue or without proof, OSHA hours not in", keys: ["lginj", "lgca", "lgproof", "lghrs"] },
+  { id: "legal", label: "Legal: injury cases to classify or settle, corrective actions overdue or without proof, OSHA hours not in, claims with a next date due", keys: ["lginj", "lgca", "lgproof", "lghrs", "lgclaim"] },
 ];
 const catOf = (key: string) => ATT_CATS.find((c) => c.keys.includes(key))?.id ?? "";
 /* Lines given to a person (the owner, 2026-11-12: "I want to be able to assign notifications to people ... the ones that are automatically
@@ -244,6 +244,7 @@ function itemsFor(w: Who): Item[] {
     if (nInj) out.push({ key: "lginj", n: nInj, go: "legalinj", tone: L.gaps ? "warn" : "info", text: [L.toClassify ? `${plural(L.toClassify, "injury case")} to classify (OSHA 300 column)` : "", L.gaps ? `${plural(L.gaps, "case")} the OSHA rule says ${L.gaps === 1 ? "is" : "are"} recordable but ${L.gaps === 1 ? "is" : "are"} marked otherwise` : ""].filter(Boolean).join("; ") + "." });
     if (L.overdue) out.push({ key: "lgca", n: L.overdue, go: "legalca", tone: "bad", text: `${plural(L.overdue, "corrective action")} past ${L.overdue === 1 ? "its" : "their"} due date.` });
     if (L.noProof) out.push({ key: "lgproof", n: L.noProof, go: "legalca", tone: "warn", text: `${plural(L.noProof, "corrective action")} marked done with no proof on file.` });
+    if (L.claimsDue) out.push({ key: "lgclaim", n: L.claimsDue, go: "legalclaims", tone: L.claimsLate ? "bad" : "warn", text: `${plural(L.claimsDue, "claim")} with a next date this week${L.claimsLate ? ` (${L.claimsLate} already past)` : ""}.` });
     if (L.hoursMissing.length) out.push({ key: "lghrs", n: L.hoursMissing.length, sig: L.hoursMonth, go: "legalinj", tone: "info", text: `${M[+L.hoursMonth.slice(5)]}'s OSHA hours aren't in yet for ${L.hoursMissing.join(", ")}.` });
   });
 

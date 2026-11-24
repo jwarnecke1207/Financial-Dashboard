@@ -148,6 +148,7 @@ async function seed() {
   ids.sform = ins("safety_forms", { form: "damage", form_date: today, job: "CANARY-SAFETYFORM job", data: JSON.stringify({ dmg_date: today, how: "CANARY-SAFETYFORM what happened" }), status: "submitted", created_by: "Canary Betaworker", created_by_id: w400, submitted_at: today }); // (routes/safety.ts made the table when the app loaded)
   ins("legal_injuries", { subsidiary_id: alpha, case_date: today, emp_name: "CANARY-LEGAL Hurtperson", what: "CANARY-LEGAL cut", treatments: '["sutures"]', classification: "first_aid" });
   ins("legal_cas", { action: "CANARY-LEGAL retrain the crew", subsidiary_id: alpha });
+  ins("legal_claims", { claimant: "CANARY-LEGAL Claimant", reserve: 76543.21, status: "In suit", next_date: today }); // (Legal's claims: same reach as its other records)
   try { ins("invoices", { amount: 55555.55, customer: "Atmos", job_id: jA1 }); } catch { ins("invoices", { amount: 55555.55, customer: "Atmos" }); }
 }
 
@@ -295,7 +296,7 @@ const fail = (s: string) => { fails.push(s); };
   const NOPIN = { "X-Bobcat-Pin": "" };
   { const a = await ask("GET", "/dash/legal/injuries", "owner", "Legal", undefined, NOPIN); if (a.status !== 423 || /CANARY-LEGAL/.test(a.text)) fail(`Legal opened without a PIN (${a.status})`); }
   const ownerPass = await pinOf("owner"); if (!ownerPass) fail("The Architect couldn't choose a PIN");
-  for (const p of ["/dash/legal/injuries", "/dash/legal/cas"]) { const a = await ask("GET", p, "owner", "Legal", undefined, { "X-Bobcat-Pin": ownerPass }); if (a.status !== 200 || !/CANARY-LEGAL/.test(a.text)) fail(`The Architect couldn't open ${p} with their PIN (${a.status}): the Legal checks prove nothing`); }
+  for (const p of ["/dash/legal/injuries", "/dash/legal/cas", "/dash/legal/claims"]) { const a = await ask("GET", p, "owner", "Legal", undefined, { "X-Bobcat-Pin": ownerPass }); if (a.status !== 200 || !/CANARY-LEGAL/.test(a.text)) fail(`The Architect couldn't open ${p} with their PIN (${a.status}): the Legal checks prove nothing`); }
   { const a = await ask("GET", "/dash/legal/injuries", "admin2", "Legal", undefined, { "X-Bobcat-Pin": ownerPass }); if (a.status === 200 || /CANARY-LEGAL/.test(a.text)) fail("Someone else's PIN pass opened Legal"); }
   { const a = await ask("POST", "/dash/pin/set", "owner", "", { area: "legal", pin: "1111" }, NOPIN); if (a.status !== 409) fail(`A PIN could be chosen again without a reset (${a.status})`); }
   for (let i = 0; i < 5; i++) await ask("POST", "/dash/pin/check", "owner", "", { area: "legal", pin: "0000" });

@@ -446,6 +446,15 @@ invoices.ts; each added once and logged)
 - "Print upcoming bids": one landscape page (bidSchedulePdf.ts) of the open bids due from today on, by week; the type shrinks to fit,
   and if it still can't the page says how many more are on the dashboard (owner wanted just one page, 2026-11-10).
 
+**Legal: Claims** (company "Legal", owner 2026-11-24; `routes/legal.ts`, page `legalclaims`; who opens Legal is unchanged: Glen)
+- Replaces Glen's "Bobcat Claims Tracker" workbook: every open and closed claim, demand, suit and recovery with the workbook's columns (date of loss,
+  claimant, division, employee/driver, description, carrier and claim #, attorneys, reserve, paid, status, handled by, next action, next date) plus
+  Closed, Notes and a link to the incident report (shown on the report's Legal box). The note at the top (retentions...) has its own Change button.
+- The dollars show to everyone with Legal, Money tag or not (owner). Every save is on the claim's History; Remove keeps a copy (Removed, Put back).
+- Upload the workbook on Claims (same Upload as the safety workbook; the server tells them apart): a preview of new claims and changed boxes
+  (before -> after) to tick, then Load. Claims are matched by date of loss + the claimant's first word. A newer workbook can be loaded any time.
+- Reminders: Needs your attention and the Legal Home tiles "Claims to act on" / "Open claims" when a claim's Next date is within 7 days or past.
+
 **Look and feel**
 - Every tile (number box) is clickable and opens the list behind its number.
 - Each person arranges their own Home: **Arrange** to drag tiles and drag a corner to resize (a taller tile shows the list

@@ -124,7 +124,7 @@ const words = (k: string, v: unknown): unknown => {
   if (k === "subsidiary_id") return (db.prepare("SELECT name FROM subsidiaries WHERE id = ?").get(Number(v)) as { name: string } | undefined)?.name ?? v;
   if (k === "classification") return RULES.oshaClass(v)?.l ?? v;
   if (k === "treatments") { let t: string[] = []; try { t = JSON.parse(String(v)); } catch { /* none */ } return t.map((x) => RULES.OSHA_TREATMENTS.find((o) => o.k === x)?.l ?? x).join("; "); }
-  if (k === "died" || k === "privacy") return Number(v) ? "Yes" : "No";
+  if (k === "died" || k === "privacy" || k === "closed") return Number(v) ? "Yes" : "No";
   if (k === "incident_id") return `Incident report #${v}`;
   if (k === "user_id") return (db.prepare("SELECT name FROM users WHERE id = ?").get(Number(v)) as { name: string } | undefined)?.name ?? v;
   if (k === "verified") return ({ asserted: "Said to be done (no proof yet)", evidenced: "Proof on file", verified: "Checked that it worked" } as Record<string, string>)[String(v)] ?? v;
@@ -244,7 +244,8 @@ legalRouter.get("/for-incident/:id(\\d+)", handle((req) => {
   who(req); const id = Number(req.params.id);
   const inj = db.prepare("SELECT id, case_date, emp_name, classification, treatments, died, days_away, days_restricted FROM legal_injuries WHERE incident_id = ? AND removed_at IS NULL").get(id) as Record<string, any> | undefined;
   const cas = db.prepare("SELECT id, action, action_type, owner, due_date, done_date, verified, evidence, (SELECT COUNT(*) FROM legal_ca_files f WHERE f.ca_id = a.id AND f.removed_at IS NULL) AS files FROM legal_cas a WHERE incident_id = ? AND removed_at IS NULL ORDER BY id").all(id);
-  return { injury: inj ? injRow(inj) : null, cas, today: today() };
+  const claims = db.prepare("SELECT id, dol, claimant, status, next_date, closed FROM legal_claims WHERE incident_id = ? AND removed_at IS NULL ORDER BY id").all(id);
+  return { injury: inj ? injRow(inj) : null, cas, claims, today: today() };
 }));
 
 /* ---- hours (the owner, 2026-11-16: the dashboard doesn't have a full year of time for every company yet, "we should be updating that soon"):
@@ -345,6 +346,7 @@ legalRouter.get("/home", handle((req) => {
       cause: tally(ytd, "cause", "Not filled in yet"), division: tally(ytd, "division", "Not filled in yet"), fault: tally(ytd, "fault", "Not filled in yet") },
     injuries: { byMonth: byMonth(cases), recordableByMonth: byMonth(cases.filter((c) => RULES.oshaClass(c.classification)?.rec)) },
     cas: { total: cas.length, status: tally(cas.map((a) => ({ s: caStat(a) })), "s", "") },
+    claims: (db.prepare("SELECT COUNT(*) AS open, SUM(CASE WHEN status LIKE '%suit%' THEN 1 ELSE 0 END) AS suit FROM legal_claims WHERE removed_at IS NULL AND closed = 0").get() as { open: number; suit: number | null }),
     rates: { r12: r.all.r12, logs: r.logs.map((l) => ({ name: l.name, trir: l.r12.trir, rec: l.r12.rec, hours: l.r12.hours, shaky: !!(l.r12.timeM || l.r12.missing.length) })) },
   };
 }));
@@ -409,6 +411,77 @@ legalRouter.post("/cas/:id(\\d+)/restore", handle((req) => {
   logChange("ca", id, w.name, [["Removed", "Removed", "Put back"]]);
   return { ok: true };
 }));
+
+/* ---- claims (the owner, 2026-11-24: Glen's "Bobcat Claims Tracker" workbook, "added in a way that can be updated by our legal team"; who opens
+   Legal is unchanged). One row per matter: carrier claims, suits, demands against Bobcat, settlements and recoveries owed to Bobcat; open or
+   closed (the workbook's Active and Closed tabs). The dollars (reserve or incurred, paid) show to everyone with Legal, Money tag or not (owner).
+   Every save is logged (kind 'claim'); removes are soft. A claim can be linked to its incident report (shown on the report's Legal box).
+   The workbook loads by the page's Upload (preview, then Load the ticked ones): read by heading, matched by date of loss + the claimant's
+   first word (wb_key; a second claim with the same key in the file gets "|2"), new ones added, changed boxes shown before/after. ---- */
+db.exec(`CREATE TABLE IF NOT EXISTS legal_claims (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, dol TEXT, claimant TEXT NOT NULL, division TEXT, employee TEXT, description TEXT, carrier TEXT, attorneys TEXT,
+  reserve REAL, paid REAL, status TEXT, handled_by TEXT, next_action TEXT, next_date TEXT, closed INTEGER NOT NULL DEFAULT 0, incident_id INTEGER, notes TEXT, wb_key TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')), created_by TEXT, updated_at TEXT, updated_by TEXT, removed_at TEXT, removed_by TEXT
+)`);
+const CLAIM_LABEL: Record<string, string> = { dol: "Date of loss", claimant: "Claimant", division: "Division", employee: "Bobcat employee / driver", description: "Description",
+  carrier: "Carrier / programme - claim no.", attorneys: "Attorneys (plaintiff / defense)", reserve: "Reserve or incurred ($)", paid: "Paid ($)", status: "Status", handled_by: "Handled by",
+  next_action: "Next action", next_date: "Next date", closed: "Closed", incident_id: "Incident report", notes: "Notes" };
+/** the boxes the workbook has (a load never touches the incident link or the notes) */
+const WB_CLAIM = ["dol", "claimant", "division", "employee", "description", "carrier", "attorneys", "reserve", "paid", "status", "handled_by", "next_action", "next_date", "closed"];
+const dollars = (v: unknown) => { if (v == null || v === "") return null; const n = Number(String(v).replace(/[$,\s]/g, "")); return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null; };
+const claimFields = (b: Record<string, unknown>) => {
+  const o = {
+    dol: ymd(b.dol), claimant: str(b.claimant, 300), division: str(b.division, 120), employee: str(b.employee, 300), description: str(b.description, 4000),
+    carrier: str(b.carrier, 300), attorneys: str(b.attorneys, 600), reserve: dollars(b.reserve), paid: dollars(b.paid), status: str(b.status, 120),
+    handled_by: str(b.handled_by, 120), next_action: str(b.next_action, 1000), next_date: ymd(b.next_date), closed: b.closed && b.closed !== "0" ? 1 : 0,
+    incident_id: Number(b.incident_id) && db.prepare("SELECT 1 AS x FROM incidents WHERE id = ?").get(Number(b.incident_id)) ? Number(b.incident_id) : null, notes: str(b.notes, 4000),
+  };
+  if (!o.claimant) throw new HttpError(400, "Say who the claimant is");
+  return o;
+};
+const claimRows = (where: string, ...args: (string | number)[]) => db.prepare(`SELECT c.*, i.incident_date AS inc_date, i.emp_name AS inc_emp FROM legal_claims c LEFT JOIN incidents i ON i.id = c.incident_id
+  WHERE ${where} ORDER BY c.closed, COALESCE(c.next_date, '9999'), c.dol DESC, c.id DESC`).all(...args) as Record<string, any>[];
+const noteNow = () => (db.prepare("SELECT value FROM meta WHERE key = 'legal_claims_note'").get() as { value: string } | undefined)?.value ?? "";
+legalRouter.get("/claims", handle((req) => { who(req); return { claims: claimRows("c.removed_at IS NULL"), note: noteNow(), today: today() }; }));
+legalRouter.get("/claims/:id(\\d+)/history", handle((req) => { who(req); return history("claim", Number(req.params.id)); }));
+legalRouter.post("/claims", handle((req) => {
+  const w = who(req), o = claimFields(req.body ?? {});
+  const id = Number(db.prepare(`INSERT INTO legal_claims (${Object.keys(o).join(", ")}, created_by) VALUES (${Object.keys(o).map(() => "?").join(", ")}, ?)`).run(...Object.values(o), w.name).lastInsertRowid);
+  logChange("claim", id, w.name, diff(CLAIM_LABEL, null, o));
+  return { id };
+}));
+legalRouter.put("/claims/:id(\\d+)", handle((req) => {
+  const w = who(req), id = Number(req.params.id);
+  const before = db.prepare("SELECT * FROM legal_claims WHERE id = ? AND removed_at IS NULL").get(id) as Record<string, unknown> | undefined;
+  if (!before) throw new HttpError(404, "That claim isn't here any more.");
+  const o = claimFields(req.body ?? {}), ch = diff(CLAIM_LABEL, before, o);
+  if (!ch.length) return { ok: true };
+  db.prepare(`UPDATE legal_claims SET ${Object.keys(o).map((k) => `${k} = ?`).join(", ")}, updated_at = datetime('now'), updated_by = ? WHERE id = ?`).run(...Object.values(o), w.name, id);
+  logChange("claim", id, w.name, ch);
+  return { ok: true };
+}));
+legalRouter.post("/claims/:id(\\d+)/remove", handle((req) => {
+  const w = who(req), id = Number(req.params.id);
+  if (!db.prepare("UPDATE legal_claims SET removed_at = datetime('now'), removed_by = ? WHERE id = ? AND removed_at IS NULL").run(w.name, id).changes) throw new HttpError(404, "That claim isn't here any more.");
+  logChange("claim", id, w.name, [["Removed", "", "Removed (kept, can be put back)"]]);
+  return { ok: true };
+}));
+legalRouter.get("/claims/removed", handle((req) => { who(req); return db.prepare("SELECT id, dol, claimant, removed_at, removed_by FROM legal_claims WHERE removed_at IS NOT NULL ORDER BY removed_at DESC").all(); }));
+legalRouter.post("/claims/:id(\\d+)/restore", handle((req) => {
+  const w = who(req), id = Number(req.params.id);
+  if (!db.prepare("UPDATE legal_claims SET removed_at = NULL, removed_by = NULL WHERE id = ? AND removed_at IS NOT NULL").run(id).changes) throw new HttpError(404, "Nothing to put back.");
+  logChange("claim", id, w.name, [["Removed", "Removed", "Put back"]]);
+  return { ok: true };
+}));
+/* the note at the top of the list (the workbook's line 2: who keeps it, the carriers' retentions...) */
+legalRouter.put("/claims-note", handle((req) => {
+  const w = who(req), note = String(req.body?.note ?? "").trim().slice(0, 2000), was = noteNow();
+  if (note === was) return { ok: true };
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legal_claims_note', ?)").run(note);
+  logChange("claimsnote", 0, w.name, [["Note at the top of Claims", was, note]]);
+  return { ok: true };
+}));
+legalRouter.get("/claims-note/history", handle((req) => { who(req); return history("claimsnote", 0); }));
 
 /* ---- the safety workbook: its injury cases ("Recordable vs Non-Recordable") and corrective actions ("Register Corrective Actions").
    Upload = a preview (nothing saved); Load = add the ones not loaded before (matched by the workbook's Ref). Facts only. ---- */
@@ -536,12 +609,79 @@ function regNew(r: RegRow, by: string) {
   return id;
 }
 
+
+/* ---- the claims workbook (Glen's tracker): each tab with a "DOL" and a "Claimant" heading; a tab named Closed... holds closed matters ---- */
+const CLAIM_HEADS: [string, RegExp][] = [["dol", /^dol$|date of loss/i], ["claimant", /^claimant/i], ["division", /^division/i], ["employee", /employee|driver/i],
+  ["description", /^description/i], ["carrier", /carrier|claim no/i], ["attorneys", /attorney/i], ["reserve", /reserve|incurred/i], ["paid", /^paid/i], ["status", /^status/i],
+  ["handled_by", /handled/i], ["next_action", /next action/i], ["next_date", /next date/i]];
+const claimKey = (dol: string | null, claimant: string) => `${dol ?? ""}|${normName(claimant).split(" ")[0] ?? ""}`;
+function claimsPreview(wb: XLSX.WorkBook) {
+  const tabs = wb.SheetNames.map((n) => ({ n, rows: XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, blankrows: true, defval: null, raw: true }) }))
+    .map((t) => ({ ...t, h: t.rows.findIndex((row) => (row ?? []).some((v) => /^claimant/i.test(cell(v))) && (row ?? []).some((v) => /^dol$|date of loss/i.test(cell(v)))) }))
+    .filter((t) => t.h >= 0);
+  if (!tabs.length) return null;
+  const have = (db.prepare("SELECT * FROM legal_claims WHERE removed_at IS NULL").all() as Record<string, any>[]);
+  const byKey = new Map<string, Record<string, any>>(); for (const c of have) { if (c.wb_key) byKey.set(c.wb_key, c); }
+  const byGuess = new Map<string, Record<string, any>>(); for (const c of have) { const k = claimKey(c.dol, c.claimant); if (!c.wb_key && !byGuess.has(k)) byGuess.set(k, c); }
+  const seen = new Map<string, number>(), claims: Record<string, unknown>[] = [], missing: string[] = [];
+  let note = "";
+  for (const t of tabs) {
+    const head = t.rows[t.h] ?? [], col: Record<string, number> = {};
+    for (const [k, re] of CLAIM_HEADS) { const i = head.findIndex((v) => re.test(cell(v))); if (i >= 0) col[k] = i; else missing.push(`${t.n}: no "${k.replace("_", " ")}" column`); }
+    const closed = /closed/i.test(t.n) ? 1 : 0;
+    if (!closed && !note) note = t.rows.slice(0, t.h).map((row) => (row ?? []).map(cell).filter(Boolean).join(" ")).filter(Boolean).slice(1).join("\n"); // (the lines under the title)
+    for (const row of t.rows.slice(t.h + 1)) {
+      const g = (k: string) => (col[k] == null ? null : row?.[col[k]]);
+      const claimant = cell(g("claimant")); if (!claimant) continue;
+      const raw: Record<string, unknown> = { closed };
+      for (const [k] of CLAIM_HEADS) raw[k] = k === "dol" || k === "next_date" ? dateOf(g(k)) : k === "reserve" || k === "paid" ? g(k) : cell(g(k));
+      const o = claimFields(raw), base = claimKey(o.dol, o.claimant!), n = (seen.get(base) ?? 0) + 1; seen.set(base, n);
+      const key = n > 1 ? `${base}|${n}` : base, now = byKey.get(key) ?? (n === 1 ? byGuess.get(base) : undefined);
+      const row1 = Object.fromEntries(WB_CLAIM.map((k) => [k, (o as Record<string, unknown>)[k]]));
+      const changes = now ? diff(Object.fromEntries(WB_CLAIM.map((k) => [k, CLAIM_LABEL[k]])), now, row1) : [];
+      claims.push({ key, tab: t.n, row: row1, id: now?.id ?? null, changes });
+    }
+  }
+  const keys = new Set(claims.map((c) => c.key));
+  const gone = have.filter((c) => c.wb_key && !keys.has(c.wb_key)).map((c) => ({ id: c.id, dol: c.dol, claimant: c.claimant, closed: c.closed }));
+  return { kind: "claims", claims, note, noteNow: noteNow(), gone, missing };
+}
+legalRouter.post("/claims/import/apply", handle((req) => {
+  const w = who(req), list = Array.isArray(req.body?.claims) ? (req.body.claims as Record<string, any>[]).slice(0, 2000) : [];
+  let added = 0, changed = 0;
+  db.exec("BEGIN");
+  try {
+    for (const x of list) {
+      const key = str(x?.key, 400), row = (x?.row && typeof x.row === "object" ? x.row : {}) as Record<string, unknown>; if (!key) continue;
+      const pick = Object.fromEntries(WB_CLAIM.map((k) => [k, row[k]]));
+      const now = (Number(x.id) ? db.prepare("SELECT * FROM legal_claims WHERE id = ? AND removed_at IS NULL").get(Number(x.id)) : db.prepare("SELECT * FROM legal_claims WHERE wb_key = ? AND removed_at IS NULL").get(key)) as Record<string, unknown> | undefined;
+      if (now) {
+        const o = claimFields({ ...now, ...pick }), ch = diff(CLAIM_LABEL, now, o);
+        db.prepare("UPDATE legal_claims SET wb_key = ? WHERE id = ?").run(key, now.id as number);
+        if (!ch.length) continue;
+        db.prepare(`UPDATE legal_claims SET ${Object.keys(o).map((k) => `${k} = ?`).join(", ")}, updated_at = datetime('now'), updated_by = ? WHERE id = ?`).run(...Object.values(o), w.name, now.id as number);
+        logChange("claim", now.id as number, `${w.name} (from the workbook)`, ch); changed++;
+      } else {
+        const o = claimFields(pick);
+        const id = Number(db.prepare(`INSERT INTO legal_claims (${Object.keys(o).join(", ")}, wb_key, created_by) VALUES (${Object.keys(o).map(() => "?").join(", ")}, ?, ?)`).run(...Object.values(o), key, w.name).lastInsertRowid);
+        logChange("claim", id, `${w.name} (from the workbook)`, diff(CLAIM_LABEL, null, o)); added++;
+      }
+    }
+    if (typeof req.body?.note === "string") {
+      const note = req.body.note.trim().slice(0, 2000), was = noteNow();
+      if (note !== was) { db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('legal_claims_note', ?)").run(note); logChange("claimsnote", 0, `${w.name} (from the workbook)`, [["Note at the top of Claims", was, note]]); }
+    }
+    db.exec("COMMIT");
+  } catch (e) { db.exec("ROLLBACK"); throw e; }
+  return { added, changed };
+}));
 legalRouter.post("/import", rawBody, handle((req) => {
   who(req);
   const buf = req.body as Buffer; if (!Buffer.isBuffer(buf) || !buf.length) throw new HttpError(400, "No file received");
   let wb: XLSX.WorkBook; try { wb = XLSX.read(buf, { type: "buffer" }); } catch { throw new HttpError(400, "That file could not be read as Excel"); }
   const ir = sheetRows(wb, "Recordable vs Non-Recordable"), cr = sheetRows(wb, "Register Corrective Actions"), hr = sheetRows(wb, "Input-Lagging"), rr = sheetRows(wb, "Incident Register");
-  if (!ir && !cr && !hr && !rr) throw new HttpError(400, "This doesn't look like the safety workbook: it has no \"Recordable vs Non-Recordable\" or \"Register Corrective Actions\" tab.");
+  if (!ir && !cr && !hr && !rr) { const cl = claimsPreview(wb); if (cl) return cl; } // (the claims tracker: the same Upload tells them apart)
+  if (!ir && !cr && !hr && !rr) throw new HttpError(400, "This doesn't look like the safety workbook or the claims tracker: it has no \"Recordable vs Non-Recordable\" or \"Register Corrective Actions\" tab, and no tab with DOL and Claimant columns.");
   const coName = new Map(companies().map((c) => [c.id, c.name]));
   const injuries: Record<string, unknown>[] = [], cas: Record<string, unknown>[] = [], moved: string[] = [];
   if (ir) {
@@ -647,5 +787,8 @@ export function legalAttention() {
   // last month's official hours, from the 5th of the month on, for each log whose hours came in the month before (the series goes on)
   const last = mAdd(t.slice(0, 7), -1), before = mAdd(last, -1), o = oshaHours(before, last);
   const hoursMissing = t.slice(8, 10) >= "05" ? logsOf().filter((l) => o.has(`${l.log}|${before}`) && !o.has(`${l.log}|${last}`)).map((l) => l.name) : [];
-  return { toClassify, gaps, overdue, noProof, hoursMonth: last, hoursMissing };
+  // claims whose next date is within a week or past (the owner, 2026-11-24: next-date reminders)
+  const soon = new Date(t + "T00:00:00Z"); soon.setUTCDate(soon.getUTCDate() + 7);
+  const cl = db.prepare("SELECT next_date AS d FROM legal_claims WHERE removed_at IS NULL AND closed = 0 AND next_date IS NOT NULL AND next_date <= ?").all(soon.toISOString().slice(0, 10)) as { d: string }[];
+  return { toClassify, gaps, overdue, noProof, hoursMonth: last, hoursMissing, claimsDue: cl.length, claimsLate: cl.filter((x) => x.d < t).length };
 }
