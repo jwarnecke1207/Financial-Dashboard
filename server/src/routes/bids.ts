@@ -10,7 +10,8 @@ import { db, dataDir } from "../db";
 import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
 import { addDocRoutes, DocError } from "../docFiles";
 import { bidSchedulePdf, BidRow } from "../bidSchedulePdf";
-import { HttpError, centralToday } from "../shared";
+import { HttpError, centralToday, addDays } from "../shared";
+import { mapsOn, tilePass, placePoints } from "../maps";
 
 /*
   Bids (the owner, 2026-11-10: "for the bid jobs, we are given job packets and a schedule of when the bids are due. Id like to create
@@ -143,6 +144,39 @@ bidsRouter.get("/", handle((req) => {
   const rows = db.prepare(`SELECT ${COLS} FROM bids b WHERE b.removed_at IS NULL ORDER BY COALESCE(b.bid_date, '9999') DESC, b.id DESC`).all();
   const list = (col: string) => (db.prepare(`SELECT ${col} AS v, COUNT(*) AS n FROM bids WHERE removed_at IS NULL AND TRIM(${col}) <> '' GROUP BY UPPER(TRIM(${col})) ORDER BY MAX(COALESCE(bid_date, '')) DESC LIMIT 60`).all() as { v: string }[]).map((r) => r.v.trim());
   return { rows, edit: can(w, "bids", "edit"), makeJob: office(w), me: w.name, lists: { customer: list("customer"), analyst: list("analyst"), low_bidder: list("low_bidder"), location: list("location") } };
+}));
+
+/* The bid map (the owner, 2026-11-30: "make a map for the bids and add it [the soil map] to that"). Each bid goes where its Location is
+   (looked up once with Azure Maps, kept; a town alone lands on the town, shown as not exact), or where it was placed by hand (pin_lat /
+   pin_lon, Change on Bids, Save location; taking the pin off goes back to the Location). Looked up only for bids on the board, turned in, or
+   with a bid date in the last 15 months; at most 8 new lookups each time the map opens (a fraction of a cent each, once). */
+try { db.exec("ALTER TABLE bids ADD COLUMN pin_lat REAL"); } catch { /* there already */ }
+try { db.exec("ALTER TABLE bids ADD COLUMN pin_lon REAL"); } catch { /* there already */ }
+try { db.exec("ALTER TABLE bids ADD COLUMN pin_by TEXT"); } catch { /* there already */ }
+try { db.exec("ALTER TABLE bids ADD COLUMN pin_at TEXT"); } catch { /* there already */ }
+bidsRouter.get("/map", handle(async (req) => {
+  const w = who(req), on = mapsOn();
+  const rows = db.prepare("SELECT id, location, status, bid_date, pin_lat, pin_lon, pin_by, pin_at FROM bids WHERE removed_at IS NULL").all() as { id: number; location: string; status: string; bid_date: string | null; pin_lat: number | null; pin_lon: number | null; pin_by: string | null; pin_at: string | null }[];
+  const since = addDays(centralToday(), -456); // 15 months back
+  const worth = (r: (typeof rows)[number]) => r.status === "open" || r.status === "submitted" || (r.bid_date || "") >= since;
+  const P = on ? await placePoints(rows.filter((r) => r.pin_lat == null && worth(r)).map((r) => r.location)) : new Map();
+  const pts: Record<number, [number, number, number]> = {}, hand: Record<number, string> = {}, waiting: number[] = [], missing: number[] = [], noPlace: number[] = [], old: number[] = [];
+  for (const r of rows) {
+    if (r.pin_lat != null && r.pin_lon != null) { pts[r.id] = [r.pin_lat, r.pin_lon, 1]; hand[r.id] = `${r.pin_by || ""}${r.pin_at ? ` ${r.pin_at.slice(0, 10)}` : ""}`.trim(); continue; }
+    if (!r.location.trim()) { noPlace.push(r.id); continue; }
+    if (!worth(r)) { old.push(r.id); continue; }
+    const p = P.get(r.location.trim()); if (p === undefined) waiting.push(r.id); else if (p === null) missing.push(r.id); else pts[r.id] = p;
+  }
+  return { on, pass: on ? tilePass(w.id) : null, edit: can(w, "bids", "edit"), pts, hand, waiting, missing, noPlace, old };
+}));
+/** a bid placed on the map by hand ({lat, lng}), or the hand pin taken off ({clear: true}: back to where its Location is) */
+bidsRouter.put("/:id(\\d+)/pin", express.json(), handle((req) => {
+  const w = who(req, true), b = getBid(Number(req.params.id)), body = req.body ?? {};
+  if (body.clear) { db.prepare("UPDATE bids SET pin_lat = NULL, pin_lon = NULL, pin_by = NULL, pin_at = NULL WHERE id = ?").run(b.id); touch(b.id, w.name); event(b.id, w.name, "Map pin taken off (back to the Location)"); return { ok: true }; }
+  const lat = Number(body.lat), lng = Number(body.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 24 || lat > 50 || lng < -125 || lng > -66) throw new HttpError(400, "Tap the map where the bid is");
+  db.prepare("UPDATE bids SET pin_lat = ?, pin_lon = ?, pin_by = ?, pin_at = datetime('now') WHERE id = ?").run(+lat.toFixed(6), +lng.toFixed(6), w.name, b.id);
+  touch(b.id, w.name); event(b.id, w.name, "Placed on the map by hand"); return { ok: true };
 }));
 
 /** Upcoming bids on one page, to print (open bids due from today on): see bidSchedulePdf.ts */

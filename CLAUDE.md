@@ -43,6 +43,9 @@ the technical background for working on the code.
   are the page's `SOIL_W` / `SOIL_C`). `routes/soils.ts` `/dash/soils` (`/at`, `/area`, POST `/along`; logins with Jobs, Job maps, Bore Logs,
   Bids, Projects or RoboBid). Front end `soilLayer(o, L, opts)` on the job map (JM), the Jobs page map and the RoboBid builder; a map with its own
   click handler passes `ownClick` and calls `soilTap` first. Next step agreed with the owner: the nationwide USDA service instead of county files.
+  Bid map (owner, 2026-11-30): Bids page List / Map (`bdq.mode`, `mapDraw` / `pinStart`); `GET /dash/bids/map` places each bid by its Location
+  (maps.ts `placePoints`: typed places looked up like a job's, cached in geocodes, 8 a call) or its hand pin (`bids.pin_lat/pin_lon`, `PUT /dash/bids/:id/pin`);
+  the popup's Soil here calls `soilShow`.
 - `server/src/permitCo.ts` — permits per company: SQL functions `in_co(subsidiary_id)` / `cur_co()`; every permits query
   must use `in_co(subsidiary_id)` and inserts set `subsidiary_id`.
   Seeing vs changing (owner, 2026-11-18: "anyone with view and change access on the permits page to be able to see everything on the permits and

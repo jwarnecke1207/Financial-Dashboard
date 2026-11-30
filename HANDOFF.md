@@ -477,6 +477,11 @@ invoices.ts; each added once and logged)
   rows already there (same name + bid date) are skipped, so it can be loaded again.
 - "Print upcoming bids": one landscape page (bidSchedulePdf.ts) of the open bids due from today on, by week; the type shrinks to fit,
   and if it still can't the page says how many more are on the dashboard (owner wanted just one page, 2026-11-10).
+- **Map** (owner, 2026-11-30: "make a map for the bids and add it [the soil map] to that"): the List / Map buttons by the search. The map
+  shows the bids of the view and search picked, colored by where they stand; each goes where its Location is (looked up once with Azure
+  Maps and kept; only bids on the board, turned in, or bid in the last 15 months; a few each time the map opens, a fraction of a cent each)
+  or where it was placed by hand. Dashed = only the town is known. Tap a bid: Open the bid, Soil here, Place it by hand (Change on Bids:
+  tap the spot, Save location; "Back to its Location" takes the hand pin off). Show soil / Soil at a spot work as on the job maps.
 
 **Legal: Claims** (company "Legal", owner 2026-11-24; `routes/legal.ts`, page `legalclaims`; who opens Legal is unchanged: Glen)
 - Replaces Glen's "Bobcat Claims Tracker" workbook: every open and closed claim, demand, suit and recovery with the workbook's columns (date of loss,

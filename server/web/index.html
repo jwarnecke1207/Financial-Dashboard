@@ -5960,10 +5960,13 @@ async function soilFetch(o) {
 function soilTap(o, e) {
   const so = o.soil; if (!so?.pick) return false;
   so.pick = false; o.map.getContainer().classList.remove('soil-picking'); soilCtl(o);
-  const pop = window.L.popup({ maxWidth: 300 }).setLatLng(e.latlng).setContent('<div class="soil-pop">Reading the soil…</div>').openOn(o.map);
-  api(`/dash/soils/at?lat=${e.latlng.lat.toFixed(6)}&lng=${e.latlng.lng.toFixed(6)}`).then(d => pop.setContent(`<div class="soil-pop">${d.unit ? soilHtml(d.unit)
+  soilShow(o, e.latlng); return true;
+}
+/** the soil at a point, in a popup there */
+function soilShow(o, ll) {
+  const pop = window.L.popup({ maxWidth: 300 }).setLatLng(ll).setContent('<div class="soil-pop">Reading the soil…</div>').openOn(o.map);
+  api(`/dash/soils/at?lat=${(+ll.lat).toFixed(6)}&lng=${(+ll.lng).toFixed(6)}`).then(d => pop.setContent(`<div class="soil-pop">${d.unit ? soilHtml(d.unit)
     : d.where === 'gap' ? 'No soil area drawn at this spot.' : `No soil map here yet. Loaded: ${esc((d.areas || []).map(a => a.name).join(', ') || 'none')}.`}</div>`)).catch(er => pop.setContent(esc(er.message)));
-  return true;
 }
 /** one soil: its name and grade, the notes, the layers of its main soil */
 function soilHtml(u) {
@@ -7426,7 +7429,8 @@ MODULES.push({
 /* The owner, 2026-11-10: the bid jobs come with job packets and a schedule of when the bids are due. This replaces the Bid Schedule
    workbook: the board by due date and the pre-bids, each bid's packet (dropped on it; Claude can read it and fill the bid in), and the
    results (our price, won or lost, the low bidder). A won bid becomes a job with its packet. See server/src/routes/bids.ts. */
-let bdq = { view: 'board', q: '' };
+let bdq = { view: 'board', q: '', mode: 'list' }; // mode: list or map (the bid map, 2026-11-30)
+const BID_MAP_C = { open: '#2f6fd6', submitted: '#e08a12', won: '#22a05b', lost: '#d64541', nobid: '#7a7f8c' }; // the map's dots (hex: the map draws on a canvas)
 const BID_MAT = { Y: 'Yes', N: 'No' }; // Bobcat provides materials: Y = Bobcat supplies them, N = the customer does
 const BID_ST = { open: ['On the board', 'var(--info)'], submitted: ['Turned in', 'var(--warn)'], won: ['Won', 'var(--good)'], lost: ['Lost', 'var(--bad)'], nobid: ['No bid', 'var(--mute)'] };
 const bidDay = s => s ? `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][new Date(s + 'T00:00:00').getDay()]} ${fmtD(s)}` : '';
@@ -7446,8 +7450,11 @@ MODULES.push({
     $('#head-actions').innerHTML = '<button class="btn" id="bd-pdf" title="One page of the open bids due from today on, to print or send">🖨 Print upcoming bids</button> ' + (may('bids', 'edit') ? '<button class="btn" id="bd-imp" title="The Bid Schedule workbook (Active, Submitted Jobs). Rows already here, and anything before 7/4/2025, are skipped.">Upload</button><input type="file" id="bd-impf" accept=".xlsx,.xls" hidden> <button class="btn pri" id="bd-new">+ New bid</button>' : '');
     root.innerHTML = `<div class="kpis" id="bd-k"></div>
       <div class="card"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:flex-end"><div><h2 style="margin:0" id="bd-h">Bid board</h2><div class="small mute" id="bd-sub"></div></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><select id="bd-view" class="in" style="width:auto"></select><input id="bd-q" class="in" type="search" placeholder="Job, town, analyst, bidder" style="width:210px" value="${esc(bdq.q)}"></div></div>
-        <div id="bd-t" style="margin-top:10px"><div class="empty small">Loading…</div></div></div>`;
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><select id="bd-view" class="in" style="width:auto"></select><input id="bd-q" class="in" type="search" placeholder="Job, town, analyst, bidder" style="width:210px" value="${esc(bdq.q)}">
+          <span class="seg-btns"><button class="btn sm" data-bdmode="list">List</button> <button class="btn sm" data-bdmode="map" title="The bids on a map, with the soil map">Map</button></span></div></div>
+        <div id="bd-t" style="margin-top:10px"><div class="empty small">Loading…</div></div>
+        <div id="bd-mapwrap" hidden style="margin-top:10px"><div id="bd-pinbar" class="notice" hidden style="margin-bottom:8px"></div><div id="bd-map" style="height:min(600px,68vh);border-radius:var(--r-sm);border:1px solid var(--line);position:relative;z-index:0;background:#e9eef2"></div><div id="bd-mapnote" class="small mute" style="margin-top:8px"></div></div></div>`;
+    root.querySelectorAll('[data-bdmode]').forEach(b => b.onclick = () => { if (bdq.mode === 'map' && b.dataset.bdmode !== 'map' && !this.pinLeaveOk()) return; bdq.mode = b.dataset.bdmode; this.draw(); });
     $('#bd-q').oninput = debounce(e => { bdq.q = e.target.value; this.draw(); }, 200);
     $('#bd-view').onchange = e => { bdq.view = e.target.value; this.draw(); };
     if ($('#bd-new')) $('#bd-new').onclick = () => this.openBid(null);
@@ -7487,6 +7494,13 @@ MODULES.push({
     } catch (e) { toast(e.message); }
   },
   draw() {
+    this.drawList();
+    const onMap = bdq.mode === 'map';
+    document.querySelectorAll('#body [data-bdmode]').forEach(b => b.classList.toggle('pri', b.dataset.bdmode === bdq.mode));
+    if ($('#bd-t')) $('#bd-t').hidden = onMap; if ($('#bd-mapwrap')) $('#bd-mapwrap').hidden = !onMap;
+    if (onMap) this.mapDraw(this.shownRows || []);
+  },
+  drawList() {
     const rows = this.d.rows, wk = weekStart(TODAY), wkEnd = addDays(wk, 6), nxEnd = addDays(wk, 13), yr = addDays(TODAY, -365);
     const open = rows.filter(b => b.status === 'open');
     const dueWk = open.filter(b => b.bid_date && b.bid_date <= wkEnd), pre = open.filter(b => b.prebid_date && b.prebid_date >= TODAY);
@@ -7505,7 +7519,7 @@ MODULES.push({
     const el = $('#bd-t'), H = $('#bd-h'), sub = $('#bd-sub');
     if (bdq.view === 'board') {
       H.textContent = 'Bid board'; sub.textContent = 'Open bids by when they are due. Tap one to see its packet, fill it in or turn it in.';
-      const L = open.filter(hit).sort((a, b) => (a.bid_date || '9999').localeCompare(b.bid_date || '9999') || (a.bid_time || '').localeCompare(b.bid_time || ''));
+      const L = open.filter(hit).sort((a, b) => (a.bid_date || '9999').localeCompare(b.bid_date || '9999') || (a.bid_time || '').localeCompare(b.bid_time || '')); this.shownRows = L;
       const groups = [['Past due: turn it in or mark it', L.filter(b => b.bid_date && b.bid_date < TODAY), 'var(--bad)'], ['This week', L.filter(b => b.bid_date && b.bid_date >= TODAY && b.bid_date <= wkEnd)],
         ['Next week', L.filter(b => b.bid_date > wkEnd && b.bid_date <= nxEnd)], ['Later', L.filter(b => b.bid_date > nxEnd)], ['No due date yet', L.filter(b => !b.bid_date)]];
       el.innerHTML = groups.filter(g => g[1].length).map(([t, list, c]) => `<h3 style="margin:14px 0 6px${c ? `;color:${c}` : ''}">${t} <span class="mute small">(${list.length})</span></h3><div class="tablewrap">${this.boardTable(list)}</div>`).join('')
@@ -7514,13 +7528,13 @@ MODULES.push({
     }
     if (bdq.view === 'workup') {
       H.textContent = 'Work up complete'; sub.textContent = 'Bids on the board whose work up is done, by when they are due: ready to turn in.';
-      const L = worked.filter(hit).sort((a, b) => (a.bid_date || '9999').localeCompare(b.bid_date || '9999'));
+      const L = worked.filter(hit).sort((a, b) => (a.bid_date || '9999').localeCompare(b.bid_date || '9999')); this.shownRows = L;
       el.innerHTML = L.length ? `<div class="tablewrap">${this.boardTable(L)}</div>` : '<div class="empty">No bid is marked work up complete. Open a bid on the board and press Work up complete.</div>';
       return;
     }
     if (bdq.view === 'prebids') {
       H.textContent = 'Pre-bids'; sub.textContent = 'Pre-bid meetings on open bids, from today on.';
-      const L = pre.filter(hit).sort((a, b) => a.prebid_date.localeCompare(b.prebid_date));
+      const L = pre.filter(hit).sort((a, b) => a.prebid_date.localeCompare(b.prebid_date)); this.shownRows = L;
       el.innerHTML = L.length ? `<div class="tablewrap"><table><thead><tr><th>Pre-bid</th><th>Where</th><th>Job</th><th>Who goes</th><th>Bid due</th></tr></thead><tbody>${L.map(b => `<tr data-bid="${b.id}" style="cursor:pointer">
         <td class="mono small"><b>${bidDay(b.prebid_date)}</b><div class="mute">${esc(b.prebid_time || '')}</div></td><td class="small">${esc(b.prebid_place || '')}</td>
         <td><b>${esc(b.name)}</b><div class="small mute">${esc(b.location || '')}</div></td><td class="small">${esc(b.prebid_by || '')}</td><td class="mono small">${bidDay(b.bid_date) || esc(b.bid_when || '')}</td></tr>`).join('')}</tbody></table></div>`
@@ -7530,7 +7544,7 @@ MODULES.push({
     const pick = { waiting: [waiting, 'Waiting on results', `Turned in during the last ${bidRecentDays} days with no result yet: tap one to mark it won or lost.`], results: [rows.filter(b => b.status === 'won' || b.status === 'lost'), 'Won and lost', 'Every bid with a result. % over low = how far our price was above the low bid.'],
       nobid: [rows.filter(b => b.status === 'nobid'), 'No bid', 'Bids passed on or cancelled.'], all: [rows, 'Everything', 'Every bid, newest first (nothing before 7/4/2025).'] }[bdq.view] || [rows, 'Everything', ''];
     H.textContent = pick[1]; sub.textContent = pick[2];
-    const L = pick[0].filter(hit), shown = L.slice(0, 400);
+    const L = pick[0].filter(hit), shown = L.slice(0, 400); this.shownRows = L;
     el.innerHTML = L.length ? `<div class="tablewrap"><table><thead><tr><th>Bid date</th><th>Job</th><th>Location</th><th class="num">Our price</th><th>Low bidder</th><th class="num">Low price</th><th class="num">% over low</th><th>Where it stands</th></tr></thead><tbody>${shown.map(b => {
       const [l, c] = BID_ST[b.status] || [b.status, 'var(--mute)'], over = b.status === 'lost' && b.amount && b.low_amount ? Math.round(100 * (b.amount - b.low_amount) / b.low_amount) : null;
       return `<tr data-bid="${b.id}" style="cursor:pointer"><td class="mono small">${b.bid_date ? fmtD(b.bid_date) : esc(b.bid_when || '')}</td>
@@ -7539,6 +7553,73 @@ MODULES.push({
         <td><b style="color:${c}">${l}</b>${b.job_number ? `<div class="small"><a href="#" data-job="${esc(b.job_number)}" class="mono">${esc(b.job_number)}</a></div>` : ''}${b.result_note ? `<div class="small mute">${esc(b.result_note)}</div>` : ''}</td></tr>`; }).join('')}</tbody></table></div>${L.length > shown.length ? `<div class="small mute" style="margin-top:6px">Showing ${shown.length} of ${L.length}: search to narrow it down.</div>` : ''}`
       : '<div class="empty">Nothing here.</div>';
   },
+  /* The bid map (the owner, 2026-11-30: "make a map for the bids and add it [the soil map] to that"): the bids of the view and search shown,
+     each where its Location is (looked up once on the server) or where it was placed by hand; colored by where it stands; dashed = only the
+     town is known. A bid's popup: open it, the soil there, place it by hand (Change on Bids: Save location / Cancel). The soil layer too. */
+  async mapDraw(rows) {
+    const el = $('#bd-map'), note = $('#bd-mapnote'); if (!el) return;
+    if (!this.geo || Date.now() - this.geoAt > 60e3) {
+      note.textContent = 'Placing the bids on the map…';
+      try { this.geo = await api('/dash/bids/map'); this.geoAt = Date.now(); } catch (e) { note.textContent = e.message; return; }
+      if (!$('#bd-map') || bdq.mode !== 'map') return;
+    }
+    const g = this.geo;
+    if (!g.on) { el.innerHTML = '<div class="empty">The map isn\'t turned on yet. It needs the Azure Maps key on the server.</div>'; el.style.height = 'auto'; note.textContent = ''; return; }
+    let L; try { L = await mapIn(this, el, g.pass, id => this.openBid(+id)); } catch (e) { note.textContent = e.message; return; }
+    if (this.bdMap !== this.map) {
+      this.bdMap = this.map; this.pinMark = null; this.pin = null;
+      soilLayer(this, L, { ownClick: true });
+      this.map.on('click', e => { if (soilTap(this, e)) return; if (this.pin) { this.pin.at = e.latlng; this.pin.clear = false; this.pinDraw(); } });
+      this.map.on('popupopen', e => e.popup.getElement()?.querySelectorAll('[data-bdsoil],[data-bdpin]').forEach(b => { b.onclick = () => {
+        this.map.closePopup();
+        if (b.dataset.bdsoil) { const [la, ln] = b.dataset.bdsoil.split(','); soilShow(this, { lat: +la, lng: +ln }); }
+        else this.pinStart(+b.dataset.bdpin);
+      }; }));
+    }
+    this.dots.clearLayers();
+    const on = rows.filter(b => g.pts[b.id]), off = rows.filter(b => !g.pts[b.id]);
+    for (const b of on) {
+      const at = g.pts[b.id], [l] = BID_ST[b.status] || [b.status];
+      mapDot(L, at, { c: BID_MAP_C[b.status] || BID_MAP_C.nobid }).addTo(this.dots).bindPopup(`<div style="font:500 13px/1.45 inherit;min-width:210px"><div style="font-weight:700">${esc(b.name)}</div>
+        <div>${esc(b.customer || '')}${b.location ? ' · ' + esc(b.location) : ''}</div><div><b style="color:${BID_MAP_C[b.status] || '#7a7f8c'}">${esc(l)}</b> · due ${bidDay(b.bid_date) || esc(b.bid_when || '—')}</div>
+        ${b.work ? `<div class="small" style="color:#5b616b">${esc(b.work.slice(0, 120))}</div>` : ''}
+        <div class="small" style="color:#5b616b">${g.hand[b.id] != null ? `Placed by hand${g.hand[b.id] ? ' by ' + esc(g.hand[b.id]) : ''}` : at[2] ? 'Where its Location is' : 'Only the town is known: not the exact spot'}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button class="btn sm" data-mapopen="${b.id}">Open the bid</button><button class="btn sm" data-bdsoil="${at[0]},${at[1]}">Soil here</button>${g.edit ? `<button class="btn sm" data-bdpin="${b.id}">Place it by hand</button>` : ''}</div></div>`);
+    }
+    const sig = on.map(b => b.id).join(',');
+    if (sig !== this.mapSig) { this.mapSig = sig; if (on.length) this.map.fitBounds(window.L.latLngBounds(on.map(b => [g.pts[b.id][0], g.pts[b.id][1]])).pad(0.15), { maxZoom: 14 }); }
+    const why = b => g.waiting.includes(b.id) ? 'being looked up' : g.missing.includes(b.id) ? 'its Location wasn\'t found' : g.noPlace.includes(b.id) ? 'no Location typed' : 'older bid, not looked up';
+    const key = Object.entries(BID_MAP_C).filter(([k]) => rows.some(b => b.status === k)).map(([k, c]) => `<span style="margin-right:10px;white-space:nowrap"><span class="soil-dot" style="background:${c};border-radius:50%"></span>${esc((BID_ST[k] || [k])[0])}</span>`).join('');
+    note.innerHTML = `${key ? `<div style="margin-bottom:4px">${key}</div>` : ''}${on.length} of ${rows.length} bid${rows.length === 1 ? '' : 's'} on the map (the list's view and search). Dashed: only the town is known. Turn on Show soil and zoom in for the soil map.`
+      + (off.length ? `<details style="margin-top:6px"><summary>${off.length} not on the map</summary>${off.slice(0, 60).map(b => `<div style="padding:3px 0;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><a href="#" data-bdopen="${b.id}">${esc(b.name)}</a> <span class="mute">${esc(b.location || '')} · ${why(b)}</span>${g.edit ? ` <button class="btn sm" data-bdpin="${b.id}">Place it on the map</button>` : ''}</div>`).join('')}</details>` : '');
+    note.onclick = e => { const o = e.target.closest('[data-bdopen]'); if (o) { e.preventDefault(); return this.openBid(+o.dataset.bdopen); } const p = e.target.closest('[data-bdpin]'); if (p) this.pinStart(+p.dataset.bdpin); };
+    if (g.waiting.length) { clearTimeout(this.geoTimer); this.geoTimer = setTimeout(() => { if (bdq.mode === 'map' && $('#bd-map')) { this.geoAt = 0; this.draw(); } }, 20e3); }
+  },
+  /* placing a bid by hand: tap the map, then Save location (or Back to its Location: the hand pin comes off) */
+  pinStart(id) {
+    const b = this.d.rows.find(x => x.id === id); if (!b) return;
+    if (this.pin && !this.pinLeaveOk()) return;
+    this.pin = { id, name: b.name, at: null, clear: false, hand: this.geo?.hand?.[id] != null }; this.pinWarned = false; this.pinDraw();
+    $('#bd-pinbar')?.scrollIntoView({ block: 'nearest' });
+  },
+  pinDraw() {
+    const bar = $('#bd-pinbar'), P = this.pin; if (!bar) return;
+    this.pinMark?.remove(); this.pinMark = null;
+    if (!P) { bar.hidden = true; bar.innerHTML = ''; return; }
+    if (P.at) this.pinMark = window.L.marker(P.at, { icon: window.L.divIcon({ className: '', html: '<div style="width:18px;height:18px;border-radius:50%;background:#c8102e;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5);transform:translate(-4px,-4px)"></div>' }) }).addTo(this.map);
+    bar.hidden = false;
+    bar.innerHTML = `<b>${esc(P.name)}</b>: ${P.clear ? 'goes back to where its Location is.' : P.at ? 'the red dot is where it will go (tap again to move it).' : 'tap the map where this bid is.'}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button class="btn sm pri" data-bdp="save"${P.at || P.clear ? '' : ' disabled'}>Save location</button><button class="btn sm" data-bdp="cancel">Cancel</button>${P.hand && !P.clear ? '<button class="btn sm" data-bdp="clear">Back to its Location</button>' : ''}</div>`;
+    bar.onclick = async e => { const a = e.target.closest('[data-bdp]')?.dataset.bdp; if (!a) return;
+      if (a === 'cancel') { this.pin = null; return this.pinDraw(); }
+      if (a === 'clear') { P.clear = true; P.at = null; return this.pinDraw(); }
+      try { await api(`/dash/bids/${P.id}/pin`, { method: 'PUT', body: P.clear ? { clear: true } : { lat: P.at.lat, lng: P.at.lng } }); } catch (er) { return toast(er.message); }
+      toast(P.clear ? 'Back to its Location' : 'Location saved'); this.pin = null; this.pinDraw(); this.geoAt = 0; this.mapSig = ''; this.draw(); };
+  },
+  /** leaving with a bid placed but not saved: warns once */
+  pinLeaveOk() { if (!this.pin || !(this.pin.at || this.pin.clear)) { this.pin = null; this.pinDraw(); return true; } if (this.pinWarned) { this.pinWarned = false; this.pin = null; this.pinDraw(); return true; } this.pinWarned = true; toast('The bid\'s new spot isn\'t saved: press Save location, or do that again to drop it'); return false; },
+  unsaved() { return !!$('#bd-pinbar') && !!this.pin && !!(this.pin.at || this.pin.clear); },
+  discard() { this.pin = null; this.pinDraw(); },
   boardTable(list) {
     return `<table><thead><tr><th>Due</th><th>Job</th><th>Have</th><th>Location</th><th>Analyst</th><th>Start / in service</th><th>Soil</th><th>Bobcat provides materials</th><th class="num">📎</th></tr></thead><tbody>${list.map(b => `<tr data-bid="${b.id}" style="cursor:pointer${b.workup_at ? ';background:color-mix(in srgb,var(--good) 10%,transparent);box-shadow:inset 4px 0 0 var(--good)' : ''}">
       <td class="mono small" style="white-space:nowrap"><b>${bidDay(b.bid_date) || esc(b.bid_when || '—')}</b>${b.bid_time ? `<div class="mute">${esc(b.bid_time)}</div>` : ''}${b.prebid_date && b.prebid_date >= TODAY ? `<div class="small" style="color:var(--warn)">Pre-bid ${fmtD(b.prebid_date)}</div>` : ''}</td>

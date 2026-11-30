@@ -187,6 +187,22 @@ function farFromTown(place: string, x: Geo, g: Map<string, Geo>): boolean {
   return miles({ lat: x.lat!, lon: x.lon! }, { lat: c.lat, lon: c.lon }) > 20;
 }
 const pt = (x: { lat: number | null; lon: number | null; exact: number }): Pt | null => (x.lat == null || x.lon == null ? null : [Math.round(x.lat * 1e6) / 1e6, Math.round(x.lon * 1e6) / 1e6, x.exact]);
+/** Typed places (a bid's location: routes/bids.ts) looked up like a job's, kept for good in geocodes (shared with jobs). At most `max` new
+    lookups per call, for `ms` at most; the rest wait for the next call. place -> [lat, lon, exact], null (not found) or undefined (not yet). */
+export async function placePoints(places: string[], max = 8, ms = 6000): Promise<Map<string, Pt | null | undefined>> {
+  const uniq = [...new Set(places.map((x) => x.trim()).filter(Boolean))], g = allPoints();
+  const todo = uniq.filter((q) => !g.has(jobKey(q))).slice(0, max);
+  if (todo.length && mapsOn() && Date.now() >= stopUntil) {
+    const put = db.prepare("INSERT OR REPLACE INTO geocodes (key, lat, lon, exact, found) VALUES (?, ?, ?, ?, ?)"), until = Date.now() + ms;
+    for (const q of todo) {
+      if (Date.now() > until) break;
+      try { const f = await lookUp({ query: q }); put.run(jobKey(q), f?.lat ?? null, f?.lon ?? null, f?.exact ? 1 : 0, f?.found ?? "not found"); }
+      catch (e) { const er = e as Error & { stop?: number; one?: boolean }; if (er.one) { put.run(jobKey(q), null, null, 0, "not found"); continue; } stopUntil = Date.now() + (er.stop ?? 30 * 60e3); console.log(`Maps: ${er.message}`); break; }
+    }
+  }
+  const g2 = todo.length ? allPoints() : g;
+  return new Map(uniq.map((q) => { const x = g2.get(jobKey(q)); return [q, x ? pt(x) : undefined]; }));
+}
 /** The map points for these permits: id -> [lat, lon, exact]; plus the ones still waiting to be looked up and the ones that couldn't be found. */
 export function permitPoints(rows: ({ id: number; key: string; city: string } & Dated)[]) {
   const g = allPoints();
