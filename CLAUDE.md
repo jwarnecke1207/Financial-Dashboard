@@ -38,7 +38,8 @@ the technical background for working on the code.
   along the street between the cross streets with Azure Maps, else two houses with stations; about 10-30 cents a read, kept 2 h by file hash so
   Draw doesn't pay again; src `asbuilt:hand:<hash>`).
 - Soil map (owner, 2026-11-30: "incorporate soil types into the map used by the bore superintendent and the Bid team"): `server/soils/<AREA>.json`
-  (public USDA SSURGO, one file per county, made by `server/scripts/soils-build.mjs` from the unzipped download; the Dockerfile copies the folder;
+  (public USDA SSURGO, one file per county, made by `src/soilsBuild.ts` from the county's Web Soil Survey zip: on the dashboard (soil box > Counties, full access, `POST /dash/soils/load`, kept in
+  `<data>/soils`, wins over the shipped copy, each load in `soil_loads`; owner 2026-11-30) or by hand `npx tsx scripts/soils-build.ts <zip>` into server/soils, which the Dockerfile copies;
   Tarrant TX439 and Dallas TX113 so far (Dallas: the owner sent its download, 2026-11-30)) read once by `src/soils.ts` (grid lookup, `soilGrade`: hard / watch / ok / none and plain notes, `soilKind`: the kind of soil the
   map is colored by unless "How hard to bore" is picked, owner 2026-11-30; the words and colors
   are the page's `SOIL_W` / `SOIL_C`). `routes/soils.ts` `/dash/soils` (`/at`, `/area`, POST `/along`; logins with Jobs, Job maps, Bore Logs,

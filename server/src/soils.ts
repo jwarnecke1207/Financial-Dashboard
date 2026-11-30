@@ -1,10 +1,13 @@
 import fs from "fs";
 import path from "path";
+import { dataDir } from "./db";
 
 /*
   Soil map (the owner, 2026-11-30: "incorporate soil types into the map used by the bore superintendent and the Bid team"; answer: start with
   the Tarrant County USDA download, then the nationwide USDA service).
-  server/soils/<AREA>.json is made from a county's USDA SSURGO download by scripts/soils-build.mjs (public data). Read once, on first use.
+  One file per county, made from its USDA SSURGO download by src/soilsBuild.ts (public data): server/soils/<AREA>.json shipped with the code
+  (Tarrant, Dallas), and <data>/soils/<AREA>.json for a county loaded on the dashboard (the Counties panel, routes/soils.ts POST /load; the
+  owner, 2026-11-30: "an easier way that I can upload these zip files"), which wins over a shipped one. Read once, again after a load.
   Each map unit gets a grade for boring and digging (soilGrade below) and plain notes; the page only shows them.
   It is a general map (USDA maps areas of about 10 acres, about 6 1/2 ft deep): a heads-up for planning and bidding, not a site test.
 */
@@ -16,15 +19,17 @@ type Area = { area: string; name: string; version: string; source: string; built
 type Poly = { key: string; area: string; box: number[]; rings: Float64Array[] };
 
 const CELL = 0.01; // the lookup grid, in degrees (about 0.6 mile)
-type Loaded = { areas: { area: string; name: string; version: string; source: string; box: number[] }[]; units: Map<string, SoilUnit & { area: string }>; polys: Poly[]; grid: Map<string, number[]> };
+type Loaded = { areas: { area: string; name: string; version: string; source: string; built: string; loaded: boolean; box: number[] }[]; units: Map<string, SoilUnit & { area: string }>; polys: Poly[]; grid: Map<string, number[]> };
 let loaded: Loaded | null = null;
 
 function load(): Loaded {
   if (loaded) return loaded;
-  const dir = path.join(__dirname, "..", "soils"), areas: Loaded["areas"] = [], units = new Map<string, SoilUnit & { area: string }>(), polys: Poly[] = [], grid = new Map<string, number[]>();
-  const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /\.json$/i.test(f)) : [];
-  for (const f of files) {
-    let a: Area; try { a = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")); } catch (e) { console.error(`soil file ${f} could not be read: ${(e as Error).message}`); continue; }
+  const areas: Loaded["areas"] = [], units = new Map<string, SoilUnit & { area: string }>(), polys: Poly[] = [], grid = new Map<string, number[]>();
+  const files = new Map<string, { file: string; up: boolean }>(); // by file name: a county loaded on the dashboard wins over the shipped copy
+  for (const [dir, up] of [[path.join(__dirname, "..", "soils"), false], [soilUpDir(), true]] as [string, boolean][])
+    if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir)) if (/^[A-Z]{2}\d{3}\.json$/i.test(f)) files.set(f.toUpperCase(), { file: path.join(dir, f), up });
+  for (const [f, { file, up }] of files) {
+    let a: Area; try { a = JSON.parse(fs.readFileSync(file, "utf8")); } catch (e) { console.error(`soil file ${f} could not be read: ${(e as Error).message}`); continue; }
     const box = [Infinity, Infinity, -Infinity, -Infinity];
     for (const [k, u] of Object.entries(a.units)) units.set(k, { ...u, area: a.area });
     for (const [key, b, rs] of a.polys) {
@@ -35,9 +40,19 @@ function load(): Loaded {
         const c = `${gx},${gy}`; const l = grid.get(c); if (l) l.push(idx); else grid.set(c, [idx]);
       }
     }
-    areas.push({ area: a.area, name: a.name, version: a.version, source: a.source, box });
+    areas.push({ area: a.area, name: a.name, version: a.version, source: a.source, built: a.built, loaded: up, box });
   }
+  areas.sort((x, y) => x.name.localeCompare(y.name));
   return (loaded = { areas, units, polys, grid });
+}
+/** where a county loaded on the dashboard is kept (the data folder: backed up, kept across deploys) */
+export const soilUpDir = () => path.join(dataDir, "soils");
+/** a county's soil file (from src/soilsBuild.ts) kept and put on the map now */
+export function saveSoilArea(a: { area: string }) {
+  const dir = soilUpDir(); fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${a.area}.json`), tmp = file + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(a)); fs.renameSync(tmp, file);
+  loaded = null;
 }
 
 const inRings = (rings: Float64Array[], x: number, y: number) => { // even-odd over every ring: holes count
@@ -130,7 +145,7 @@ export function soilUnit(key: string) {
     layers: (u.comps.find((c) => c.layers.length) || { layers: [] as Layer[] }).layers.map((l) => ({ top: l.top, bot: l.bot, tex: l.tex, uscs: l.uscs })),
     mainSoil: u.comps.find((c) => c.layers.length)?.name || "" };
 }
-export const soilAreas = () => load().areas.map(({ area, name, version, source }) => ({ area, name, version, source }));
+export const soilAreas = () => load().areas.map(({ area, name, version, source, built, loaded: up }) => ({ area, name, version, source, built, loaded: up }));
 
 /** the soil areas in a box (the map's view), as [lat, lng] rings; too big a box asks to zoom in */
 export function soilShapes(s: number, w: number, n: number, e: number) {

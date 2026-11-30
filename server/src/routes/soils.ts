@@ -1,7 +1,9 @@
-import { Router, Request, Response } from "express";
+import express, { Router, Request, Response } from "express";
+import { db } from "../db";
 import { whoIs, can } from "../access";
 import { canModels } from "./models";
-import { soilKeyAt, soilUnit, soilShapes, soilAlong, soilAreas } from "../soils";
+import { soilKeyAt, soilUnit, soilShapes, soilAlong, soilAreas, saveSoilArea } from "../soils";
+import { buildSoilArea, soilZipFiles } from "../soilsBuild";
 
 /*
   The soil layer on the job map and the RoboBid builder (src/soils.ts; the owner, 2026-11-30). USDA soil survey data is public, so
@@ -17,8 +19,31 @@ const guard = (fn: (req: Request) => unknown) => (req: Request, res: Response) =
   try { res.json(fn(req)); } catch (e) { res.status(400).json({ error: (e as Error).message }); }
 };
 
-/** which counties are loaded */
-soilsRouter.get("/", guard(() => ({ areas: soilAreas() })));
+/* Counties loaded on the dashboard (the owner, 2026-11-30: "is there an easier way that I can upload these zip files?"): full access drops a
+   county's USDA Web Soil Survey zip on the soil box's Counties panel; it's read here (src/soilsBuild.ts), kept in the data folder and on the
+   map at once. The same county again replaces it (USDA updates them once a year). Every load is kept in soil_loads. */
+db.exec(`CREATE TABLE IF NOT EXISTS soil_loads (id INTEGER PRIMARY KEY AUTOINCREMENT, area TEXT NOT NULL, name TEXT NOT NULL, version TEXT, units INTEGER, shapes INTEGER,
+  file_name TEXT, by_name TEXT, at TEXT NOT NULL DEFAULT (datetime('now')))`);
+
+/** which counties are loaded (and who loaded each on the dashboard); canLoad: full access */
+soilsRouter.get("/", guard((req) => {
+  const w = whoIs(req.user!.id), last = new Map((db.prepare("SELECT area, by_name, at FROM soil_loads ORDER BY id").all() as { area: string; by_name: string; at: string }[]).map((r) => [r.area, r]));
+  return { areas: soilAreas().map((a) => ({ ...a, by: a.loaded ? last.get(a.area)?.by_name || "" : "", at: a.loaded ? last.get(a.area)?.at || "" : "" })), canLoad: !!w?.full };
+}));
+/** a county's zip, as it comes from Web Soil Survey (?name= its file name, for the record) */
+soilsRouter.post("/load", express.raw({ type: "*/*", limit: "150mb" }), (req, res) => {
+  const w = whoIs(req.user!.id);
+  if (!w?.full) return res.status(403).json({ error: "Loading a county's soil map is for full access" });
+  const buf = req.body as Buffer; if (!Buffer.isBuffer(buf) || buf.length < 100) return res.status(400).json({ error: "Pick the county's zip file" });
+  try {
+    const a = buildSoilArea(soilZipFiles(new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)));
+    const had = soilAreas().find((x) => x.area === a.area);
+    saveSoilArea(a);
+    db.prepare("INSERT INTO soil_loads (area, name, version, units, shapes, file_name, by_name) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run(a.area, a.name, a.version, Object.keys(a.units).length, a.polys.length, String(req.query.name || "").slice(0, 200), w.name);
+    res.json({ ok: true, area: a.area, name: a.name, version: a.version, units: Object.keys(a.units).length, shapes: a.polys.length, replaced: !!had });
+  } catch (e) { res.status(400).json({ error: (e as Error).message }); }
+});
 
 /** the soil at one spot */
 soilsRouter.get("/at", guard((req) => {

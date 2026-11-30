@@ -5937,6 +5937,7 @@ function soilLayer(o, L, opts) {
       if (a === 'on') { so.on = !so.on; so.pick = false; so.box = null; if (so.on) { so.layer.addTo(o.map); soilFetch(o); } else { so.layer.clearLayers(); so.layer.remove(); } }
       if (a === 'pick') so.pick = !so.pick;
       if (a === 'route') soilRoute(o);
+      if (a === 'counties') soilCounties(o);
       if (a.startsWith('by:')) { so.by = a.slice(3); try { localStorage.setItem('bobcat-soil-by', so.by); } catch { /* this visit only */ } soilPaint(o); }
       o.map.getContainer().classList.toggle('soil-picking', so.pick); soilCtl(o); };
     return el; } });
@@ -5952,7 +5953,8 @@ function soilCtl(o) {
         : `<div class="soil-key one">${Object.keys(SOIL_KIND).filter(k => !so.kinds || so.kinds.has(k)).map(k => `<span><i style="background:${SOIL_KIND[k][1]}"></i>${SOIL_KIND[k][0]}</span>`).join('')}</div>`)
       + (so.msg ? `<div style="color:#5b616b;font-size:12px;margin-top:3px">${esc(so.msg)}</div>` : '') : '')
     + `<button type="button" class="btn sm${so.pick ? ' pri' : ''}" data-soil="pick">${so.pick ? 'Now tap a spot on the map' : 'Soil at a spot'}</button>`
-    + (so.opts.lines ? '<button type="button" class="btn sm" data-soil="route">Soils along the route</button>' : '');
+    + (so.opts.lines ? '<button type="button" class="btn sm" data-soil="route">Soils along the route</button>' : '')
+    + '<button type="button" class="btn sm" data-soil="counties" title="Which counties the soil map covers (full access adds more)">Counties</button>';
 }
 /** the soil areas in view (fetched with some room around it, again only when the view leaves that) */
 async function soilFetch(o) {
@@ -5995,6 +5997,40 @@ function soilHtml(u) {
     <ul>${u.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
     ${u.layers.length ? `<div class="small"><b>${esc(u.mainSoil)}, top down</b></div><table>${u.layers.map(l => `<tr><td style="white-space:nowrap">${l.top ?? '?'}–${l.bot ?? '?'} in</td><td>${esc(l.tex)}</td><td class="mono">${esc(l.uscs)}</td></tr>`).join('')}</table>` : ''}
     <div class="small" style="color:#5b616b;margin-top:5px">${SOIL_NOTE}</div>`;
+}
+/* The counties on the soil map, and (full access) adding one (the owner, 2026-11-30: "is there an easier way that I can upload these zip
+   files?"): the county's zip from Web Soil Survey as it comes, one Upload button and the drop box; read on the server (routes/soils.ts
+   POST /load, src/soilsBuild.ts), on the map at once. The same county again replaces it. */
+async function soilCounties(o) {
+  const dr = openDrawer('<h3>Counties on the soil map</h3><div class="small mute">Loading…</div>'); dr.style.width = 'min(680px, 100%)';
+  const draw = async (msg) => {
+    let d; try { d = await api('/dash/soils'); } catch (e) { dr.innerHTML = `<h3>Counties on the soil map</h3><div class="empty">${esc(e.message)}</div>`; return; }
+    if ($('#drawer') !== dr) return;
+    dr.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><h3>Counties on the soil map</h3><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+      <div class="small mute">The USDA soil survey, one county at a time. Outside these counties the map says there's no soil map yet.</div>${msg || ''}
+      <div class="tablewrap" style="margin-top:8px"><table><thead><tr><th>County</th><th>USDA version</th><th>Added</th></tr></thead><tbody>${d.areas.map(a => `<tr><td><b>${esc(a.name)}</b> <span class="mono small mute">${esc(a.area)}</span></td>
+        <td class="small">${esc(a.version || '')}</td><td class="small">${a.loaded ? `Loaded ${a.at ? fmtD(a.at.slice(0, 10)) : esc(a.built || '')}${a.by ? ' by ' + esc(a.by) : ''}` : 'Came with the dashboard'}</td></tr>`).join('') || '<tr><td colspan="3" class="mute">None yet.</td></tr>'}</tbody></table></div>
+      ${d.canLoad ? `<h4 style="margin:16px 0 4px">Add or update a county</h4>
+        <ol class="small" style="margin:0 0 8px 18px;padding:0"><li>On <a href="https://websoilsurvey.nrcs.usda.gov/app/WebSoilSurvey.aspx" target="_blank" rel="noopener">Web Soil Survey</a>, open Download Soils Data, then Soil Survey Area (SSURGO).</li>
+          <li>Pick the state and the county and download its zip.</li><li>Drop that zip here as it comes (no unzipping). A county already here is replaced by the newer one.</li></ol>
+        <div id="soil-up"><input type="file" id="soil-zip" accept=".zip" hidden><button type="button" class="btn sm pri" id="soil-pick">Upload</button> <span class="small mute" id="soil-msg"></span></div>`
+        : '<div class="small mute" style="margin-top:10px">Full access adds counties.</div>'}`;
+    bindDrawer(dr);
+    if (d.canLoad) { pageDrop($('#soil-up'), { input: '#soil-zip', text: "Drag a county's soil zip here, or click to pick it", busy: 'Drop the zip to add the county' }); $('#soil-pick').onclick = () => $('#soil-zip').click(); $('#soil-zip').onchange = e => load(e.target.files[0], e.target); }
+  };
+  const load = async (f, inp) => {
+    if (inp) inp.value = ''; if (!f) return;
+    if (!/\.zip$/i.test(f.name)) return toast("Pick the county's .zip file from Web Soil Survey");
+    $('#soil-pick').disabled = true; $('#soil-msg').textContent = `Reading ${f.name}… (up to a minute)`;
+    let j;
+    try {
+      const res = await fetch(`/dash/soils/load?name=${encodeURIComponent(f.name)}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: f });
+      j = await res.json().catch(() => ({})); if (!res.ok) throw new Error(j.error || 'The county could not be loaded');
+    } catch (e) { if ($('#soil-msg')) { $('#soil-msg').textContent = e.message; $('#soil-pick').disabled = false; } return; }
+    if (o.soil) { o.soil.box = null; if (o.soil.on) soilFetch(o); } // on the map now
+    if ($('#drawer') === dr) draw(`<div class="notice" style="margin-top:8px;border-color:var(--good)"><b>${esc(j.name)}</b> ${j.replaced ? 'updated' : 'added'}: ${j.units.toLocaleString()} soils in ${j.shapes.toLocaleString()} areas (USDA version ${esc(j.version || '?')}). It's on the map now.</div>`);
+  };
+  draw();
 }
 /** the soils along each line on the map, by station */
 async function soilRoute(o) {

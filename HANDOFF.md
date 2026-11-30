@@ -417,8 +417,9 @@ invoices.ts; each added once and logged)
   clay, gravel/cobbles, loose sand, soft rock, flooding or a high water table), green = easier ground, gray = city fill, water or pits
   (zoom in to see them). "Soil at a spot" + a tap reads the soil there (layers, depth to rock, the USDA digging rating); "Soils along
   the route" lists each line's soils by station with the feet and % of each color. **Tarrant** and **Dallas** counties are loaded so far (USDA Web
-  Soil Survey downloads TX439 and TX113, Sept 2026). Another county: download its SSURGO zip from websoilsurvey.nrcs.usda.gov, unzip it, and run
-  `node server/scripts/soils-build.mjs "<the unzipped folder>"` (makes server/soils/<area>.json), then deploy. It is a general map
+  Soil Survey downloads TX439 and TX113, Sept 2026). Another county (owner, 2026-11-30: "an easier way that I can upload these zip files"): soil box > **Counties** >
+  drop the county's zip from Web Soil Survey (Download Soils Data > Soil Survey Area) as it comes (full access); it's on the map at once,
+  kept in the data folder, and the same county again replaces it. It is a general map
   (areas of about 10 acres, about 6½ ft deep): a heads-up for planning and bidding, not a site test. Read only; nothing is saved.
 
 **Fleet** (company "Fleet")
