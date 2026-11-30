@@ -469,6 +469,11 @@ function ticketAccess(c: Ctx, id: number, add = false) {
     | { id: number; job_id: number; date: string; start_min: number; end_min: number; crew: string; data: string; job_number: string; description: string; created_by: number | null; created_at: string } | undefined;
   /* the Field Tickets page (fieldTickets.ts, 2026-11-30) opens the ticket's photos with its own rule (areas; a foreman their own) */
   if (t && !add && c.kind !== "employee" && !["jobs", "history", "approval", "entry"].some((p) => can(c.w, p)) && ftSees(c.w, t)) return t;
+  /* whoever saved it (the round New button's New field ticket, Home's My field tickets; 2026-11-30): their own ticket and its photos */
+  if (t && t.created_by === c.id) {
+    if (add && !c.w.full && Date.now() - Date.parse(String(t.created_at).replace(" ", "T") + "Z") >= 864e5) throw new HttpError(403, "Photos go on a field ticket the day it's saved, by whoever saved it");
+    return t;
+  }
   if (c.kind !== "employee" && !["jobs", "history", "approval", "entry"].some((p) => can(c.w, p))) throw new HttpError(403, "Field tickets come with Jobs or Time History");
   if (!t) throw new HttpError(404, "Ticket not found");
   const job = db.prepare("SELECT subsidiary_id, job_number, cust FROM jobs WHERE id = ?").get(t.job_id) as { subsidiary_id: number | null; job_number: string; cust: string | null };

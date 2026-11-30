@@ -171,6 +171,13 @@ the technical background for working on the code.
   (before/after). `meta ticket_approvals_from` (older = "before approvals", not counted); access given once by meta `fieldtickets_access_2026`.
   `ticketAccess` (dash.ts) lets a login with only this page open a ticket's photos through `ftSees`. Attention key `ftkok` (category `ftk`).
   Access test markers A01/A02/BETA TICKET + a "Field Tickets" block (shown to fail when foremen see everyone's).
+  Paper tickets + the New button + Home (owner, 2026-11-30): Invoices' paper reader is shared (invoices.ts `splitTicketPdf`, `readPaperTicket`,
+  `turnTicket`, `savePaperTicket`, `paperFail`); fieldTickets.ts `/paper/*` and `/paper` (reach-checked `jobFor`, foremen `checkEntryDays`),
+  `/new` (typed: the rulebook's TICKET_FORM, required answers for non-staff, 409 on a second one the same job/day unless `again`), `/jobs`, `/mine`,
+  `/:id/scan`. Who: `mayNew` = tag `ftnew` (switch; meta `ftnew_access_2026`: Foreman + Superintendent roles) or Change here; whoever saved a ticket
+  opens it and fixes it until approved (`fixes`; dash.ts `ticketAccess` lets the saver in). Page: `ftLoader(o)` takes {base, files, checkAll, foreman,
+  pre, done}; shared `ftOpen`/`ftPdf`/`ftPhotos`/`ftFormHtml`/`ftFormRead`; `ftNew()`; Home `myFtBox()` (from attHomeBox); the round New button
+  `#nw-fab`/`nwItems`/`nwFabSync` (beside `#sd-fab`; New JSA moved in from Choose a company, the sidebar and Home).
 - Download reports (owner, 2026-11-16; Admin, full access only, page `reportdl`): `routes/reportExport.ts` lists bore logs, incident reports,
   Daily Safety Audits and JSAs by date added or report date; the ticked ones come down as one .zip (one-use ticket, like Backups): a folder
   per kind, a folder per report with its PDF and every file on it, plus Contents.txt. Each kind's PDF + files come from its own route

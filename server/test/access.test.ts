@@ -769,7 +769,8 @@ const fail = (s: string) => { fails.push(s); };
       { const r = await list("foremanA"); if (!/FOREMAN-OWN/.test(r.t)) fail("A foreman didn't see the field ticket they saved"); }
       { const r = await list("superA"); if (r.s !== 200 || !/CANARY-A01-TICKET/.test(r.t) || !/FOREMAN-OWN/.test(r.t) || /CANARY-A02-TICKET/.test(r.t)) fail(`An A01 superintendent's Field Tickets should show the A01 tickets and not A02's (${r.s}): ${r.t.slice(0, 160)}`); }
       await mustRefuse("A foreman approving a field ticket", "POST", `/dash/field-tickets/${own}/approve`, "foremanA", "Alpha Co", {});
-      await mustRefuse("A foreman fixing a field ticket", "PUT", `/dash/field-tickets/${own}`, "foremanA", "Alpha Co", { values: { leakNo: "X" } });
+      // (a foreman fixes their OWN ticket until it's approved: the owner, 2026-11-30; never someone else's)
+      await mustRefuse("A foreman fixing someone else's field ticket", "PUT", `/dash/field-tickets/${ids.tkA1}`, "foremanA", "Alpha Co", { values: { leakNo: "X" } });
       await mustRefuse("An A01 superintendent approving an A02 field ticket", "POST", `/dash/field-tickets/${ids.tkA2}/approve`, "superA", "Alpha Co", {});
       await mustRefuse("The employee opening Field Tickets", "GET", "/dash/field-tickets", "emp", "Alpha Co", undefined);
       { const a = await ask("GET", "/dash/attention", "superA", "Alpha Co"); if (!/ftkok/.test(a.text)) fail(`A superintendent's Needs your attention has no "field tickets waiting for approval" line: ${a.text.slice(0, 200)}`); }
@@ -782,6 +783,25 @@ const fail = (s: string) => { fails.push(s); };
         if (a.status !== 200 || t.values?.leakNo !== "L-9" || t.values?.platesQty !== 3 || !(t.log || []).some((l: { what: string; before?: { leakNo?: string } }) => l.what === "Fixed" && l.before?.leakNo === "L-A01"))
           fail(`A superintendent's fix to a field ticket didn't save with its before and after (${a.status}): ${g.text.slice(0, 200)}`); }
       { const a = await ask("GET", `/dash/field-tickets/${ids.tkA1}/pdf`, "superA", "Alpha Co"); if (a.status !== 200) fail(`A field ticket's PDF didn't come down (${a.status})`); }
+      // the round New button's New field ticket and Home's My field tickets (the owner, 2026-11-30): foremen send one on their own jobs, see and fix
+      // their own until it's approved; paper tickets go through the same reach
+      const nv = { workType: "other", foreman: "Test Foreman", supervisor: "Test Super", address: "NEWBTN-1 Button St", projectNo: "P-1", third: "no", fccName: "Pat" }, day = new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10);
+      await mustRefuse("The employee (no New field ticket button) sending a field ticket", "POST", "/dash/field-tickets/new", "emp", "Alpha Co", { job: "91-A01-00001", date: day, values: nv });
+      await mustRefuse("A foreman sending a field ticket on another area's job", "POST", "/dash/field-tickets/new", "foremanA", "Alpha Co", { job: "91-A02-00001", date: day, values: nv });
+      await mustRefuse("A foreman sending a field ticket with a required answer missing", "POST", "/dash/field-tickets/new", "foremanA", "Alpha Co", { job: "91-A01-00001", date: day, values: { ...nv, fccName: "" } });
+      await mustRefuse("A foreman loading a paper ticket on another area's job", "POST", "/dash/field-tickets/paper", "foremanA", "Alpha Co", { job: "91-A02-00001", date: day, values: nv });
+      await mustRefuse("The employee reading a paper ticket", "POST", "/dash/field-tickets/paper/turn?deg=90", "emp", "Alpha Co", {});
+      { const a = await ask("POST", "/dash/field-tickets/new", "foremanA", "Alpha Co", { job: "91-A01-00001", date: day, values: nv, again: true }); // (they saved one that day above)
+        if (a.status !== 200) fail(`A foreman couldn't send a field ticket from the New button (${a.status}): ${a.text.slice(0, 160)}`);
+        else { const nid = JSON.parse(a.text).id;
+          { const m = await ask("GET", "/dash/field-tickets/mine", "foremanA", "Alpha Co"); if (!/NEWBTN-1/.test(m.text)) fail("A foreman's My field tickets doesn't show the ticket they just sent"); }
+          { const m = await ask("GET", "/dash/field-tickets/mine", "emp", "Alpha Co"); if (/NEWBTN-1|CANARY-A0/.test(m.text)) fail("Someone else's field ticket showed in the employee's My field tickets"); }
+          { const f = await ask("PUT", `/dash/field-tickets/${nid}`, "foremanA", "Alpha Co", { values: { leakNo: "L-77" } }); if (f.status !== 200) fail(`A foreman couldn't fix their own field ticket before it's approved (${f.status})`); }
+          await mustRefuse("The employee opening a foreman's field ticket", "GET", `/dash/field-tickets/${nid}`, "emp", "Alpha Co", undefined);
+          { const x = await ask("POST", `/dash/field-tickets/${nid}/approve`, "superA", "Alpha Co", {}); if (x.status !== 200) fail(`The superintendent couldn't approve the foreman's ticket (${x.status})`); }
+          await mustRefuse("A foreman fixing their own field ticket after it's approved", "PUT", `/dash/field-tickets/${nid}`, "foremanA", "Alpha Co", { values: { leakNo: "L-78" } }); }
+        const again = await ask("POST", "/dash/field-tickets/new", "foremanA", "Alpha Co", { job: "91-A01-00001", date: day, values: nv });
+        if (again.status !== 409) fail(`A second field ticket for the same job and day wasn't questioned (${again.status})`); }
     }
     // Poly Distribution's Project Management (the owner, 2026-11-19: "a project management tab for Poly Distribution ... only need the bid jobs ...
     // Use the bids page and the job costing"; owner's answers: one Poly list the Architect picks people for, filled by itself from the won bids with

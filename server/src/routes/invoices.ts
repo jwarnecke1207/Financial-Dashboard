@@ -659,19 +659,35 @@ function ftJob(written: string, leakNo: string, address: string) {
   if (k && /\d/.test(k)) { const hits = (db.prepare("SELECT job_number AS j, description AS d FROM jobs WHERE description LIKE ? ORDER BY id DESC LIMIT 30").all(`%${k.split(" ")[0]}%`) as { j: string; d: string }[]).filter((r) => addrKey(String(r.d || "").replace(/^\s*(?:CO|call\s*-?\s*out)\b[\s-]*(?:grade\s*-?\s*1\b)?[\s-]*/i, "").split(/\s+-\s+/)[0]) === k); if (hits.length === 1) return hits[0].j; }
   return "";
 }
+/** a PDF of paper field tickets, one PDF per page (shared with the Field Tickets page, fieldTickets.ts) */
+export async function splitTicketPdf(buf: unknown) {
+  if (!Buffer.isBuffer(buf) || fileKind(buf) !== "application/pdf") throw new HttpError(400, "That isn't a PDF");
+  const src = await PdfLib.load(buf, { ignoreEncryption: true }), n = src.getPageCount(); if (n > 80) throw new HttpError(400, "That PDF has more than 80 pages. Split it into smaller ones first.");
+  const parts: string[] = []; for (let i = 0; i < n; i++) { const o = await PdfLib.create(); const [p] = await o.copyPages(src, [i]); o.addPage(p); parts.push(Buffer.from(await o.save()).toString("base64")); }
+  return { pages: n, parts };
+}
 invoicesRouter.post("/fieldtickets/split", express.raw({ type: () => true, limit: "40mb" }), async (req, res) => {
   try {
-    who(req); const buf = req.body as Buffer; if (!Buffer.isBuffer(buf) || fileKind(buf) !== "application/pdf") throw new HttpError(400, "That isn't a PDF");
-    const src = await PdfLib.load(buf, { ignoreEncryption: true }), n = src.getPageCount(); if (n > 80) throw new HttpError(400, "That PDF has more than 80 pages. Split it into smaller ones first.");
-    const parts: string[] = []; for (let i = 0; i < n; i++) { const o = await PdfLib.create(); const [p] = await o.copyPages(src, [i]); o.addPage(p); parts.push(Buffer.from(await o.save()).toString("base64")); }
-    res.json({ pages: n, parts });
+    who(req); res.json(await splitTicketPdf(req.body));
   } catch (e) { if (e instanceof HttpError) return res.status(e.status).json({ error: e.message }); console.error(e); res.status(400).json({ error: "That PDF couldn't be opened" }); }
 });
 invoicesRouter.post("/fieldtickets/read", express.raw({ type: () => true, limit: "20mb" }), async (req, res) => {
   try {
-    who(req);
+    who(req); res.json(await readPaperTicket(req.body));
+  } catch (e) { paperFail(res, e); }
+});
+/** an error from reading a paper field ticket, in plain words */
+export function paperFail(res: any, e: unknown) {
+  if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
+  if (e instanceof Anthropic.RateLimitError) return res.status(429).json({ error: "The reader is busy. Try again in a minute." });
+  if (e instanceof Anthropic.APIError) { console.error("Field ticket read:", e.status, e.message); return res.status(502).json({ error: "The reader couldn't be reached. Try again, or fill it in by hand." }); }
+  console.error(e); res.status(500).json({ error: "Server error" });
+}
+/** read one page of a paper field ticket with Claude (shared with the Field Tickets page, fieldTickets.ts) */
+export async function readPaperTicket(body: unknown) {
+  {
     if (!process.env.ANTHROPIC_API_KEY) throw new HttpError(503, "Reading paper field tickets needs the server's Anthropic key.");
-    const buf = req.body as Buffer, media = Buffer.isBuffer(buf) ? fileKind(buf) : ""; if (!media) throw new HttpError(400, "That file isn't a photo (JPG, PNG) or a PDF");
+    const buf = body as Buffer, media = Buffer.isBuffer(buf) ? fileKind(buf) : ""; if (!media) throw new HttpError(400, "That file isn't a photo (JPG, PNG) or a PDF");
     const client = new Anthropic();
     const file: Anthropic.Beta.Messages.BetaContentBlockParam = media === "application/pdf"
       ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: buf.toString("base64") } }
@@ -685,16 +701,11 @@ invoicesRouter.post("/fieldtickets/read", express.raw({ type: () => true, limit:
     console.log(`Field ticket read: ${msg.usage.input_tokens} in / ${msg.usage.output_tokens} out tokens (${msg.model})`);
     const rot = Number(r.rotate) || 0, out: Record<string, unknown> = ftFromRead(r);
     if ([90, 180, 270].includes(rot)) { const x = await turnFile(buf, rot); Object.assign(out, { rotated: x.b64, rotatedType: x.type, turned: rot }); }
-    res.json(out);
-  } catch (e) {
-    if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
-    if (e instanceof Anthropic.RateLimitError) return res.status(429).json({ error: "The reader is busy. Try again in a minute." });
-    if (e instanceof Anthropic.APIError) { console.error("Field ticket read:", e.status, e.message); return res.status(502).json({ error: "The reader couldn't be reached. Try again, or fill it in by hand." }); }
-    console.error(e); res.status(500).json({ error: "Server error" });
+    return out;
   }
-});
+}
 /** a scan turned clockwise by deg (a PDF's pages turned; a photo put on a PDF page, turned) */
-async function turnFile(buf: Buffer, deg: number) {
+export async function turnFile(buf: Buffer, deg: number) {
   let doc: PdfLib;
   if (fileKind(buf) === "application/pdf") doc = await PdfLib.load(buf, { ignoreEncryption: true });
   else { doc = await PdfLib.create(); const img = fileKind(buf) === "image/png" ? await doc.embedPng(buf) : await doc.embedJpg(buf); const pg = doc.addPage([img.width, img.height]); pg.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height }); }
@@ -703,12 +714,15 @@ async function turnFile(buf: Buffer, deg: number) {
 }
 invoicesRouter.post("/fieldtickets/turn", express.raw({ type: () => true, limit: "20mb" }), async (req, res) => {
   try {
-    who(req); const buf = req.body as Buffer, deg = Number(req.query.deg) || 0;
-    if (!Buffer.isBuffer(buf) || !fileKind(buf) || fileKind(buf) === "image/webp") throw new HttpError(400, "That file can't be turned here");
-    if (![90, 180, 270].includes(deg)) throw new HttpError(400, "Turn by 90, 180 or 270");
-    res.json(await turnFile(buf, deg));
+    who(req); res.json(await turnTicket(req.body, Number(req.query.deg) || 0));
   } catch (e) { if (e instanceof HttpError) return res.status(e.status).json({ error: e.message }); console.error(e); res.status(400).json({ error: "That page couldn't be turned" }); }
 });
+/** a paper ticket's scan turned (the Turn / Flip buttons) */
+export async function turnTicket(buf: unknown, deg: number) {
+  if (!Buffer.isBuffer(buf) || !fileKind(buf) || fileKind(buf) === "image/webp") throw new HttpError(400, "That file can't be turned here");
+  if (![90, 180, 270].includes(deg)) throw new HttpError(400, "Turn by 90, 180 or 270");
+  return turnFile(buf, deg);
+}
 /** what was read, as the field ticket's answers (the same names as the Time Entry field ticket) */
 export function ftFromRead(r: Record<string, any>) {
   const v: Record<string, unknown> = {}, put = (k: string, x: unknown) => { if (x !== undefined && x !== null && String(x).trim() !== "") v[k] = typeof x === "string" ? x.trim() : x; };
@@ -743,8 +757,9 @@ export function ftFromRead(r: Record<string, any>) {
   return { notTicket: r.page_kind === "other", job, jobWritten: String(r.job || ""), date, start, end, values: v, unsure: unsure.slice(0, 20), confidence: conf, sure: !why.length, why, already, foreman: fm, jobHow: how };
 }
 /** save a checked field ticket: the scan in the job's files, the ticket, tied to that day's time on the job */
-invoicesRouter.post("/fieldtickets", express.json({ limit: "30mb" }), handle(async (req) => {
-  const w = who(req), b = req.body ?? {};
+invoicesRouter.post("/fieldtickets", express.json({ limit: "30mb" }), handle(async (req) => savePaperTicket(who(req), req.body ?? {})));
+/** save a checked paper field ticket (shared with the Field Tickets page, which checks the job's reach first) */
+export function savePaperTicket(w: { id: number; name: string }, b: Record<string, any>) {
   const job = db.prepare("SELECT id, job_number FROM jobs WHERE job_number = ? COLLATE NOCASE").get(String(b.job || "").trim()) as { id: number; job_number: string } | undefined;
   if (!job) throw new HttpError(400, "Type a job # that is on the Jobs list");
   const date = String(b.date || ""); if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError(400, "Pick the ticket's date");
@@ -768,7 +783,7 @@ invoicesRouter.post("/fieldtickets", express.json({ limit: "30mb" }), handle(asy
     db.exec("COMMIT");
     return { ok: true, id, job: job.job_number, linked, already, unit: vals.unitRates === "yes" };
   } catch (e) { db.exec("ROLLBACK"); throw e; }
-}));
+}
 invoicesRouter.get("/unit", handle((req) => { who(req); const d = buildUnit(Number(req.query.ticket) || 0); return { draft: d, totals: totals(d), files: jobFilesOf(d.job), standing: standing(), ticketFile: attOn("unit", "Field ticket") ? ticketScan(d.ticket)?.id || 0 : 0 }; }));
 invoicesRouter.get("/tickets", handle((req) => {
   who(req); const jn = String(req.query.job || ""), from = String(req.query.from || ""), to = String(req.query.to || "");

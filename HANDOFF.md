@@ -383,6 +383,15 @@ invoices.ts; each added once and logged)
   approvals": not counted as waiting, but they can still be approved.
 - Needs your attention: "field tickets waiting for approval" for logins with Change on Field Tickets.
 - The PDF is the same one Download reports gives, with who approved it.
+- **Paper tickets** (owner, 2026-11-30): superintendents and the office drag scans or photos onto the page (or Upload paper
+  tickets). Each page is read by Claude (a few cents a page), shown beside the scan to check, then saved to its job and day
+  like Invoices' loader: the scan goes in the job's Files, the day's time is tied to it. The panel's "Paper ticket" button shows it.
+- **Round New button** (beside Safety, bottom right): New field ticket and New JSA in one pop-out (the old "+ New JSA" buttons
+  moved into it). New field ticket: pick the job and day, then fill in the form or take a photo of the paper ticket (read, then
+  checked). Comes with the "New field ticket button" tick on Logins (given once to Foreman and Superintendent roles); foremen are
+  held to the time entry window and to their own jobs. A second ticket for the same job and day by the same person asks first.
+- **My field tickets** on Home: the tickets the person saved in the last 3 weeks with where each stands; View, PDF, and they can
+  fix their own until a superintendent approves it.
 
 **Job maps** (every job's page, "Map: pipe route and events")
 - Draw lines on the map (Pipe, Bore, Casing, Other) and drop events at a spot: Weld (weld #, welder, inspection,

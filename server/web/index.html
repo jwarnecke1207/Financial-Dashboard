@@ -337,6 +337,10 @@ body.has-tb .head{padding-right:96px}
 .sd-names{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px}.sd-grid input{width:100%;min-width:64px;box-sizing:border-box}
 .sd-draw{width:100%;max-width:640px;aspect-ratio:640/300;border:1px dashed var(--mute);border-radius:8px;background:#fff;touch-action:none;cursor:crosshair;display:block}
 .sd-save{display:flex;gap:8px;flex-wrap:wrap;position:sticky;bottom:0;background:var(--panel);padding:8px 0;border-top:1px solid var(--line)}
+#nw-fab{position:fixed;right:18px;bottom:18px;z-index:46;width:54px;height:54px;border-radius:50%;border:0;background:var(--accent);color:var(--accent-ink,#fff);font:800 11px var(--f-body);box-shadow:0 8px 24px rgba(0,0,0,.22);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0}
+#nw-fab[hidden]{display:none}#nw-fab span{font-size:20px;line-height:1}#nw-fab.with-sd,#nw-fab.with-ask{right:82px}#nw-fab.with-sd.with-ask{right:146px}#nw-fab:hover{transform:translateY(-1px)}#nw-fab:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+#nw-pop{position:fixed;right:18px;bottom:82px;z-index:47;width:min(360px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 16px 48px rgba(0,0,0,.25);padding:12px 14px}#nw-pop[hidden]{display:none}
+@media (max-width:860px){#nw-fab{right:14px;bottom:14px;width:50px;height:50px}#nw-fab.with-sd,#nw-fab.with-ask{right:72px}#nw-fab.with-sd.with-ask{right:130px}#nw-pop{right:16px;left:16px;width:auto;bottom:74px}}
 @media (max-width:860px){#sd-fab{right:14px;bottom:14px;width:50px;height:50px}#sd-fab.with-ask{right:72px}#sd-pop{right:16px;left:16px;width:auto;bottom:74px}.sd-row{flex-wrap:wrap}.sd-row>div:first-child{flex:1 1 100%}.sd-btns{max-width:none;justify-content:flex-start}}
 .navback{position:fixed;left:250px;bottom:18px;z-index:45;display:flex;align-items:center;gap:6px;max-width:min(360px,60vw);padding:9px 14px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:600 13px var(--f-body);box-shadow:var(--shadow);cursor:pointer}
 .navback span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -971,7 +975,7 @@ function renderLanding() {
   $('#main').innerHTML = `${pvBar()}<div class="landing-wrap"><img class="logo-big" src="logo.png" alt="Bobcat Contracting L.L.C.">
     <h1>Choose a company</h1><p class="mute" style="margin:6px 0 18px">Each company shows only its own data.</p><div id="land-ann" style="text-align:left;margin:0 0 4px"></div>
     <div class="tiles">${COMPANIES.map(c => `<button class="tile" data-co="${esc(c)}"><span class="tn">${esc(c)}</span></button>`).join('')}</div>
-    <div style="margin-top:22px;display:flex;gap:16px;flex-wrap:wrap;align-items:center">${S.full && !S.previewing ? '<button class="btn" data-co="">All companies (admin view)</button>' : ''}${may('incidents', 'edit') ? '<button class="btn pri" data-newinc>+ New incident report</button>' : ''}${jsaBtn() ? '<button class="btn pri" data-newjsa>+ New JSA</button>' : ''}${archBox()} ${S.previewing ? '' : '<button class="btn sm" data-signout>Sign out</button>'}</div></div>`;
+    <div style="margin-top:22px;display:flex;gap:16px;flex-wrap:wrap;align-items:center">${S.full && !S.previewing ? '<button class="btn" data-co="">All companies (admin view)</button>' : ''}${may('incidents', 'edit') ? '<button class="btn pri" data-newinc>+ New incident report</button>' : ''}${archBox()} ${S.previewing ? '' : '<button class="btn sm" data-signout>Sign out</button>'}</div></div>`;
   $('#main').onclick = e => {
     if (e.target.closest('[data-signout]')) return signOut();
     if (e.target.closest('[data-newinc]')) { S.newIncident = true; return chooseCompany(SAFETY_CO); } // opens Safety's Incident Reports with a blank First Call form
@@ -2049,7 +2053,7 @@ MODULES.push({
   mount(root) {
     const k = homeKind(), opts = HOME_KINDS.filter(([v]) => homeOk(v));
     const sub = $('#main .head p'); if (sub) sub.textContent = HOME_KINDS.find(x => x[0] === k)[2];
-    $('#head-actions').innerHTML = (opts.length > 1 ? `<label class="small mute" style="display:flex;gap:8px;align-items:center;font-weight:600">Home for<select id="home-kind" class="in" style="width:auto;padding:6px 10px">${opts.map(([v, l]) => `<option value="${v}"${v === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` : '') + (jsaBtn() ? ' <button class="btn pri" data-jsanew>+ New JSA</button>' : '');
+    $('#head-actions').innerHTML = (opts.length > 1 ? `<label class="small mute" style="display:flex;gap:8px;align-items:center;font-weight:600">Home for<select id="home-kind" class="in" style="width:auto;padding:6px 10px">${opts.map(([v, l]) => `<option value="${v}"${v === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>` : '');
     if (!S.previewing) {
       // Arrange and Add tiles: in the ✎ menu at the top right (homeArrangeToggle, homeTilesEdit)
     }
@@ -6923,6 +6927,7 @@ async function newJobsDrawer() {
 function attHomeBox() {
   const body = $('#body'); if (!body) return;
   let el = $('#home-att'); if (!el) { body.insertAdjacentHTML('beforebegin', '<div id="home-att"></div>'); el = $('#home-att'); }
+  myFtBox(); // My field tickets, under the box (2026-11-30)
   $('#home-ann')?.remove();
   // announcements not read yet sit at the top of the box until Got it (the owner, 2026-11-12: "i need the messages to remain in everyones needs
   // your attention box until they check got it"); Important ones in red
@@ -8326,7 +8331,8 @@ const ACCESS_PAGES = [
   { id: 'tcpask', sw: 1, g: 'Jobs', label: 'Ask for traffic control', edit: '', note: 'a tag: ask Jared for a TCP setup or removal from a job page (foremen and superintendents)' },
   { id: 'announce', sw: 1, g: 'Time', label: 'Send announcements', edit: '', note: 'a tag: write announcements to everyone, or to companies, areas or roles (they also go to phones with notifications on), and see who has read them' },
   { id: 'asbuilt', sw: 1, g: 'Jobs', label: 'Load as-built reports', edit: '', note: 'a tag: the Load as-built reports button on Jobs (read WDR reports and draw them on the jobs this login sees), without Change on Job maps (everyone above a foreman)' },
-  { id: 'jsanew', sw: 1, g: 'Safety', label: 'New JSA button', edit: '', note: 'a tag: the + New JSA button on Choose a company and in the sidebar (foremen and superintendents)' },
+  { id: 'jsanew', sw: 1, g: 'Safety', label: 'New JSA button', edit: '', note: 'a tag: New JSA on the round New button (foremen and superintendents)' },
+  { id: 'ftnew', sw: 1, g: 'Jobs', label: 'New field ticket button', edit: '', note: 'a tag: New field ticket on the round New button: fill one in, or a photo of the paper ticket, without the Field Tickets page (foremen and superintendents)' },
   { id: 'jobenter', sw: 1, g: 'Jobs', label: 'Enter job requests', edit: '', note: 'a tag (with Change on Job Requests): see every job request in the company, enter them as jobs (their files go to the job\'s Files), mark Missing Info and send them to Permits' },
   { id: 'projects', g: 'Jobs', label: 'Project Management', edit: 'set projects up (dates, steps with planned feet, milestones) and fix the footage anyone entered; with the Money tag also step amounts and change orders', note: 'Pipeline; Poly: bid jobs, only for the people on its bid list' },
   { id: 'projfeet', sw: 1, g: 'Jobs', label: 'Enter project footage', edit: '', note: 'a tag (with Projects): enter the feet their crew did on each step each day, inside the Time Entry window for foremen; the Foreman role has it' },
@@ -9288,6 +9294,7 @@ function sdFabSync(off) {
   const show = !off && !!S.token && !S.previewing; // (the Choose a company screen too: the owner, 2026-11-18, "That needs to be universal")
   b.hidden = !show; if (!show) sdClose();
   b.classList.toggle('with-ask', !!$('#ask-fab') && !$('#ask-fab').hidden);
+  nwFabSync(off); // (the round New button sits beside it)
 }
 function sdClose() { const p = $('#sd-pop'); if (p) p.hidden = true; $('#sd-fab')?.setAttribute('aria-expanded', 'false'); }
 async function sdLoad(only) {
@@ -10581,29 +10588,33 @@ const FT_FORM = [
   ['Bore', [['bore', 'Bore used?', FT_YN], ['boreSoil', 'Soil', [['', '—'], ['dirt', 'Dirt'], ['rock', 'Rock']]], ['boreSize', 'Bore size (in)', 'num'], ['boreFt', 'Bore footage (ft)', 'num'], ['boreUnder50', 'Bore less than 50 ft?', FT_YN]]],
 ];
 const ftPrev = it => it.blob.type === 'application/pdf' ? `<iframe src="${it.url}#view=FitH&toolbar=0" style="width:100%;height:78vh;border:1px solid var(--line);border-radius:8px" title="The scan"></iframe>` : `<img src="${it.url}" alt="The scan" style="width:100%;border:1px solid var(--line);border-radius:8px">`;
-async function ftLoader() {
+/* o (the Field Tickets page and the round New button, 2026-11-30): { base: the server's paper routes (default Invoices'), files: scans to start with,
+   checkAll: every ticket is checked before it saves (no auto-save), foreman: no superintendent billing box, pre: { job, date, start, end } typed
+   before the photo (wins over what's read), done: after the last one } */
+async function ftLoader(o = {}) {
+  const base = o.base || '/dash/invoices/fieldtickets';
   const Q = [], auto = [], skipped = []; let at = -1, saved = 0;
-  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><div><h3 style="margin:0">Load paper field tickets</h3><div class="small mute">Each page is one ticket. Check what was read against the scan, fix anything, and save it to its job: it becomes that day's field ticket (unit rate ones get a unit invoice, with the scan behind it).</div></div><button class="btn sm" data-close>Close</button></div>
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px;align-items:center"><div><h3 style="margin:0">Load paper field tickets</h3><div class="small mute">Each page is one ticket. Check what was read against the scan, fix anything, and save it to its job: it becomes that day's field ticket${o.base ? ', tied to the time on that job and day.' : ' (unit rate ones get a unit invoice, with the scan behind it).'}</div></div><button class="btn sm" data-close>Close</button></div>
     <label class="f" style="display:block;border:2px dashed var(--line);border-radius:10px;padding:16px;text-align:center;margin-top:10px;cursor:pointer;font-weight:600">Drop the scans here, or click to pick them (PDF or photos)<input type="file" id="ft-file" accept="application/pdf,image/*" multiple hidden></label>
-    <label class="eq" style="margin-top:6px"><input type="checkbox" id="ft-all"> Show me every ticket <span class="small mute">(otherwise tickets the reader is 95% or more sure of, with the job # written on them, save on their own)</span></label>
+    ${o.checkAll ? '<input type="checkbox" id="ft-all" checked hidden>' : '<label class="eq" style="margin-top:6px"><input type="checkbox" id="ft-all"> Show me every ticket <span class="small mute">(otherwise tickets the reader is 95% or more sure of, with the job # written on them, save on their own)</span></label>'}
     <div id="ft-body" style="margin-top:12px"></div>`);
   d.style.width = 'min(1240px, 100%)';
   const body = () => d.querySelector('#ft-body');
   const b64 = blob => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = bad; r.readAsDataURL(blob); });
-  const read = it => it.read || (it.read = fetch('/dash/invoices/fieldtickets/read', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: it.blob })
+  const read = it => it.read || (it.read = fetch(base + '/read', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: it.blob })
     .then(async r => { const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Could not read it'); return j; }));
   const show = async i => {
     at = i; const it = Q[i];
     const autoList = () => auto.length ? `<div class="card" style="margin-bottom:10px;padding:10px 12px"><div class="small" style="font-weight:700">Saved on their own (95% or more sure) · ${auto.length}</div>${auto.map(a => `<div class="small"><a href="#" data-ticket="${a.id}">${esc(a.job)} · ${fmtD(a.date)}</a> <span class="mute">· ${Math.round(a.conf * 100)}% sure · ${a.linked} time entr${a.linked === 1 ? 'y' : 'ies'}${a.unit ? ' · unit rate' : ''}</span></div>`).join('')}<div class="small mute" style="margin-top:4px">Click one to spot-check it.</div></div>` : '';
     const skipList = () => skipped.length ? `<div class="card" style="margin-bottom:10px;padding:10px 12px"><div class="small" style="font-weight:700">Skipped: a paper copy was already loaded · ${skipped.length}</div>${skipped.map(a => `<div class="small"><a href="#" data-ticket="${a.id}">${esc(a.job)} · ${fmtD(a.date)}</a></div>`).join('')}</div>` : '';
-    if (!it) { body().innerHTML = autoList() + skipList() + `<div class="notice" style="border-color:var(--good)"><b>Done.</b> ${saved} field ticket${saved === 1 ? '' : 's'} saved${auto.length ? ` (${auto.length} on their own, ${saved - auto.length} checked by you)` : ''}. Build the invoices from the job list (unit rate tickets get their own unit invoice); a man-hour invoice already saved for those days needs <b>Rebuild from time</b>.</div>`; return; }
+    if (!it) { body().innerHTML = autoList() + skipList() + `<div class="notice" style="border-color:var(--good)"><b>Done.</b> ${saved} field ticket${saved === 1 ? '' : 's'} saved${auto.length ? ` (${auto.length} on their own, ${saved - auto.length} checked by you)` : ''}${o.base ? '.' : '. Build the invoices from the job list (unit rate tickets get their own unit invoice); a man-hour invoice already saved for those days needs <b>Rebuild from time</b>.'}</div>`; o.done?.(saved); return; }
     it.url = it.url || URL.createObjectURL(it.blob);
     body().innerHTML = autoList() + skipList() + `<div class="small mute" style="margin-bottom:6px">Ticket ${i + 1} of ${Q.length} · ${esc(it.name)}</div><div class="empty small">Reading the ticket… (about half a minute)</div>`;
     let r = null, err = '';
     try { r = await read(it); } catch (e) { err = e.message; }
     if (Q[i + 1]) read(Q[i + 1]).catch(() => {}); // read the next one while this one is checked
     if (at !== i || !d.isConnected) return;
-    const v = { ...(r?.values || {}) }, val = k => k === 'date' ? r?.date || '' : k === 'start' ? (r?.start != null ? fmtT(r.start) : '') : k === 'end' ? (r?.end != null ? fmtT(r.end) : '') : k === 'billing' ? (v.unitRates === 'yes' ? 'unit' : v.manHour === 'yes' ? 'hour' : '') : v[k] ?? '';
+    const v = { ...(r?.values || {}) }, val = k => k === 'date' ? o.pre?.date || r?.date || '' : k === 'start' ? o.pre?.start || (r?.start != null ? fmtT(r.start) : '') : k === 'end' ? o.pre?.end || (r?.end != null ? fmtT(r.end) : '') : k === 'billing' ? (v.unitRates === 'yes' ? 'unit' : v.manHour === 'yes' ? 'hour' : '') : v[k] ?? '';
     const fld = ([k, l, t]) => `<label class="lu-fld" style="flex:${t === 'wide' ? '2 1 260px' : '1 1 150px'}">${esc(l)}${Array.isArray(t) ? `<select class="in" data-ft="${k}">${t.map(([o, w]) => `<option value="${o}"${String(val(k)) === o ? ' selected' : ''}>${esc(w)}</option>`).join('')}</select>` : `<input class="in" data-ft="${k}" ${t === 'date' ? 'type="date"' : t === 'num' ? 'inputmode="decimal"' : ''} ${t === 'time' ? 'placeholder="7:00 AM"' : ''} value="${esc(String(val(k)))}">`}</label>`;
     if (r?.rotated && !it.turned) { it.turned = r.turned; it.blob = new Blob([Uint8Array.from(atob(r.rotated), c => c.charCodeAt(0))], { type: r.rotatedType || 'application/pdf' }); URL.revokeObjectURL(it.url); it.url = URL.createObjectURL(it.blob); }
     // a paper copy of this ticket is already in the job's files: skipped (the owner, 2026-11-09: "if there is already a paper copy in the file, skip it")
@@ -10611,11 +10622,11 @@ async function ftLoader() {
     // sure enough: saved with no review, on to the next one
     if (r?.sure && !d.querySelector('#ft-all')?.checked && !it.tried) {
       it.tried = true;
-      try { const s2 = await api('/dash/invoices/fieldtickets', { method: 'POST', body: { job: r.job, date: r.date, start: r.start, end: r.end, values: r.values, file: await b64(it.blob) } });
+      try { const s2 = await api(base, { method: 'POST', body: { job: r.job, date: r.date, start: r.start, end: r.end, values: r.values, file: await b64(it.blob) } });
         saved++; auto.push({ id: s2.id, job: s2.job, date: r.date, conf: r.confidence, linked: s2.linked, unit: s2.unit }); return show(i + 1); }
       catch (er) { r.why = [...(r.why || []), `it couldn't save on its own (${er.message})`]; r.sure = false; }
     }
-    const job = r?.job || '', jd = j => { const x = S.JOBS?.get(j); return x ? jobDesc(x) : ''; };
+    const job = o.pre?.job || r?.job || '', jd = j => { const x = S.JOBS?.get(j); return x ? jobDesc(x) : ''; };
     body().innerHTML = autoList() + skipList() + `<div class="small mute" style="margin-bottom:6px">Ticket ${i + 1} of ${Q.length} · ${esc(it.name)}</div>
       ${err ? `<div class="notice small" style="border-color:var(--bad)">${esc(err)} Fill it in from the scan, or skip it.</div>` : ''}${r?.notTicket ? '<div class="notice small" style="border-color:var(--warn)">This page doesn\'t look like a field ticket. Skip it unless it is one.</div>' : ''}
       ${r && !r.sure && r.why?.length ? `<div class="notice small" style="border-color:var(--warn)"><b>Check this one:</b> ${r.why.map(esc).join('; ')}.${r.unsure?.length ? ` <br>${r.unsure.map(esc).join('; ')}` : ''}</div>` : r?.unsure?.length ? `<div class="notice small" style="border-color:var(--warn)"><b>Check:</b> ${r.unsure.map(esc).join('; ')}</div>` : ''}
@@ -10627,7 +10638,7 @@ async function ftLoader() {
           <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap"><button class="btn pri" data-ftsave>Save to the job and next</button><button class="btn" data-ftskip>Skip</button><span class="small" data-ftmsg style="align-self:center"></span></div>
           ${r?.foreman ? `<div class="small" style="margin-bottom:6px">Foreman's time that day: <b>${esc(r.foreman.who)}</b> on ${r.foreman.jobs.map(j => `<a href="#" data-ftjob="${esc(j)}" class="mono" title="Use this job">${esc(j)}</a>`).join(' and ')}</div>` : r?.values?.foreman ? `<div class="small mute" style="margin-bottom:6px">No time entry found for the foreman "${esc(r.values.foreman)}" that day.</div>` : ''}
           <div class="lu-line"><label class="lu-fld" style="flex:1 1 200px">Job #<input class="in mono" data-ft="job" value="${esc(job)}" placeholder="01-D04-01436"></label><div class="small" id="ft-jd" style="flex:2 1 220px;align-self:center">${job ? esc(jd(job)) : `<span style="color:var(--warn)">Written: ${esc(r?.jobWritten || '(none)')}</span>`}</div></div>
-          ${FT_FORM.map(([g, fs]) => `<div class="small" style="font-weight:700;margin:12px 0 4px">${esc(g)}</div><div class="lu-line">${fs.map(fld).join('')}</div>`).join('')}
+          ${FT_FORM.map(([g, fs]) => `<div class="small" style="font-weight:700;margin:12px 0 4px">${esc(g)}</div><div class="lu-line">${fs.filter(f => !(o.foreman && f[0] === 'billing')).map(fld).join('')}</div>`).join('')}
           <label class="lu-fld" style="margin-top:12px">Notes<textarea class="in" data-ft="notes" rows="4">${esc(v.notes || '')}</textarea></label>
           <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn pri" data-ftsave>Save to the job and next</button><button class="btn" data-ftskip>Skip</button></div>
         </div></div>`;
@@ -10639,7 +10650,7 @@ async function ftLoader() {
     if (e.target.closest('[data-ftskip]')) return show(at + 1);
     const tn = e.target.closest('[data-ftturn]');
     if (tn) { const it = Q[at]; if (!it) return; tn.disabled = true;
-      try { const r = await fetch(`/dash/invoices/fieldtickets/turn?deg=${tn.dataset.ftturn}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: it.blob }); const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not turn it');
+      try { const r = await fetch(`${base}/turn?deg=${tn.dataset.ftturn}`, { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: it.blob }); const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not turn it');
         it.blob = new Blob([Uint8Array.from(atob(j.b64), c => c.charCodeAt(0))], { type: j.type }); URL.revokeObjectURL(it.url); it.url = URL.createObjectURL(it.blob); d.querySelector('#ft-prev').innerHTML = ftPrev(it); }
       catch (er) { toast(er.message); } tn.disabled = false; return; }
     const sv = e.target.closest('[data-ftsave]'); if (!sv) return;
@@ -10648,22 +10659,24 @@ async function ftLoader() {
     if (g('notes')) values.notes = g('notes'); if (g('billing') === 'unit') values.unitRates = 'yes'; else if (g('billing') === 'hour') values.manHour = 'yes';
     const msg = d.querySelector('[data-ftmsg]'); sv.disabled = true; msg.textContent = 'Saving…';
     try {
-      const r = await api('/dash/invoices/fieldtickets', { method: 'POST', body: { job: g('job').toUpperCase(), date: g('date'), start: g('start'), end: g('end'), values, file: await b64(Q[at].blob) } });
+      const r = await api(base, { method: 'POST', body: { job: g('job').toUpperCase(), date: g('date'), start: g('start'), end: g('end'), values, file: await b64(Q[at].blob) } });
       saved++; toast(`Saved to ${r.job}: ${r.linked} time entr${r.linked === 1 ? 'y' : 'ies'} tied to it${r.already ? ` (${r.already} already had a field ticket)` : ''}${r.unit ? ' · unit rate' : ''}`); show(at + 1);
     } catch (er) { msg.innerHTML = `<span style="color:var(--bad)">${esc(er.message)}</span>`; sv.disabled = false; }
   });
-  d.addEventListener('change', async e => {
-    if (e.target.id !== 'ft-file' || !e.target.files.length) return; const files = [...e.target.files]; e.target.value = '';
+  const addFiles = async files => {
     body().innerHTML = '<div class="empty small">Opening the scans…</div>';
     for (const f of files) {
       if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) {
-        try { const r = await fetch('/dash/invoices/fieldtickets/split', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: f }); const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not open it');
+        try { const r = await fetch(base + '/split', { method: 'POST', headers: { Authorization: 'Bearer ' + S.token, 'Content-Type': 'application/octet-stream' }, body: f }); const j = await r.json(); if (!r.ok) throw new Error(j.error || 'Could not open it');
           j.parts.forEach((b, k) => Q.push({ name: `${f.name} page ${k + 1}`, blob: new Blob([Uint8Array.from(atob(b), c => c.charCodeAt(0))], { type: 'application/pdf' }) })); }
         catch (er) { toast(`${f.name}: ${er.message}`); }
       } else Q.push({ name: f.name, blob: f });
     }
     if (at < 0 || at >= Q.length - files.length) show(Math.max(0, at < 0 ? 0 : at));
-  });
+  };
+  d.addEventListener('change', e => { if (e.target.id !== 'ft-file' || !e.target.files.length) return; const files = [...e.target.files]; e.target.value = ''; addFiles(files); });
+  if (o.files?.length) addFiles(o.files);
+  return d;
 }
 /* delete invoices: the reason (Void or Test) is required; they can be restored from "Deleted invoices" */
 function invDelete(ids, list, done) {
@@ -13968,15 +13981,195 @@ Object.assign(HELP, { fieldtickets: {
   'Grade 1 this month': 'Field tickets this month where the type of work is Grade 1.',
   'Hours': 'The hours on the time lines saved with the ticket (everyone on the crew).',
 } });
+/* ---- one field ticket: the panel, its PDF and photos, shared by the Field Tickets page and Home's My field tickets (2026-11-30) ---- */
+const ftFields = () => RULES.TICKET_FORM.flatMap(g => g.f);
+async function ftPdf(id, b, name) {
+  if (b) b.disabled = true;
+  try { const res = await fetch(`/dash/field-tickets/${id}/pdf`, { headers: { Authorization: 'Bearer ' + S.token } }); if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not make the PDF');
+    saveBlob(await res.blob(), (name || `Field ticket ${id}`).replace(/\s+/g, ' ').trim().slice(0, 120) + '.pdf'); } catch (er) { toast(er.message); }
+  if (b) b.disabled = false;
+}
+async function ftPhotos(id, start = 0, files) {
+  if (!files) { try { files = (await api('/dash/field-tickets/' + id)).files; } catch (e) { return toast(e.message); } }
+  if (!files.length) return toast('No photos on this ticket');
+  fileViewer({ files, start, url: fid => `/dash/ticket-docs/files/${fid}?view=1`, link: (fid, dl) => docLink('/dash/ticket-docs', fid, dl) });
+}
+/** the Time Entry form's questions as boxes (fixing a ticket, or a new one on the New button): staff sees the superintendent's part */
+function ftFormHtml(v, staff, req) {
+  const input = (f, val) => {
+    const n = `ftf-${f.k}`, x = val == null ? '' : String(val), star = req && f.req ? ' <b class="req">*</b>' : '';
+    if (f.t === 'yn' || f.t === 'radio') { const o = f.t === 'yn' ? [['yes', 'Yes'], ['no', 'No']] : f.o; return `<label class="f" style="flex:1 1 240px">${esc(f.l)}${star}<select data-ftk="${f.k}" id="${n}"><option value="">—</option>${o.map(([a, b]) => `<option value="${esc(a)}"${a === x ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label>`; }
+    if (f.t === 'check') return `<label class="eq" style="flex:1 1 100%"><input type="checkbox" data-ftk="${f.k}" ${x === 'yes' ? 'checked' : ''}> ${esc(f.l)}</label>`;
+    return `<label class="f" style="flex:${f.t === 'text' ? '1 1 240px' : '0 1 170px'}">${esc(f.l)}${star}<input data-ftk="${f.k}" value="${esc(x)}" ${f.t === 'num' ? 'type="number" min="0" step="any" inputmode="decimal"' : 'type="text"'} ${f.t === 'time' ? 'placeholder="7:30 AM"' : ''}></label>`;
+  };
+  return RULES.TICKET_FORM.map(g => ({ g, f: g.f.filter(f => RULES.ticketWhen(g.when, v, staff) && RULES.ticketWhen(f.when, v, staff)) })).filter(x => x.f.length)
+    .map(x => `<h2 class="mute" style="font:700 13px var(--f-display);margin:16px 0 4px">${esc(x.g.g)}</h2><div style="display:flex;gap:8px 12px;flex-wrap:wrap">${x.f.map(f => input(f, v[f.k])).join('')}</div>`).join('');
+}
+/** one box's answer into v (a time is put in the 7:30 AM form); false when it wasn't a box */
+function ftFormRead(el, v) {
+  const f = ftFields().find(x => x.k === el.dataset.ftk); if (!f) return false;
+  let val = el.type === 'checkbox' ? (el.checked ? 'yes' : '') : el.value.trim();
+  if (f.t === 'time' && val) { const p = parseTime12(val, false); if (p.err) { toast(p.err); val = v[f.k] || ''; } else val = p.v == null ? '' : fmtT(p.v); }
+  if (val === '') delete v[f.k]; else v[f.k] = f.t === 'num' ? +val : val; return true;
+}
+/* the ticket in a side panel: every answer (the rulebook's ticketLines, like Time Entry's panel and the PDF), crew hours, photos, the paper scan,
+   approval, and Fix answers (Save / Cancel): superintendents and the office until it's approved, and whoever saved it until it's approved */
+async function ftOpen(id, after) {
+  let t; try { t = await api('/dash/field-tickets/' + id); } catch (e) { return toast(e.message); }
+  const st = { edit: false, v: null, dirty: false }, nm = () => `Field ticket ${t.date || ''} ${t.jobNumber || ''} ${t.values?.address || ''}`;
+  const draw = () => {
+    const v = st.edit ? st.v : (t.values || {});
+    const body = st.edit
+      ? ftFormHtml(v, !!t.staff) + '<div style="position:sticky;bottom:0;background:var(--panel);padding:10px 0;margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line)"><button class="btn pri" type="button" data-fts>Save</button><button class="btn" type="button" data-ftc>Cancel</button><span class="small mute" style="align-self:center">Every change is kept on the ticket\'s history.</span></div>'
+      : RULES.ticketLines(v).map(g => `<h2 class="mute" style="font:700 13px var(--f-display);margin:16px 0 4px">${esc(g.g)}</h2><div class="tablewrap"><table><tbody>${g.rows.map(([l, val]) => `<tr><td class="mute">${esc(l)}</td><td>${esc(val)}</td></tr>`).join('')}</tbody></table></div>`).join('') || '<div class="empty">No questions answered on this ticket.</div>';
+    const s = t.ok ? 'ok' : t.date >= t.since ? 'wait' : 'before';
+    const appr = `<div class="notice small" style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 200px">${ftPill(s)} ${t.ok ? `by ${esc(t.ok.by)} ${fmtD(String(t.ok.at || '').slice(0, 10))}` : s === 'before' ? 'Saved before field tickets were approved here.' : 'Not approved yet.'}</span>
+      ${!st.edit && t.canApprove ? '<button class="btn sm pri" type="button" data-ftap="approve">Approve</button>' : ''}${!st.edit && t.canUndo ? '<button class="btn sm" type="button" data-ftap="undo">Undo approval</button>' : ''}${!st.edit && t.canFix ? '<button class="btn sm" type="button" data-ftfix>Fix answers</button>' : ''}</div>`;
+    const crew = (t.hours || []).length ? `<h4 style="margin:18px 0 6px">Crew and hours</h4><div class="tablewrap"><table><tbody>${t.hours.map(h => `<tr><td>${esc(h.name)}</td><td class="num">${ftHours(h.h)} h</td></tr>`).join('')}</tbody></table></div>` : '';
+    const files = (t.files || []).length ? `<h4 style="margin:18px 0 6px">Photos &amp; documents</h4><div class="tablewrap"><table><tbody>${t.files.map((f, i) => `<tr><td>${esc(f.name)}<div class="small mute">${fileSize(f.size)} · ${esc(f.by || '')} ${esc(String(f.at || '').slice(0, 10))}</div></td><td style="text-align:right;white-space:nowrap"><button class="btn sm" type="button" data-ftpv="${i}">View</button></td></tr>`).join('')}</tbody></table></div>` : '';
+    const log = (t.log || []).length ? `<h4 style="margin:18px 0 6px">History</h4><div class="tablewrap"><table><tbody>${t.log.map(l => `<tr><td class="small" style="white-space:nowrap">${fmtD(String(l.at).slice(0, 10))}</td><td class="small"><b>${esc(l.what)}</b> by ${esc(l.by || '')}${l.after ? `<div class="mute">${Object.keys(l.after).map(k => { const f = ftFields().find(x => x.k === k); const w = x => x === '' || x == null ? '(blank)' : f && f.t === 'yn' ? (x === 'yes' ? 'Yes' : 'No') : f && f.t === 'radio' ? RULES.ticketOpt(f, x) : String(x); return `${esc(f ? f.l : k)}: ${esc(w(l.before?.[k]))} → ${esc(w(l.after[k]))}`; }).join('<br>')}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '';
+    return `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Field ticket${st.edit ? ': fix answers' : ''}</h3><div class="mute small">${fmtD(t.date)} · <span class="mono">${esc(t.jobNumber || '')}</span> ${esc(t.description || '')}</div><div class="mute small">${t.start != null ? `${fmtT(t.start)} – ${fmtT(t.end)} · ` : ''}saved by ${esc(t.by || '')}</div></div>
+      <div style="display:flex;gap:6px;align-self:flex-start;flex-wrap:wrap;justify-content:flex-end"><button class="btn sm" type="button" data-ftpdfp>PDF</button>${t.scan ? '<button class="btn sm" type="button" data-ftscan>Paper ticket</button>' : ''}${(t.files || []).length ? `<button class="btn sm" type="button" data-ftpv="0">Photos (${t.files.length})</button>` : ''}<button class="btn sm" data-close>Close</button></div></div>
+      ${appr}${body}${st.edit ? '' : crew + files + log}`;
+  };
+  const d = openDrawer(draw(), draw); d.style.width = 'min(760px, 100%)';
+  d._canClose = () => { if (!st.dirty || d.dataset.armed) return true; d.dataset.armed = '1'; toast('This ticket has changes that aren\'t saved. Save, or close again to drop them.'); return false; };
+  const redraw = () => keepPlace(() => d._redraw());
+  const reload = async () => { try { t = await api('/dash/field-tickets/' + id); } catch (e) { toast(e.message); } redraw(); after?.(); };
+  d.addEventListener('change', e => { const el = e.target.closest('[data-ftk]'); if (!el || !st.edit) return; if (ftFormRead(el, st.v)) { st.dirty = true; delete d.dataset.armed; } if (el.tagName === 'SELECT') redraw(); }); // (a Yes/No or a choice can show more questions)
+  d.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.ftpv != null) return ftPhotos(id, +b.dataset.ftpv, t.files);
+    if (b.hasAttribute('data-ftpdfp')) return ftPdf(id, b, nm());
+    if (b.hasAttribute('data-ftscan')) return fileViewer({ files: [{ id, name: t.scan }], url: () => `/dash/field-tickets/${id}/scan` });
+    if (b.hasAttribute('data-ftfix')) { Object.assign(st, { edit: true, v: { ...(t.values || {}) }, dirty: false }); return redraw(); }
+    if (b.hasAttribute('data-ftc')) { Object.assign(st, { edit: false, v: null, dirty: false }); delete d.dataset.armed; return redraw(); }
+    if (b.hasAttribute('data-fts')) {
+      d.querySelectorAll('[data-ftk]').forEach(el => ftFormRead(el, st.v));
+      const all = new Set([...Object.keys(t.values || {}), ...Object.keys(st.v)]), values = {};
+      for (const k of all) if (ftFields().some(f => f.k === k) && String(st.v[k] ?? '') !== String((t.values || {})[k] ?? '')) values[k] = st.v[k] ?? '';
+      if (!Object.keys(values).length) { Object.assign(st, { edit: false, dirty: false }); toast('Nothing changed'); return redraw(); }
+      b.disabled = true;
+      try { const r = await api('/dash/field-tickets/' + id, { method: 'PUT', body: { values } }); toast(`Saved: ${r.changed} answer${r.changed === 1 ? '' : 's'} fixed`); Object.assign(st, { edit: false, v: null, dirty: false }); await reload(); }
+      catch (er) { toast(er.message); b.disabled = false; }
+      return;
+    }
+    if (b.dataset.ftap) {
+      b.disabled = true;
+      try { await api(`/dash/field-tickets/${id}/${b.dataset.ftap}`, { method: 'POST' }); toast(b.dataset.ftap === 'approve' ? 'Approved' : 'Approval undone'); await reload(); }
+      catch (er) { toast(er.message); b.disabled = false; }
+    }
+  });
+}
+
+/* ---- New field ticket (the round New button; the owner, 2026-11-30: "a function that allows foreman to submit field tickets without having the
+   page"; "Fill it in or snap the paper"): pick the job and date, then fill in the Time Entry form, or take a photo of the paper ticket, which is read
+   for them to check (ftLoader, foreman). Either way it ties to that day's time on the job. ---- */
+async function ftNew() {
+  const staff = S.full || may('fieldtickets', 'edit'), st = { v: {}, dirty: false };
+  const d = openDrawer(`<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>New field ticket</h3><div class="small mute">Pick the job and day, then fill it in or take a photo of the paper ticket.</div></div><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <div style="display:flex;gap:8px 12px;flex-wrap:wrap;margin-top:12px">
+      <label class="f" style="flex:2 1 240px">Job #<input id="ftn-job" list="ftn-jobs" autocomplete="off" placeholder="Type the job # or address" class="mono"><datalist id="ftn-jobs"></datalist></label>
+      <label class="f" style="flex:0 1 170px">Date<input id="ftn-date" type="date" value="${TODAY}" max="${TODAY}"></label>
+      <label class="f" style="flex:0 1 150px">Crew start<input id="ftn-s" placeholder="7:00 AM"></label><label class="f" style="flex:0 1 150px">Crew end<input id="ftn-e" placeholder="5:30 PM"></label></div>
+    <div class="small mute" id="ftn-jd" style="margin-top:4px"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><button class="btn pri" type="button" id="ftn-photo">📷 Photo of the paper ticket</button><button class="btn" type="button" id="ftn-fill">Fill it in here</button>
+      <input type="file" id="ftn-file" accept="image/*,application/pdf" hidden></div>
+    <div id="ftn-form"></div>`);
+  d.style.width = 'min(760px, 100%)';
+  d._canClose = () => { if (!st.dirty || d.dataset.armed) return true; d.dataset.armed = '1'; toast('This ticket isn\'t sent yet. Send it, or close again to drop it.'); return false; };
+  const jobs = new Map(), g = s => d.querySelector(s);
+  const findJobs = debounce(async () => { try { const r = await api('/dash/field-tickets/jobs?q=' + encodeURIComponent(g('#ftn-job').value.trim())); r.jobs.forEach(j => jobs.set(j.jn, j.jd));
+    g('#ftn-jobs').innerHTML = r.jobs.map(j => `<option value="${esc(j.jn)}">${esc(j.jd)}</option>`).join(''); showJob(); } catch (e) { toast(e.message); } }, 250);
+  const showJob = () => { const jn = g('#ftn-job').value.trim().toUpperCase(); g('#ftn-jd').textContent = jobs.get(jn) || ''; };
+  g('#ftn-job').addEventListener('input', () => { showJob(); findJobs(); }); findJobs();
+  const time = el => { const v = el.value.trim(); if (!v) return ''; const p = parseTime12(v, false); if (p.err) { toast(p.err); el.value = ''; return ''; } el.value = p.v == null ? '' : fmtT(p.v); return el.value; };
+  g('#ftn-s').onchange = e => time(e.target); g('#ftn-e').onchange = e => time(e.target);
+  const head = () => ({ job: g('#ftn-job').value.trim().toUpperCase(), date: g('#ftn-date').value, start: g('#ftn-s').value.trim(), end: g('#ftn-e').value.trim() });
+  g('#ftn-photo').onclick = () => g('#ftn-file').click();
+  g('#ftn-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const pre = head(); st.dirty = false; closeDrawer(true);
+    ftLoader({ base: '/dash/field-tickets/paper', files: [f], checkAll: true, foreman: !staff, pre, done: n => { if (n) myFtBox(); } }); };
+  const drawForm = () => { g('#ftn-form').innerHTML = `<div class="notice small" style="margin-top:14px">Answer the ones marked <b class="req">*</b>.</div>${ftFormHtml(st.v, staff, !staff)}
+    <div style="position:sticky;bottom:0;background:var(--panel);padding:10px 0;margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line)"><button class="btn pri" type="button" id="ftn-send">Send the field ticket</button><span class="small" id="ftn-msg" style="align-self:center"></span></div>`; };
+  g('#ftn-fill').onclick = () => { if (!st.v.foreman && !staff) st.v.foreman = S.userName || ''; drawForm(); g('#ftn-form').scrollIntoView({ block: 'start' }); };
+  d.addEventListener('change', e => { const el = e.target.closest('#ftn-form [data-ftk]'); if (!el) return; if (ftFormRead(el, st.v)) { st.dirty = true; delete d.dataset.armed; } if (el.tagName === 'SELECT') keepPlace(drawForm); });
+  d.addEventListener('click', async e => {
+    const b = e.target.closest('#ftn-send'); if (!b) return;
+    d.querySelectorAll('#ftn-form [data-ftk]').forEach(el => ftFormRead(el, st.v));
+    const h = head(); if (!h.job) return toast('Type the job #'); if (!h.date) return toast('Pick the date');
+    const send = async again => { b.disabled = true; g('#ftn-msg').textContent = 'Sending…';
+      try { const r = await api('/dash/field-tickets/new', { method: 'POST', body: { ...h, values: st.v, again } }); st.dirty = false; closeDrawer(true); toast(`Field ticket sent for ${r.job}${r.linked ? ` (${r.linked} time line${r.linked === 1 ? '' : 's'} tied to it)` : ''}`); myFtBox(); }
+      catch (er) { b.disabled = false; if (er.status === 409 && !again && confirm(er.message + '\n\nSave another one anyway?')) return send(true); g('#ftn-msg').innerHTML = `<span style="color:var(--bad)">${esc(er.message)}</span>`; } };
+    send(false);
+  });
+}
+
+/* ---- My field tickets on Home (the owner, 2026-11-30: "They should be able to see field tickets that they entered on their home screen";
+   "Also fix until approved"): the ones this login saved in the last 3 weeks, with where each stands; open, PDF, fix until approved ---- */
+async function myFtBox() {
+  const body = $('#body'); if (!body || S.view?.id !== 'overview') return;
+  let el = $('#home-myft'); if (!el) { ($('#home-att') || body).insertAdjacentHTML($('#home-att') ? 'afterend' : 'beforebegin', '<div id="home-myft"></div>'); el = $('#home-myft'); }
+  if (!RULES.ticketFor(S.company || '')) { el.innerHTML = ''; return; }
+  let d; try { d = await api('/dash/field-tickets/mine'); } catch { el.innerHTML = ''; return; }
+  if (!el.isConnected) return;
+  if (!d.tickets.length && !d.canNew) { el.innerHTML = ''; return; }
+  const shown = el.dataset.all ? d.tickets : d.tickets.slice(0, 6);
+  el.innerHTML = `<div class="card" style="margin-bottom:14px;padding:12px 14px"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="flex:1">My field tickets</b><span class="small mute">the last 3 weeks</span>${d.canNew ? '<button class="btn sm pri" type="button" data-myftnew>+ New field ticket</button>' : ''}</div>
+    ${d.tickets.length ? `<div style="margin-top:6px">${shown.map(t => `<div class="click" data-myft="${t.id}" style="display:flex;gap:6px 12px;flex-wrap:wrap;align-items:center;padding:8px 0;border-top:1px solid var(--line);cursor:pointer">
+      <div class="small" style="flex:1 1 200px;min-width:0"><b>${fmtD(t.date)}</b> · <span class="mono">${esc(t.jn)}</span><div class="mute">${esc(t.address)}${t.leakNo ? ` · Leak ${esc(t.leakNo)}` : ''}</div></div>
+      <div class="small" style="flex:0 1 auto">${ftPill(t.ok ? 'ok' : t.date >= d.since ? 'wait' : 'before')}${t.fix ? '<div class="mute">you can still fix it</div>' : ''}</div>
+      <div style="white-space:nowrap;margin-left:auto"><button class="btn sm" type="button" data-myftv="${t.id}">View</button> <button class="btn sm" type="button" data-myftp="${t.id}">PDF</button></div></div>`).join('')}</div>
+      ${d.tickets.length > shown.length ? `<div style="text-align:center;margin-top:6px"><button class="btn sm" type="button" data-myftall>Show all ${d.tickets.length}</button></div>` : ''}` : '<div class="small mute" style="margin-top:6px">No field tickets saved in the last 3 weeks.</div>'}</div>`;
+  el.onclick = e => {
+    if (e.target.closest('[data-myftnew]')) return ftNew();
+    if (e.target.closest('[data-myftall]')) { el.dataset.all = '1'; return keepPlace(myFtBox); }
+    const p = e.target.closest('[data-myftp]'); if (p) { const t = d.tickets.find(x => x.id === +p.dataset.myftp); return ftPdf(+p.dataset.myftp, p, `Field ticket ${t?.date || ''} ${t?.jn || ''} ${t?.address || ''}`); }
+    const v = e.target.closest('[data-myftv], [data-myft]'); if (v) ftOpen(+(v.dataset.myftv || v.dataset.myft), myFtBox);
+  };
+}
+
+/* ---- the round New button (the owner, 2026-11-30: "make it a button like the safety button. Combine that and the jsa's into a singular pop out
+   button"): New field ticket (the "New field ticket button" tag) and New JSA (the "New JSA button" tag; the + New JSA buttons on Choose a company,
+   the sidebar and Home moved into it). Beside Safety; shown when signed in and the login has one of them. ---- */
+document.body.insertAdjacentHTML('beforeend', '<button id="nw-fab" type="button" hidden title="New field ticket or JSA" aria-label="New field ticket or JSA" aria-expanded="false"><span aria-hidden="true">+</span>New</button><div id="nw-pop" hidden role="dialog" aria-label="New"></div>');
+const nwItems = () => [may('ftnew') && !S.previewing ? ['ft', 'New field ticket', 'Fill it in, or take a photo of the paper ticket'] : null, jsaBtn() ? ['jsa', 'New JSA', 'Fill in and submit a Job Safety Analysis'] : null].filter(Boolean);
+function nwFabSync(off) {
+  const b = $('#nw-fab'); if (!b) return;
+  const show = !off && !!S.token && !S.previewing && nwItems().length > 0;
+  b.hidden = !show; if (!show) nwClose();
+  const sd = $('#sd-fab'), ask = $('#ask-fab');
+  b.classList.toggle('with-sd', !!sd && !sd.hidden); b.classList.toggle('with-ask', !!ask && !ask.hidden);
+}
+function nwClose() { const p = $('#nw-pop'); if (p) p.hidden = true; $('#nw-fab')?.setAttribute('aria-expanded', 'false'); }
+$('#nw-fab').onclick = () => {
+  const p = $('#nw-pop'); if (!p.hidden) return nwClose();
+  p.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><b>New</b><button class="btn sm" type="button" data-nwx>Close</button></div>${nwItems().map(([k, l, s]) => `<button type="button" class="sd-hit" data-nw="${k}"><b>${esc(l)}</b><span class="small mute">${esc(s)}</span></button>`).join('')}`;
+  p.hidden = false; $('#nw-fab').setAttribute('aria-expanded', 'true'); p.querySelector('[data-nw]')?.focus();
+};
+$('#nw-pop').addEventListener('click', e => {
+  if (e.target.closest('[data-nwx]')) return nwClose();
+  const b = e.target.closest('[data-nw]'); if (!b) return; nwClose();
+  if (b.dataset.nw === 'ft') return ftNew();
+  if (!S.chosen && may('jsas')) { S.newJsa = true; return chooseCompany(SAFETY_CO).then(() => go('jsas')); } // (as the old + New JSA on Choose a company did)
+  newJsa();
+});
+$('#nw-pop').addEventListener('keydown', e => { if (e.key === 'Escape') { nwClose(); $('#nw-fab').focus(); } });
+document.addEventListener('click', e => { const p = $('#nw-pop'); if (!p || p.hidden || e.target.closest('#nw-pop, #nw-fab') || !e.target.isConnected) return; nwClose(); });
 PAGE_OF.fieldtickets = 'fieldtickets';
 MODULES.push({
   id: 'fieldtickets', cos: ['Poly Distribution'], label: 'Field Tickets', title: 'Field Tickets', sub: 'The leak field tickets crews fill in with their time on Time Entry: open, download and approve them.',
   mount(root) {
-    $('#head-actions').innerHTML = '<button class="btn" id="ft-csv">Download CSV</button>';
+    const up = may('fieldtickets', 'edit'); // (paper tickets: superintendents and the office, each checked beside its scan; the owner, 2026-11-30)
+    $('#head-actions').innerHTML = `<button class="btn" id="ft-csv">Download CSV</button>${up ? ' <input type="file" id="ft-up" accept="application/pdf,image/*" multiple hidden><button class="btn pri" id="ft-upb" title="Scans or photos of paper field tickets, one ticket a page">Upload paper tickets</button>' : ''}`;
     root.innerHTML = `<div class="kpis" id="ft-k" style="margin-bottom:14px"></div><div class="bar" id="ft-filters"></div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:-4px 0 8px"><div class="small mute" id="ft-count" style="flex:1 1 220px"></div><span style="display:inline-flex;gap:4px;flex-wrap:wrap">${[['jobs', 'By job'], ['fm', 'By foreman'], ['list', 'Every ticket']].map(([v, l]) => `<button class="btn sm${ftq.view === v ? ' pri' : ''}" data-ftv="${v}">${l}</button>`).join('')}</span></div>
       <div class="tablewrap" id="ft-t"><div class="empty">Loading…</div></div><div id="ft-more"></div>`;
     $('#ft-csv').onclick = () => this.csv();
+    if (up) {
+      $('#ft-upb').onclick = () => $('#ft-up').click();
+      $('#ft-up').onchange = e => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) ftLoader({ base: '/dash/field-tickets/paper', files: fs, checkAll: true, done: () => this.load() }); };
+      pageDrop(root, { input: '#ft-up', text: 'Drag scans or photos of paper field tickets here (one ticket a page), or click to pick them. Each one is read, then you check it beside the scan.', busy: 'Drop the paper tickets to read them' });
+    }
     $('#ft-k').onclick = e => {
       const b = e.target.closest('[data-fttile]'); if (!b) return; const k = b.dataset.fttile;
       Object.assign(ftq, { q: '', foreman: '', photos: '', work: k === 'g1' ? 'grade1' : '', status: k === 'wait' ? 'wait' : '', when: k === 'week' || k === 'month' || k === 'g1' ? (k === 'g1' ? 'month' : k) : '', year: k === 'wait' ? '' : TODAY.slice(0, 4), shown: 200 });
@@ -14069,77 +14262,9 @@ MODULES.push({
       : `<div class="empty">${L.length ? 'No field tickets match.' : 'No field tickets yet.'}</div>`;
     $('#ft-more').innerHTML = rows.length > shown.length ? `<div style="text-align:center;margin:10px"><button class="btn" data-more>Show more (${(rows.length - shown.length).toLocaleString()} left)</button></div>` : '';
   },
-  async pdf(id, b) {
-    if (b) b.disabled = true;
-    try { const t = this.byId?.get(id), res = await fetch(`/dash/field-tickets/${id}/pdf`, { headers: { Authorization: 'Bearer ' + S.token } }); if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not make the PDF');
-      saveBlob(await res.blob(), `Field ticket ${t?.date || ''} ${t?.jn || ''} ${t?.v.address || ''}`.replace(/\s+/g, ' ').trim().slice(0, 120) + '.pdf'); } catch (er) { toast(er.message); }
-    if (b) b.disabled = false;
-  },
-  async photos(id, start = 0, files) {
-    if (!files) { try { files = (await api('/dash/field-tickets/' + id)).files; } catch (e) { return toast(e.message); } }
-    if (!files.length) return toast('No photos on this ticket');
-    fileViewer({ files, start, url: fid => `/dash/ticket-docs/files/${fid}?view=1`, link: (fid, dl) => docLink('/dash/ticket-docs', fid, dl) });
-  },
-  /* the ticket in a side panel: every answer (the rulebook's ticketLines, like Time Entry's panel and the PDF), crew hours, photos, approval,
-     and Fix answers (Save / Cancel) for superintendents and the office until it's approved */
-  async open(id) {
-    let t; try { t = await api('/dash/field-tickets/' + id); } catch (e) { return toast(e.message); }
-    const st = { edit: false, v: null, dirty: false };
-    const shownFields = v => RULES.TICKET_FORM.map(g => ({ g, f: g.f.filter(f => RULES.ticketWhen(g.when, v, true) && RULES.ticketWhen(f.when, v, true)) })).filter(x => x.f.length);
-    const input = (f, val) => {
-      const n = `ftf-${f.k}`, v = val == null ? '' : String(val);
-      if (f.t === 'yn' || f.t === 'radio') { const o = f.t === 'yn' ? [['yes', 'Yes'], ['no', 'No']] : f.o; return `<label class="f" style="flex:1 1 240px">${esc(f.l)}<select data-ftk="${f.k}" id="${n}"><option value="">—</option>${o.map(([a, b]) => `<option value="${esc(a)}"${a === v ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label>`; }
-      if (f.t === 'check') return `<label class="eq" style="flex:1 1 100%"><input type="checkbox" data-ftk="${f.k}" ${v === 'yes' ? 'checked' : ''}> ${esc(f.l)}</label>`;
-      return `<label class="f" style="flex:${f.t === 'text' ? '1 1 240px' : '0 1 170px'}">${esc(f.l)}<input data-ftk="${f.k}" value="${esc(v)}" ${f.t === 'num' ? 'type="number" min="0" step="any" inputmode="decimal"' : 'type="text"'} ${f.t === 'time' ? 'placeholder="7:30 AM"' : ''}></label>`;
-    };
-    const draw = () => {
-      const v = st.edit ? st.v : (t.values || {});
-      const body = st.edit
-        ? shownFields(v).map(x => `<h2 class="mute" style="font:700 13px var(--f-display);margin:16px 0 4px">${esc(x.g.g)}</h2><div style="display:flex;gap:8px 12px;flex-wrap:wrap">${x.f.map(f => input(f, v[f.k])).join('')}</div>`).join('')
-          + '<div style="position:sticky;bottom:0;background:var(--panel);padding:10px 0;margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line)"><button class="btn pri" type="button" data-fts>Save</button><button class="btn" type="button" data-ftc>Cancel</button><span class="small mute" style="align-self:center">Every change is kept on the ticket\'s history.</span></div>'
-        : RULES.ticketLines(v).map(g => `<h2 class="mute" style="font:700 13px var(--f-display);margin:16px 0 4px">${esc(g.g)}</h2><div class="tablewrap"><table><tbody>${g.rows.map(([l, val]) => `<tr><td class="mute">${esc(l)}</td><td>${esc(val)}</td></tr>`).join('')}</tbody></table></div>`).join('') || '<div class="empty">No questions answered on this ticket.</div>';
-      const s = t.ok ? 'ok' : t.date >= t.since ? 'wait' : 'before';
-      const appr = `<div class="notice small" style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 200px">${ftPill(s)} ${t.ok ? `by ${esc(t.ok.by)} ${fmtD(String(t.ok.at || '').slice(0, 10))}` : s === 'before' ? 'Saved before field tickets were approved here.' : 'Not approved yet.'}</span>
-        ${!st.edit && t.canApprove ? '<button class="btn sm pri" type="button" data-ftap="approve">Approve</button>' : ''}${!st.edit && t.canUndo ? '<button class="btn sm" type="button" data-ftap="undo">Undo approval</button>' : ''}${!st.edit && t.canFix ? '<button class="btn sm" type="button" data-ftfix>Fix answers</button>' : ''}</div>`;
-      const crew = (t.hours || []).length ? `<h4 style="margin:18px 0 6px">Crew and hours</h4><div class="tablewrap"><table><tbody>${t.hours.map(h => `<tr><td>${esc(h.name)}</td><td class="num">${ftHours(h.h)} h</td></tr>`).join('')}</tbody></table></div>` : '';
-      const files = (t.files || []).length ? `<h4 style="margin:18px 0 6px">Photos &amp; documents</h4><div class="tablewrap"><table><tbody>${t.files.map((f, i) => `<tr><td>${esc(f.name)}<div class="small mute">${fileSize(f.size)} · ${esc(f.by || '')} ${esc(String(f.at || '').slice(0, 10))}</div></td><td style="text-align:right;white-space:nowrap"><button class="btn sm" type="button" data-ftpv="${i}">View</button></td></tr>`).join('')}</tbody></table></div>` : '';
-      const log = (t.log || []).length ? `<h4 style="margin:18px 0 6px">History</h4><div class="tablewrap"><table><tbody>${t.log.map(l => `<tr><td class="small" style="white-space:nowrap">${fmtD(String(l.at).slice(0, 10))}</td><td class="small"><b>${esc(l.what)}</b> by ${esc(l.by || '')}${l.after ? `<div class="mute">${Object.keys(l.after).map(k => { const f = RULES.TICKET_FORM.flatMap(g => g.f).find(x => x.k === k); const w = x => x === '' || x == null ? '(blank)' : f && f.t === 'yn' ? (x === 'yes' ? 'Yes' : 'No') : f && f.t === 'radio' ? RULES.ticketOpt(f, x) : String(x); return `${esc(f ? f.l : k)}: ${esc(w(l.before?.[k]))} → ${esc(w(l.after[k]))}`; }).join('<br>')}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '';
-      return `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Field ticket${st.edit ? ': fix answers' : ''}</h3><div class="mute small">${fmtD(t.date)} · <span class="mono">${esc(t.jobNumber || '')}</span> ${esc(t.description || '')}</div><div class="mute small">${t.start != null ? `${fmtT(t.start)} – ${fmtT(t.end)} · ` : ''}saved by ${esc(t.by || '')}</div></div>
-        <div style="display:flex;gap:6px;align-self:flex-start;flex-wrap:wrap;justify-content:flex-end"><button class="btn sm" type="button" data-ftpdfp>PDF</button>${(t.files || []).length ? `<button class="btn sm" type="button" data-ftpv="0">Photos (${t.files.length})</button>` : ''}<button class="btn sm" data-close>Close</button></div></div>
-        ${appr}${body}${st.edit ? '' : crew + files + log}`;
-    };
-    const d = openDrawer(draw(), draw); d.style.width = 'min(760px, 100%)';
-    d._canClose = () => { if (!st.dirty || d.dataset.armed) return true; d.dataset.armed = '1'; toast('This ticket has changes that aren\'t saved. Save, or close again to drop them.'); return false; };
-    const redraw = () => keepPlace(() => d._redraw());
-    const reload = async () => { try { t = await api('/dash/field-tickets/' + id); } catch (e) { toast(e.message); } redraw(); this.load(); };
-    const read = el => { const f = RULES.TICKET_FORM.flatMap(g => g.f).find(x => x.k === el.dataset.ftk); if (!f) return;
-      let val = el.type === 'checkbox' ? (el.checked ? 'yes' : '') : el.value.trim();
-      if (f.t === 'time' && val) { const p = parseTime12(val, false); if (p.err) { toast(p.err); val = st.v[f.k] || ''; } else val = p.v == null ? '' : fmtT(p.v); }
-      if (val === '') delete st.v[f.k]; else st.v[f.k] = f.t === 'num' ? +val : val; st.dirty = true; delete d.dataset.armed; };
-    d.addEventListener('change', e => { const el = e.target.closest('[data-ftk]'); if (!el || !st.edit) return; read(el); if (el.tagName === 'SELECT') redraw(); }); // (a Yes/No or a choice can show more questions)
-    d.addEventListener('click', async e => {
-      const b = e.target.closest('button'); if (!b) return;
-      if (b.dataset.ftpv != null) return this.photos(id, +b.dataset.ftpv, t.files);
-      if (b.hasAttribute('data-ftpdfp')) return this.pdf(id, b);
-      if (b.hasAttribute('data-ftfix')) { Object.assign(st, { edit: true, v: { ...(t.values || {}) }, dirty: false }); return redraw(); }
-      if (b.hasAttribute('data-ftc')) { Object.assign(st, { edit: false, v: null, dirty: false }); delete d.dataset.armed; return redraw(); }
-      if (b.hasAttribute('data-fts')) {
-        d.querySelectorAll('[data-ftk]').forEach(read);
-        const all = new Set([...Object.keys(t.values || {}), ...Object.keys(st.v)]), values = {};
-        for (const k of all) if (RULES.TICKET_FORM.some(g => g.f.some(f => f.k === k)) && String(st.v[k] ?? '') !== String((t.values || {})[k] ?? '')) values[k] = st.v[k] ?? '';
-        if (!Object.keys(values).length) { Object.assign(st, { edit: false, dirty: false }); toast('Nothing changed'); return redraw(); }
-        b.disabled = true;
-        try { const r = await api('/dash/field-tickets/' + id, { method: 'PUT', body: { values } }); toast(`Saved: ${r.changed} answer${r.changed === 1 ? '' : 's'} fixed`); Object.assign(st, { edit: false, v: null, dirty: false }); await reload(); }
-        catch (er) { toast(er.message); b.disabled = false; }
-        return;
-      }
-      if (b.dataset.ftap) {
-        b.disabled = true;
-        try { await api(`/dash/field-tickets/${id}/${b.dataset.ftap}`, { method: 'POST' }); toast(b.dataset.ftap === 'approve' ? 'Approved' : 'Approval undone'); await reload(); }
-        catch (er) { toast(er.message); b.disabled = false; }
-      }
-    });
-  },
+  pdf(id, b) { const t = this.byId?.get(id); return ftPdf(id, b, `Field ticket ${t?.date || ''} ${t?.jn || ''} ${t?.v.address || ''}`); },
+  photos(id, start = 0, files) { return ftPhotos(id, start, files); },
+  open(id) { return ftOpen(id, () => this.load()); },
   csv() {
     const yn = v => v === 'yes' ? 'Yes' : v === 'no' ? 'No' : '';
     const rows = [['Date', 'Start', 'End', 'Job #', 'Job', 'Address', 'Leak #', 'Project #', 'Type of work', 'Foreman', 'Supervisor', 'FCC name', 'Repair completed', 'Crew', 'Crew size', 'Hours', 'Photos', 'Saved by', 'Status', 'Approved by', 'Approved on'],
@@ -16633,7 +16758,7 @@ function goHome() { const ok = allowedModules(); if (ok.length) go(ok.includes('
 function buildRail() {
   const sub = (S.company || 'ALL COMPANIES').toUpperCase() + (S.myScope && S.myScope.codes && S.myScope.codes.length ? ' · ' + S.myScope.codes.join(', ').toUpperCase() : '');
   const canSwitch = COMPANIES.length > 0 && (!S.previewing || (!!S.previewing.uid && COMPANIES.length > 1)); // everyone can go back to Choose a company (their companies, New JSA...); a preview of a person too
-  $('#rail').innerHTML = `<div class="brand"><button type="button" class="home-logo" data-home title="Home" aria-label="Go to your Home page"><img src="logo.png" alt="Bobcat Contracting L.L.C."></button><small>${esc(sub)}</small></div><div class="gsearch"><input id="gs" type="search" placeholder="Search everything" aria-label="Search everything (Ctrl+K)" title="Ctrl+K or / to search from anywhere" autocomplete="off"></div>${canSwitch ? '<button data-switch class="switch">← Switch company</button>' : ''}${S.company === FLEET_CO ? flYardSel() : jsaBtn() ? '<button data-jsanew class="switch" title="Fill in and submit a Job Safety Analysis">+ New JSA</button>' : ''}` +
+  $('#rail').innerHTML = `<div class="brand"><button type="button" class="home-logo" data-home title="Home" aria-label="Go to your Home page"><img src="logo.png" alt="Bobcat Contracting L.L.C."></button><small>${esc(sub)}</small></div><div class="gsearch"><input id="gs" type="search" placeholder="Search everything" aria-label="Search everything (Ctrl+K)" title="Ctrl+K or / to search from anywhere" autocomplete="off"></div>${canSwitch ? '<button data-switch class="switch">← Switch company</button>' : ''}${S.company === FLEET_CO ? flYardSel() : ''}` +
     railMenu() +
     `<div class="foot">${archBox()}${nameBox()}</div><div class="foot" id="foot" style="margin-top:0">${esc(S.userName)} <a href="#" class="btn sm" data-signout style="color:inherit">Sign out</a> ${S.previewing ? '' : '<a href="#" class="btn sm" data-mypw style="color:inherit" title="Change my password">Password</a>'}</div>`;
   $('#rail').onclick = e => { if (e.target.closest('[data-signout]')) { e.preventDefault(); return signOut(); } if (e.target.closest('[data-mypw]')) { e.preventDefault(); return pwScreen(false); } if (e.target.closest('[data-switch]')) return showLanding(); if (e.target.closest('[data-home]')) return goHome(); const g = e.target.closest('button[data-grp]'); if (g) return railGroup(g.dataset.grp, g.getAttribute('aria-expanded') !== 'true'); const b = e.target.closest('button[data-id]'); if (b) go(b.dataset.id); };
