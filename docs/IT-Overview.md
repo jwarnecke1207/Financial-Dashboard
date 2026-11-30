@@ -17,7 +17,7 @@ Everything runs in one pay-as-you-go subscription that I set up with my company 
 | Web address | https://bobcat-dashboard.southcentralus.cloudapp.azure.com (no company domain yet; connect.bobcatcontracting.com was discussed, not set up) |
 | Cost | About $40–45 a month |
 | Outside services it calls | Microsoft (sign-in), Azure Maps, Anthropic's Claude API (reads PDFs and scanned forms), and a Gmail mailbox for the Document Inbox |
-| Where the code is | A private GitHub repository, jwarnecke01/bobcat-dashboard (my personal GitHub account), with full version history since 11/10/2026. The working copy is a folder in my OneDrive. Employee data, login files, databases and seed data are kept out of GitHub |
+| Where the code is | A private GitHub repository, jwarnecke01/bobcat-dashboard (my personal GitHub account), with full version history since 11/10/2026, and a second copy kept in step on every save: jwarnecke1207/Financial-Dashboard (since 11/30/2026). The working copy is a folder in my OneDrive. Employee data, login files, databases and seed data are kept out of GitHub |
 | Old host | Railway: closed on 11/10/2026. The old railway.app address no longer works; only the Azure address is used |
 
 Server access (SSH) is limited to one key on my PC, and the Azure firewall only allows SSH from the office internet address.
