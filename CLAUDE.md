@@ -39,7 +39,7 @@ the technical background for working on the code.
   Draw doesn't pay again; src `asbuilt:hand:<hash>`).
 - Soil map (owner, 2026-11-30: "incorporate soil types into the map used by the bore superintendent and the Bid team"): `server/soils/<AREA>.json`
   (public USDA SSURGO, one file per county, made by `server/scripts/soils-build.mjs` from the unzipped download; the Dockerfile copies the folder;
-  Tarrant TX439 only so far) read once by `src/soils.ts` (grid lookup, `soilGrade`: hard / watch / ok / none and plain notes, `soilKind`: the kind of soil the
+  Tarrant TX439 and Dallas TX113 so far (Dallas: the owner sent its download, 2026-11-30)) read once by `src/soils.ts` (grid lookup, `soilGrade`: hard / watch / ok / none and plain notes, `soilKind`: the kind of soil the
   map is colored by unless "How hard to bore" is picked, owner 2026-11-30; the words and colors
   are the page's `SOIL_W` / `SOIL_C`). `routes/soils.ts` `/dash/soils` (`/at`, `/area`, POST `/along`; logins with Jobs, Job maps, Bore Logs,
   Bids, Projects or RoboBid). Front end `soilLayer(o, L, opts)` on the job map (JM), the Jobs page map and the RoboBid builder; a map with its own

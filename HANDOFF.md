@@ -416,8 +416,8 @@ invoices.ts; each added once and logged)
   what fills most of the main soil's top 5 ft) or, with the other button, by **How hard to bore** (kept per device): red = hard rock within about 6 ft in most of the area, yellow = watch out (fat
   clay, gravel/cobbles, loose sand, soft rock, flooding or a high water table), green = easier ground, gray = city fill, water or pits
   (zoom in to see them). "Soil at a spot" + a tap reads the soil there (layers, depth to rock, the USDA digging rating); "Soils along
-  the route" lists each line's soils by station with the feet and % of each color. Only **Tarrant County** is loaded so far (USDA Web
-  Soil Survey download TX439, Sept 2026). Another county: download its SSURGO zip from websoilsurvey.nrcs.usda.gov, unzip it, and run
+  the route" lists each line's soils by station with the feet and % of each color. **Tarrant** and **Dallas** counties are loaded so far (USDA Web
+  Soil Survey downloads TX439 and TX113, Sept 2026). Another county: download its SSURGO zip from websoilsurvey.nrcs.usda.gov, unzip it, and run
   `node server/scripts/soils-build.mjs "<the unzipped folder>"` (makes server/soils/<area>.json), then deploy. It is a general map
   (areas of about 10 acres, about 6½ ft deep): a heads-up for planning and bidding, not a site test. Read only; nothing is saved.
 

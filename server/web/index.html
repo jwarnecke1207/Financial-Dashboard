@@ -5918,7 +5918,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { const f = 
    soil areas colored for boring and digging (graded on the server, src/soils.ts), "Soil at a spot" (the next tap on the map reads it; the
    map's own click handler calls soilTap first), and "Soils along the route" for the lines on that map. o = the map's module (o.map);
    opts.lines() = [{ name, pts: [[lat, lng]...], sta: ft => station text }] (none: no route button); opts.ownClick: the map's click handler
-   calls soilTap itself. On the job map, the Jobs page map and the RoboBid builder. Read only. Only the counties loaded on the server (Tarrant). */
+   calls soilTap itself. On the job map, the Jobs page map and the RoboBid builder. Read only. Only the counties loaded on the server (Tarrant, Dallas). */
 const SOIL_C = { hard: '#d64541', watch: '#e0a512', ok: '#22a05b', none: '#8a8f99' };
 const SOIL_W = { hard: 'Hard rock near the top', watch: 'Watch out: clay, gravel, sand, soft rock or wet', ok: 'Easier ground', none: 'Not described: city fill, water, pits' };
 const SOIL_SHORT = { hard: 'Hard rock', watch: 'Watch out', ok: 'Easier', none: 'Not described' }; // the map key (the full words in its tips)
