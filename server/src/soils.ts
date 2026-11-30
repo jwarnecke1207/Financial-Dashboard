@@ -10,7 +10,7 @@ import path from "path";
 */
 
 type Layer = { top: number | null; bot: number | null; tex: string; uscs: string; frags: number; clay: number | null };
-type Comp = { name: string; pct: number | null; kind: string; rock: { kind: string; hard: string; in: number | null; inLo: number | null; inHi: number | null } | null; layers: Layer[]; dig: { rating: string; why: string[] } | null };
+type Comp = { name: string; pct: number | null; kind: string; from?: string; rock: { kind: string; hard: string; in: number | null; inLo: number | null; inHi: number | null } | null; layers: Layer[]; dig: { rating: string; why: string[] } | null };
 export type SoilUnit = { sym: string; name: string; rockIn: number | null; wtIn: number | null; flood: string; drain: string; hyd: string; comps: Comp[] };
 type Area = { area: string; name: string; version: string; source: string; built: string; units: Record<string, SoilUnit>; polys: [string, number[], number[][]][] };
 type Poly = { key: string; area: string; box: number[]; rings: Float64Array[] };
@@ -102,11 +102,31 @@ export function soilGrade(u: SoilUnit): { grade: Grade; notes: string[] } {
   if (main?.dig) notes.push(`USDA rating for digging (shallow excavations): ${main.dig.rating}${main.dig.why.length ? ` (${main.dig.why.join(", ").toLowerCase()})` : ""}`);
   return { grade, notes };
 }
+/* The kind of soil (the owner, 2026-11-30: "on the legend, please put what kind of soil it is, not just how hard its going to be to drill"):
+   the texture that fills most of the top 5 ft of the area's main soil, in plain words (the page has the words and colors, SOIL_KIND):
+   clay, clayloam (clay loam, silty or sandy clay loam), loam (loam, silt), sandyloam, sand, gravel (gravelly, cobbly, stony), rock (hard
+   or soft rock within 20 in: a thin soil over rock), fill (mostly city fill, water or pits). */
+export type Kind = "clay" | "clayloam" | "loam" | "sandyloam" | "sand" | "gravel" | "rock" | "fill";
+const texKind = (t: string): Kind | "" => /bedrock|variable|unweathered/i.test(t) ? "" : /gravel|cobbl|ston|channer|flag/i.test(t) ? "gravel" : /^(silty |sandy )?clay$/i.test(t) ? "clay"
+  : /clay loam/i.test(t) ? "clayloam" : /sand$/i.test(t) ? "sand" : /sandy loam/i.test(t) ? "sandyloam" : /loam|silt/i.test(t) ? "loam" : "";
+const mainComp = (u: SoilUnit) => u.comps.find((c) => !unmapped(c) && c.layers.some((l) => texKind(l.tex)));
+export function soilKind(u: SoilUnit): Kind {
+  const tot = u.comps.reduce((t, c) => t + (c.pct ?? 0), 0) || 100, fill = u.comps.filter(unmapped).reduce((t, c) => t + (c.pct ?? 0), 0) / tot;
+  const m = mainComp(u); if (!m || fill >= 0.6) return "fill";
+  if (m.rock?.in != null && m.rock.in <= 20) return "rock";
+  const by = new Map<Kind, number>();
+  for (const l of m.layers) { const k = texKind(l.tex), top = Math.min(l.top ?? 0, 60), bot = Math.min(l.bot ?? top, 60); if (k && bot > top) by.set(k, (by.get(k) || 0) + bot - top); }
+  return [...by.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || "fill";
+}
+/** what the main soil formed from, in plain words ("" when not known) */
+const fromWords = (f = "") => { const w = /weathered from (.+)/i.exec(f)?.[1]; if (w) return `formed from ${w.replace(/ and\/or /gi, " or ").replace(/ formation| of .*/gi, "").toLowerCase()}`;
+  return /alluvium/i.test(f) ? "creek and river deposits" : /eolian/i.test(f) ? "wind-blown sand" : /human-transported/i.test(f) ? "brought-in fill" : ""; };
 /** a map unit as the page shows it */
 export function soilUnit(key: string) {
   const u = load().units.get(key); if (!u) return null;
   const { grade, notes } = soilGrade(u);
-  return { key, sym: u.sym, name: u.name, area: u.area, grade, notes,
+  const m = mainComp(u);
+  return { key, sym: u.sym, name: u.name, area: u.area, grade, notes, kind: soilKind(u), from: fromWords(m?.from),
     layers: (u.comps.find((c) => c.layers.length) || { layers: [] as Layer[] }).layers.map((l) => ({ top: l.top, bot: l.bot, tex: l.tex, uscs: l.uscs })),
     mainSoil: u.comps.find((c) => c.layers.length)?.name || "" };
 }

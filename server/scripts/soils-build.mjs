@@ -48,6 +48,7 @@ const comps = rows("comp").map((r) => ({ pct: num(r[1]), name: r[3], kind: r[4],
 const horizons = rows("chorizon").map((r) => ({ top: num(r[6]), bot: num(r[9]), frag10: num(r[15]), frag3: num(r[18]), clay: num(r[60]), cokey: r[169], chkey: r[170] }));
 const tex = new Map(); rows("chtexgrp").forEach((r) => { if (yes(r[2]) || !tex.has(r[4])) tex.set(r[4], r[3] || r[0]); });
 const uscs = new Map(); rows("chunifie").forEach((r) => { if (yes(r[1]) || !uscs.has(r[2])) uscs.set(r[2], r[0]); });
+const pm = new Map(); { try { rows("cpmatgrp").forEach((r) => { if (yes(r[1]) || !pm.has(r[2])) pm.set(r[2], r[0]); }); } catch { /* an older download without it */ } } // what the soil formed from
 const restr = new Map(); rows("crstrcts").forEach((r) => {
   const x = { kind: r[0], hard: r[1], top: num(r[3]), topL: num(r[2]), topH: num(r[4]) };
   const old = restr.get(r[11]); if (!old || (x.top ?? 999) < (old.top ?? 999)) restr.set(r[11], x); // the shallowest one
@@ -81,7 +82,7 @@ for (const [mukey, mu] of mapunits) {
       const hz = horizons.filter((h) => h.cokey === c.cokey).sort((x, y) => (x.top ?? 0) - (y.top ?? 0));
       const r = restr.get(c.cokey), e = exc.get(c.cokey);
       return {
-        name: c.name, pct: c.pct, kind: c.kind,
+        name: c.name, pct: c.pct, kind: c.kind, from: pm.get(c.cokey) || "",
         rock: r ? { kind: r.kind, hard: r.hard, in: inch(r.top), inLo: inch(r.topL), inHi: inch(r.topH) } : null,
         layers: hz.map((h) => ({ top: inch(h.top), bot: inch(h.bot), tex: tex.get(h.chkey) || "", uscs: uscs.get(h.chkey) || "", frags: Math.round((h.frag10 ?? 0) + (h.frag3 ?? 0)), clay: h.clay })),
         dig: e ? { rating: e.rating, why: e.why.slice(0, 4) } : null,

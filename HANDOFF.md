@@ -411,7 +411,9 @@ invoices.ts; each added once and logged)
   areas' jobs only); full access everywhere. **Delete** (tap a line or event, Delete, tap again)
   hides it (kept in the database; Undo shows for 10 seconds); its photos stay.
 - **Soil** (the owner, 2026-11-30, for the bore superintendent and the bid team): the "Show soil" box on a job's map, the Jobs page
-  map and the RoboBid builder colors the USDA soil areas: red = hard rock within about 6 ft in most of the area, yellow = watch out (fat
+  map, the Bids map and the RoboBid builder colors the USDA soil areas by **Kind of soil** (the owner: "put what kind of soil it is"; the key lists the
+  kinds in view: Clay, Clay loam, Loam or silt, Sandy loam, Sand, Gravelly or stony, Thin soil over rock (rock within 20 in), City fill/water/pits;
+  what fills most of the main soil's top 5 ft) or, with the other button, by **How hard to bore** (kept per device): red = hard rock within about 6 ft in most of the area, yellow = watch out (fat
   clay, gravel/cobbles, loose sand, soft rock, flooding or a high water table), green = easier ground, gray = city fill, water or pits
   (zoom in to see them). "Soil at a spot" + a tap reads the soil there (layers, depth to rock, the USDA digging rating); "Soils along
   the route" lists each line's soils by station with the feet and % of each color. Only **Tarrant County** is loaded so far (USDA Web

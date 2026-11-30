@@ -287,7 +287,8 @@ mark.lc-chg{background:color-mix(in srgb,#f59f00 45%,transparent);color:inherit;
 .jm-tools button{border:0;background:#fff;color:#222;font:600 13px var(--f-body,Arial);padding:7px 10px;text-align:left;cursor:pointer;border-bottom:1px solid #ddd}
 .jm-tools button:last-child{border-bottom:0}.jm-tools button:hover{background:#f2f4f7}
 /* the soil layer (soilLayer): a white box like the map's own controls, the same in both themes */
-.soil-ctl{background:#fff;color:#1b1f24;padding:5px;border-radius:8px;box-shadow:0 1px 5px rgba(0,0,0,.35);font:500 12px/1.4 var(--f-body);width:168px}
+.soil-ctl{background:#fff;color:#1b1f24;padding:5px;border-radius:8px;box-shadow:0 1px 5px rgba(0,0,0,.35);font:500 12px/1.4 var(--f-body);width:178px}
+.soil-ctl .soil-by{display:flex;gap:3px}.soil-ctl .soil-by .btn{margin:2px 0;padding:3px 5px;font-size:11.5px;text-align:center}.soil-key.one{grid-template-columns:1fr}
 .soil-ctl .btn{display:block;width:100%;margin:3px 0;text-align:left;background:#fff;color:#1b1f24;border-color:#c9ced6}.soil-ctl .btn.pri{background:#1b1f24;color:#fff}
 .soil-key{display:grid;grid-template-columns:1fr 1fr;gap:1px 6px;margin:2px 0}.soil-key span{display:flex;align-items:center;gap:5px;font-size:11.5px}.soil-key i{width:14px;height:10px;border-radius:2px;flex:none;opacity:.85}
 .soil-picking{cursor:crosshair!important}.soil-pop{font:13px/1.45 var(--f-body);max-width:280px}.soil-pop ul{margin:4px 0 6px 16px;padding:0}.soil-pop table{font-size:12px;border-collapse:collapse}.soil-pop td{padding:1px 6px 1px 0;vertical-align:top}
@@ -5921,15 +5922,22 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { const f = 
 const SOIL_C = { hard: '#d64541', watch: '#e0a512', ok: '#22a05b', none: '#8a8f99' };
 const SOIL_W = { hard: 'Hard rock near the top', watch: 'Watch out: clay, gravel, sand, soft rock or wet', ok: 'Easier ground', none: 'Not described: city fill, water, pits' };
 const SOIL_SHORT = { hard: 'Hard rock', watch: 'Watch out', ok: 'Easier', none: 'Not described' }; // the map key (the full words in its tips)
+/* the kind of soil (the owner, 2026-11-30: "on the legend, please put what kind of soil it is, not just how hard its going to be to drill"):
+   worked out on the server (src/soils.ts soilKind); the map is colored by it unless "How hard to bore" is picked */
+const SOIL_KIND = { clay: ['Clay', '#8b3a2b'], clayloam: ['Clay loam', '#d0743a'], loam: ['Loam or silt', '#c9a227'], sandyloam: ['Sandy loam', '#e6d06a'], sand: ['Sand', '#f3e7b0'],
+  gravel: ['Gravelly or stony', '#5f7a96'], rock: ['Thin soil over rock', '#3a3a40'], fill: ['City fill, water, pits', '#a7adb6'] };
+const soilBy = () => { try { return localStorage.getItem('bobcat-soil-by') === 'hard' ? 'hard' : 'kind'; } catch { return 'kind'; } };
+const soilColor = (u, by) => by === 'hard' ? SOIL_C[u?.grade] || SOIL_C.none : (SOIL_KIND[u?.kind] || SOIL_KIND.fill)[1];
 const SOIL_NOTE = 'USDA soil survey. A general map (areas of about 10 acres, about 6½ ft deep): a heads-up for planning and bidding, not a site test.';
 function soilLayer(o, L, opts) {
-  const so = o.soil = { on: false, pick: false, layer: L.layerGroup(), opts, box: null, msg: '' };
+  const so = o.soil = { on: false, pick: false, layer: L.layerGroup(), opts, box: null, msg: '', by: soilBy(), last: null };
   const Ctl = L.Control.extend({ options: { position: 'topright' }, onAdd() {
     const el = L.DomUtil.create('div', 'soil-ctl'); so.el = el; L.DomEvent.disableClickPropagation(el); L.DomEvent.disableScrollPropagation(el);
     el.onclick = e => { const b = e.target.closest('[data-soil]'); if (!b) return; const a = b.dataset.soil;
       if (a === 'on') { so.on = !so.on; so.pick = false; so.box = null; if (so.on) { so.layer.addTo(o.map); soilFetch(o); } else { so.layer.clearLayers(); so.layer.remove(); } }
       if (a === 'pick') so.pick = !so.pick;
       if (a === 'route') soilRoute(o);
+      if (a.startsWith('by:')) { so.by = a.slice(3); try { localStorage.setItem('bobcat-soil-by', so.by); } catch { /* this visit only */ } soilPaint(o); }
       o.map.getContainer().classList.toggle('soil-picking', so.pick); soilCtl(o); };
     return el; } });
   o.map.addControl(new Ctl()); soilCtl(o);
@@ -5939,21 +5947,32 @@ function soilLayer(o, L, opts) {
 function soilCtl(o) {
   const so = o.soil; if (!so?.el) return;
   so.el.innerHTML = `<button type="button" class="btn sm${so.on ? ' pri' : ''}" data-soil="on" title="Show the USDA soil map: where hard rock, clay, gravel or sand is likely">${so.on ? '✓ Soil shown' : 'Show soil'}</button>`
-    + (so.on ? `<div class="soil-key">${Object.keys(SOIL_C).map(g => `<span title="${esc(SOIL_W[g])}"><i style="background:${SOIL_C[g]}"></i>${SOIL_SHORT[g]}</span>`).join('')}</div>${so.msg ? `<div style="color:#5b616b;font-size:12px;margin-top:3px">${esc(so.msg)}</div>` : ''}` : '')
+    + (so.on ? `<div class="soil-by"><button type="button" class="btn sm${so.by === 'kind' ? ' pri' : ''}" data-soil="by:kind">Kind of soil</button><button type="button" class="btn sm${so.by === 'hard' ? ' pri' : ''}" data-soil="by:hard">How hard to bore</button></div>`
+      + (so.by === 'hard' ? `<div class="soil-key">${Object.keys(SOIL_C).map(g => `<span title="${esc(SOIL_W[g])}"><i style="background:${SOIL_C[g]}"></i>${SOIL_SHORT[g]}</span>`).join('')}</div>`
+        : `<div class="soil-key one">${Object.keys(SOIL_KIND).filter(k => !so.kinds || so.kinds.has(k)).map(k => `<span><i style="background:${SOIL_KIND[k][1]}"></i>${SOIL_KIND[k][0]}</span>`).join('')}</div>`)
+      + (so.msg ? `<div style="color:#5b616b;font-size:12px;margin-top:3px">${esc(so.msg)}</div>` : '') : '')
     + `<button type="button" class="btn sm${so.pick ? ' pri' : ''}" data-soil="pick">${so.pick ? 'Now tap a spot on the map' : 'Soil at a spot'}</button>`
     + (so.opts.lines ? '<button type="button" class="btn sm" data-soil="route">Soils along the route</button>' : '');
 }
 /** the soil areas in view (fetched with some room around it, again only when the view leaves that) */
 async function soilFetch(o) {
   const so = o.soil, m = o.map; if (!so?.on) return;
-  if (m.getZoom() < 13) { so.layer.clearLayers(); so.box = null; so.msg = 'Zoom in closer to see the soil areas.'; return soilCtl(o); }
+  if (m.getZoom() < 13) { so.layer.clearLayers(); so.box = null; so.last = null; so.kinds = null; so.msg = 'Zoom in closer to see the soil areas.'; return soilCtl(o); }
   const b = m.getBounds(); if (so.box && so.box.contains(b)) return;
   const big = b.pad(0.4), q = `s=${big.getSouth().toFixed(5)}&w=${big.getWest().toFixed(5)}&n=${big.getNorth().toFixed(5)}&e=${big.getEast().toFixed(5)}`;
   let d; try { d = await api('/dash/soils/area?' + q); } catch (e) { so.msg = e.message; return soilCtl(o); }
   if (!so.on) return;
-  so.layer.clearLayers(); so.box = d.zoomIn ? null : big;
-  for (const sh of d.shapes) { const u = d.units[sh.k], c = SOIL_C[u?.grade] || SOIL_C.none; window.L.polygon(sh.r, { color: c, weight: 1, opacity: 0.7, fillColor: c, fillOpacity: 0.2, interactive: false }).addTo(so.layer); }
+  so.box = d.zoomIn ? null : big; so.last = d;
   so.msg = d.zoomIn ? 'Zoom in closer to see the soil areas.' : d.shapes.length ? '' : `No soil map here yet. Loaded: ${(d.areas || []).map(a => a.name).join(', ') || 'none'}.`;
+  soilPaint(o);
+}
+/** the soil areas fetched, colored by kind of soil or by how hard they are to bore; the key lists the kinds there */
+function soilPaint(o) {
+  const so = o.soil, d = so.last; so.layer.clearLayers(); so.kinds = null;
+  if (d && !d.zoomIn) {
+    so.kinds = new Set(d.shapes.map(sh => d.units[sh.k]?.kind || 'fill'));
+    for (const sh of d.shapes) { const c = soilColor(d.units[sh.k], so.by); window.L.polygon(sh.r, { color: c, weight: 1, opacity: 0.75, fillColor: c, fillOpacity: so.by === 'kind' ? 0.3 : 0.2, interactive: false }).addTo(so.layer); }
+  }
   soilCtl(o);
 }
 /** the soil at a tapped spot, when "Soil at a spot" is on (true: the tap was used) */
@@ -5970,7 +5989,9 @@ function soilShow(o, ll) {
 }
 /** one soil: its name and grade, the notes, the layers of its main soil */
 function soilHtml(u) {
-  return `<b>${esc(u.name)}</b> <span class="mono small">(${esc(u.sym)})</span><div style="margin:3px 0"><span class="soil-dot" style="background:${SOIL_C[u.grade]}"></span><b>${esc(SOIL_W[u.grade])}</b></div>
+  const k = SOIL_KIND[u.kind] || SOIL_KIND.fill;
+  return `<b>${esc(u.name)}</b> <span class="mono small">(${esc(u.sym)})</span><div style="margin:3px 0"><span class="soil-dot" style="background:${k[1]}"></span><b>${esc(k[0])}</b>${u.from ? ` <span style="color:#5b616b">· ${esc(u.from)}</span>` : ''}</div>
+    <div style="margin:3px 0"><span class="soil-dot" style="background:${SOIL_C[u.grade]}"></span>${esc(SOIL_W[u.grade])}</div>
     <ul>${u.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
     ${u.layers.length ? `<div class="small"><b>${esc(u.mainSoil)}, top down</b></div><table>${u.layers.map(l => `<tr><td style="white-space:nowrap">${l.top ?? '?'}–${l.bot ?? '?'} in</td><td>${esc(l.tex)}</td><td class="mono">${esc(l.uscs)}</td></tr>`).join('')}</table>` : ''}
     <div class="small" style="color:#5b616b;margin-top:5px">${SOIL_NOTE}</div>`;
@@ -5987,7 +6008,7 @@ async function soilRoute(o) {
     return `<div class="card" style="margin:10px 0;padding:10px"><b>${esc(lines[i].name)}</b> <span class="small mute">${ftT(ln.len)}</span>
       <div class="small" style="margin:4px 0 6px">${Object.keys(SOIL_C).filter(g => tot[g]).map(g => `<span style="margin-right:12px;display:inline-block"><span class="soil-dot" style="background:${SOIL_C[g]}"></span>${esc(SOIL_W[g])}: <b>${ftT(tot[g])}</b> (${Math.round(tot[g] / (ln.len || 1) * 100)}%)</span>`).join('')}</div>
       <div class="tablewrap"><table><thead><tr><th>Stations</th><th class="num">Length</th><th>Soil</th><th>What to expect</th></tr></thead><tbody>${ln.runs.filter(r => r.to > r.from).map(r => { const u = r.k && d.units[r.k];
-        return `<tr><td class="mono" style="white-space:nowrap">${esc(lines[i].sta(r.from))} – ${esc(lines[i].sta(r.to))}</td><td class="num">${ftT(r.to - r.from)}</td><td>${u ? `<span class="soil-dot" style="background:${SOIL_C[u.grade]}"></span>` : ''}${esc(name(r.k))}</td>
+        return `<tr><td class="mono" style="white-space:nowrap">${esc(lines[i].sta(r.from))} – ${esc(lines[i].sta(r.to))}</td><td class="num">${ftT(r.to - r.from)}</td><td>${u ? `<span class="soil-dot" style="background:${SOIL_C[u.grade]}"></span>` : ''}${esc(name(r.k))}${u ? `<div class="small"><span class="soil-dot" style="background:${(SOIL_KIND[u.kind] || SOIL_KIND.fill)[1]}"></span>${esc((SOIL_KIND[u.kind] || SOIL_KIND.fill)[0])}${u.from ? ` <span class="mute">· ${esc(u.from)}</span>` : ''}</div>` : ''}</td>
           <td class="small">${u ? `<b>${esc(SOIL_W[u.grade])}</b><div class="mute">${u.notes.map(esc).join('<br>')}</div>` : '<span class="mute">—</span>'}</td></tr>`; }).join('')}</tbody></table></div></div>`;
   }).join('');
   dr.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><h3>Soils along the route</h3><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
