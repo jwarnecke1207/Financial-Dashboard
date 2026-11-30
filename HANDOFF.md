@@ -369,6 +369,21 @@ invoices.ts; each added once and logged)
 - **Bore Superintendent** position (Logins): the Superintendent's pages plus Bore Logs and Job maps (change). Put the
   person in it AND give them DRL (job code on Logins, or area on Employees) — without DRL they'd see the whole company.
 
+**Field Tickets** (Poly Distribution; menu: Jobs > Field Tickets; owner, 2026-11-30)
+- Every leak field ticket the crews fill in with their time on Time Entry, laid out like Bore Logs: week headings, then
+  **By job**, **By foreman** (the ticket's Foreman box, else who saved it) or **Every ticket**. Each line: date and hours,
+  address and leak #, foreman, type of work, crew and hours, with View, PDF and Photos. Filters: search, year, this week/month,
+  foreman, type of work, status, photos. Download CSV.
+- Access: the "Field Tickets" box on Logins. Given once (2026-11-30): Superintendent roles Change, Foreman roles View.
+  A superintendent sees the tickets on jobs in their areas; the office (every company) sees all; a foreman (rank FOR or
+  a Foreman role, with only View) sees only the tickets they saved or were on. Pipeline's daily tickets are not on it.
+- **Approve** like bore logs: Change on Field Tickets approves (Undo approval puts it back). Until it's approved they can
+  **Fix answers** on the ticket's panel (Save / Cancel); after that only full access. Every fix and approval is kept on the
+  ticket's History with the before and after. Tickets dated before 11/30/2026 (when approvals started) show "From before
+  approvals": not counted as waiting, but they can still be approved.
+- Needs your attention: "field tickets waiting for approval" for logins with Change on Field Tickets.
+- The PDF is the same one Download reports gives, with who approved it.
+
 **Job maps** (every job's page, "Map: pipe route and events")
 - Draw lines on the map (Pipe, Bore, Casing, Other) and drop events at a spot: Weld (weld #, welder, inspection,
   X-ray/report #), Tie-in, Bore entry / exit (can link that job's bore log), Valve, Fitting, Other, each with date, notes

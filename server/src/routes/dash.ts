@@ -18,6 +18,7 @@ import { roleNotify, setRoleNotify } from "./attention";
 import { HttpError, centralToday, addDays } from "../shared";
 import { RULES } from "../rules";
 import { ticketPdf } from "../ticketPdf";
+import { ftSees } from "./fieldTickets";
 import { entrySnap, logEntryChanges } from "../entryChanges";
 import { addDocRoutes } from "../docFiles";
 import { syncIsnQuiet } from "../isnSync";
@@ -464,9 +465,11 @@ dashRouter.post("/entries/update", wrap((req) => {
 /** May this login open a field ticket? An employee their own, anyone else with Jobs, Time History, Payroll Approval or Time Entry (in
     their areas). add: putting photos on it, for whoever saved it the same day, or full access. */
 function ticketAccess(c: Ctx, id: number, add = false) {
-  if (c.kind !== "employee" && !["jobs", "history", "approval", "entry"].some((p) => can(c.w, p))) throw new HttpError(403, "Field tickets come with Jobs or Time History");
   const t = db.prepare("SELECT t.*, j.job_number, j.description FROM tickets t LEFT JOIN jobs j ON j.id = t.job_id WHERE t.id = ?").get(id) as unknown as
     | { id: number; job_id: number; date: string; start_min: number; end_min: number; crew: string; data: string; job_number: string; description: string; created_by: number | null; created_at: string } | undefined;
+  /* the Field Tickets page (fieldTickets.ts, 2026-11-30) opens the ticket's photos with its own rule (areas; a foreman their own) */
+  if (t && !add && c.kind !== "employee" && !["jobs", "history", "approval", "entry"].some((p) => can(c.w, p)) && ftSees(c.w, t)) return t;
+  if (c.kind !== "employee" && !["jobs", "history", "approval", "entry"].some((p) => can(c.w, p))) throw new HttpError(403, "Field tickets come with Jobs or Time History");
   if (!t) throw new HttpError(404, "Ticket not found");
   const job = db.prepare("SELECT subsidiary_id, job_number, cust FROM jobs WHERE id = ?").get(t.job_id) as { subsidiary_id: number | null; job_number: string; cust: string | null };
   if (c.kind === "employee") {
@@ -517,7 +520,7 @@ for (const r of db.prepare("SELECT DISTINCT ticket_id AS t FROM ticket_files WHE
 dashRouter.use("/ticket-docs", ticketDocs);
 /** Download reports (reportExport.ts, the owner 2026-11-16): this field ticket's PDF (ticketPdf.ts) and its files, for a folder of its own */
 export function ticketReport(id: number, by: string) {
-  const t = db.prepare("SELECT t.id, t.date, t.start_min, t.end_min, t.crew, t.data, j.job_number, j.description FROM tickets t LEFT JOIN jobs j ON j.id = t.job_id WHERE t.id = ?").get(id) as Parameters<typeof ticketPdf>[0] | undefined;
+  const t = db.prepare("SELECT t.id, t.date, t.start_min, t.end_min, t.crew, t.data, t.approved_by, t.approved_at, j.job_number, j.description FROM tickets t LEFT JOIN jobs j ON j.id = t.job_id WHERE t.id = ?").get(id) as Parameters<typeof ticketPdf>[0] | undefined;
   if (!t) return null;
   const files = ticketDocsOf(id);
   return { doc: ticketPdf(t, files, by), pdfName: `Field ticket ${t.date || ""} ${t.job_number || ""}`.trim() + ".pdf", files }; // (the name is made safe in reportExport.ts)

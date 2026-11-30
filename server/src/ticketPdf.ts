@@ -6,7 +6,7 @@ import { RULES } from "./rules";
 /* A field ticket (Time Entry) as a PDF, for Download reports (the owner, 2026-11-16: "add the field tickets to the download reports too"):
    the job, date, hours and crew, then every answered question by section (the rulebook's ticketLines: what the ticket's panel shows), then
    the photos (JPG and PNG) one to a page. */
-type T = { id: number; date: string; start_min: number | null; end_min: number | null; crew: string; data: string; job_number: string | null; description: string | null };
+type T = { id: number; date: string; start_min: number | null; end_min: number | null; crew: string; data: string; job_number: string | null; description: string | null; approved_by?: string | null; approved_at?: string | null };
 const INK = "#17140e", MUTE = "#6b665a", RULE = "#d9d4c5", BAND = "#e9e4d6";
 const PAGE = { w: 612, h: 792, m: 34 };
 const md = (iso?: string | null) => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-"); return `${+m}/${+d}/${y}`; };
@@ -31,7 +31,7 @@ export function ticketPdf(t: T, files: { name: string; size: number; path: strin
 
   if (LOGO) doc.image(LOGO, X, PAGE.m - 4, { height: 30 });
   doc.fillColor(INK).font("Helvetica-Bold").fontSize(17).text("FIELD TICKET", X, PAGE.m + 4, { width: W, align: "right" });
-  doc.fillColor(MUTE).font("Helvetica").fontSize(7.5).text(`Field ticket #${t.id}`, X, doc.y, { width: W, align: "right" });
+  doc.fillColor(MUTE).font("Helvetica").fontSize(7.5).text(`Field ticket #${t.id}${t.approved_by ? ` · approved by ${t.approved_by} ${md(t.approved_at)}` : ""}`, X, doc.y, { width: W, align: "right" }); // (Field Tickets page, 2026-11-30)
   let y = PAGE.m + 44;
   field("Date", md(t.date), X, y, 140); field("Job #", t.job_number || "", X + 150, y, 160); field("Hours", t.start_min != null ? `${hm(t.start_min)} – ${hm(t.end_min)}` : "", X + 320, y, W - 320); y += 16;
   field("Job", t.description || "", X, y, W); y += 16;

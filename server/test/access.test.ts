@@ -31,24 +31,25 @@ const MARK: Record<string, RegExp> = {
   "SAFETY FORM": /CANARY-SAFETYFORM/, // a safety form someone else filled in (routes/safety.ts): only its maker, full access and the Safety forms page see it
   "PROJECT $": /246,?813\.57|135,?791\.13/, // a project step's dollars and a change order (routes/projects.ts): Money only
   "PER FOOT $": /24,?680\.13/, // what a Per Foot weekly update bills (routes/perFoot.ts): Money only (and the people on the company's bid list)
+  "A01 TICKET": /CANARY-A01-TICKET/, "A02 TICKET": /CANARY-A02-TICKET/, "BETA TICKET": /CANARY-BETA-TICKET/, // Poly's leak field tickets (routes/fieldTickets.ts, dash.ts /tickets): held to the job's company and areas
   "RENT CHECK": /CANARY-RENT/, // a Site Barricade contract on Traffic Control's rent check (routes/tcp.ts): anyone with the Permits page, in its company (the owner, 2026-11-18)
 };
 const MONEY = ["JOB COSTS $", "PER DIEM $", "INVOICE $", "CONTRACT PRICE $", "PROJECT $", "PER FOOT $"];
-const ALPHA = ["3D MODEL", "A01 JOB", "A02 JOB", "A01 PERMIT", "A02 PERMIT", "OTHER PERSON'S TIME (A01)", "A02 TIME", "ALPHA PERSON", "A02 CREW", "RENT CHECK"];
-const BETA = ["BETA JOB", "BETA PERMIT", "BETA TIME", "BETA PERSON", "BETA CREW"];
+const ALPHA = ["3D MODEL", "A01 JOB", "A02 JOB", "A01 PERMIT", "A02 PERMIT", "OTHER PERSON'S TIME (A01)", "A02 TIME", "ALPHA PERSON", "A02 CREW", "RENT CHECK", "A01 TICKET", "A02 TICKET"];
+const BETA = ["BETA JOB", "BETA PERMIT", "BETA TIME", "BETA PERSON", "BETA CREW", "BETA TICKET"];
 type L = { key: string; label: string; forbid: string[]; mustSee?: string[]; cos: string[]; out?: boolean };
 const LOGINS: L[] = [
   { key: "admin2", label: "Full access (not given 3D models or Legal)", forbid: ["3D MODEL", "LEGAL"], mustSee: [...MONEY, ...ALPHA.filter((m) => m !== "3D MODEL"), ...BETA], cos: ["", "Alpha Co", "Beta Co"] },
   { key: "estimator", label: "Estimator (Money tag)", forbid: ["SAFETY FORM", "3D MODEL", "LEGAL"], mustSee: ["JOB COSTS $"], cos: ["", "Alpha Co"] },
   { key: "permits", label: "Permits team (no Money)", forbid: ["SAFETY FORM", ...MONEY, "3D MODEL", "LEGAL"], cos: ["", "Alpha Co", "Beta Co", "Legal"] }, // (their role sees every company, Crews included: every crew)
-  { key: "superA", label: "Superintendent, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL", "RENT CHECK"], mustSee: ["OTHER PERSON'S TIME (A01)", "A01 JOB"], cos: ["", "Alpha Co", "Beta Co"] },
-  { key: "foremanA", label: "Foreman, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL", "RENT CHECK"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "superA", label: "Superintendent, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL", "RENT CHECK", "A02 TICKET"], mustSee: ["OTHER PERSON'S TIME (A01)", "A01 JOB", "A01 TICKET"], cos: ["", "Alpha Co", "Beta Co"] },
+  { key: "foremanA", label: "Foreman, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 PERMIT", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL", "RENT CHECK", "A02 TICKET"], cos: ["", "Alpha Co", "Beta Co"] },
   /* Permits page, held to Alpha area A01 (the owner, 2026-11-18: "anyone with view and change access on the permits page to be able to see everything
      on the permits and traffic control, including the rent check"): every area of their own company (A02 too), never another company's */
   { key: "pvA01", label: "Permits View only, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL"], mustSee: ["A01 PERMIT", "A02 PERMIT", "RENT CHECK"], cos: ["", "Alpha Co", "Beta Co"] },
   { key: "pmA01", label: "Permits Change, Alpha area A01", forbid: ["SAFETY FORM", ...MONEY, ...BETA, "A02 TIME", "A02 JOB", "3D MODEL", "A02 CREW", "LEGAL"], mustSee: ["A01 PERMIT", "A02 PERMIT", "RENT CHECK"], cos: ["", "Alpha Co", "Beta Co"] },
   { key: "betaOnly", label: "Beta company only (many pages, no Money)", forbid: ["SAFETY FORM", ...MONEY, ...ALPHA, "LEGAL"], mustSee: ["BETA JOB", "BETA TIME"], cos: ["", "Alpha Co", "Beta Co", "OQs"] },
-  { key: "emp", label: "Employee (own time only)", forbid: ["SAFETY FORM", ...MONEY, "3D MODEL", "OTHER PERSON'S TIME (A01)", "A02 TIME", "BETA TIME", "A01 PERMIT", "A02 PERMIT", "BETA PERMIT", "A02 CREW", "BETA CREW", "LEGAL", "RENT CHECK"], cos: ["", "Alpha Co", "Beta Co", "Legal"] },
+  { key: "emp", label: "Employee (own time only)", forbid: ["SAFETY FORM", ...MONEY, "3D MODEL", "OTHER PERSON'S TIME (A01)", "A02 TIME", "BETA TIME", "A01 PERMIT", "A02 PERMIT", "BETA PERMIT", "A02 CREW", "BETA CREW", "LEGAL", "RENT CHECK", "A01 TICKET", "A02 TICKET", "BETA TICKET"], cos: ["", "Alpha Co", "Beta Co", "Legal"] },
   { key: "off", label: "Turned-off login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA, "LEGAL"], cos: [""], out: true },
   { key: "gone", label: "Inactive login (full access)", forbid: [...MONEY, ...ALPHA, ...BETA, "LEGAL"], cos: [""], out: true }, // (dismissed = signed out at once, the check-up 2026-11-17)
 ];
@@ -111,6 +112,10 @@ async function seed() {
   const today = new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10); // (Central-ish)
   // each made-up person's hours are an odd number nothing else has, once as imported time and once as typed in on the dashboard
   const time = (u: number, j: number, note: string, h: number[]) => h.forEach((hours, i) => ins("time_entries", { user_id: u, job_id: j, date: today, start_time: i ? "16:00" : "07:00", end_time: i ? "18:00" : "15:00", hours, notes: note, source: i ? "dashboard" : "import" }));
+  // a leak field ticket on each job (Time Entry; the Field Tickets page), saved by someone else with their time on it
+  const ticket = (j: number, u: number, m: string, start: string) => { const t = ins("tickets", { job_id: j, date: today, start_min: 420, end_min: 900, crew: JSON.stringify([m + " crew"]), data: JSON.stringify({ workType: "regular", foreman: "Test Foreman", address: `CANARY-${m}-TICKET 9 Leak Ln`, leakNo: "L-" + m }), created_by: u });
+    ins("time_entries", { user_id: u, job_id: j, date: today, start_time: start, end_time: "04:00", hours: 1, notes: "ticket", source: "dashboard", ticket_id: t }); return t; };
+  ids.tkA1 = ticket(jA1, w200, "A01", "03:00"); ids.tkA2 = ticket(jA2, w300, "A02", "03:00"); ids.tkB = ticket(jB, w400, "BETA", "03:00");
   time(ids.emp, jA1, "MINE-E100", [8, 8]); time(w200, jA1, "CANARY-OTHERTIME", [7.13, 7.14]); time(w300, jA2, "CANARY-A02-TIME", [6.29, 6.31]); time(w400, jB, "CANARY-BETA-TIME", [5.47, 5.49]);
   const permit = (area: string, addr: string, sid: number) => ins("permits", { key: addr.toLowerCase(), area, kind: "Leak", address: addr, city: "Testville", status: "open", subsidiary_id: sid, req_date: today });
   ids.pA1 = permit("A01", "CANARY-A01-PERMIT 1 First St", alpha); ids.pA2 = permit("A02", "CANARY-A02-PERMIT 2 Second St", alpha); ids.pB = permit("B01", "CANARY-BETA-PERMIT 3 Third St", beta);
@@ -755,6 +760,29 @@ const fail = (s: string) => { fails.push(s); };
       { const a = await ask("PUT", `/dash/pipe-time/ticket/${t}`, "pipeHand", "Alpha Co", { desc: "rewritten" }); if (a.status < 400 || !/someone else/.test(a.text)) fail(`Someone else on the job changed a Pipeline ticket (${a.status}): ${a.text.slice(0, 120)}`); }
       { const a = await ask("PUT", `/dash/pipe-time/ticket/${t}`, "admin2", "Alpha Co", { desc: "office fix" }); if (a.status !== 200) fail(`The office couldn't change a Pipeline ticket (${a.status}): ${a.text.slice(0, 120)}`); }
       if (ro == null) db.prepare("DELETE FROM meta WHERE key = 'entry_rollout'").run(); else db.prepare("UPDATE meta SET value = ? WHERE key = 'entry_rollout'").run(ro); }
+    // Field Tickets (the owner, 2026-11-30: "a form like the bore logs page but it has the field tickets from the time entry page"; answers:
+    // superintendents see their areas and approve, foremen only the tickets they saved or were on, the office everything; routes/fieldTickets.ts)
+    { const list = async (key: string) => { const a = await ask("GET", "/dash/field-tickets", key, "Alpha Co"); return { s: a.status, t: a.text }; };
+      { const r = await list("foremanA"); if (r.s !== 200) fail(`A foreman couldn't open Field Tickets (${r.s}): the Foreman role should have been given View`);
+        else if (/CANARY-A01-TICKET/.test(r.t)) fail("A foreman saw a field ticket in their area that they didn't save and weren't on"); }
+      const own = INS("tickets", { job_id: ids.jA1, date: new Date(Date.now() - 6 * 3600e3).toISOString().slice(0, 10), crew: "[]", data: JSON.stringify({ workType: "other", address: "FOREMAN-OWN 1 Own St" }), created_by: ids.foremanA });
+      { const r = await list("foremanA"); if (!/FOREMAN-OWN/.test(r.t)) fail("A foreman didn't see the field ticket they saved"); }
+      { const r = await list("superA"); if (r.s !== 200 || !/CANARY-A01-TICKET/.test(r.t) || !/FOREMAN-OWN/.test(r.t) || /CANARY-A02-TICKET/.test(r.t)) fail(`An A01 superintendent's Field Tickets should show the A01 tickets and not A02's (${r.s}): ${r.t.slice(0, 160)}`); }
+      await mustRefuse("A foreman approving a field ticket", "POST", `/dash/field-tickets/${own}/approve`, "foremanA", "Alpha Co", {});
+      await mustRefuse("A foreman fixing a field ticket", "PUT", `/dash/field-tickets/${own}`, "foremanA", "Alpha Co", { values: { leakNo: "X" } });
+      await mustRefuse("An A01 superintendent approving an A02 field ticket", "POST", `/dash/field-tickets/${ids.tkA2}/approve`, "superA", "Alpha Co", {});
+      await mustRefuse("The employee opening Field Tickets", "GET", "/dash/field-tickets", "emp", "Alpha Co", undefined);
+      { const a = await ask("GET", "/dash/attention", "superA", "Alpha Co"); if (!/ftkok/.test(a.text)) fail(`A superintendent's Needs your attention has no "field tickets waiting for approval" line: ${a.text.slice(0, 200)}`); }
+      { const a = await ask("POST", `/dash/field-tickets/${ids.tkA1}/approve`, "superA", "Alpha Co", {}); if (a.status !== 200) fail(`An A01 superintendent couldn't approve an A01 field ticket (${a.status}): ${a.text.slice(0, 120)}`); }
+      await mustRefuse("A superintendent fixing an approved field ticket", "PUT", `/dash/field-tickets/${ids.tkA1}`, "superA", "Alpha Co", { values: { leakNo: "L-9" } });
+      { const a = await ask("POST", `/dash/field-tickets/${ids.tkA1}/undo`, "superA", "Alpha Co", {}); if (a.status !== 200) fail(`Undo approval didn't work (${a.status})`); }
+      await mustRefuse("A made-up answer on a field ticket", "PUT", `/dash/field-tickets/${ids.tkA1}`, "superA", "Alpha Co", { values: { workType: "nonsense" } });
+      { const a = await ask("PUT", `/dash/field-tickets/${ids.tkA1}`, "superA", "Alpha Co", { values: { leakNo: "L-9", platesQty: "3" } });
+        const g = await ask("GET", `/dash/field-tickets/${ids.tkA1}`, "superA", "Alpha Co"), t = JSON.parse(g.text || "{}");
+        if (a.status !== 200 || t.values?.leakNo !== "L-9" || t.values?.platesQty !== 3 || !(t.log || []).some((l: { what: string; before?: { leakNo?: string } }) => l.what === "Fixed" && l.before?.leakNo === "L-A01"))
+          fail(`A superintendent's fix to a field ticket didn't save with its before and after (${a.status}): ${g.text.slice(0, 200)}`); }
+      { const a = await ask("GET", `/dash/field-tickets/${ids.tkA1}/pdf`, "superA", "Alpha Co"); if (a.status !== 200) fail(`A field ticket's PDF didn't come down (${a.status})`); }
+    }
     // Poly Distribution's Project Management (the owner, 2026-11-19: "a project management tab for Poly Distribution ... only need the bid jobs ...
     // Use the bids page and the job costing"; owner's answers: one Poly list the Architect picks people for, filled by itself from the won bids with
     // a price; the money view only). Marker: the won bid CANARY-POLYBID at 654,321.98 on Poly job 01-D04-07777 (a Poly area code: D04)

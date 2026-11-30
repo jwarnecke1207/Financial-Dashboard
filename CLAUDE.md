@@ -163,6 +163,14 @@ the technical background for working on the code.
   like the bore log (plain headings, sized boxes, numbered Yes/No lines). They save with Save time; photos then go to `POST /dash/ticket-docs/
   :ticket/files` (table `ticket_files`, `ticketAccess` in dash.ts: whoever saved it the same day, or full access; taking one off = full access).
   Each one is also copied into the job's Files as "Field ticket" (`ticketFilesToJob`, job_files.ticket_file_id; owner 2026-11-13).
+- Field Tickets page (owner, 2026-11-30: "i need a form like the bore logs page but it has the field tickets from the time entry page"; answers:
+  Poly's leak tickets only, supers + foremen + office, approved like bore logs, By job + By foreman): `routes/fieldTickets.ts` (`/dash/field-tickets`),
+  page `fieldtickets` (`ftq`, MODULES after Bore Logs, POLY_ONLY). Reach: `ftSees`/`ownOnly` (unlimited = every ticket in the page's company; held
+  to areas = `jobAllowed`; a foreman with View = tickets they saved or have time on). Approve / Undo / fix answers (PUT, cleaned by the rulebook's
+  TICKET_FORM field types) = Change, held to reach; approved = full access only; `tickets.approved_by/at`, every fix/approval in `ticket_changes`
+  (before/after). `meta ticket_approvals_from` (older = "before approvals", not counted); access given once by meta `fieldtickets_access_2026`.
+  `ticketAccess` (dash.ts) lets a login with only this page open a ticket's photos through `ftSees`. Attention key `ftkok` (category `ftk`).
+  Access test markers A01/A02/BETA TICKET + a "Field Tickets" block (shown to fail when foremen see everyone's).
 - Download reports (owner, 2026-11-16; Admin, full access only, page `reportdl`): `routes/reportExport.ts` lists bore logs, incident reports,
   Daily Safety Audits and JSAs by date added or report date; the ticked ones come down as one .zip (one-use ticket, like Backups): a folder
   per kind, a folder per report with its PDF and every file on it, plus Contents.txt. Each kind's PDF + files come from its own route

@@ -43,6 +43,7 @@ import { auditsRouter } from "./routes/audits";
 import { jsasRouter } from "./routes/jsas";
 import { safetyRouter, safetyDocView } from "./routes/safety";
 import { boreLogsRouter } from "./routes/boreLogs";
+import { fieldTicketsRouter } from "./routes/fieldTickets";
 import { jobMapsRouter } from "./routes/jobMaps";
 import { projectsRouter } from "./routes/projects";
 import { bidProjectsRouter } from "./routes/bidProjects";
@@ -153,6 +154,7 @@ app.use("/dash/per-foot", requireAuth, needPin("projects"), perFootRouter); // P
 app.use("/dash/gifts", requireAuth, giftsRouter); // Logins: things given person by person on top of their access, full access too (the Architect; routes/gifts.ts, 2026-11-18) // bid jobs on Project Management, by bid list (routes/bidProjects.ts, 2026-11-18)
 app.use("/dash/projects", requireAuth, needPin("projects"), projectsRouter); // Pipeline projects: footage by step, schedule, milestones, change orders (routes/projects.ts, 2026-11-17)
 app.use("/dash/bore-logs", requireAuth, boreLogsRouter); // the drilling team's bore logs (Poly Distribution)
+app.use("/dash/field-tickets", requireAuth, fieldTicketsRouter); // Poly's leak field tickets from Time Entry, like Bore Logs: by job / by foreman, approved by supers (2026-11-30)
 app.use("/dash/leaks", requireAuth, leaksRouter); // Atmos leak sheets to jobs (office)
 app.use("/dash/pin", requireAuth, pinsRouter); // page PINs: choose, type, the Architect resets (routes/pins.ts)
 app.use("/dash/legal", requireAuth, needPin("legal"), legalRouter); // Legal: injury rates (OSHA 300) and corrective actions (the Architect and the logins given it: access.ts canLegal)

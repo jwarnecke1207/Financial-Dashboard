@@ -12,6 +12,7 @@ import { inPermitCo } from "../permitCo";
 import { approvalNeeds } from "./approval";
 import { permitSummary } from "./permits";
 import { isBoreApprover } from "./boreLogs";
+import { ticketsWaiting } from "./fieldTickets";
 import { lineupAreas } from "./lineup";
 import { crewOf } from "./oq";
 import { oqDueFor, isSuperRole, isForemanRole } from "../oqDue";
@@ -49,6 +50,7 @@ export const ATT_CATS: { id: string; label: string; keys: string[] }[] = [
   { id: "frec", label: "Crew board recommendations (foremen, people from another area)", keys: ["frec"] },
   { id: "inbox", label: "Document Inbox and emailed reports", keys: ["rep", "repf", "inbox"] },
   { id: "bore", label: "Bore logs to approve or fix", keys: ["boreok", "boreback"] },
+  { id: "ftk", label: "Field tickets to approve", keys: ["ftkok"] },
   { id: "bids", label: "Bids due this week", keys: ["bids"] },
   { id: "oq", label: "OQs running out", keys: ["oq"] },
   { id: "fleet", label: "Fleet: work orders and services overdue", keys: ["wo", "pm"] },
@@ -72,6 +74,7 @@ const AUTO: Record<string, { page: string; on: (w: Who) => boolean; money?: bool
   jobreq: { page: "jobrequests", on: (w) => can(w, "jobrequests") && unlimited(w) && can(w, "jobs", "edit") }, // (the office lines need that; requesters' own Missing Info line comes with the page either way)
   inbox: { page: "inbox", on: (w) => mayReports(w, true) || (can(w, "inbox") && seesMoney(w)) },
   bore: { page: "borelogs", on: (w) => can(w, "borelogs") },
+  ftk: { page: "fieldtickets", on: (w) => can(w, "fieldtickets", "edit") },
   bids: { page: "bids", on: (w) => can(w, "bids") && seesMoney(w), money: true },
   oq: { page: "oq", on: (w) => can(w, "oq") },
   fleet: { page: "fleet", on: (w) => can(w, "fleet") },
@@ -191,6 +194,12 @@ function itemsFor(w: Who): Item[] {
     }
     const back = (db.prepare("SELECT COUNT(*) AS n FROM bore_logs WHERE status = 'draft' AND sent_back IS NOT NULL AND created_by_id = ?").get(w.id) as { n: number }).n;
     if (back) out.push({ key: "boreback", n: back, go: "borelogs", tone: "bad", text: `${plural(back, "bore log")} sent back to you to fix.` });
+  });
+
+  // Field Tickets: tickets waiting for approval (Change on Field Tickets, in their reach; fieldTickets.ts)
+  if (can(w, "fieldtickets", "edit") || g("ftk")) add(() => {
+    const n = ticketsWaiting(w, g("ftk"));
+    if (n) out.push({ key: "ftkok", n, go: "fieldtickets", tone: "warn", text: `${plural(n, "field ticket")} waiting for approval.` });
   });
 
   // Bids: open bids due in the next 7 days (bids are money)

@@ -1218,7 +1218,7 @@ const NOT_ROLLED_OUT = new Set(); // pages built but hidden from everyone (empty
    the Atmos Poly invoice builder, with every tile and piece that borrows them. Only hidden in Pipeline; Poly, the other companies and All companies
    keep them. Also off in Pipeline: the Crew board tab, the leak-sheet loader and Leak timing, and the leak field ticket (rulebook ticketFor). */
 // requests, jobrequests (the owner, 2026-11-17): "Pipeline guys don't request their own permits and job numbers"
-const PIPE_CO = 'Pipeline', POLY_ONLY = new Set(['lineup', 'borelogs', 'invoices', 'requests', 'jobrequests']);
+const PIPE_CO = 'Pipeline', POLY_ONLY = new Set(['lineup', 'borelogs', 'fieldtickets', 'invoices', 'requests', 'jobrequests']);
 /* Project Management in Poly (the owner, 2026-11-19: "a project management tab for Poly Distribution ... only need the bid jobs"; owner's answers: one
    Poly list the Architect picks people for, the money view only): there it shows only to the Architect and the people on a Poly bid list, so Poly's
    superintendents and foremen (who have the page for Pipeline's footage) don't get an empty page. Server: bidBooks.ts bidCosOf -> /dash/me bidCos. */
@@ -6659,6 +6659,7 @@ const ATT_OPEN = {
   expiring: () => Object.assign(pq, { view: 'attn', stage: '', q: '' }), mine: () => Object.assign(pq, { view: 'open', stage: '', q: S.userName || '' }),
   boreok: () => Object.assign(bq, { status: 'submitted', when: '', year: '', q: '', foreman: '', shown: 200 }),
   boreback: () => Object.assign(bq, { status: '', when: '', year: '', q: '', foreman: '', shown: 200 }),
+  ftkok: () => Object.assign(ftq, { status: 'wait', when: '', year: '', q: '', foreman: '', work: '', photos: '', shown: 200 }),
   oq: () => Object.assign(oqq, { due: '30', q: '', list: 'all', cust: '', co: '', pos: '', rank: '', st: '', shown: 200 }),
   inc: () => Object.assign(inq, { status: 'open', year: '', q: '', cls: '', flag: '', shown: 200 }),
   aud: () => Object.assign(auq, { status: 'open', year: '', q: '', flag: '', entity: '', shown: 200 }),
@@ -8330,6 +8331,7 @@ const ACCESS_PAGES = [
   { id: 'projects', g: 'Jobs', label: 'Project Management', edit: 'set projects up (dates, steps with planned feet, milestones) and fix the footage anyone entered; with the Money tag also step amounts and change orders', note: 'Pipeline; Poly: bid jobs, only for the people on its bid list' },
   { id: 'projfeet', sw: 1, g: 'Jobs', label: 'Enter project footage', edit: '', note: 'a tag (with Projects): enter the feet their crew did on each step each day, inside the Time Entry window for foremen; the Foreman role has it' },
   { id: 'borelogs', g: 'Jobs', label: 'Bore Logs', edit: 'fill in, save and submit bore logs', note: 'Poly Distribution' },
+  { id: 'fieldtickets', g: 'Jobs', label: 'Field Tickets', edit: 'fix and approve field tickets (held to their areas)', note: 'Poly Distribution; a foreman with View sees only the tickets they saved or were on' },
   { id: 'customers', g: 'Jobs', label: 'Customers', edit: 'edit customer details' },
   { id: 'costing', g: 'Jobs', label: 'Job Costing', edit: 'leave jobs out (and upload the report: every company only)', note: 'company by company: a login limited to a company sees only its jobs' },
   { id: 'jobfiles', g: 'Jobs', label: 'Job files', edit: 'upload and remove files', note: 'on the job page' },
@@ -13944,6 +13946,206 @@ MODULES.push({
       ...this.sorted(this.filtered()).map(b => [b.log_date, b.foreman, b.foreman_emp_no, b.address, b.city, b.job_no, b.leak_no, b.project_no, b.bore_no, b.machine, b.footage, b.soil, b.size, b.rods.length, boreDeep(b) || '',
         b.rods.map(r => r.d).join(' / '), b.print_name, b.title, b.signature ? 'yes' : 'no', b.comments, BL_ST[b.status] || b.status])];
     saveBlob(new Blob(['﻿' + rows.map(x => x.map(qq).join(',')).join('\r\n')], { type: 'text/csv' }), `bore-logs-${TODAY}.csv`);
+  },
+});
+/* ============ Field Tickets (the owner, 2026-11-30: "i need a form like the bore logs page but it has the field tickets from the time entry page") ============
+   Poly's leak field tickets from Time Entry, laid out like Bore Logs: week headings, By job / By foreman (the owner: "a combo") / Every ticket.
+   Superintendents (Change, their areas) and the office fix the answers (Save) and approve; foremen see the tickets they saved or were on.
+   Server: routes/fieldTickets.ts (/dash/field-tickets). */
+const ftq = { q: '', year: TODAY.slice(0, 4), when: '', foreman: '', work: '', status: '', photos: '', view: 'jobs', sort: { key: 'date', dir: 'desc' }, shown: 200 };
+const FT_ST = { wait: 'Waiting for approval', ok: 'Approved', before: 'From before approvals' };
+const FT_WORK = Object.fromEntries(RULES.TICKET_FORM[0].f.find(f => f.k === 'workType').o);
+const ftFm = t => String(t.v.foreman || t.by || '').replace(/\s+/g, ' ').trim();
+const ftSt = (t, since) => t.ok ? 'ok' : t.date >= since ? 'wait' : 'before';
+const ftIn = (t, p) => { const d = t.date || ''; return p === 'week' ? d >= blWeek() : p === 'month' ? d.slice(0, 7) === TODAY.slice(0, 7) : d.startsWith(TODAY.slice(0, 4)); };
+const ftPill = s => s === 'ok' ? '<span class="pill on">Approved</span>' : s === 'wait' ? '<span class="pill warn" style="background:var(--accent-soft);color:var(--accent-text)">Waiting for approval</span>' : '<span class="pill">Before approvals</span>';
+const ftHours = h => (Math.round(h * 100) / 100).toLocaleString();
+Object.assign(HELP, { fieldtickets: {
+  'This week': 'Field tickets saved on Time Entry for days since Monday, on the jobs you see. Hours = the time lines saved with each ticket.',
+  'This month': 'Field tickets for days this month, on the jobs you see.',
+  're:^\\d{4} so far$': 'Field tickets for days this year so far, on the jobs you see.',
+  'Waiting for approval': 'Field tickets from the day approvals started on that no superintendent or office login has approved yet.',
+  'Grade 1 this month': 'Field tickets this month where the type of work is Grade 1.',
+  'Hours': 'The hours on the time lines saved with the ticket (everyone on the crew).',
+} });
+PAGE_OF.fieldtickets = 'fieldtickets';
+MODULES.push({
+  id: 'fieldtickets', cos: ['Poly Distribution'], label: 'Field Tickets', title: 'Field Tickets', sub: 'The leak field tickets crews fill in with their time on Time Entry: open, download and approve them.',
+  mount(root) {
+    $('#head-actions').innerHTML = '<button class="btn" id="ft-csv">Download CSV</button>';
+    root.innerHTML = `<div class="kpis" id="ft-k" style="margin-bottom:14px"></div><div class="bar" id="ft-filters"></div>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:-4px 0 8px"><div class="small mute" id="ft-count" style="flex:1 1 220px"></div><span style="display:inline-flex;gap:4px;flex-wrap:wrap">${[['jobs', 'By job'], ['fm', 'By foreman'], ['list', 'Every ticket']].map(([v, l]) => `<button class="btn sm${ftq.view === v ? ' pri' : ''}" data-ftv="${v}">${l}</button>`).join('')}</span></div>
+      <div class="tablewrap" id="ft-t"><div class="empty">Loading…</div></div><div id="ft-more"></div>`;
+    $('#ft-csv').onclick = () => this.csv();
+    $('#ft-k').onclick = e => {
+      const b = e.target.closest('[data-fttile]'); if (!b) return; const k = b.dataset.fttile;
+      Object.assign(ftq, { q: '', foreman: '', photos: '', work: k === 'g1' ? 'grade1' : '', status: k === 'wait' ? 'wait' : '', when: k === 'week' || k === 'month' || k === 'g1' ? (k === 'g1' ? 'month' : k) : '', year: k === 'wait' ? '' : TODAY.slice(0, 4), shown: 200 });
+      this.drawFilters(); this.update(); scrollToEl('#ft-t');
+    };
+    $('#ft-more').onclick = e => { if (e.target.closest('[data-more]')) { ftq.shown += 200; keepPlace(() => this.update()); } };
+    root.querySelectorAll('[data-ftv]').forEach(b => b.onclick = () => { ftq.view = b.dataset.ftv; root.querySelectorAll('[data-ftv]').forEach(x => x.classList.toggle('pri', x === b)); ftq.shown = 200; this.update(); });
+    wireSort($('#ft-t'), () => (ftq.view === 'list' ? ftq.sort : (ftq.gsort ||= { key: 'last', dir: 'desc' })), st => { if (ftq.view === 'list') ftq.sort = st; else ftq.gsort = st; this.update(); }, ['date', 'last', 'n', 'h'], async e => {
+      const t = e.target, v = t.closest('[data-ftview]'), pdf = t.closest('[data-ftpdf]'), ph = t.closest('[data-ftph]');
+      if (v) return this.open(+v.dataset.ftview);
+      if (pdf) return this.pdf(+pdf.dataset.ftpdf, pdf);
+      if (ph) return this.photos(+ph.dataset.ftph);
+      const g = t.closest('tr[data-ftg]'); if (g) { const k = g.dataset.ftg; ftq.open ||= new Set(); ftq.open.has(k) ? ftq.open.delete(k) : ftq.open.add(k); return keepPlace(() => this.update()); }
+      const tr = t.closest('tr[data-ftid]'); if (tr) this.open(+tr.dataset.ftid);
+    });
+    this.load();
+  },
+  async load() {
+    try { this.d = await api('/dash/field-tickets'); } catch (e) { if ($('#ft-t')) $('#ft-t').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    if (!$('#ft-t')) return;
+    for (const t of this.d.tickets) { t.st = ftSt(t, this.d.since); t.fm = ftFm(t); }
+    this.byId = new Map(this.d.tickets.map(t => [t.id, t]));
+    this.drawFilters(); this.update();
+  },
+  drawFilters() {
+    const L = this.d.tickets, years = [...new Set([TODAY.slice(0, 4), ...L.map(t => (t.date || '').slice(0, 4)).filter(Boolean)])].sort().reverse();
+    const fms = new Map(); for (const t of L) if (t.fm) fms.set(t.fm.toLowerCase(), fms.get(t.fm.toLowerCase()) || t.fm);
+    const sel = (sid, label, cur, opts, blank = 'All') => `<label class="f" style="flex:0 1 170px">${label}<select id="${sid}"><option value="">${blank}</option>${opts.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+    $('#ft-filters').innerHTML = `<label class="f" style="flex:2 1 220px">Search<input id="ft-q" type="search" placeholder="Address, job #, leak #, project #, crew" value="${esc(ftq.q)}" autocomplete="off"></label>
+      ${sel('ft-year', 'Year', ftq.year, years.map(y => [y, y]), 'Every year')}${sel('ft-when', 'When', ftq.when, [['week', 'This week'], ['month', 'This month']], 'Any time')}
+      ${sel('ft-fm', 'Foreman', ftq.foreman, [...fms].sort((a, b) => sortName(a[1]).localeCompare(sortName(b[1]))), 'Everyone')}${sel('ft-work', 'Type of work', ftq.work, Object.entries(FT_WORK))}
+      ${sel('ft-st', 'Status', ftq.status, Object.entries(FT_ST))}${sel('ft-ph', 'Photos', ftq.photos, [['yes', 'With photos'], ['no', 'No photos']])}
+      <button class="btn" id="ft-clear" style="align-self:end">Clear</button>`;
+    $('#ft-q').oninput = debounce(e => { ftq.q = e.target.value; ftq.shown = 200; this.update(); }, 200);
+    [['ft-year', 'year'], ['ft-when', 'when'], ['ft-fm', 'foreman'], ['ft-work', 'work'], ['ft-st', 'status'], ['ft-ph', 'photos']].forEach(([sid, k]) => $('#' + sid).onchange = e => { ftq[k] = e.target.value; ftq.shown = 200; this.update(); });
+    $('#ft-clear').onclick = () => { Object.assign(ftq, { q: '', year: '', when: '', foreman: '', work: '', status: '', photos: '', shown: 200 }); this.drawFilters(); this.update(); };
+  },
+  filtered() {
+    const q = ftq.q.trim().toLowerCase();
+    return this.d.tickets.filter(t => (!ftq.year || (t.date || '').startsWith(ftq.year)) && (!ftq.when || ftIn(t, ftq.when)) && (!ftq.foreman || t.fm.toLowerCase() === ftq.foreman)
+      && (!ftq.work || t.v.workType === ftq.work) && (!ftq.status || t.st === ftq.status) && (!ftq.photos || (ftq.photos === 'yes') === (t.files > 0))
+      && (!q || [t.jn, t.jd, t.v.address, t.v.leakNo, t.v.projectNo, t.fm, t.v.supervisor, t.by, ...t.crew].some(v => String(v || '').toLowerCase().includes(q))));
+  },
+  update() {
+    if (!this.d || !$('#ft-t')) return;
+    const L = this.d.tickets, hrs = l => ftHours(l.reduce((s, t) => s + t.h, 0)), jobs = l => new Set(l.map(t => t.jn)).size;
+    const week = L.filter(t => ftIn(t, 'week')), month = L.filter(t => ftIn(t, 'month')), year = L.filter(t => ftIn(t, 'year')), wait = L.filter(t => t.st === 'wait'), g1 = month.filter(t => t.v.workType === 'grade1');
+    $('#ft-k').innerHTML = tapTile('fttile', 'week', 'This week', week.length.toLocaleString(), `tickets · ${hrs(week)} h · ${jobs(week)} job${jobs(week) === 1 ? '' : 's'}`)
+      + tapTile('fttile', 'month', 'This month', month.length.toLocaleString(), `tickets · ${hrs(month)} h`) + tapTile('fttile', 'year', `${TODAY.slice(0, 4)} so far`, year.length.toLocaleString(), `tickets · ${hrs(year)} h`)
+      + tapTile('fttile', 'wait', 'Waiting for approval', wait.length ? `<b style="color:var(--accent-text)">${wait.length}</b>` : '0', this.d.edit ? 'for you to approve' : 'with the superintendent')
+      + tapTile('fttile', 'g1', 'Grade 1 this month', g1.length.toLocaleString(), 'tickets');
+    const list = this.filtered(), ftWk = t => (t.date ? weekStart(t.date) : '');
+    const own = this.d.own ? ' You see the tickets you saved or were on.' : '';
+    const weekRow = (wk, n, h, cols) => `<tr class="bl-wk"><td colspan="${cols}" style="background:var(--panel2);padding-top:12px;border-top:2px solid var(--line)"><b>${wk ? `Week of ${+wk.slice(5, 7)}/${+wk.slice(8, 10)}${wk.slice(0, 4) !== TODAY.slice(0, 4) ? '/' + wk.slice(0, 4) : ''}` : 'No date'}</b> <span class="small mute">· ${n.toLocaleString()} ticket${n === 1 ? '' : 's'} · ${ftHours(h)} h</span></td></tr>`;
+    const btns = t => `<button class="btn sm pri" type="button" data-ftview="${t.id}">View</button> <button class="btn sm" type="button" data-ftpdf="${t.id}" title="Download the ticket as a PDF">PDF</button>${t.files ? ` <button class="btn sm" type="button" data-ftph="${t.id}" title="Look through the photos">Photos (${t.files})</button>` : ''}`;
+    const work = t => esc(FT_WORK[t.v.workType] || t.v.workType || '');
+    if (ftq.view !== 'list') {
+      const byFm = ftq.view === 'fm', by = new Map();
+      for (const t of list) { const k = ftWk(t) + '|' + (byFm ? t.fm.toLowerCase() : t.jn); (by.get(k) || by.set(k, []).get(k)).push(t); }
+      const groups = [...by].map(([key, l]) => { const wk = key.slice(0, key.indexOf('|')), name = key.slice(key.indexOf('|') + 1), dates = l.map(t => t.date).filter(Boolean).sort(), j = !byFm && name && S.JOBS?.get(name);
+        l = l.slice().sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+        return { key, wk, name: byFm ? (l[0].fm || '') : name, l, h: l.reduce((s, t) => s + t.h, 0), first: dates[0] || '', last: dates[dates.length - 1] || '',
+          desc: byFm ? `${jobs(l)} job${jobs(l) === 1 ? '' : 's'}` : (j && jobDesc(j)) || l[0].jd || l.find(t => t.v.address)?.v.address || '',
+          wait: l.filter(t => t.st === 'wait').length, ok: l.filter(t => t.st === 'ok').length }; });
+      const gs = ftq.gsort || (ftq.gsort = { key: 'last', dir: 'desc' });
+      const sorted = sortList(groups, gs, { name: g => (byFm ? sortName(g.name) : g.name) || '~', last: g => g.last, n: g => g.l.length, h: g => g.h }).sort((a, b) => b.wk.localeCompare(a.wk)), shownG = sorted.slice(0, ftq.shown);
+      const wkTot = new Map(); for (const g of sorted) { const x = wkTot.get(g.wk) || wkTot.set(g.wk, { n: 0, h: 0 }).get(g.wk); x.n += g.l.length; x.h += g.h; }
+      ftq.open ||= new Set();
+      $('#ft-count').textContent = `${list.length.toLocaleString()} field ticket${list.length === 1 ? '' : 's'} · ${hrs(list)} h. Click a ${byFm ? 'foreman' : 'job'} to see the tickets.${own}`;
+      const sub = g => `<tr class="bl-sub"><td colspan="6" style="padding:0 0 10px 22px;background:var(--panel2)"><table style="width:100%"><thead><tr><th></th><th>Date</th><th>Address · leak #</th><th>${byFm ? 'Job #' : 'Foreman'}</th><th>Type of work</th><th class="num">Crew · hours</th><th>Status</th></tr></thead><tbody>${g.l.map(t => `<tr class="click" data-ftid="${t.id}">
+          <td style="white-space:nowrap">${btns(t)}</td><td class="small"><b>${fmtD(t.date)}</b>${t.s != null ? `<div class="mute">${fmtT(t.s)} – ${fmtT(t.e)}</div>` : ''}</td>
+          <td class="small"><b>${esc(t.v.address || '')}</b>${t.v.leakNo ? `<div class="mute">Leak ${esc(t.v.leakNo)}</div>` : ''}</td><td class="small">${byFm ? `<span class="mono">${esc(t.jn)}</span>` : esc(t.fm)}</td>
+          <td class="small">${work(t)}</td><td class="num">${t.n} · ${ftHours(t.h)} h</td><td class="small">${ftPill(t.st)}${t.fixed ? '<div class="mute">fixed</div>' : ''}</td></tr>`).join('')}</tbody></table></td></tr>`;
+      $('#ft-t').innerHTML = groups.length ? `<table><thead><tr>${thSort(gs, 'name', byFm ? 'Foreman' : 'Job')}<th>${byFm ? 'Jobs' : 'Job / address'}</th>${thSort(gs, 'n', 'Tickets', 'num')}${thSort(gs, 'h', 'Hours', 'num')}${thSort(gs, 'last', 'Dates')}<th>Status</th></tr></thead><tbody>${shownG.map((g, i) => `${i === 0 || shownG[i - 1].wk !== g.wk ? weekRow(g.wk, wkTot.get(g.wk).n, wkTot.get(g.wk).h, 6) : ''}<tr class="click" data-ftg="${esc(g.key)}" title="Click to see the tickets that week">
+          <td style="white-space:nowrap"><span class="mute" aria-hidden="true" style="display:inline-block;width:14px">${ftq.open.has(g.key) ? '▾' : '▸'}</span>${g.name ? (byFm ? `<b>${esc(g.name)}</b>` : `<b class="mono">${esc(g.name)}</b>`) : `<b class="mute">${byFm ? 'No foreman' : 'No job #'}</b>`}</td>
+          <td class="small">${esc(g.desc)}</td><td class="num"><b>${g.l.length}</b></td><td class="num">${ftHours(g.h)}</td>
+          <td class="small">${g.first ? fmtD(g.first) : ''}${g.last && g.last !== g.first ? ' – ' + fmtD(g.last) : ''}</td>
+          <td class="small">${[g.wait ? `<span class="pill warn" style="background:var(--accent-soft);color:var(--accent-text)">${g.wait} waiting</span>` : '', g.ok ? `<span class="pill on">${g.ok} approved</span>` : ''].filter(Boolean).join(' ')}</td></tr>${ftq.open.has(g.key) ? sub(g) : ''}`).join('')}</tbody></table>`
+        : `<div class="empty">${L.length ? 'No field tickets match.' : 'No field tickets yet. They come from Time Entry: each time entry on a Poly job saves its field ticket.'}</div>`;
+      $('#ft-more').innerHTML = sorted.length > shownG.length ? `<div style="text-align:center;margin:10px"><button class="btn" data-more>Show more (${(sorted.length - shownG.length).toLocaleString()} left)</button></div>` : '';
+      return;
+    }
+    const rows = sortList(list, ftq.sort, { date: t => t.date + String(t.id).padStart(8, '0'), n: t => t.n, h: t => t.h }).sort((a, b) => ftWk(b).localeCompare(ftWk(a))), shown = rows.slice(0, ftq.shown);
+    const wkTot = new Map(); for (const t of rows) { const x = wkTot.get(ftWk(t)) || wkTot.set(ftWk(t), { n: 0, h: 0 }).get(ftWk(t)); x.n++; x.h += t.h; }
+    $('#ft-count').textContent = `${list.length.toLocaleString()} field ticket${list.length === 1 ? '' : 's'} · ${hrs(list)} h. Click one to open it.${own}`;
+    $('#ft-t').innerHTML = rows.length ? `<table><thead><tr><th></th>${thSort(ftq.sort, 'date', 'Date')}<th>Job #</th><th>Address · leak #</th><th>Foreman</th><th>Type of work</th>${thSort(ftq.sort, 'n', 'Crew', 'num')}${thSort(ftq.sort, 'h', 'Hours', 'num')}<th>Status</th></tr></thead><tbody>${shown.map((t, i) => `${i === 0 || ftWk(shown[i - 1]) !== ftWk(t) ? weekRow(ftWk(t), wkTot.get(ftWk(t)).n, wkTot.get(ftWk(t)).h, 9) : ''}<tr class="click" data-ftid="${t.id}">
+        <td style="white-space:nowrap">${btns(t)}</td><td class="small"><b>${fmtD(t.date)}</b>${t.s != null ? `<div class="mute">${fmtT(t.s)} – ${fmtT(t.e)}</div>` : ''}</td><td class="small mono">${esc(t.jn)}</td>
+        <td class="small"><b>${esc(t.v.address || '')}</b>${t.v.leakNo ? `<div class="mute">Leak ${esc(t.v.leakNo)}</div>` : ''}</td><td class="small">${esc(t.fm)}</td><td class="small">${work(t)}</td>
+        <td class="num">${t.n}</td><td class="num">${ftHours(t.h)}</td><td class="small">${ftPill(t.st)}${t.fixed ? '<div class="mute">fixed</div>' : ''}</td></tr>`).join('')}</tbody></table>`
+      : `<div class="empty">${L.length ? 'No field tickets match.' : 'No field tickets yet.'}</div>`;
+    $('#ft-more').innerHTML = rows.length > shown.length ? `<div style="text-align:center;margin:10px"><button class="btn" data-more>Show more (${(rows.length - shown.length).toLocaleString()} left)</button></div>` : '';
+  },
+  async pdf(id, b) {
+    if (b) b.disabled = true;
+    try { const t = this.byId?.get(id), res = await fetch(`/dash/field-tickets/${id}/pdf`, { headers: { Authorization: 'Bearer ' + S.token } }); if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Could not make the PDF');
+      saveBlob(await res.blob(), `Field ticket ${t?.date || ''} ${t?.jn || ''} ${t?.v.address || ''}`.replace(/\s+/g, ' ').trim().slice(0, 120) + '.pdf'); } catch (er) { toast(er.message); }
+    if (b) b.disabled = false;
+  },
+  async photos(id, start = 0, files) {
+    if (!files) { try { files = (await api('/dash/field-tickets/' + id)).files; } catch (e) { return toast(e.message); } }
+    if (!files.length) return toast('No photos on this ticket');
+    fileViewer({ files, start, url: fid => `/dash/ticket-docs/files/${fid}?view=1`, link: (fid, dl) => docLink('/dash/ticket-docs', fid, dl) });
+  },
+  /* the ticket in a side panel: every answer (the rulebook's ticketLines, like Time Entry's panel and the PDF), crew hours, photos, approval,
+     and Fix answers (Save / Cancel) for superintendents and the office until it's approved */
+  async open(id) {
+    let t; try { t = await api('/dash/field-tickets/' + id); } catch (e) { return toast(e.message); }
+    const st = { edit: false, v: null, dirty: false };
+    const shownFields = v => RULES.TICKET_FORM.map(g => ({ g, f: g.f.filter(f => RULES.ticketWhen(g.when, v, true) && RULES.ticketWhen(f.when, v, true)) })).filter(x => x.f.length);
+    const input = (f, val) => {
+      const n = `ftf-${f.k}`, v = val == null ? '' : String(val);
+      if (f.t === 'yn' || f.t === 'radio') { const o = f.t === 'yn' ? [['yes', 'Yes'], ['no', 'No']] : f.o; return `<label class="f" style="flex:1 1 240px">${esc(f.l)}<select data-ftk="${f.k}" id="${n}"><option value="">—</option>${o.map(([a, b]) => `<option value="${esc(a)}"${a === v ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label>`; }
+      if (f.t === 'check') return `<label class="eq" style="flex:1 1 100%"><input type="checkbox" data-ftk="${f.k}" ${v === 'yes' ? 'checked' : ''}> ${esc(f.l)}</label>`;
+      return `<label class="f" style="flex:${f.t === 'text' ? '1 1 240px' : '0 1 170px'}">${esc(f.l)}<input data-ftk="${f.k}" value="${esc(v)}" ${f.t === 'num' ? 'type="number" min="0" step="any" inputmode="decimal"' : 'type="text"'} ${f.t === 'time' ? 'placeholder="7:30 AM"' : ''}></label>`;
+    };
+    const draw = () => {
+      const v = st.edit ? st.v : (t.values || {});
+      const body = st.edit
+        ? shownFields(v).map(x => `<h2 class="mute" style="font:700 13px var(--f-display);margin:16px 0 4px">${esc(x.g.g)}</h2><div style="display:flex;gap:8px 12px;flex-wrap:wrap">${x.f.map(f => input(f, v[f.k])).join('')}</div>`).join('')
+          + '<div style="position:sticky;bottom:0;background:var(--panel);padding:10px 0;margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid var(--line)"><button class="btn pri" type="button" data-fts>Save</button><button class="btn" type="button" data-ftc>Cancel</button><span class="small mute" style="align-self:center">Every change is kept on the ticket\'s history.</span></div>'
+        : RULES.ticketLines(v).map(g => `<h2 class="mute" style="font:700 13px var(--f-display);margin:16px 0 4px">${esc(g.g)}</h2><div class="tablewrap"><table><tbody>${g.rows.map(([l, val]) => `<tr><td class="mute">${esc(l)}</td><td>${esc(val)}</td></tr>`).join('')}</tbody></table></div>`).join('') || '<div class="empty">No questions answered on this ticket.</div>';
+      const s = t.ok ? 'ok' : t.date >= t.since ? 'wait' : 'before';
+      const appr = `<div class="notice small" style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 200px">${ftPill(s)} ${t.ok ? `by ${esc(t.ok.by)} ${fmtD(String(t.ok.at || '').slice(0, 10))}` : s === 'before' ? 'Saved before field tickets were approved here.' : 'Not approved yet.'}</span>
+        ${!st.edit && t.canApprove ? '<button class="btn sm pri" type="button" data-ftap="approve">Approve</button>' : ''}${!st.edit && t.canUndo ? '<button class="btn sm" type="button" data-ftap="undo">Undo approval</button>' : ''}${!st.edit && t.canFix ? '<button class="btn sm" type="button" data-ftfix>Fix answers</button>' : ''}</div>`;
+      const crew = (t.hours || []).length ? `<h4 style="margin:18px 0 6px">Crew and hours</h4><div class="tablewrap"><table><tbody>${t.hours.map(h => `<tr><td>${esc(h.name)}</td><td class="num">${ftHours(h.h)} h</td></tr>`).join('')}</tbody></table></div>` : '';
+      const files = (t.files || []).length ? `<h4 style="margin:18px 0 6px">Photos &amp; documents</h4><div class="tablewrap"><table><tbody>${t.files.map((f, i) => `<tr><td>${esc(f.name)}<div class="small mute">${fileSize(f.size)} · ${esc(f.by || '')} ${esc(String(f.at || '').slice(0, 10))}</div></td><td style="text-align:right;white-space:nowrap"><button class="btn sm" type="button" data-ftpv="${i}">View</button></td></tr>`).join('')}</tbody></table></div>` : '';
+      const log = (t.log || []).length ? `<h4 style="margin:18px 0 6px">History</h4><div class="tablewrap"><table><tbody>${t.log.map(l => `<tr><td class="small" style="white-space:nowrap">${fmtD(String(l.at).slice(0, 10))}</td><td class="small"><b>${esc(l.what)}</b> by ${esc(l.by || '')}${l.after ? `<div class="mute">${Object.keys(l.after).map(k => { const f = RULES.TICKET_FORM.flatMap(g => g.f).find(x => x.k === k); const w = x => x === '' || x == null ? '(blank)' : f && f.t === 'yn' ? (x === 'yes' ? 'Yes' : 'No') : f && f.t === 'radio' ? RULES.ticketOpt(f, x) : String(x); return `${esc(f ? f.l : k)}: ${esc(w(l.before?.[k]))} → ${esc(w(l.after[k]))}`; }).join('<br>')}</div>` : ''}</td></tr>`).join('')}</tbody></table></div>` : '';
+      return `<div style="display:flex;justify-content:space-between;gap:8px"><div><h3>Field ticket${st.edit ? ': fix answers' : ''}</h3><div class="mute small">${fmtD(t.date)} · <span class="mono">${esc(t.jobNumber || '')}</span> ${esc(t.description || '')}</div><div class="mute small">${t.start != null ? `${fmtT(t.start)} – ${fmtT(t.end)} · ` : ''}saved by ${esc(t.by || '')}</div></div>
+        <div style="display:flex;gap:6px;align-self:flex-start;flex-wrap:wrap;justify-content:flex-end"><button class="btn sm" type="button" data-ftpdfp>PDF</button>${(t.files || []).length ? `<button class="btn sm" type="button" data-ftpv="0">Photos (${t.files.length})</button>` : ''}<button class="btn sm" data-close>Close</button></div></div>
+        ${appr}${body}${st.edit ? '' : crew + files + log}`;
+    };
+    const d = openDrawer(draw(), draw); d.style.width = 'min(760px, 100%)';
+    d._canClose = () => { if (!st.dirty || d.dataset.armed) return true; d.dataset.armed = '1'; toast('This ticket has changes that aren\'t saved. Save, or close again to drop them.'); return false; };
+    const redraw = () => keepPlace(() => d._redraw());
+    const reload = async () => { try { t = await api('/dash/field-tickets/' + id); } catch (e) { toast(e.message); } redraw(); this.load(); };
+    const read = el => { const f = RULES.TICKET_FORM.flatMap(g => g.f).find(x => x.k === el.dataset.ftk); if (!f) return;
+      let val = el.type === 'checkbox' ? (el.checked ? 'yes' : '') : el.value.trim();
+      if (f.t === 'time' && val) { const p = parseTime12(val, false); if (p.err) { toast(p.err); val = st.v[f.k] || ''; } else val = p.v == null ? '' : fmtT(p.v); }
+      if (val === '') delete st.v[f.k]; else st.v[f.k] = f.t === 'num' ? +val : val; st.dirty = true; delete d.dataset.armed; };
+    d.addEventListener('change', e => { const el = e.target.closest('[data-ftk]'); if (!el || !st.edit) return; read(el); if (el.tagName === 'SELECT') redraw(); }); // (a Yes/No or a choice can show more questions)
+    d.addEventListener('click', async e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.ftpv != null) return this.photos(id, +b.dataset.ftpv, t.files);
+      if (b.hasAttribute('data-ftpdfp')) return this.pdf(id, b);
+      if (b.hasAttribute('data-ftfix')) { Object.assign(st, { edit: true, v: { ...(t.values || {}) }, dirty: false }); return redraw(); }
+      if (b.hasAttribute('data-ftc')) { Object.assign(st, { edit: false, v: null, dirty: false }); delete d.dataset.armed; return redraw(); }
+      if (b.hasAttribute('data-fts')) {
+        d.querySelectorAll('[data-ftk]').forEach(read);
+        const all = new Set([...Object.keys(t.values || {}), ...Object.keys(st.v)]), values = {};
+        for (const k of all) if (RULES.TICKET_FORM.some(g => g.f.some(f => f.k === k)) && String(st.v[k] ?? '') !== String((t.values || {})[k] ?? '')) values[k] = st.v[k] ?? '';
+        if (!Object.keys(values).length) { Object.assign(st, { edit: false, dirty: false }); toast('Nothing changed'); return redraw(); }
+        b.disabled = true;
+        try { const r = await api('/dash/field-tickets/' + id, { method: 'PUT', body: { values } }); toast(`Saved: ${r.changed} answer${r.changed === 1 ? '' : 's'} fixed`); Object.assign(st, { edit: false, v: null, dirty: false }); await reload(); }
+        catch (er) { toast(er.message); b.disabled = false; }
+        return;
+      }
+      if (b.dataset.ftap) {
+        b.disabled = true;
+        try { await api(`/dash/field-tickets/${id}/${b.dataset.ftap}`, { method: 'POST' }); toast(b.dataset.ftap === 'approve' ? 'Approved' : 'Approval undone'); await reload(); }
+        catch (er) { toast(er.message); b.disabled = false; }
+      }
+    });
+  },
+  csv() {
+    const yn = v => v === 'yes' ? 'Yes' : v === 'no' ? 'No' : '';
+    const rows = [['Date', 'Start', 'End', 'Job #', 'Job', 'Address', 'Leak #', 'Project #', 'Type of work', 'Foreman', 'Supervisor', 'FCC name', 'Repair completed', 'Crew', 'Crew size', 'Hours', 'Photos', 'Saved by', 'Status', 'Approved by', 'Approved on'],
+      ...this.filtered().sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id).map(t => [t.date, t.s != null ? fmtT(t.s) : '', t.e != null ? fmtT(t.e) : '', t.jn, t.jd, t.v.address, t.v.leakNo, t.v.projectNo, FT_WORK[t.v.workType] || t.v.workType || '',
+        t.fm, t.v.supervisor, t.v.fccName, yn(t.v.repairDone), t.crew.join('; '), t.n, t.h, t.files, t.by, FT_ST[t.st], t.ok?.by || '', t.ok ? String(t.ok.at || '').slice(0, 10) : ''])];
+    saveBlob(new Blob(['﻿' + rows.map(x => x.map(csvCell).join(',')).join('\r\n')], { type: 'text/csv' }), `field-tickets-${TODAY}.csv`);
   },
 });
 
