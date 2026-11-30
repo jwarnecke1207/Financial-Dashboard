@@ -147,12 +147,15 @@ export function soilUnit(key: string) {
 }
 export const soilAreas = () => load().areas.map(({ area, name, version, source, built, loaded: up }) => ({ area, name, version, source, built, loaded: up }));
 
-/* The soil areas in a box (the map's view), as [lat, lng] rings, from zoom 9 on (the owner, 2026-11-30: "is there anyway the colors can show
-   without having to zoom in so far"): zoomed out, each area is drawn with fewer points (about half a screen pixel off at most) and areas
-   smaller than about 2 pixels are left out, so a whole county still comes in one light answer. Worked out once per zoom level and kept. */
+/* The soil areas in a box (the map's view), from zoom 9 on (the owner, 2026-11-30: "is there anyway the colors can show without having to zoom
+   in so far"): zoomed out, each area is drawn with fewer points (well under a screen pixel off) and areas smaller than a few pixels are left
+   out (the tap still reads the real map, /at), so a whole county comes in one light answer. Worked out once per zoom level and kept.
+   compact (the page's ?f=2): each ring as whole numbers, [lat, lng] then the steps from the point before, in 1 / 10^dp degrees, and each
+   soil only as its kind and grade (all the page colors by); otherwise [lat, lng] pairs and the whole soil (an older page). */
 const TIER = (z: number) => Math.max(9, Math.min(14, Math.round(z)));
-const TIER_EPS: Record<number, number> = { 9: 0.0012, 10: 0.0006, 11: 0.0003, 12: 0.00016, 13: 0.00008, 14: 0 }; // degrees
-const TIER_MIN: Record<number, number> = { 9: 0.005, 10: 0.0025, 11: 0.0012, 12: 0.0006, 13: 0.0003, 14: 0 }; // an area's smallest size kept
+const PX = (t: number) => 360 / (256 * 2 ** t); // one screen pixel, in degrees (across)
+const TIER_EPS = (t: number) => (t >= 14 ? 0 : t === 13 ? 0.4 * PX(t) : 0.8 * PX(t)); // how far a thinned edge may stray
+const TIER_MIN = (t: number) => (t >= 14 ? 0 : t === 13 ? 1.5 * PX(t) : 3 * PX(t)); // an area's (or a hole's) smallest size kept
 const tierCache = new Map<number, (Float64Array[] | null)[]>();
 function thin(r: Float64Array, eps: number): Float64Array {
   const n = r.length / 2; if (!eps || n < 6) return r;
@@ -165,27 +168,34 @@ function thin(r: Float64Array, eps: number): Float64Array {
   const cnt = keep.reduce((t, k) => t + k, 0); if (cnt < 4) return r;
   const o = new Float64Array(cnt * 2); let j = 0; for (let i = 0; i < n; i++) if (keep[i]) { o[j++] = r[i * 2]; o[j++] = r[i * 2 + 1]; } return o;
 }
+const ringSize = (r: Float64Array) => { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (let j = 0; j < r.length; j += 2) { x0 = Math.min(x0, r[j]); x1 = Math.max(x1, r[j]); y0 = Math.min(y0, r[j + 1]); y1 = Math.max(y1, r[j + 1]); } return Math.max(x1 - x0, y1 - y0); };
 function tierRings(L: Loaded, i: number, t: number): Float64Array[] | null {
   if (t >= 14) return L.polys[i].rings;
   let c = tierCache.get(t); if (!c || c.length !== L.polys.length) { c = new Array(L.polys.length); tierCache.set(t, c); }
   if (c[i] === undefined) {
-    const p = L.polys[i], size = Math.max(p.box[2] - p.box[0], p.box[3] - p.box[1]);
-    c[i] = size < TIER_MIN[t] ? null : p.rings.map((r) => thin(r, TIER_EPS[t])).filter((r) => { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (let j = 0; j < r.length; j += 2) { x0 = Math.min(x0, r[j]); x1 = Math.max(x1, r[j]); y0 = Math.min(y0, r[j + 1]); y1 = Math.max(y1, r[j + 1]); } return Math.max(x1 - x0, y1 - y0) >= TIER_MIN[t]; }); // (small holes drop out too)
+    const p = L.polys[i], size = Math.max(p.box[2] - p.box[0], p.box[3] - p.box[1]), min = TIER_MIN(t);
+    c[i] = size < min ? null : p.rings.filter((r, j) => j === 0 || ringSize(r) >= min).map((r) => thin(r, TIER_EPS(t))); // (small holes drop out too)
   }
   return c[i];
 }
-export function soilShapes(s: number, w: number, n: number, e: number, z = 14) {
-  if (z < 9 || n - s > 3 || e - w > 4) return { zoomIn: true, shapes: [], units: {} };
-  const t = TIER(z), dp = t >= 12 ? 5 : 4, L = load(), seen = new Set<number>(), shapes: { k: string; r: number[][][] }[] = [], keys = new Set<string>();
+export function soilShapes(s: number, w: number, n: number, e: number, z = 14, compact = false) {
+  if (z < 9 || n - s > 4 || e - w > 7) return { zoomIn: true, shapes: [], units: {} };
+  const t = TIER(z), dp = t >= 13 ? 5 : 4, f = 10 ** dp, L = load(), seen = new Set<number>(), shapes: { k: string; r: number[][] | number[][][] }[] = [], keys = new Set<string>();
   for (let gx = Math.floor(w / CELL); gx <= Math.floor(e / CELL); gx++) for (let gy = Math.floor(s / CELL); gy <= Math.floor(n / CELL); gy++) {
     for (const i of L.grid.get(`${gx},${gy}`) || []) {
       if (seen.has(i)) continue; seen.add(i);
       const p = L.polys[i]; if (p.box[2] < w || p.box[0] > e || p.box[3] < s || p.box[1] > n) continue;
       const rs = tierRings(L, i, t); if (!rs || !rs.length) continue;
-      shapes.push({ k: p.key, r: rs.map((r) => { const o: number[][] = []; for (let j = 0; j < r.length; j += 2) o.push([+r[j + 1].toFixed(dp), +r[j].toFixed(dp)]); return o; }) }); keys.add(p.key);
+      shapes.push({ k: p.key, r: rs.map((r) => {
+        if (!compact) { const o: number[][] = []; for (let j = 0; j < r.length; j += 2) o.push([+r[j + 1].toFixed(dp), +r[j].toFixed(dp)]); return o; }
+        const o: number[] = []; let py = 0, px = 0;
+        for (let j = 0; j < r.length; j += 2) { const y = Math.round(r[j + 1] * f), x = Math.round(r[j] * f); if (j && y === py && x === px) continue; o.push(y - py, x - px); py = y; px = x; }
+        return o;
+      }) as number[][] | number[][][] }); keys.add(p.key);
     }
   }
-  return { zoomIn: false, shapes, units: Object.fromEntries([...keys].map((k) => [k, soilUnit(k)])) };
+  const units = Object.fromEntries([...keys].map((k) => { const u = soilUnit(k); return [k, compact ? (u && { kind: u.kind, grade: u.grade }) : u]; }));
+  return compact ? { zoomIn: false, dp, shapes, units } : { zoomIn: false, shapes, units };
 }
 
 /** the soils along lines (a pipe route): runs of the same soil, in feet from each line's first point (sampled every 10 ft) */

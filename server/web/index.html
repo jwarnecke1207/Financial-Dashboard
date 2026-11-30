@@ -5930,7 +5930,7 @@ const soilBy = () => { try { return localStorage.getItem('bobcat-soil-by') === '
 const soilColor = (u, by) => by === 'hard' ? SOIL_C[u?.grade] || SOIL_C.none : (SOIL_KIND[u?.kind] || SOIL_KIND.fill)[1];
 const SOIL_NOTE = 'USDA soil survey. A general map (areas of about 10 acres, about 6½ ft deep): a heads-up for planning and bidding, not a site test.';
 function soilLayer(o, L, opts) {
-  const so = o.soil = { on: false, pick: false, layer: L.layerGroup(), opts, box: null, msg: '', by: soilBy(), last: null };
+  const so = o.soil = { on: false, pick: false, layer: L.layerGroup(), opts, box: null, msg: '', by: soilBy(), last: null, tier: 0, ask: 0, draw: L.canvas({ padding: 0.3 }) };
   const Ctl = L.Control.extend({ options: { position: 'topright' }, onAdd() {
     const el = L.DomUtil.create('div', 'soil-ctl'); so.el = el; L.DomEvent.disableClickPropagation(el); L.DomEvent.disableScrollPropagation(el);
     el.onclick = e => { const b = e.target.closest('[data-soil]'); if (!b) return; const a = b.dataset.soil;
@@ -5956,24 +5956,31 @@ function soilCtl(o) {
     + (so.opts.lines ? '<button type="button" class="btn sm" data-soil="route">Soils along the route</button>' : '')
     + '<button type="button" class="btn sm" data-soil="counties" title="Which counties the soil map covers (full access adds more)">Counties</button>';
 }
-/** the soil areas in view (fetched with some room around it, again only when the view leaves that) */
+/* the soil areas in view, from zoom 9 (the owner, 2026-11-30: "is there anyway the colors can show without having to zoom in so far"):
+   fetched with some room around it, again when the view leaves that or the zoom level changes (zoomed out the server sends fewer points,
+   src/soils.ts soilShapes); drawn on one canvas so thousands of areas stay quick */
+const SOIL_MINZ = 9;
 async function soilFetch(o) {
   const so = o.soil, m = o.map; if (!so?.on) return;
-  if (m.getZoom() < 13) { so.layer.clearLayers(); so.box = null; so.last = null; so.kinds = null; so.msg = 'Zoom in closer to see the soil areas.'; return soilCtl(o); }
-  const b = m.getBounds(); if (so.box && so.box.contains(b)) return;
-  const big = b.pad(0.4), q = `s=${big.getSouth().toFixed(5)}&w=${big.getWest().toFixed(5)}&n=${big.getNorth().toFixed(5)}&e=${big.getEast().toFixed(5)}`;
-  let d; try { d = await api('/dash/soils/area?' + q); } catch (e) { so.msg = e.message; return soilCtl(o); }
-  if (!so.on) return;
-  so.box = d.zoomIn ? null : big; so.last = d;
-  so.msg = d.zoomIn ? 'Zoom in closer to see the soil areas.' : d.shapes.length ? '' : `No soil map here yet. Loaded: ${(d.areas || []).map(a => a.name).join(', ') || 'none'}.`;
+  const z = m.getZoom(), tier = Math.min(14, Math.round(z));
+  if (z < SOIL_MINZ) { so.ask++; so.layer.clearLayers(); so.box = null; so.last = null; so.kinds = null; so.tier = 0; so.msg = 'Zoom in closer to see the soil areas.'; return soilCtl(o); }
+  const b = m.getBounds(); if (so.box && so.tier === tier && so.box.contains(b)) return;
+  const big = b.pad(tier >= 13 ? 0.4 : 0.15), q = `s=${big.getSouth().toFixed(5)}&w=${big.getWest().toFixed(5)}&n=${big.getNorth().toFixed(5)}&e=${big.getEast().toFixed(5)}&z=${tier}&f=2`;
+  const ask = ++so.ask; if (!so.last) { so.msg = 'Loading the soil map…'; soilCtl(o); }
+  let d; try { d = await api('/dash/soils/area?' + q); } catch (e) { if (ask === so.ask) { so.msg = e.message; soilCtl(o); } return; }
+  if (!so.on || ask !== so.ask) return; // turned off, or the map moved on and asked again
+  if (!d.zoomIn) { const f = 10 ** (d.dp || 5); for (const sh of d.shapes) sh.r = sh.r.map(r => { const o2 = []; let y = 0, x = 0; for (let i = 0; i < r.length; i += 2) { y += r[i]; x += r[i + 1]; o2.push([y / f, x / f]); } return o2; }); }
+  so.box = d.zoomIn ? null : big; so.tier = tier; so.last = d;
+  so.msg = d.zoomIn ? 'Zoom in closer to see the soil areas.' : d.shapes.length ? (tier < 13 ? 'Zoomed out: the smallest areas are left off.' : '') : `No soil map here yet. Loaded: ${(d.areas || []).map(a => a.name).join(', ') || 'none'}.`;
   soilPaint(o);
 }
-/** the soil areas fetched, colored by kind of soil or by how hard they are to bore; the key lists the kinds there */
+/** the soil areas fetched, colored by kind of soil or by how hard they are to bore; the key lists the kinds there (zoomed out: no edges) */
 function soilPaint(o) {
   const so = o.soil, d = so.last; so.layer.clearLayers(); so.kinds = null;
   if (d && !d.zoomIn) {
     so.kinds = new Set(d.shapes.map(sh => d.units[sh.k]?.kind || 'fill'));
-    for (const sh of d.shapes) { const c = soilColor(d.units[sh.k], so.by); window.L.polygon(sh.r, { color: c, weight: 1, opacity: 0.75, fillColor: c, fillOpacity: so.by === 'kind' ? 0.3 : 0.2, interactive: false }).addTo(so.layer); }
+    const edge = so.tier >= 13;
+    for (const sh of d.shapes) { const c = soilColor(d.units[sh.k], so.by); window.L.polygon(sh.r, { renderer: so.draw, stroke: edge, color: c, weight: 1, opacity: 0.75, fillColor: c, fillOpacity: so.by === 'kind' ? (edge ? 0.3 : 0.4) : (edge ? 0.2 : 0.3), interactive: false }).addTo(so.layer); }
   }
   soilCtl(o);
 }

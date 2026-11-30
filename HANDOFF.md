@@ -415,7 +415,8 @@ invoices.ts; each added once and logged)
   kinds in view: Clay, Clay loam, Loam or silt, Sandy loam, Sand, Gravelly or stony, Thin soil over rock (rock within 20 in), City fill/water/pits;
   what fills most of the main soil's top 5 ft) or, with the other button, by **How hard to bore** (kept per device): red = hard rock within about 6 ft in most of the area, yellow = watch out (fat
   clay, gravel/cobbles, loose sand, soft rock, flooding or a high water table), green = easier ground, gray = city fill, water or pits
-  (zoom in to see them). "Soil at a spot" + a tap reads the soil there (layers, depth to rock, the USDA digging rating); "Soils along
+  (from about a county's width on: zoomed out the smallest areas are left off and the edges are smoothed; owner, 2026-11-30: "is there anyway the colors
+  can show without having to zoom in so far"). "Soil at a spot" + a tap reads the soil there (layers, depth to rock, the USDA digging rating); "Soils along
   the route" lists each line's soils by station with the feet and % of each color. **Tarrant** and **Dallas** counties are loaded so far (USDA Web
   Soil Survey downloads TX439 and TX113, Sept 2026). Another county (owner, 2026-11-30: "an easier way that I can upload these zip files"): soil box > **Counties** >
   drop the county's zip from Web Soil Survey (Download Soils Data > Soil Survey Area) as it comes (full access); it's on the map at once,

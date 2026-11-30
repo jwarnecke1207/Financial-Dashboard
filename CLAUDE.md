@@ -43,7 +43,7 @@ the technical background for working on the code.
   Tarrant TX439 and Dallas TX113 so far (Dallas: the owner sent its download, 2026-11-30)) read once by `src/soils.ts` (grid lookup, `soilGrade`: hard / watch / ok / none and plain notes, `soilKind`: the kind of soil the
   map is colored by unless "How hard to bore" is picked, owner 2026-11-30; the words and colors
   are the page's `SOIL_W` / `SOIL_C`). `routes/soils.ts` `/dash/soils` (`/at`, `/area`, POST `/along`; logins with Jobs, Job maps, Bore Logs,
-  Bids, Projects or RoboBid). Front end `soilLayer(o, L, opts)` on the job map (JM), the Jobs page map and the RoboBid builder; a map with its own
+  Bids, Projects or RoboBid). Zoomed out (owner, 2026-11-30: "without having to zoom in so far"): `/area?z=&f=2` from zoom 9, soils.ts `tierRings` thins each area per zoom level (`TIER_EPS`/`TIER_MIN`, in screen pixels, cached) and f=2 sends rings as whole-number steps + only kind/grade per soil; the page (`soilFetch`, `SOIL_MINZ`) refetches when the zoom level changes and draws on one canvas (`so.draw`). Front end `soilLayer(o, L, opts)` on the job map (JM), the Jobs page map and the RoboBid builder; a map with its own
   click handler passes `ownClick` and calls `soilTap` first. Next step agreed with the owner: the nationwide USDA service instead of county files.
   Bid map (owner, 2026-11-30): Bids page List / Map (`bdq.mode`, `mapDraw` / `pinStart`); `GET /dash/bids/map` places each bid by its Location
   (maps.ts `placePoints`: typed places looked up like a job's, cached in geocodes, 8 a call) or its hand pin (`bids.pin_lat/pin_lon`, `PUT /dash/bids/:id/pin`);
