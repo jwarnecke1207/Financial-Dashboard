@@ -53,11 +53,11 @@ soilsRouter.get("/at", guard((req) => {
   return { where: k === null ? "outside" : k ? "in" : "gap", unit: k ? soilUnit(k) : null, areas: soilAreas() };
 }));
 
-/** the soil areas in the map's view (?s=&w=&n=&e=) */
+/** the soil areas in the map's view (?s=&w=&n=&e=&z=) */
 soilsRouter.get("/area", guard((req) => {
   const s = num(req.query.s, -90, 90), w = num(req.query.w, -180, 180), n = num(req.query.n, -90, 90), e = num(req.query.e, -180, 180);
   if (s == null || w == null || n == null || e == null || n < s || e < w) return { zoomIn: true, shapes: [], units: {}, areas: soilAreas() };
-  return { ...soilShapes(s, w, n, e), areas: soilAreas() };
+  return { ...soilShapes(s, w, n, e, num(req.query.z, 0, 22) ?? 14), areas: soilAreas() }; // (z: the map's zoom: fewer points zoomed out)
 }));
 
 /** the soils along the lines sent ({lines: [[[lat, lng], ...], ...]}; up to 20 lines, 5000 points, 60 miles) */

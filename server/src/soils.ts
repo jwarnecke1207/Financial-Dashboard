@@ -52,7 +52,7 @@ export function saveSoilArea(a: { area: string }) {
   const dir = soilUpDir(); fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `${a.area}.json`), tmp = file + ".tmp";
   fs.writeFileSync(tmp, JSON.stringify(a)); fs.renameSync(tmp, file);
-  loaded = null;
+  loaded = null; tierCache.clear();
 }
 
 const inRings = (rings: Float64Array[], x: number, y: number) => { // even-odd over every ring: holes count
@@ -147,15 +147,42 @@ export function soilUnit(key: string) {
 }
 export const soilAreas = () => load().areas.map(({ area, name, version, source, built, loaded: up }) => ({ area, name, version, source, built, loaded: up }));
 
-/** the soil areas in a box (the map's view), as [lat, lng] rings; too big a box asks to zoom in */
-export function soilShapes(s: number, w: number, n: number, e: number) {
-  if (n - s > 0.12 || e - w > 0.16) return { zoomIn: true, shapes: [], units: {} };
-  const L = load(), seen = new Set<number>(), shapes: { k: string; r: number[][][] }[] = [], keys = new Set<string>();
+/* The soil areas in a box (the map's view), as [lat, lng] rings, from zoom 9 on (the owner, 2026-11-30: "is there anyway the colors can show
+   without having to zoom in so far"): zoomed out, each area is drawn with fewer points (about half a screen pixel off at most) and areas
+   smaller than about 2 pixels are left out, so a whole county still comes in one light answer. Worked out once per zoom level and kept. */
+const TIER = (z: number) => Math.max(9, Math.min(14, Math.round(z)));
+const TIER_EPS: Record<number, number> = { 9: 0.0012, 10: 0.0006, 11: 0.0003, 12: 0.00016, 13: 0.00008, 14: 0 }; // degrees
+const TIER_MIN: Record<number, number> = { 9: 0.005, 10: 0.0025, 11: 0.0012, 12: 0.0006, 13: 0.0003, 14: 0 }; // an area's smallest size kept
+const tierCache = new Map<number, (Float64Array[] | null)[]>();
+function thin(r: Float64Array, eps: number): Float64Array {
+  const n = r.length / 2; if (!eps || n < 6) return r;
+  const keep = new Uint8Array(n); keep[0] = keep[n - 1] = 1; const st: [number, number][] = [[0, n - 1]];
+  while (st.length) {
+    const [a, b] = st.pop()!; const ax = r[a * 2], ay = r[a * 2 + 1], dx = r[b * 2] - ax, dy = r[b * 2 + 1] - ay, L = Math.hypot(dx, dy); let md = 0, mi = -1;
+    for (let i = a + 1; i < b; i++) { const px = r[i * 2] - ax, py = r[i * 2 + 1] - ay, d = L ? Math.abs(dy * px - dx * py) / L : Math.hypot(px, py); if (d > md) { md = d; mi = i; } }
+    if (md > eps && mi > 0) { keep[mi] = 1; st.push([a, mi], [mi, b]); }
+  }
+  const cnt = keep.reduce((t, k) => t + k, 0); if (cnt < 4) return r;
+  const o = new Float64Array(cnt * 2); let j = 0; for (let i = 0; i < n; i++) if (keep[i]) { o[j++] = r[i * 2]; o[j++] = r[i * 2 + 1]; } return o;
+}
+function tierRings(L: Loaded, i: number, t: number): Float64Array[] | null {
+  if (t >= 14) return L.polys[i].rings;
+  let c = tierCache.get(t); if (!c || c.length !== L.polys.length) { c = new Array(L.polys.length); tierCache.set(t, c); }
+  if (c[i] === undefined) {
+    const p = L.polys[i], size = Math.max(p.box[2] - p.box[0], p.box[3] - p.box[1]);
+    c[i] = size < TIER_MIN[t] ? null : p.rings.map((r) => thin(r, TIER_EPS[t])).filter((r) => { let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity; for (let j = 0; j < r.length; j += 2) { x0 = Math.min(x0, r[j]); x1 = Math.max(x1, r[j]); y0 = Math.min(y0, r[j + 1]); y1 = Math.max(y1, r[j + 1]); } return Math.max(x1 - x0, y1 - y0) >= TIER_MIN[t]; }); // (small holes drop out too)
+  }
+  return c[i];
+}
+export function soilShapes(s: number, w: number, n: number, e: number, z = 14) {
+  if (z < 9 || n - s > 3 || e - w > 4) return { zoomIn: true, shapes: [], units: {} };
+  const t = TIER(z), dp = t >= 12 ? 5 : 4, L = load(), seen = new Set<number>(), shapes: { k: string; r: number[][][] }[] = [], keys = new Set<string>();
   for (let gx = Math.floor(w / CELL); gx <= Math.floor(e / CELL); gx++) for (let gy = Math.floor(s / CELL); gy <= Math.floor(n / CELL); gy++) {
     for (const i of L.grid.get(`${gx},${gy}`) || []) {
       if (seen.has(i)) continue; seen.add(i);
       const p = L.polys[i]; if (p.box[2] < w || p.box[0] > e || p.box[3] < s || p.box[1] > n) continue;
-      shapes.push({ k: p.key, r: p.rings.map((r) => { const o: number[][] = []; for (let j = 0; j < r.length; j += 2) o.push([+r[j + 1].toFixed(5), +r[j].toFixed(5)]); return o; }) }); keys.add(p.key);
+      const rs = tierRings(L, i, t); if (!rs || !rs.length) continue;
+      shapes.push({ k: p.key, r: rs.map((r) => { const o: number[][] = []; for (let j = 0; j < r.length; j += 2) o.push([+r[j + 1].toFixed(dp), +r[j].toFixed(dp)]); return o; }) }); keys.add(p.key);
     }
   }
   return { zoomIn: false, shapes, units: Object.fromEntries([...keys].map((k) => [k, soilUnit(k)])) };
