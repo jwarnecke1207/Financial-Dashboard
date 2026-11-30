@@ -286,6 +286,12 @@ mark.lc-chg{background:color-mix(in srgb,#f59f00 45%,transparent);color:inherit;
 .jm-tools{display:flex;flex-direction:column;background:#fff;overflow:hidden}
 .jm-tools button{border:0;background:#fff;color:#222;font:600 13px var(--f-body,Arial);padding:7px 10px;text-align:left;cursor:pointer;border-bottom:1px solid #ddd}
 .jm-tools button:last-child{border-bottom:0}.jm-tools button:hover{background:#f2f4f7}
+/* the soil layer (soilLayer): a white box like the map's own controls, the same in both themes */
+.soil-ctl{background:#fff;color:#1b1f24;padding:5px;border-radius:8px;box-shadow:0 1px 5px rgba(0,0,0,.35);font:500 12px/1.4 var(--f-body);width:168px}
+.soil-ctl .btn{display:block;width:100%;margin:3px 0;text-align:left;background:#fff;color:#1b1f24;border-color:#c9ced6}.soil-ctl .btn.pri{background:#1b1f24;color:#fff}
+.soil-key{display:grid;grid-template-columns:1fr 1fr;gap:1px 6px;margin:2px 0}.soil-key span{display:flex;align-items:center;gap:5px;font-size:11.5px}.soil-key i{width:14px;height:10px;border-radius:2px;flex:none;opacity:.85}
+.soil-picking{cursor:crosshair!important}.soil-pop{font:13px/1.45 var(--f-body);max-width:280px}.soil-pop ul{margin:4px 0 6px 16px;padding:0}.soil-pop table{font-size:12px;border-collapse:collapse}.soil-pop td{padding:1px 6px 1px 0;vertical-align:top}
+.soil-dot{display:inline-block;width:11px;height:11px;border-radius:3px;vertical-align:-1px;margin-right:5px}
 .jm-bar{background:#fff;color:#222;border-radius:10px;box-shadow:0 2px 12px rgba(0,0,0,.3);padding:9px 12px;font:500 13px/1.4 var(--f-body,Arial);max-width:min(560px,calc(100vw - 44px));display:flex;flex-direction:column;gap:6px}
 .jm-bar[hidden]{display:none}
 .jm-map .leaflet-bottom.leaflet-left{z-index:1001} /* the drawing bar sits over the map credits on a phone */
@@ -2928,6 +2934,7 @@ MODULES.push({
     if (!this.geo) return;
     if (!this.geo.on) { mapEl.innerHTML = `<div class="empty">The map isn't turned on yet. It needs the Azure Maps key on the server.</div>`; mapEl.style.height = 'auto'; note.textContent = ''; return; }
     let L; try { L = await mapIn(this, mapEl, this.geo.pass, id => openJob(id)); } catch (e) { note.textContent = e.message; return; }
+    if (this.soil?.map !== this.map) { soilLayer(this, L, {}); this.soil.map = this.map; } // the USDA soil layer (no route here: a look at an area)
     this.dots.clearLayers();
     const shown = [], counts = {}, pop = (title, lines, open) => `<div style="font:500 13px/1.4 inherit;min-width:200px"><div style="font-weight:700">${title}</div>${lines.filter(Boolean).map(l => `<div>${l}</div>`).join('')}${open ? `<button type="button" class="btn sm" data-mapopen="${esc(open)}" style="margin-top:8px">Open job</button>` : ''}</div>`;
     const area = j => String(j.cust || '').toUpperCase(), sw = a => `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${areaColor(a)};margin-right:5px;vertical-align:-1px"></span>`;
@@ -3293,6 +3300,7 @@ async function jmLoad(fit) {
       el.onchange = e => { const t = e.target; if (t.dataset.jms) { JM.hide ||= new Set(); t.checked ? JM.hide.delete(t.dataset.jms) : JM.hide.add(t.dataset.jms); } if (t.id === 'jm-cmp') JM.cmp = t.checked; jmDraw(); };
       return el; } });
     JM.map.addControl(new Src());
+    soilLayer(JM, L, { ownClick: true, lines: () => jmLines().map(x => ({ name: jmName(x), pts: x.coords, sta: jmSta })) }); // the USDA soil layer
     const Bar = L.Control.extend({ options: { position: 'bottomleft' }, onAdd() {
       const el = L.DomUtil.create('div', 'jm-bar'); el.hidden = true; JM.bar = el; L.DomEvent.disableClickPropagation(el); L.DomEvent.disableScrollPropagation(el);
       el.onclick = e => { const b = e.target.closest('[data-jmb]'); if (b) jmBarAct(b.dataset.jmb); };
@@ -3415,6 +3423,7 @@ function jmThin(ps, tol) {
   return ps.filter((_, i) => keep[i]);
 }
 function jmMapClick(e) {
+  if (soilTap(JM, e)) return; // "Soil at a spot" is on
   const st = JM.st; if (!st) return; const p = [+e.latlng.lat.toFixed(7), +e.latlng.lng.toFixed(7)];
   if (st.mode === 'line') { st.pts.push(p); jmPre(); jmBarDraw(); }
   else if (st.mode === 'event') { const h = jmSnap(p); jmForm({ kind: 'event', type: st.type, coords: h.at, line_id: h.line, event_date: TODAY, details: {} }); }
@@ -5904,6 +5913,83 @@ function mapFull(o, on, quiet) {
   if (!quiet) setTimeout(() => o.map.invalidateSize(), 0);
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { const f = document.querySelector('.map-full'); if (f && !$('#drawer')) { e.stopPropagation(); f.classList.remove('map-full'); document.body.style.overflow = ''; document.querySelectorAll('.map-fs').forEach(b => { b.innerHTML = '⛶ Full screen'; }); window.dispatchEvent(new Event('resize')); } } }, true);
+/* The soil layer (the owner, 2026-11-30: "incorporate soil types into the map used by the bore superintendent and the Bid team"): the USDA
+   soil areas colored for boring and digging (graded on the server, src/soils.ts), "Soil at a spot" (the next tap on the map reads it; the
+   map's own click handler calls soilTap first), and "Soils along the route" for the lines on that map. o = the map's module (o.map);
+   opts.lines() = [{ name, pts: [[lat, lng]...], sta: ft => station text }] (none: no route button); opts.ownClick: the map's click handler
+   calls soilTap itself. On the job map, the Jobs page map and the RoboBid builder. Read only. Only the counties loaded on the server (Tarrant). */
+const SOIL_C = { hard: '#d64541', watch: '#e0a512', ok: '#22a05b', none: '#8a8f99' };
+const SOIL_W = { hard: 'Hard rock near the top', watch: 'Watch out: clay, gravel, sand, soft rock or wet', ok: 'Easier ground', none: 'Not described: city fill, water, pits' };
+const SOIL_SHORT = { hard: 'Hard rock', watch: 'Watch out', ok: 'Easier', none: 'Not described' }; // the map key (the full words in its tips)
+const SOIL_NOTE = 'USDA soil survey. A general map (areas of about 10 acres, about 6½ ft deep): a heads-up for planning and bidding, not a site test.';
+function soilLayer(o, L, opts) {
+  const so = o.soil = { on: false, pick: false, layer: L.layerGroup(), opts, box: null, msg: '' };
+  const Ctl = L.Control.extend({ options: { position: 'topright' }, onAdd() {
+    const el = L.DomUtil.create('div', 'soil-ctl'); so.el = el; L.DomEvent.disableClickPropagation(el); L.DomEvent.disableScrollPropagation(el);
+    el.onclick = e => { const b = e.target.closest('[data-soil]'); if (!b) return; const a = b.dataset.soil;
+      if (a === 'on') { so.on = !so.on; so.pick = false; so.box = null; if (so.on) { so.layer.addTo(o.map); soilFetch(o); } else { so.layer.clearLayers(); so.layer.remove(); } }
+      if (a === 'pick') so.pick = !so.pick;
+      if (a === 'route') soilRoute(o);
+      o.map.getContainer().classList.toggle('soil-picking', so.pick); soilCtl(o); };
+    return el; } });
+  o.map.addControl(new Ctl()); soilCtl(o);
+  o.map.on('moveend', () => { if (so.on) soilFetch(o); });
+  if (!opts.ownClick) o.map.on('click', e => soilTap(o, e)); // a map that does its own thing on a tap calls soilTap first itself
+}
+function soilCtl(o) {
+  const so = o.soil; if (!so?.el) return;
+  so.el.innerHTML = `<button type="button" class="btn sm${so.on ? ' pri' : ''}" data-soil="on" title="Show the USDA soil map: where hard rock, clay, gravel or sand is likely">${so.on ? '✓ Soil shown' : 'Show soil'}</button>`
+    + (so.on ? `<div class="soil-key">${Object.keys(SOIL_C).map(g => `<span title="${esc(SOIL_W[g])}"><i style="background:${SOIL_C[g]}"></i>${SOIL_SHORT[g]}</span>`).join('')}</div>${so.msg ? `<div style="color:#5b616b;font-size:12px;margin-top:3px">${esc(so.msg)}</div>` : ''}` : '')
+    + `<button type="button" class="btn sm${so.pick ? ' pri' : ''}" data-soil="pick">${so.pick ? 'Now tap a spot on the map' : 'Soil at a spot'}</button>`
+    + (so.opts.lines ? '<button type="button" class="btn sm" data-soil="route">Soils along the route</button>' : '');
+}
+/** the soil areas in view (fetched with some room around it, again only when the view leaves that) */
+async function soilFetch(o) {
+  const so = o.soil, m = o.map; if (!so?.on) return;
+  if (m.getZoom() < 13) { so.layer.clearLayers(); so.box = null; so.msg = 'Zoom in closer to see the soil areas.'; return soilCtl(o); }
+  const b = m.getBounds(); if (so.box && so.box.contains(b)) return;
+  const big = b.pad(0.4), q = `s=${big.getSouth().toFixed(5)}&w=${big.getWest().toFixed(5)}&n=${big.getNorth().toFixed(5)}&e=${big.getEast().toFixed(5)}`;
+  let d; try { d = await api('/dash/soils/area?' + q); } catch (e) { so.msg = e.message; return soilCtl(o); }
+  if (!so.on) return;
+  so.layer.clearLayers(); so.box = d.zoomIn ? null : big;
+  for (const sh of d.shapes) { const u = d.units[sh.k], c = SOIL_C[u?.grade] || SOIL_C.none; window.L.polygon(sh.r, { color: c, weight: 1, opacity: 0.7, fillColor: c, fillOpacity: 0.2, interactive: false }).addTo(so.layer); }
+  so.msg = d.zoomIn ? 'Zoom in closer to see the soil areas.' : d.shapes.length ? '' : `No soil map here yet. Loaded: ${(d.areas || []).map(a => a.name).join(', ') || 'none'}.`;
+  soilCtl(o);
+}
+/** the soil at a tapped spot, when "Soil at a spot" is on (true: the tap was used) */
+function soilTap(o, e) {
+  const so = o.soil; if (!so?.pick) return false;
+  so.pick = false; o.map.getContainer().classList.remove('soil-picking'); soilCtl(o);
+  const pop = window.L.popup({ maxWidth: 300 }).setLatLng(e.latlng).setContent('<div class="soil-pop">Reading the soil…</div>').openOn(o.map);
+  api(`/dash/soils/at?lat=${e.latlng.lat.toFixed(6)}&lng=${e.latlng.lng.toFixed(6)}`).then(d => pop.setContent(`<div class="soil-pop">${d.unit ? soilHtml(d.unit)
+    : d.where === 'gap' ? 'No soil area drawn at this spot.' : `No soil map here yet. Loaded: ${esc((d.areas || []).map(a => a.name).join(', ') || 'none')}.`}</div>`)).catch(er => pop.setContent(esc(er.message)));
+  return true;
+}
+/** one soil: its name and grade, the notes, the layers of its main soil */
+function soilHtml(u) {
+  return `<b>${esc(u.name)}</b> <span class="mono small">(${esc(u.sym)})</span><div style="margin:3px 0"><span class="soil-dot" style="background:${SOIL_C[u.grade]}"></span><b>${esc(SOIL_W[u.grade])}</b></div>
+    <ul>${u.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
+    ${u.layers.length ? `<div class="small"><b>${esc(u.mainSoil)}, top down</b></div><table>${u.layers.map(l => `<tr><td style="white-space:nowrap">${l.top ?? '?'}–${l.bot ?? '?'} in</td><td>${esc(l.tex)}</td><td class="mono">${esc(l.uscs)}</td></tr>`).join('')}</table>` : ''}
+    <div class="small" style="color:#5b616b;margin-top:5px">${SOIL_NOTE}</div>`;
+}
+/** the soils along each line on the map, by station */
+async function soilRoute(o) {
+  const lines = o.soil.opts.lines().filter(l => l.pts.length > 1); if (!lines.length) return toast('Draw a route first');
+  const dr = openDrawer('<h3>Soils along the route</h3><div class="small mute">Reading the soil map…</div>'); dr.style.width = 'min(860px, 100%)';
+  let d; try { d = await api('/dash/soils/along', { method: 'POST', body: { lines: lines.map(l => l.pts) } }); } catch (e) { dr.innerHTML = `<h3>Soils along the route</h3><div class="empty">${esc(e.message)}</div>`; return; }
+  if ($('#drawer') !== dr) return; // closed meanwhile
+  const ftT = n => Math.round(n).toLocaleString() + ' ft', name = k => k ? d.units[k]?.name || k : k === '' ? 'No soil area drawn' : 'Outside the soil map';
+  const body = d.lines.map((ln, i) => {
+    const tot = {}; ln.runs.forEach(r => { const g = r.k ? d.units[r.k]?.grade || 'none' : 'none'; tot[g] = (tot[g] || 0) + (r.to - r.from); });
+    return `<div class="card" style="margin:10px 0;padding:10px"><b>${esc(lines[i].name)}</b> <span class="small mute">${ftT(ln.len)}</span>
+      <div class="small" style="margin:4px 0 6px">${Object.keys(SOIL_C).filter(g => tot[g]).map(g => `<span style="margin-right:12px;display:inline-block"><span class="soil-dot" style="background:${SOIL_C[g]}"></span>${esc(SOIL_W[g])}: <b>${ftT(tot[g])}</b> (${Math.round(tot[g] / (ln.len || 1) * 100)}%)</span>`).join('')}</div>
+      <div class="tablewrap"><table><thead><tr><th>Stations</th><th class="num">Length</th><th>Soil</th><th>What to expect</th></tr></thead><tbody>${ln.runs.filter(r => r.to > r.from).map(r => { const u = r.k && d.units[r.k];
+        return `<tr><td class="mono" style="white-space:nowrap">${esc(lines[i].sta(r.from))} – ${esc(lines[i].sta(r.to))}</td><td class="num">${ftT(r.to - r.from)}</td><td>${u ? `<span class="soil-dot" style="background:${SOIL_C[u.grade]}"></span>` : ''}${esc(name(r.k))}</td>
+          <td class="small">${u ? `<b>${esc(SOIL_W[u.grade])}</b><div class="mute">${u.notes.map(esc).join('<br>')}</div>` : '<span class="mute">—</span>'}</td></tr>`; }).join('')}</tbody></table></div></div>`;
+  }).join('');
+  dr.innerHTML = `<div style="display:flex;justify-content:space-between;gap:8px"><h3>Soils along the route</h3><button class="btn sm" data-close style="align-self:flex-start">Close</button></div>
+    <div class="small mute">${SOIL_NOTE} Read every 10 ft along each line.</div>${body}`; bindDrawer(dr);
+}
 /* a color for each area on the Jobs map (the usual ones fixed, any other from its name) */
 const AREA_C = { D01: '#d64541', D02: '#2f6fd6', D03: '#e08a12', D04: '#22a05b', ATD: '#8e44ad', ATM: '#13a3a3', DRL: '#8a5a2b', BCO: '#c2408f' };
 const MORE_C = ['#5b6ee1', '#d9822b', '#2e9e8f', '#a3478f', '#6d8a1f', '#b5533c', '#3d7fa6'];
@@ -15398,6 +15484,7 @@ async function rbBuilder(root, mod) {
     L.control.layers({ Satellite: sat, Map: road }, { 'Road names': hyb }, { position: 'topright' }).addTo(map); }
   else $('#rb-hint').textContent = 'Map pictures are off on this server (no Azure Maps key); the route can still be drawn on a blank map with Go to.';
   const line = L.polyline([], { color: '#ff4d62', weight: 4 }).addTo(map), marks = L.layerGroup().addTo(map), extras = L.layerGroup().addTo(map);
+  const RBM = { map }; soilLayer(RBM, L, { ownClick: true, lines: () => [{ name: sp.title || 'The route', pts: sp.route, sta: ft => rbSta(sp.startSta + ft) }] }); // the USDA soil layer
   let G = null;
   const hint = () => { $('#rb-hint').textContent = { route: 'Click along the pipe route, start to end. Drag a point to move it.', bore: E.boreFrom == null ? 'Click where the bore goes in (on the route).' : 'Now click where the bore comes out.', feature: 'Pick what it is, then click its spot on the route.' }[E.mode] || ''; };
   const draw = () => {
@@ -15412,6 +15499,7 @@ async function rbBuilder(root, mod) {
   };
   const near = (q) => { if (!G || sp.route.length < 2) { toast('Draw the route first'); return null; } const r = G.snap(q.lat, q.lng); if (r.off > 120) { toast('Click closer to the route'); return null; } return Math.round(r.sta); };
   map.on('click', e => {
+    if (soilTap(RBM, e)) return; // "Soil at a spot" is on
     if (E.mode === 'route') { sp.route.push([e.latlng.lat, e.latlng.lng]); E.dirty = true; return draw(); }
     const s = near(e.latlng); if (s == null) return;
     if (E.mode === 'bore') { if (E.boreFrom == null) { E.boreFrom = s; return draw(); } sp.bores.push({ s0: Math.min(E.boreFrom, s), s1: Math.max(E.boreFrom, s), angle: 10, depth: 10, label: '' }); E.boreFrom = null; E.dirty = true; return draw(); }

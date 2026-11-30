@@ -15,6 +15,8 @@ COPY --from=server-build /app/server/package*.json ./
 RUN npm ci --omit=dev
 COPY --from=server-build /app/server/dist ./dist
 COPY server/web ./web
+# the USDA soil map, one file per county (server/scripts/soils-build.mjs; src/soils.ts)
+COPY server/soils ./soils
 COPY server/seed ./seed
 ENV NODE_ENV=production
 EXPOSE 4000

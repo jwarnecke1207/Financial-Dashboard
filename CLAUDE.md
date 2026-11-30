@@ -37,6 +37,12 @@ the technical background for working on the code.
   (`src/asbuiltRead.ts`: Claude Opus 5.5 reads street, cross streets, stations, mains, bores, services, fittings, old main; `placeHand` lays them
   along the street between the cross streets with Azure Maps, else two houses with stations; about 10-30 cents a read, kept 2 h by file hash so
   Draw doesn't pay again; src `asbuilt:hand:<hash>`).
+- Soil map (owner, 2026-11-30: "incorporate soil types into the map used by the bore superintendent and the Bid team"): `server/soils/<AREA>.json`
+  (public USDA SSURGO, one file per county, made by `server/scripts/soils-build.mjs` from the unzipped download; the Dockerfile copies the folder;
+  Tarrant TX439 only so far) read once by `src/soils.ts` (grid lookup, `soilGrade`: hard / watch / ok / none and plain notes; the words and colors
+  are the page's `SOIL_W` / `SOIL_C`). `routes/soils.ts` `/dash/soils` (`/at`, `/area`, POST `/along`; logins with Jobs, Job maps, Bore Logs,
+  Bids, Projects or RoboBid). Front end `soilLayer(o, L, opts)` on the job map (JM), the Jobs page map and the RoboBid builder; a map with its own
+  click handler passes `ownClick` and calls `soilTap` first. Next step agreed with the owner: the nationwide USDA service instead of county files.
 - `server/src/permitCo.ts` — permits per company: SQL functions `in_co(subsidiary_id)` / `cur_co()`; every permits query
   must use `in_co(subsidiary_id)` and inserts set `subsidiary_id`.
   Seeing vs changing (owner, 2026-11-18: "anyone with view and change access on the permits page to be able to see everything on the permits and

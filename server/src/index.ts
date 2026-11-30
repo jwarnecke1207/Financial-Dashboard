@@ -45,6 +45,7 @@ import { safetyRouter, safetyDocView } from "./routes/safety";
 import { boreLogsRouter } from "./routes/boreLogs";
 import { fieldTicketsRouter } from "./routes/fieldTickets";
 import { jobMapsRouter } from "./routes/jobMaps";
+import { soilsRouter } from "./routes/soils";
 import { projectsRouter } from "./routes/projects";
 import { bidProjectsRouter } from "./routes/bidProjects";
 import { perFootRouter } from "./routes/perFoot";
@@ -148,6 +149,7 @@ app.use("/dash/safety", requireAuth, safetyRouter); // the Safety documents butt
 app.get("/safety-doc/:id/:t/:name", safetyDocView); // a library PDF in the browser's own viewer, by a 2-hour pass from /dash/safety/docs/:id/open
 app.use("/dash/invoices", requireAuth, requireMoney, invoicesRouter); // the owner's own invoice builder (only the logins in meta invoice_users)
 app.use("/dash/job-map", requireAuth, jobMapsRouter); // pipe routes and welds / tie-ins drawn on each job's map
+app.use("/dash/soils", requireAuth, soilsRouter); // the USDA soil layer on the job map and the RoboBid builder (src/soils.ts, 2026-11-30)
 app.use("/dash/pipe-time", requireAuth, pipeTimeRouter); // Pipeline's week calendar on Time Entry: days tapped for a crew, the daily ticket, per diem asks for payroll (2026-11-18)
 app.use("/dash/bid-projects", requireAuth, needPin("projects"), bidProjectsRouter);
 app.use("/dash/per-foot", requireAuth, needPin("projects"), perFootRouter); // Poly's Per Foot and Neighborhood Replacement jobs: weekly updates, scope footage, price list (routes/perFoot.ts, 2026-11-19)

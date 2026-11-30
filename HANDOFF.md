@@ -410,6 +410,14 @@ invoices.ts; each added once and logged)
 - Access: anyone who can see the job sees its map; the "Job maps" box (Change) draws. Superintendents have it (their
   areas' jobs only); full access everywhere. **Delete** (tap a line or event, Delete, tap again)
   hides it (kept in the database; Undo shows for 10 seconds); its photos stay.
+- **Soil** (the owner, 2026-11-30, for the bore superintendent and the bid team): the "Show soil" box on a job's map, the Jobs page
+  map and the RoboBid builder colors the USDA soil areas: red = hard rock within about 6 ft in most of the area, yellow = watch out (fat
+  clay, gravel/cobbles, loose sand, soft rock, flooding or a high water table), green = easier ground, gray = city fill, water or pits
+  (zoom in to see them). "Soil at a spot" + a tap reads the soil there (layers, depth to rock, the USDA digging rating); "Soils along
+  the route" lists each line's soils by station with the feet and % of each color. Only **Tarrant County** is loaded so far (USDA Web
+  Soil Survey download TX439, Sept 2026). Another county: download its SSURGO zip from websoilsurvey.nrcs.usda.gov, unzip it, and run
+  `node server/scripts/soils-build.mjs "<the unzipped folder>"` (makes server/soils/<area>.json), then deploy. It is a general map
+  (areas of about 10 acres, about 6½ ft deep): a heads-up for planning and bidding, not a site test. Read only; nothing is saved.
 
 **Fleet** (company "Fleet")
 - Everything comes from **Tenna exports** loaded by hand (the Tenna API is a paid add-on, not bought). Loads only add or
