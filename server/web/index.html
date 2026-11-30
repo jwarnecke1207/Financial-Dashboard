@@ -622,6 +622,10 @@ const S = {
    leave the page (go, showLanding, signOut), so the next visit asks again. Legal: the whole company (chooseCompany). */
 const PIN = { pass: '', area: '' };
 const pinDrop = () => { PIN.pass = ''; PIN.area = ''; };
+/** a page's PIN area (MODULES `pin`), read once at the first go(), so nothing a page does later can switch its PIN off (2026-11-30: the Bids
+    map kept the bid being placed in `this.pin`, which wiped Bids' PIN, so the box never came up) */
+let PAGE_PINS = null;
+const pageNeedsPin = id => (PAGE_PINS ||= new Map(MODULES.filter(m => typeof m.pin === 'string').map(m => [m.id, m.pin]))).get(id) || '';
 { const f0 = window.fetch.bind(window); window.fetch = (u, o = {}) => {
   if (typeof u !== 'string' || !u.startsWith('/')) return f0(u, o);
   if (PIN.pass) o = { ...o, headers: { ...(o.headers || {}), 'X-Bobcat-Pin': PIN.pass } };
@@ -1466,9 +1470,9 @@ function go(id, back) {
   S.navBack = !!back || !!S.keepFilters; S.keepFilters = false; // going back to a page keeps the filters it had (the owner, 2026-11-11); opening it fresh sets them as usual; a Needs-your-attention line sets them (keepFilters)
   if (id === 'access') id = 'logins'; // the Access page was folded into Logins (2026-11-10): old links and bookmarks
   const ok = allowedModules(); if (!ok.includes(id)) id = ok[0];
-  { const pa = MODULES.find(m => m.id === id)?.pin || (S.company === LEGAL_CO ? 'legal' : ''); // the page's PIN (pins.ts PIN_AREAS); Legal: the whole company (chooseCompany)
+  { const pa = pageNeedsPin(id) || (S.company === LEGAL_CO ? 'legal' : ''); // the page's PIN (pins.ts PIN_AREAS); Legal: the whole company (chooseCompany)
     if (PIN.area && PIN.area !== pa) pinDrop(); // (left the page: the next visit asks again; a PIN typed in an incident's Legal box goes once they move on)
-    if (pa && pa !== 'legal' && !PIN.pass) { pinAsk(pa).then(y => y ? go(id, back) : !$('#body') && go(ok.find(x => !MODULES.find(m => m.id === x)?.pin) || 'overview')); return; } }
+    if (pa && pa !== 'legal' && !PIN.pass) { pinAsk(pa).then(y => y ? go(id, back) : !$('#body') && go(ok.find(x => !pageNeedsPin(x)) || 'overview')); return; } }
   // remember where you were before going somewhere else (the same page, job or person again isn't a new place)
   let moved = false;
   if (!back && NAV.cur && id && !(NAV.cur.id === id && (id !== 'job' || NAV.cur.job === S.jobPage) && (id !== 'employee' || NAV.cur.emp === S.empPage) && (id !== 'customer' || NAV.cur.cust === S.custPage))) {
@@ -7631,9 +7635,9 @@ MODULES.push({
     if (!g.on) { el.innerHTML = '<div class="empty">The map isn\'t turned on yet. It needs the Azure Maps key on the server.</div>'; el.style.height = 'auto'; note.textContent = ''; return; }
     let L; try { L = await mapIn(this, el, g.pass, id => this.openBid(+id)); } catch (e) { note.textContent = e.message; return; }
     if (this.bdMap !== this.map) {
-      this.bdMap = this.map; this.pinMark = null; this.pin = null;
+      this.bdMap = this.map; this.pinMark = null; this.handPin = null;
       soilLayer(this, L, { ownClick: true });
-      this.map.on('click', e => { if (soilTap(this, e)) return; if (this.pin) { this.pin.at = e.latlng; this.pin.clear = false; this.pinDraw(); } });
+      this.map.on('click', e => { if (soilTap(this, e)) return; if (this.handPin) { this.handPin.at = e.latlng; this.handPin.clear = false; this.pinDraw(); } });
       this.map.on('popupopen', e => e.popup.getElement()?.querySelectorAll('[data-bdsoil],[data-bdpin]').forEach(b => { b.onclick = () => {
         this.map.closePopup();
         if (b.dataset.bdsoil) { const [la, ln] = b.dataset.bdsoil.split(','); soilShow(this, { lat: +la, lng: +ln }); }
@@ -7662,12 +7666,12 @@ MODULES.push({
   /* placing a bid by hand: tap the map, then Save location (or Back to its Location: the hand pin comes off) */
   pinStart(id) {
     const b = this.d.rows.find(x => x.id === id); if (!b) return;
-    if (this.pin && !this.pinLeaveOk()) return;
-    this.pin = { id, name: b.name, at: null, clear: false, hand: this.geo?.hand?.[id] != null }; this.pinWarned = false; this.pinDraw();
+    if (this.handPin && !this.pinLeaveOk()) return;
+    this.handPin = { id, name: b.name, at: null, clear: false, hand: this.geo?.hand?.[id] != null }; this.pinWarned = false; this.pinDraw();
     $('#bd-pinbar')?.scrollIntoView({ block: 'nearest' });
   },
   pinDraw() {
-    const bar = $('#bd-pinbar'), P = this.pin; if (!bar) return;
+    const bar = $('#bd-pinbar'), P = this.handPin; if (!bar) return;
     this.pinMark?.remove(); this.pinMark = null;
     if (!P) { bar.hidden = true; bar.innerHTML = ''; return; }
     if (P.at) this.pinMark = window.L.marker(P.at, { icon: window.L.divIcon({ className: '', html: '<div style="width:18px;height:18px;border-radius:50%;background:#c8102e;border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.5);transform:translate(-4px,-4px)"></div>' }) }).addTo(this.map);
@@ -7675,15 +7679,15 @@ MODULES.push({
     bar.innerHTML = `<b>${esc(P.name)}</b>: ${P.clear ? 'goes back to where its Location is.' : P.at ? 'the red dot is where it will go (tap again to move it).' : 'tap the map where this bid is.'}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><button class="btn sm pri" data-bdp="save"${P.at || P.clear ? '' : ' disabled'}>Save location</button><button class="btn sm" data-bdp="cancel">Cancel</button>${P.hand && !P.clear ? '<button class="btn sm" data-bdp="clear">Back to its Location</button>' : ''}</div>`;
     bar.onclick = async e => { const a = e.target.closest('[data-bdp]')?.dataset.bdp; if (!a) return;
-      if (a === 'cancel') { this.pin = null; return this.pinDraw(); }
+      if (a === 'cancel') { this.handPin = null; return this.pinDraw(); }
       if (a === 'clear') { P.clear = true; P.at = null; return this.pinDraw(); }
       try { await api(`/dash/bids/${P.id}/pin`, { method: 'PUT', body: P.clear ? { clear: true } : { lat: P.at.lat, lng: P.at.lng } }); } catch (er) { return toast(er.message); }
-      toast(P.clear ? 'Back to its Location' : 'Location saved'); this.pin = null; this.pinDraw(); this.geoAt = 0; this.mapSig = ''; this.draw(); };
+      toast(P.clear ? 'Back to its Location' : 'Location saved'); this.handPin = null; this.pinDraw(); this.geoAt = 0; this.mapSig = ''; this.draw(); };
   },
   /** leaving with a bid placed but not saved: warns once */
-  pinLeaveOk() { if (!this.pin || !(this.pin.at || this.pin.clear)) { this.pin = null; this.pinDraw(); return true; } if (this.pinWarned) { this.pinWarned = false; this.pin = null; this.pinDraw(); return true; } this.pinWarned = true; toast('The bid\'s new spot isn\'t saved: press Save location, or do that again to drop it'); return false; },
-  unsaved() { return !!$('#bd-pinbar') && !!this.pin && !!(this.pin.at || this.pin.clear); },
-  discard() { this.pin = null; this.pinDraw(); },
+  pinLeaveOk() { if (!this.handPin || !(this.handPin.at || this.handPin.clear)) { this.handPin = null; this.pinDraw(); return true; } if (this.pinWarned) { this.pinWarned = false; this.handPin = null; this.pinDraw(); return true; } this.pinWarned = true; toast('The bid\'s new spot isn\'t saved: press Save location, or do that again to drop it'); return false; },
+  unsaved() { return !!$('#bd-pinbar') && !!this.handPin && !!(this.handPin.at || this.handPin.clear); },
+  discard() { this.handPin = null; this.pinDraw(); },
   boardTable(list) {
     return `<table><thead><tr><th>Due</th><th>Job</th><th>Have</th><th>Location</th><th>Analyst</th><th>Start / in service</th><th>Soil</th><th>Bobcat provides materials</th><th class="num">📎</th></tr></thead><tbody>${list.map(b => `<tr data-bid="${b.id}" style="cursor:pointer${b.workup_at ? ';background:color-mix(in srgb,var(--good) 10%,transparent);box-shadow:inset 4px 0 0 var(--good)' : ''}">
       <td class="mono small" style="white-space:nowrap"><b>${bidDay(b.bid_date) || esc(b.bid_when || '—')}</b>${b.bid_time ? `<div class="mute">${esc(b.bid_time)}</div>` : ''}${b.prebid_date && b.prebid_date >= TODAY ? `<div class="small" style="color:var(--warn)">Pre-bid ${fmtD(b.prebid_date)}</div>` : ''}</td>
