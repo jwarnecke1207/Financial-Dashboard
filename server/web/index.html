@@ -232,6 +232,9 @@ td.lc-changed,span.lc-changed{background:color-mix(in srgb,#f59f00 20%,transpare
 .lu-crew.lu-chg{background:color-mix(in srgb,#f59f00 9%,var(--panel));border-color:color-mix(in srgb,#f59f00 55%,var(--line))}
 .lu-fld.lu-chgc .in{outline:2px solid color-mix(in srgb,#f59f00 80%,transparent);outline-offset:-1px}
 .lu-crew.lu-sel{border-color:var(--info);box-shadow:0 0 0 2px color-mix(in srgb,var(--info) 40%,transparent);background:color-mix(in srgb,var(--info) 8%,var(--panel))}
+/* a line the reviewer ticked as seen: blue (the owner, 2026-12-01: "when its seen, can you highlight it blue"); wins over the changed-from-the-day-before color */
+.lu-crew.lu-seenrow{background:color-mix(in srgb,var(--info) 18%,var(--panel));border-color:var(--info);border-left:5px solid var(--info)}
+table td.lc-seen{background:color-mix(in srgb,var(--info) 18%,transparent)}
 tr.lc-sub>td{background:var(--panel2);font-size:12px;padding:4px 8px;vertical-align:top}
 mark.lc-chg{background:color-mix(in srgb,#f59f00 45%,transparent);color:inherit;border-radius:3px;padding:0 2px}
 .bl-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:16px;margin-top:10px}
@@ -5625,6 +5628,7 @@ MODULES.push({
     } catch (e) { inp.checked = !on; toast(e.message); }
     inp.disabled = false; redraw();
   },
+  isSeen(D, date, c) { const m = D?.reviewer && D.seen?.[date]?.[luKey(c)]; return !!(m?.me && !m.me.changed); },
   seenCount(D, date, crews) { const list = crews.filter(c => c.lv || c.foreman); return { n: list.length, seen: list.filter(c => { const m = D.seen?.[date]?.[luKey(c)]; return m?.me && !m.me.changed; }).length }; },
   cnt(s) { return `${s.crews.filter(c => c.sub && c.sub !== 'now').length} of ${s.crews.filter(c => c.lv || c.foreman).length} submitted`; },
   /* how many crews are submitted, and whose are still waiting */
@@ -5654,7 +5658,7 @@ MODULES.push({
     const cut = LU_COLS.findIndex(([f]) => f === 'city'), L1 = LU_COLS.slice(0, cut), L2 = LU_COLS.slice(cut);
     const fld = (c, cf) => ([f, l, w]) => `<label class="lu-fld${cf.has(f) ? ' lu-chgc' : ''}" style="flex:1 1 ${w}px">${esc(l)}${f === 'tieIn' ? `<select class="in" data-f="${f}"${dis}><option value=""></option><option${c[f] === 'Y' ? ' selected' : ''}>Y</option><option${c[f] === 'N' ? ' selected' : ''}>N</option></select>`
       : f === 'date' || f === 'start' || f === 'comp' ? inp(f, c[f], w, ' type="date"') : f === 'size' ? inp(f, c[f], w, ' inputmode="numeric"') : f === 'type' ? inp(f, c[f], w, ' list="lu-types"') : f === 'foreman' ? inp(f, c[f], w, ' list="lu-emps"') + this.empTag(c.foreman, c.emp) : f === 'lv' ? inp(f, c[f], w, ' list="lu-lvs"') : inp(f, c[f], w)}</label>`;
-    const row = (c, r) => { const ch = this.chgOf(c), cf = new Set(ch?.f || []), F = fld(c, cf); return `<div class="lu-crew${cf.size ? ' lu-chg' : ''}${this.sel === `${lq.date}:${i}:${r}` ? ' lu-sel' : ''}" data-r="${r}"${cf.size ? ` title="${esc(this.chgTip(ch))}"` : ''} data-emp="${esc(c.emp || '')}"${c.newLeak ? ` data-nl="${esc(c.newLeak)}"` : ''} data-sub="${esc(c.sub && c.sub !== 'now' ? c.sub : '')}" data-subby="${esc(c.subBy || '')}">
+    const row = (c, r) => { const ch = this.chgOf(c), cf = new Set(ch?.f || []), F = fld(c, cf); return `<div class="lu-crew${cf.size ? ' lu-chg' : ''}${this.isSeen(this.day, this.day.date, c) ? ' lu-seenrow' : ''}${this.sel === `${lq.date}:${i}:${r}` ? ' lu-sel' : ''}" data-r="${r}"${cf.size ? ` title="${esc(this.chgTip(ch))}"` : ''} data-emp="${esc(c.emp || '')}"${c.newLeak ? ` data-nl="${esc(c.newLeak)}"` : ''} data-sub="${esc(c.sub && c.sub !== 'now' ? c.sub : '')}" data-subby="${esc(c.subBy || '')}">
         <div class="lu-line">${fillBtn(c, r)}${L1.map(F).join('')}<div class="lu-act">${this.seenHtml(this.day, this.day.date, c)}<span data-stat style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap">${this.statHtml(c, r, ok)}</span>${ok ? `<button class="btn sm" data-ldelrow="${r}" title="Remove this crew" aria-label="Remove this crew">×</button>` : ''}</div></div>
         <div class="lu-line">${L2.map(F).join('')}</div></div>`; };
     return `<div class="card" style="margin-bottom:14px" data-sec="${i}">
@@ -5722,7 +5726,7 @@ MODULES.push({
       return;
     }
     if (t.closest('.lu-seen')) { if (t.matches('[data-lseen]')) { const k = t.closest('[data-seenk]').dataset.seenk, sec = t.closest('[data-sec]'), c = this.day.sections[+sec?.dataset.sec]?.crews.find(x => this.day.date + '|' + luKey(x) === k);
-      await this.seenTick(this.day, t, () => { const el = document.querySelector(`#lu-body [data-seenk="${CSS.escape(k)}"]`); if (el && c) el.outerHTML = this.seenHtml(this.day, this.day.date, c); this.drawSum(); }); } return; }
+      await this.seenTick(this.day, t, () => { const el = document.querySelector(`#lu-body [data-seenk="${CSS.escape(k)}"]`); if (el && c) { el.closest('.lu-crew')?.classList.toggle('lu-seenrow', this.isSeen(this.day, this.day.date, c)); el.outerHTML = this.seenHtml(this.day, this.day.date, c); } this.drawSum(); }); } return; }
     const ab = t.closest('#lu-body [data-luar]'); // (Lineup split by area: show one area, or every area)
     if (ab) { lq.dayArea = ab.dataset.luar; document.querySelectorAll('#lu-body [data-luarea]').forEach(g => { g.hidden = !!lq.dayArea && !!g.dataset.luarea && g.dataset.luarea !== lq.dayArea; }); document.querySelectorAll('#lu-body [data-luar]').forEach(b => b.classList.toggle('pri', b.dataset.luar === lq.dayArea)); return; }
     const selTr = t.closest('#lu-body [data-sec] .lu-crew[data-r]');
@@ -5801,7 +5805,7 @@ MODULES.push({
       const edge = done(c) ? 'var(--good)' : has(c) ? 'var(--warn)' : 'var(--line)';
       const was = ch.size ? [...ch].map(f => `${LBL[f]}: ${x.was[f] || '(blank)'} → ${c[f] || '(blank)'}`) : [];
       const tip = [c.foreman, c.address, c.city, [c.leak && 'Leak ' + c.leak, c.proj && 'Proj ' + c.proj, c.desc].filter(Boolean).join(' · '), c.fcc && 'FCC ' + c.fcc, done(c) ? 'Submitted by ' + (c.subBy || '') : 'Not submitted', ...(was.length ? [`Changed from ${fmtD(x.from)}:`, ...was] : [])].filter(Boolean).join('\n');
-      return `<td title="${esc(tip)}" class="${ch.size ? 'lc-changed' : ''}" style="padding:6px 8px;cursor:pointer;border-left:3px solid ${edge};font-size:12.5px;vertical-align:top${off ? ';color:var(--mute)' : ''}">
+      return `<td title="${esc(tip)}" class="${ch.size ? 'lc-changed' : ''}${w.reviewer && this.isSeen(w, date, c) ? ' lc-seen' : ''}" style="padding:6px 8px;cursor:pointer;border-left:3px solid ${edge};font-size:12.5px;vertical-align:top${off ? ';color:var(--mute)' : ''}">
         ${off ? `<b>${off}</b>` : has(c) ? `<div style="font-weight:600">${mk(c.address ? 'address' : 'desc', c.address || c.desc || '')}</div><div class="mute">${mk('city', c.city || '')}</div>${line2 ? `<div class="mute small">${line2}</div>` : ''}` : '<span class="mute">not filled in</span>'}
         ${ch.size ? `<div class="small" style="color:#b35c00;font-weight:600;margin-top:2px">Changed: ${[...ch].map(f => esc(LBL[f])).join(', ')}</div>` : ''}
         ${done(c) ? '<span style="color:var(--good)" aria-label="submitted">✓</span>' : ''}${w.reviewer ? `<div style="margin-top:3px">${this.seenHtml(w, date, c)}</div>` : ''}</td>`;
