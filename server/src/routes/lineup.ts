@@ -1,7 +1,9 @@
 import express, { Router, Request } from "express";
 import * as XLSX from "xlsx";
 import { db } from "../db";
-import { whoIs, can, unlimited, deniedMessage, Who } from "../access";
+import { createHash } from "node:crypto";
+import { whoIs, can, unlimited, deniedMessage, Who, isArchitect } from "../access";
+import { logAccess } from "../accessLog";
 import { addrKey, cityName } from "../addr";
 import { mapsOn, lineupPoints, geocodePermits, tilePass } from "../maps";
 import { HttpError, addDays, centralToday, mondayOf } from "../shared";
@@ -144,7 +146,7 @@ lineupRouter.get("/day/:date", handle((req) => {
   // the login's areas on the last lineup that this day doesn't have yet (someone else started first: Start the other areas)
   const have = new Set(day.map((s) => String(s.area).toUpperCase())), lastDay = day.length ? latestByArea(date, P) : [], LA = areasOf(w, lastDay); // (each area's own latest day; only needed when the day has started)
   const missing = day.length ? [...new Set(lastDay.filter((s) => mine(w, s, LA) && !have.has(String(s.area).toUpperCase())).map((s) => s.area))] : [];
-  return { date, sections, prev, prior, codes: unlimited(w) ? null : w.codes, me: w.name, all: unlimited(w), missing, phones: phonesAll() };
+  return { date, sections, prev, prior, codes: unlimited(w) ? null : w.codes, me: w.name, all: unlimited(w), missing, phones: phonesAll(), ...seenFor(w, [{ date, sections }]) };
 }));
 
 /** The Map tab (the user asked 2026-11-06): the day's crews the login may see, at their lineup address, for the map. */
@@ -168,7 +170,7 @@ lineupRouter.get("/week/:date", handle((req) => {
   const prior = priorRows(wk), keys = new Set(days.flatMap((d) => d.sections.flatMap((s) => s.crews.map(crewKey))));
   for (const k of Object.keys(prior)) if (!keys.has(k)) delete prior[k];
   for (const v of Object.values(prior)) freshNames([{ supers: [], crews: [v.crew] }], P);
-  return { week: wk, days, prior, all: unlimited(w) };
+  return { week: wk, days, prior, all: unlimited(w), ...seenFor(w, days) };
 }));
 
 const DETAIL = ["job", "type", "wtype", "address", "city", "size", "leak", "proj", "fcc", "start", "comp", "tieIn", "desc", "date", "newLeak"] as const;
@@ -229,10 +231,11 @@ lineupRouter.put("/day/:date/section/:sid", express.json({ limit: "1mb" }), hand
     const r = db.prepare("INSERT INTO lineup_sections (date, area, sort, supers, crews, updated_by) VALUES (?, ?, ?, ?, ?, ?)").run(date, s.area, sort, JSON.stringify(s.supers), JSON.stringify(s.crews), w.name);
     return { ok: true, id: Number(r.lastInsertRowid), crews: s.crews };
   }
-  const old = db.prepare("SELECT area, supers FROM lineup_sections WHERE id = ? AND date = ?").get(Number(sid), date) as { area: string; supers: string } | undefined;
+  const old = db.prepare("SELECT area, supers, crews FROM lineup_sections WHERE id = ? AND date = ?").get(Number(sid), date) as { area: string; supers: string; crews: string } | undefined;
   if (!old) throw new HttpError(404, "That section was removed. Refresh the page.");
   if (!mine(w, old, A)) throw new HttpError(403, "You can only change your own areas");
   db.prepare("UPDATE lineup_sections SET area = ?, supers = ?, crews = ?, updated_by = ?, updated_at = datetime('now') WHERE id = ?").run(s.area, JSON.stringify(s.supers), JSON.stringify(s.crews), w.name, Number(sid));
+  keepMySeen(w.id, date, JSON.parse(old.crews) as Crew[], s.crews);
   return { ok: true, id: Number(sid), crews: s.crews };
 }));
 
@@ -430,15 +433,15 @@ lineupRouter.get("/export", (req, res) => {
   try {
     who(req); const week = String(req.query.week ?? ""); if (!isDate(week)) throw new HttpError(400, "Pick a week");
     const P = people(), wk = monday(week), wb = XLSX.utils.book_new(), md = (iso: string) => `${+iso.slice(5, 7)}/${+iso.slice(8)}/${iso.slice(0, 4)}`;
-    const heads = ["LV #", "Foreman", "Phone #", "Job #", "Type", "Work Type", "City", "Address", "Crew Size", "Atmos FCC", "Atmos Project #", "Start Date", "Comp. Date", "Tie-In", "Leak #", "Desc. (optional)", "Date", "New Leak? Y/N"];
+    const heads = ["LV #", "Foreman", "Phone #", "Job #", "Type", "Work Type", "City", "Address", "Crew Size", "Atmos FCC", "Atmos Project #", "Start Date", "Comp. Date", "Tie-In", "Leak #", "Desc. (optional)", "Date"]; // (New Leak? Y/N taken off: the owner, 2026-12-01)
     DAYS.forEach((dn, i) => {
       const date = addDays(wk, i), aoa: (string | null)[][] = [[null, null, null, `${dn.toUpperCase()} ${md(date)}`], [], heads];
       for (const s of sectionsOf(date, P)) {
         (s.supers.length ? s.supers : [{ name: "", cell: "" }]).forEach((p: Super) => aoa.push([s.area ? s.area + ":" : "", p.name, p.cell]));
-        for (const c of s.crews as Crew[]) aoa.push([c.lv, c.foreman, c.cell, c.job, c.type, c.wtype, c.city, c.address, c.size, c.fcc, c.proj, c.start ? md(c.start) : "", c.comp ? md(c.comp) : "", c.tieIn, c.leak, c.desc, c.date ? md(c.date) : "", c.newLeak]);
+        for (const c of s.crews as Crew[]) aoa.push([c.lv, c.foreman, c.cell, c.job, c.type, c.wtype, c.city, c.address, c.size, c.fcc, c.proj, c.start ? md(c.start) : "", c.comp ? md(c.comp) : "", c.tieIn, c.leak, c.desc, c.date ? md(c.date) : ""]);
         aoa.push([]);
       }
-      const ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = [10, 22, 14, 10, 7, 20, 14, 30, 8, 16, 14, 11, 11, 7, 10, 18, 11, 8].map((wch) => ({ wch }));
+      const ws = XLSX.utils.aoa_to_sheet(aoa); ws["!cols"] = [10, 22, 14, 10, 7, 20, 14, 30, 8, 16, 14, 11, 11, 7, 10, 18, 11].map((wch) => ({ wch }));
       XLSX.utils.book_append_sheet(wb, ws, dn[0].toUpperCase() + dn.slice(1));
     });
     const rigs = db.prepare("SELECT name, cells FROM lineup_bore WHERE week = ? ORDER BY sort, id").all(wk) as unknown as { name: string; cells: string }[];
@@ -513,3 +516,67 @@ export function lineupCityAreas(): Map<string, string> {
   for (const [c, m] of by) { const tot = [...m.values()].reduce((a, b) => a + b, 0), [a, n] = [...m].sort((x, y) => y[1] - x[1])[0]; if (tot >= 3 && n / tot >= 0.75) out.set(c, a); }
   return out;
 }
+
+/*
+  Seen ticks (the owner, 2026-12-01: "for the review side, specifically myself and brett dupes, I want like a checkbox type situation that allows
+  us to notate which ones weve already seen"; answers: on the Daily lineup and the Calendar, each person's own ticks, a line changed after it was
+  ticked shows unseen again). One row per reviewer, day and crew (its LV #, or foreman), with a fingerprint of the crew's line as it was when
+  ticked: the line differs now = "changed since you saw it". Who: the Architect and the logins in meta lineup_seen_users (Logins > Given just
+  to them; Brett Dupes added once by name). They still need the Lineup page, and tick only crews they can see there.
+*/
+db.exec(`CREATE TABLE IF NOT EXISTS lineup_seen (user_id INTEGER NOT NULL, date TEXT NOT NULL, crew_key TEXT NOT NULL, sig TEXT NOT NULL,
+  at TEXT NOT NULL DEFAULT (datetime('now')), PRIMARY KEY (user_id, date, crew_key))`);
+const metaGet = (k: string) => (db.prepare("SELECT value FROM meta WHERE key = ?").get(k) as { value: string } | undefined)?.value;
+const metaSet = (k: string, v: unknown) => db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(k, JSON.stringify(v));
+export const lineupSeenUsers = (): number[] => { try { const v = JSON.parse(metaGet("lineup_seen_users") || "[]"); return Array.isArray(v) ? v.map(Number) : []; } catch { return []; } };
+export const setLineupSeenUsers = (ids: number[]) => metaSet("lineup_seen_users", [...new Set(ids)]);
+export const reviewsLineup = (uid: number) => isArchitect(uid) || lineupSeenUsers().includes(uid);
+/* given once by name (meta lineup_seen_added:<name>, logged); tried again at each start until the login is found. Only a login someone
+   signs in with (two-step on or a Microsoft sign-in), never a plain employee record with the same name. */
+(function giveSeen() {
+  for (const g of [{ name: "brett dupes", why: "the owner asked for Brett Dupes and themself to tick the lineup lines they've seen" }]) {
+    const key = `lineup_seen_added:${g.name}`; if (metaGet(key)) continue;
+    const ids = (db.prepare(`SELECT id FROM users WHERE lower(trim(name)) = ? AND active = 1 AND merged_into IS NULL AND COALESCE(login_off, 0) = 0
+      AND (COALESCE(mfa_on, 0) = 1 OR COALESCE(ms_email, '') <> '')`).all(g.name) as { id: number }[]).map((r) => r.id);
+    if (ids.length !== 1) { console.log(ids.length ? `Lineup seen ticks: ${ids.length} logins named ${g.name}; none given (ask the owner which)` : `Lineup seen ticks: no login named ${g.name} yet (tried again at the next start)`); continue; }
+    const now = lineupSeenUsers(); setLineupSeenUsers([...now, ...ids]); metaSet(key, { at: new Date().toISOString(), ids });
+    if (!now.includes(ids[0])) logAccess({ id: 0, name: "Dashboard" }, ids[0], "Lineup seen ticks", `Can tick the Lineup lines they've seen (${g.why})`);
+  }
+})();
+/** the line as the reviewer saw it: every box of the crew's row (not when it was submitted: that changes nothing on the line) */
+const crewSig = (c: Crew) => createHash("sha1").update(JSON.stringify([...CREW_FIELDS.map((k) => String(c[k] ?? "")), String(c.emp ?? "")])).digest("hex").slice(0, 16);
+type SeenMark = { me?: { at: string; changed: boolean }; others: { name: string; at: string; changed: boolean }[] };
+/** For a reviewer: { reviewer: true, seen: { date: { crewKey: SeenMark } } } for the days and sections given (already held to what they see). */
+function seenFor(w: Who, days: { date: string; sections: { crews: Crew[] }[] }[]) {
+  if (!reviewsLineup(w.id) || !days.length) return {};
+  const ds = days.map((d) => d.date), rows = db.prepare(`SELECT s.user_id, s.date, s.crew_key, s.sig, s.at, u.name FROM lineup_seen s LEFT JOIN users u ON u.id = s.user_id
+    WHERE s.date >= ? AND s.date <= ?`).all(ds[0], ds[ds.length - 1]) as unknown as { user_id: number; date: string; crew_key: string; sig: string; at: string; name: string | null }[];
+  const given = new Set(lineupSeenUsers()), now = new Map<string, string>();
+  for (const d of days) for (const s of d.sections) for (const c of s.crews) { const k = crewKey(c); if (k && !now.has(d.date + "|" + k)) now.set(d.date + "|" + k, crewSig(c)); }
+  const seen: Record<string, Record<string, SeenMark>> = {};
+  for (const r of rows) {
+    const cur = now.get(r.date + "|" + r.crew_key); if (cur == null) continue; // a crew this login doesn't see (or no longer on the day)
+    if (r.user_id !== w.id && !given.has(r.user_id) && !isArchitect(r.user_id)) continue; // someone whose tick was taken away
+    const m = ((seen[r.date] ??= {})[r.crew_key] ??= { others: [] }), x = { at: r.at, changed: r.sig !== cur };
+    if (r.user_id === w.id) m.me = x; else m.others.push({ name: r.name || "Someone", ...x });
+  }
+  return { reviewer: true, seen };
+}
+/** A reviewer changing a line they had seen (and that hadn't changed since) keeps it seen: their own change isn't news to them. */
+function keepMySeen(uid: number, date: string, before: Crew[], after: Crew[]) {
+  const mine = db.prepare("SELECT crew_key, sig FROM lineup_seen WHERE user_id = ? AND date = ?").all(uid, date) as { crew_key: string; sig: string }[]; if (!mine.length) return;
+  const P = people(), sigs = (cs: Crew[]) => { const m = new Map<string, string>(); for (const c of freshNames([{ supers: [], crews: cs.map((x) => ({ ...x })) }], P)[0].crews) { const k = crewKey(c); if (k && !m.has(k)) m.set(k, crewSig(c)); } return m; };
+  const was = sigs(before), now = sigs(after), upd = db.prepare("UPDATE lineup_seen SET sig = ? WHERE user_id = ? AND date = ? AND crew_key = ?");
+  for (const r of mine) { const n = now.get(r.crew_key); if (n && was.get(r.crew_key) === r.sig && n !== r.sig) upd.run(n, uid, date, r.crew_key); }
+}
+/** Tick or untick a line: body { date, key, on }. The line must be one this login sees on the Lineup that day. */
+lineupRouter.put("/seen", express.json(), handle((req) => {
+  const w = who(req); const date = String(req.body?.date ?? ""), key = str(req.body?.key, 120), on = req.body?.on === true;
+  if (!reviewsLineup(w.id)) throw new HttpError(403, "Ticking lineup lines as seen is only for the people it was given to");
+  if (!isDate(date) || !key) throw new HttpError(400, "Pick a line");
+  if (!on) { db.prepare("DELETE FROM lineup_seen WHERE user_id = ? AND date = ? AND crew_key = ?").run(w.id, date, key); return { ok: true, date, key, mark: null }; }
+  const day = sectionsOf(date, people()), A = areasOf(w, day), c = day.filter((s) => sees(w, s, A)).flatMap((s) => s.crews as Crew[]).find((x) => crewKey(x) === key);
+  if (!c) throw new HttpError(404, "That line isn't on the lineup any more. Refresh the page.");
+  db.prepare("INSERT INTO lineup_seen (user_id, date, crew_key, sig) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, date, crew_key) DO UPDATE SET sig = excluded.sig, at = datetime('now')").run(w.id, date, key, crewSig(c));
+  return { ok: true, date, key, mark: { at: new Date().toISOString().replace("T", " ").slice(0, 19), changed: false } };
+}));

@@ -6,6 +6,7 @@ import { HttpError } from "../shared";
 import { invoiceUsers } from "./invoices";
 import { modelUsers, ROBOBID_ON } from "./models";
 import { timeUploaders } from "./importTime";
+import { lineupSeenUsers, setLineupSeenUsers } from "./lineup";
 import "../bidBooks";
 
 /*
@@ -54,6 +55,8 @@ function items(): Item[] {
     set: (uid, on) => { meta("invoice_users", invoiceUsers(), uid, on); return on ? "Can open Invoices (given by the Architect)" : "Invoices taken away (by the Architect)"; } });
   out.push({ key: "timeup", group: "Pages given person by person", label: "Upload time files", note: "Load the FileMaker time files on Import (check, load, undo the last one), whatever their company or areas", on: (uid) => timeUploaders().includes(uid),
     set: (uid, on) => { meta("time_upload_users", timeUploaders(), uid, on); return on ? "Can upload time files on Import (given by the Architect)" : "Upload time files taken away (by the Architect)"; } });
+  out.push({ key: "luseen", group: "Pages given person by person", label: "Lineup: Seen ticks", note: "Tick each Lineup line they've looked at (Daily lineup and Calendar); their own ticks, and a line changed after it was ticked shows unseen again. They still need the Lineup page", on: (uid) => lineupSeenUsers().includes(uid),
+    set: (uid, on) => { const now = lineupSeenUsers(); setLineupSeenUsers(on ? [...now, uid] : now.filter((x) => x !== uid)); return on ? "Can tick the Lineup lines they've seen (given by the Architect)" : "Lineup Seen ticks taken away (by the Architect)"; } });
   if (ROBOBID_ON) out.push({ key: "models", group: "Pages given person by person", label: "RoboBid", note: "Open the 3D job models", on: (uid) => modelUsers().includes(uid),
     set: (uid, on) => { meta("model_users", modelUsers(), uid, on); return on ? "Can open RoboBid (given by the Architect)" : "RoboBid taken away (by the Architect)"; } });
   return out;

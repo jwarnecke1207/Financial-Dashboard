@@ -228,6 +228,7 @@ td.lc-changed,span.lc-changed{background:color-mix(in srgb,#f59f00 20%,transpare
 .lu-fld .in{padding:6px 8px;font-size:13px}
 .lu-fld input[type=date]{padding:6px 4px;font-size:12.5px}
 .lu-act{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-left:auto}
+.lu-seen{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}.lu-seen label{display:inline-flex;gap:5px;align-items:center;font-size:12px;font-weight:700;color:var(--mute);cursor:pointer;padding:3px 9px;border:1px solid var(--line);border-radius:20px;background:var(--panel)}.lu-seen label.on{color:var(--good);border-color:var(--good)}.lu-seen input{width:15px;height:15px;margin:0;cursor:pointer}
 .lu-crew.lu-chg{background:color-mix(in srgb,#f59f00 9%,var(--panel));border-color:color-mix(in srgb,#f59f00 55%,var(--line))}
 .lu-fld.lu-chgc .in{outline:2px solid color-mix(in srgb,#f59f00 80%,transparent);outline-offset:-1px}
 .lu-crew.lu-sel{border-color:var(--info);box-shadow:0 0 0 2px color-mix(in srgb,var(--info) 40%,transparent);background:color-mix(in srgb,var(--info) 8%,var(--panel))}
@@ -5473,11 +5474,13 @@ MODULES.push({
    so different people can fill in different areas at the same time. Bore rigs have a weekly grid (Projects, Leak 1-5 by day). */
 /* the Daily Crew Line-Up's columns, in its order, then the older ones (leak #, description, date, new leak) */
 /* order and names from the user's "Website Lineup Edit 11_9" sheet (2026-11-09); the old Date column (by Desc.) taken off: not needed */
+/* New Leak taken off (the owner, 2026-12-01: "take off the box that says New Leak. They dont need that"): a value saved before stays on its row
+   (data-nl, sent back with every save) but isn't asked for, shown, copied by ↺ or in the Excel download */
 const LU_COLS = [['lv', 'LV #', 66], ['foreman', 'Foreman', 150], ['cell', 'Phone #', 110], ['size', 'Crew Size', 50], ['fcc', 'Atmos FCC', 100], ['proj', 'Atmos Project #', 100], ['leak', 'Leak #', 80],
-  ['city', 'City', 82], ['address', 'Address', 150], ['start', 'Start Date', 122], ['comp', 'End Date', 122], ['tieIn', 'Tie In', 46], ['newLeak', 'New Leak', 58], ['job', 'BC Job #', 104], ['type', 'Type (billing)', 72], ['wtype', 'Work Type', 80], ['desc', 'Desc (optional)', 80]]; // widths: the narrowest each box starts at on a crew card; they grow to fill the line
+  ['city', 'City', 82], ['address', 'Address', 150], ['start', 'Start Date', 122], ['comp', 'End Date', 122], ['tieIn', 'Tie In', 46], ['job', 'BC Job #', 104], ['type', 'Type (billing)', 72], ['wtype', 'Work Type', 80], ['desc', 'Desc (optional)', 80]]; // widths: the narrowest each box starts at on a crew card; they grow to fill the line
 /* a crew not working: "Off" or "Sod" buttons on the row, an acceptable submission (the user, 2026-11-09); kept as the address word */
 const luOff = c => { const m = /^(off|sod)$/i.exec(String(c?.address || '').trim()); return m ? m[1].toUpperCase() : ''; };
-const LU_FILL = ['job', 'type', 'wtype', 'address', 'city', 'size', 'leak', 'proj', 'fcc', 'start', 'comp', 'tieIn', 'desc', 'newLeak'];
+const LU_FILL = ['job', 'type', 'wtype', 'address', 'city', 'size', 'leak', 'proj', 'fcc', 'start', 'comp', 'tieIn', 'desc'];
 const LU_TYPES = ['MH', 'BID', 'PF', 'RATE', 'H'];
 /* a crew is followed from day to day by its LV #, or with no LV # by its foreman's employee # (or name) */
 const luKey = c => c.lv ? String(c.lv).toUpperCase().replace(/\s+/g, '') : c.emp ? 'e:' + c.emp : c.foreman ? 'f:' + String(c.foreman).toLowerCase() : '';
@@ -5604,12 +5607,32 @@ MODULES.push({
     return c.sub && c.sub !== 'now' ? `<span class="pill on" title="Submitted by ${esc(c.subBy || '')} at ${tm(c.sub)}">✓ ${o ? (o === 'OFF' ? 'Off' : 'Sod') + ' · ' : ''}${tm(c.sub)}</span>`
       : ok ? `<button class="btn sm pri" data-lsub="${r}">Submit</button> <button class="btn sm" data-loff="${r}" data-kind="OFF" title="This crew is off today: submits the row as Off">Off</button> <button class="btn sm" data-loff="${r}" data-kind="SOD" title="Submits the row as Sod">Sod</button>` : '<span class="pill">Not yet</span>';
   },
+  /* Seen ticks (the owner, 2026-12-01: "for the review side, specifically myself and brett dupes ... a checkbox type situation that allows us to
+     notate which ones weve already seen"): only for the people given it (the server sends `reviewer`); each person's own; a line changed after
+     it was ticked shows unticked with "changed since you saw it". Daily lineup and Calendar. Instant: it only marks the person's own screen. */
+  seenHtml(D, date, c) {
+    if (!D?.reviewer || !(c.lv || c.foreman)) return ''; const k = luKey(c); if (!k) return '';
+    const m = D.seen?.[date]?.[k], me = m?.me, ok = me && !me.changed, at = x => { const d = new Date(String(x.at).replace(' ', 'T') + 'Z'); return isNaN(d) ? '' : d.toLocaleString([], { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
+    const others = (m?.others || []).filter(o => !o.changed);
+    return `<span class="lu-seen" data-seenk="${esc(date + '|' + k)}"><label class="${ok ? 'on' : ''}" title="${esc(ok ? `You ticked this line as seen ${at(me)}` : me ? `Changed since you ticked it ${at(me)}` : 'Tick when you have looked at this line')}"><input type="checkbox" data-lseen data-date="${esc(date)}" data-key="${esc(k)}"${ok ? ' checked' : ''}> Seen</label>${me && me.changed ? '<span class="pill warn">changed since you saw it</span>' : ''}${others.length ? `<span class="small mute" title="${esc(others.map(o => `${o.name}: ${at(o)}`).join('\n'))}">✓ ${esc(others.map(o => o.name.split(' ')[0]).join(', '))}</span>` : ''}</span>`;
+  },
+  async seenTick(D, inp, redraw) {
+    const date = inp.dataset.date, key = inp.dataset.key, on = inp.checked; inp.disabled = true;
+    if (on && this.timers?.size && lq.tab === 'day') { const tr = inp.closest('[data-sec]'); if (tr && this.timers.has(String(tr.dataset.sec))) { inp.checked = false; inp.disabled = false; return toast('Save this area first, then tick it.'); } }
+    try {
+      const r = await api('/dash/lineup/seen', { method: 'PUT', body: { date, key, on } });
+      const day = (D.seen ||= {})[date] ||= {}, m = day[key] ||= { others: [] }; if (r.mark) m.me = r.mark; else delete m.me;
+    } catch (e) { inp.checked = !on; toast(e.message); }
+    inp.disabled = false; redraw();
+  },
+  seenCount(D, date, crews) { const list = crews.filter(c => c.lv || c.foreman); return { n: list.length, seen: list.filter(c => { const m = D.seen?.[date]?.[luKey(c)]; return m?.me && !m.me.changed; }).length }; },
   cnt(s) { return `${s.crews.filter(c => c.sub && c.sub !== 'now').length} of ${s.crews.filter(c => c.lv || c.foreman).length} submitted`; },
   /* how many crews are submitted, and whose are still waiting */
   drawSum() {
     const el = $('#lu-sum'); if (!el) return; const secs = this.day.sections, has = c => c.lv || c.foreman;
     const rows = secs.flatMap(s => s.crews.filter(has)), done = rows.filter(c => c.sub && c.sub !== 'now').length, left = secs.map(s => ({ s, n: s.crews.filter(c => has(c) && !(c.sub && c.sub !== 'now')).length })).filter(x => x.n);
-    el.innerHTML = rows.length ? `<div class="notice small" style="margin-bottom:12px${left.length ? '' : ';border-color:var(--good)'}"><b>${done} of ${rows.length}</b> crews submitted${left.length ? ` · still to submit: ${left.map(x => `${esc(x.s.area || 'no area')}${x.s.supers.some(p => p.name) ? ' ' + esc(x.s.supers.map(p => p.name).filter(Boolean).join(' & ')) : ''} (${x.n})`).join(', ')}` : ' · all done'}</div>` : '';
+    const sc = this.day.reviewer ? this.seenCount(this.day, this.day.date, rows) : null;
+    el.innerHTML = rows.length ? `<div class="notice small" style="margin-bottom:12px${left.length ? '' : ';border-color:var(--good)'}"><b>${done} of ${rows.length}</b> crews submitted${left.length ? ` · still to submit: ${left.map(x => `${esc(x.s.area || 'no area')}${x.s.supers.some(p => p.name) ? ' ' + esc(x.s.supers.map(p => p.name).filter(Boolean).join(' & ')) : ''} (${x.n})`).join(', ')}` : ' · all done'}${sc ? ` · <b>you've seen ${sc.seen} of ${sc.n}</b>` : ''}</div>` : '';
   },
   /* Lineup split by area (a switch on the role: Logins > Extras; the owner, 2026-11-17: "it's kind of hard to read"): the areas in order, each
      under its own heading, and a button per area to show only that one (the others are hidden, not removed, so their changes still save) */
@@ -5629,10 +5652,10 @@ MODULES.push({
     const fillBtn = (c, r) => { const p = prior(c); return ok ? `<button class="btn sm" data-lfill="${r}" ${p ? `title="Fill this crew's job, address and the rest from ${fmtD(p.date)}"` : 'disabled title="No earlier day for this crew"'} aria-label="Copy yesterday" style="align-self:flex-end;padding:6px 9px">↺</button>` : ''; };
     /* each crew: a card with its boxes in the user's column order on two lines, LV # to Leak # then City to Desc. (the user, 2026-11-09) */
     const cut = LU_COLS.findIndex(([f]) => f === 'city'), L1 = LU_COLS.slice(0, cut), L2 = LU_COLS.slice(cut);
-    const fld = (c, cf) => ([f, l, w]) => `<label class="lu-fld${cf.has(f) ? ' lu-chgc' : ''}" style="flex:1 1 ${w}px">${esc(l)}${f === 'newLeak' || f === 'tieIn' ? `<select class="in" data-f="${f}"${dis}><option value=""></option><option${c[f] === 'Y' ? ' selected' : ''}>Y</option><option${c[f] === 'N' ? ' selected' : ''}>N</option></select>`
+    const fld = (c, cf) => ([f, l, w]) => `<label class="lu-fld${cf.has(f) ? ' lu-chgc' : ''}" style="flex:1 1 ${w}px">${esc(l)}${f === 'tieIn' ? `<select class="in" data-f="${f}"${dis}><option value=""></option><option${c[f] === 'Y' ? ' selected' : ''}>Y</option><option${c[f] === 'N' ? ' selected' : ''}>N</option></select>`
       : f === 'date' || f === 'start' || f === 'comp' ? inp(f, c[f], w, ' type="date"') : f === 'size' ? inp(f, c[f], w, ' inputmode="numeric"') : f === 'type' ? inp(f, c[f], w, ' list="lu-types"') : f === 'foreman' ? inp(f, c[f], w, ' list="lu-emps"') + this.empTag(c.foreman, c.emp) : f === 'lv' ? inp(f, c[f], w, ' list="lu-lvs"') : inp(f, c[f], w)}</label>`;
-    const row = (c, r) => { const ch = this.chgOf(c), cf = new Set(ch?.f || []), F = fld(c, cf); return `<div class="lu-crew${cf.size ? ' lu-chg' : ''}${this.sel === `${lq.date}:${i}:${r}` ? ' lu-sel' : ''}" data-r="${r}"${cf.size ? ` title="${esc(this.chgTip(ch))}"` : ''} data-emp="${esc(c.emp || '')}" data-sub="${esc(c.sub && c.sub !== 'now' ? c.sub : '')}" data-subby="${esc(c.subBy || '')}">
-        <div class="lu-line">${fillBtn(c, r)}${L1.map(F).join('')}<div class="lu-act"><span data-stat style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap">${this.statHtml(c, r, ok)}</span>${ok ? `<button class="btn sm" data-ldelrow="${r}" title="Remove this crew" aria-label="Remove this crew">×</button>` : ''}</div></div>
+    const row = (c, r) => { const ch = this.chgOf(c), cf = new Set(ch?.f || []), F = fld(c, cf); return `<div class="lu-crew${cf.size ? ' lu-chg' : ''}${this.sel === `${lq.date}:${i}:${r}` ? ' lu-sel' : ''}" data-r="${r}"${cf.size ? ` title="${esc(this.chgTip(ch))}"` : ''} data-emp="${esc(c.emp || '')}"${c.newLeak ? ` data-nl="${esc(c.newLeak)}"` : ''} data-sub="${esc(c.sub && c.sub !== 'now' ? c.sub : '')}" data-subby="${esc(c.subBy || '')}">
+        <div class="lu-line">${fillBtn(c, r)}${L1.map(F).join('')}<div class="lu-act">${this.seenHtml(this.day, this.day.date, c)}<span data-stat style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap">${this.statHtml(c, r, ok)}</span>${ok ? `<button class="btn sm" data-ldelrow="${r}" title="Remove this crew" aria-label="Remove this crew">×</button>` : ''}</div></div>
         <div class="lu-line">${L2.map(F).join('')}</div></div>`; };
     return `<div class="card" style="margin-bottom:14px" data-sec="${i}">
       <div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:10px">
@@ -5647,7 +5670,7 @@ MODULES.push({
     const s = this.day.sections[+card.dataset.sec];
     s.area = card.querySelector('[data-f="area"]').value.trim().toUpperCase().replace(/:$/, '');
     s.supers = [...card.querySelectorAll('[data-sup]')].map(r => ({ name: r.querySelector('[data-f="sname"]').value.trim(), cell: r.querySelector('[data-f="scell"]').value.trim(), ...(r.dataset.emp ? { emp: r.dataset.emp } : {}) }));
-    s.crews = [...card.querySelectorAll('.lu-crew[data-r]')].map(tr => ({ ...Object.fromEntries(LU_COLS.map(([f]) => [f, tr.querySelector(`[data-f="${f}"]`).value.trim()])), ...(tr.dataset.emp ? { emp: tr.dataset.emp } : {}), ...(tr.dataset.sub ? { sub: tr.dataset.sub, subBy: tr.dataset.subby } : {}) }));
+    s.crews = [...card.querySelectorAll('.lu-crew[data-r]')].map(tr => ({ ...Object.fromEntries(LU_COLS.map(([f]) => [f, tr.querySelector(`[data-f="${f}"]`).value.trim()])), ...(tr.dataset.emp ? { emp: tr.dataset.emp } : {}), ...(tr.dataset.nl ? { newLeak: tr.dataset.nl } : {}), ...(tr.dataset.sub ? { sub: tr.dataset.sub, subBy: tr.dataset.subby } : {}) }));
     return s;
   },
   changed(e) {
@@ -5692,11 +5715,14 @@ MODULES.push({
     if (lq.tab === 'map') return;
     if (lq.tab === 'bore') return this.boreClick(e);
     if (lq.tab === 'cal') {
+      if (t.closest('.lu-seen')) { if (t.matches('[data-lseen]')) await this.seenTick(this.week, t, () => this.drawCal(true)); return; }
       const x = t.closest('[data-cexp]'); if (x) { lq.copen = x.dataset.cexp === 'all' ? new Set(this.calKeys || []) : new Set(); this.drawCal(true); return; }
       const c = t.closest('[data-cday]'); if (c) { e.preventDefault(); lq.date = c.dataset.cday; lq.tab = 'day'; this.load(); return; }
       const g = t.closest('[data-ctog]'); if (g) { lq.copen ||= new Set(); const k = g.dataset.ctog; lq.copen.has(k) ? lq.copen.delete(k) : lq.copen.add(k); this.drawCal(true); }
       return;
     }
+    if (t.closest('.lu-seen')) { if (t.matches('[data-lseen]')) { const k = t.closest('[data-seenk]').dataset.seenk, sec = t.closest('[data-sec]'), c = this.day.sections[+sec?.dataset.sec]?.crews.find(x => this.day.date + '|' + luKey(x) === k);
+      await this.seenTick(this.day, t, () => { const el = document.querySelector(`#lu-body [data-seenk="${CSS.escape(k)}"]`); if (el && c) el.outerHTML = this.seenHtml(this.day, this.day.date, c); this.drawSum(); }); } return; }
     const ab = t.closest('#lu-body [data-luar]'); // (Lineup split by area: show one area, or every area)
     if (ab) { lq.dayArea = ab.dataset.luar; document.querySelectorAll('#lu-body [data-luarea]').forEach(g => { g.hidden = !!lq.dayArea && !!g.dataset.luarea && g.dataset.luarea !== lq.dayArea; }); document.querySelectorAll('#lu-body [data-luar]').forEach(b => b.classList.toggle('pri', b.dataset.luar === lq.dayArea)); return; }
     const selTr = t.closest('#lu-body [data-sec] .lu-crew[data-r]');
@@ -5766,7 +5792,7 @@ MODULES.push({
     const q = lq.q.trim().toLowerCase(), list = [...rows.values()].filter(r => (!lq.area || r.area === lq.area) && (!q || [r.lv, r.foreman, r.emp, ...r.cells.flatMap(x => x ? [x.c.address, x.c.city, x.c.leak, x.c.proj] : [])].some(v => String(v || '').toLowerCase().includes(q))));
     const done = c => c.sub && c.sub !== 'now', has = c => ['job', 'wtype', 'address', 'city', 'leak', 'proj', 'fcc', 'desc'].some(k => c[k]);
     const head = days.map(d => { const all = d.sections.flatMap(s => s.crews.filter(c => c.lv || c.foreman)), n = all.filter(done).length, wd = LU_DAYS[(new Date(d.date + 'T00:00:00').getDay() + 6) % 7].slice(0, 3);
-      return `<th style="padding:8px;min-width:150px${d.date === TODAY ? ';background:var(--accent-soft)' : ''}"><a href="#" data-cday="${d.date}" style="color:inherit">${wd} ${+d.date.slice(5, 7)}/${+d.date.slice(8)}</a>${all.length ? `<div class="small" style="font-weight:400;color:${n === all.length ? 'var(--good)' : 'var(--mute)'}">${n} of ${all.length} submitted</div>` : '<div class="small mute" style="font-weight:400">no lineup</div>'}</th>`; }).join('');
+      return `<th style="padding:8px;min-width:150px${d.date === TODAY ? ';background:var(--accent-soft)' : ''}"><a href="#" data-cday="${d.date}" style="color:inherit">${wd} ${+d.date.slice(5, 7)}/${+d.date.slice(8)}</a>${all.length ? `<div class="small" style="font-weight:400;color:${n === all.length ? 'var(--good)' : 'var(--mute)'}">${n} of ${all.length} submitted</div>${w.reviewer ? (sc => `<div class="small" style="font-weight:400;color:${sc.seen === sc.n ? 'var(--good)' : 'var(--mute)'}">you've seen ${sc.seen} of ${sc.n}</div>`)(this.seenCount(w, d.date, all)) : ''}` : '<div class="small mute" style="font-weight:400">no lineup</div>'}</th>`; }).join('');
     const cell = (x, date) => {
       if (!x) return `<td style="padding:6px;cursor:pointer"></td>`;
       const c = x.c, off = luOff(c) || (/^off\b/i.test(c.address || c.desc || '') ? 'OFF' : ''), ch = new Set(x.changed || []);
@@ -5778,7 +5804,7 @@ MODULES.push({
       return `<td title="${esc(tip)}" class="${ch.size ? 'lc-changed' : ''}" style="padding:6px 8px;cursor:pointer;border-left:3px solid ${edge};font-size:12.5px;vertical-align:top${off ? ';color:var(--mute)' : ''}">
         ${off ? `<b>${off}</b>` : has(c) ? `<div style="font-weight:600">${mk(c.address ? 'address' : 'desc', c.address || c.desc || '')}</div><div class="mute">${mk('city', c.city || '')}</div>${line2 ? `<div class="mute small">${line2}</div>` : ''}` : '<span class="mute">not filled in</span>'}
         ${ch.size ? `<div class="small" style="color:#b35c00;font-weight:600;margin-top:2px">Changed: ${[...ch].map(f => esc(LBL[f])).join(', ')}</div>` : ''}
-        ${done(c) ? '<span style="color:var(--good)" aria-label="submitted">✓</span>' : ''}</td>`;
+        ${done(c) ? '<span style="color:var(--good)" aria-label="submitted">✓</span>' : ''}${w.reviewer ? `<div style="margin-top:3px">${this.seenHtml(w, date, c)}</div>` : ''}</td>`;
     };
     /* a crew's drop-down: every column of the daily lineup, one line each, under each day (changes from the day before marked) */
     const sub = r => LU_COLS.filter(([f]) => f !== 'lv').map(([f, l]) => `<tr class="lc-sub"><td style="position:sticky;left:0;z-index:1;font-weight:600;white-space:nowrap;padding-left:24px">${esc(l)}</td>${r.cells.map(x => { const v = x ? String(x.c[f] ?? '') : '', ch = x && (x.changed || []).includes(f);

@@ -419,6 +419,24 @@ const fail = (s: string) => { fails.push(s); };
     { const a = await ask("GET", "/dash/tcp", "owner", "Alpha Co"); if (!/77 Tcp Test/.test(a.text)) fail(`The office doesn't see the A02 setup (${a.status}): the Traffic Control checks prove nothing`); }
     await mustRefuse("A login with no areas adding a Lineup section for an area", "PUT", `/dash/lineup/day/${today}/section/new`, "luNoArea", "Alpha Co", { area: "A02", supers: [], crews: [] });
     if (db.prepare("SELECT 1 AS x FROM lineup_sections WHERE date = ? AND area = 'A02'").get(today)) fail("A refused Lineup section was still added");
+    // Lineup Seen ticks (lineup.ts, the owner 2026-12-01: "specifically myself and brett dupes"): only the Architect and the logins in meta
+    // lineup_seen_users tick; each one's own; a line changed after it was ticked comes back unseen
+    {
+      const crew = { lv: "T9", foreman: "Test Foreman", cell: "", job: "", type: "", wtype: "", address: "1 Seen St", city: "", size: "", leak: "", proj: "", fcc: "", start: "", comp: "", tieIn: "", desc: "", date: "", newLeak: "" };
+      const sec = Number(db.prepare("INSERT INTO lineup_sections (date, area, sort, supers, crews, updated_by) VALUES (?, 'A01', 99, '[]', ?, 'test')").run(today, JSON.stringify([crew])).lastInsertRowid);
+      const mark = async (key: string) => { const a = await ask("GET", `/dash/lineup/day/${today}`, key, "Alpha Co"); return a.status === 200 ? JSON.parse(a.text) : null; };
+      { const a = await ask("PUT", "/dash/lineup/seen", "owner", "Alpha Co", { date: today, key: "T9", on: true }); if (a.status !== 200) fail(`The Architect couldn't tick a Lineup line as seen (${a.status}): the Seen checks prove nothing`); }
+      { const d = await mark("owner"); if (!d?.reviewer || !d.seen?.[today]?.T9?.me || d.seen[today].T9.me.changed) fail("The Architect's Seen tick doesn't show on the Daily lineup"); }
+      await mustRefuse("Full access (not given Seen ticks) ticking a Lineup line", "PUT", "/dash/lineup/seen", "admin2", "Alpha Co", { date: today, key: "T9", on: true });
+      await mustRefuse("A01 superintendent ticking a Lineup line as seen", "PUT", "/dash/lineup/seen", "superA", "Alpha Co", { date: today, key: "T9", on: true });
+      { const d = await mark("admin2"); if (!d || d.reviewer || d.seen) fail("Full access not given Seen ticks still gets them (or someone's ticks) on the Daily lineup"); }
+      db.prepare("UPDATE lineup_sections SET crews = ? WHERE id = ?").run(JSON.stringify([{ ...crew, address: "2 Changed St" }]), sec);
+      { const d = await mark("owner"); if (!d?.seen?.[today]?.T9?.me?.changed) fail("A Lineup line changed after it was ticked still shows as seen"); }
+      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('lineup_seen_users', ?)").run(JSON.stringify([ids.admin2]));
+      { const a = await ask("PUT", "/dash/lineup/seen", "admin2", "Alpha Co", { date: today, key: "T9", on: true }); if (a.status !== 200) fail(`A login given Seen ticks couldn't tick a line (${a.status})`); }
+      { const d = await mark("admin2"); if (!d?.seen?.[today]?.T9?.me || d.seen[today].T9.me.changed) fail("A given login's own Seen tick doesn't show"); }
+      db.prepare("DELETE FROM meta WHERE key = 'lineup_seen_users'").run(); db.prepare("DELETE FROM lineup_seen").run(); db.prepare("DELETE FROM lineup_sections WHERE id = ?").run(sec);
+    }
     for (const p of ["/dash/jsas/jobs?q=CANARY", "/dash/jsas/people?q=Canary"]) { const a = await ask("GET", p, "emp", "Alpha Co"); if (a.status === 200 || /CANARY|Canary/.test(a.text)) fail(`Employee (no JSA access) searched ${p} (${a.status})`); }
     { const a = await ask("GET", "/dash/jsas/people?q=Canary", "superA", "Alpha Co"); if (a.status !== 200 || /Canary Betaworker/.test(a.text) || !/Canary Alphaworker/.test(a.text)) fail(`JSA people picker for an Alpha superintendent: ${a.status} ${a.text.slice(0, 120)} (should show Alpha's people only)`); }
     { const a = await ask("GET", "/dash/jsas/jobs?q=CANARY", "superA", "Alpha Co"); if (a.status !== 200 || /CANARY-BETA-JOB/.test(a.text)) fail(`JSA job picker for an Alpha superintendent shows another company's jobs (${a.status})`); }
