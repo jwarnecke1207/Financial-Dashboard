@@ -325,5 +325,23 @@
     return { items, total: Math.round(items.reduce((a, i) => a + (i.amount || 0), 0) * 100) / 100, missing };
   };
 
+  /* ---- Paid holidays (the owner, 2026-12-02: "recognize certain days as paid holidays. I need thanksgiving, Christmas Eve, Christmas, and New
+     Years Day. On these days, it should be a rule that no matter what is entered, they get 8 hours"). The owner's answers: hourly people (not
+     salaried) with time anywhere in the holiday's week (Mon-Sun) get exactly 8 holiday hours that day, whatever was typed (typed time stays saved,
+     it just isn't paid that day); the 8 don't count toward the 40 for overtime; no per diem or rig pay that day; a holiday on a Saturday or Sunday
+     isn't paid (not moved to Friday/Monday); from Thanksgiving 2026 on. The payroll side (who, which job, the HOL code) is routes/payroll.ts. ---- */
+  R.HOLIDAY_HOURS = 8;
+  R.HOLIDAY_FROM = '2026-11-26';
+  /** the paid holidays in a calendar year that are paid: [{ date: 'YYYY-MM-DD', name }] (weekend ones and ones before HOLIDAY_FROM left out) */
+  R.paidHolidays = year => {
+    const y = Number(year), nov1 = new Date(Date.UTC(y, 10, 1)).getUTCDay(), thanks = 1 + (11 - nov1) % 7 + 21; // the 4th Thursday of November
+    const pad = n => String(n).padStart(2, '0');
+    return [[`${y}-01-01`, "New Year's Day"], [`${y}-11-${pad(thanks)}`, 'Thanksgiving'], [`${y}-12-24`, 'Christmas Eve'], [`${y}-12-25`, 'Christmas']]
+      .filter(([d]) => { const g = new Date(d + 'T00:00:00Z').getUTCDay(); return g !== 0 && g !== 6 && d >= R.HOLIDAY_FROM; })
+      .map(([date, name]) => ({ date, name }));
+  };
+  /** the paid holiday's name on this day ('YYYY-MM-DD'), or '' */
+  R.paidHoliday = date => { const d = String(date || '').slice(0, 10), h = /^\d{4}-\d\d-\d\d$/.test(d) ? R.paidHolidays(d.slice(0, 4)).find(x => x.date === d) : null; return h ? h.name : ''; };
+
   if (typeof module === 'object' && module.exports) module.exports = R; else root.RULES = R;
 })(typeof self !== 'undefined' ? self : this);

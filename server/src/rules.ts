@@ -61,6 +61,10 @@ export type Rules = {
   pipeRank: (letter: unknown) => string | null;
   pipeLetter: (rank: unknown) => string;
   PIPE_EQUIPMENT: string[];
+  HOLIDAY_HOURS: number;
+  HOLIDAY_FROM: string;
+  paidHolidays: (year: number | string) => { date: string; name: string }[];
+  paidHoliday: (date: string) => string;
 };
 type OshaCase = { treatments?: string[]; died?: unknown; days_away?: unknown; days_restricted?: unknown; classification?: string | null };
 // eslint-disable-next-line @typescript-eslint/no-require-imports

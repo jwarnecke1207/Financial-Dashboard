@@ -9,6 +9,7 @@ import { payTabber } from "../payTab";
 import { whoIs, can, unlimited, deniedMessage, splitAreas, allAreas, seesMoney } from "../access";
 import { lineupAreas } from "./lineup";
 import { HttpError, mondayOf, addDays, centralToday } from "../shared";
+import { RULES } from "../rules";
 /** An employee search that names one person by number: "4865", or a name with the number after it ("Juan Garcia #4865"). */
 const exactNo = (q: string) => (q.match(/^\s*(\d+)\s*$/) || q.match(/#\s*([a-z0-9-]+)\s*$/i) || [])[1] ?? "";
 
@@ -29,6 +30,13 @@ const exactNo = (q: string) => (q.match(/^\s*(\d+)\s*$/) || q.match(/#\s*([a-z0-
   if one is set, and one-off amounts are added on top.
 
   The company filter is the EMPLOYEE's company (payroll is by employee), while each line shows the job where they worked.
+
+  Paid holidays (the owner, 2026-12-02; the days are the rulebook's paidHoliday: Thanksgiving, Christmas Eve, Christmas, New Year's Day, from
+  Thanksgiving 2026, not on a weekend): someone hourly (not salaried) with time anywhere in the holiday's week gets one "Holiday Pay" line of 8
+  hours that day, whatever was typed: the day's typed hours, per diem, rig pay and a 0 aren't paid (one-off amounts added by hand still are).
+  The typed time stays saved and the line says how much was typed. The 8 hours go on the overhead job (-00000) of the area they worked most
+  that week (else the job they worked most), under the pay area they worked most that week (so that area's approval covers it), don't count
+  toward the 40 for overtime, and go to the payroll company as earning code HOL.
 */
 export const payrollRouter = Router();
 
@@ -41,12 +49,13 @@ function needAdmin(req: Request) {
 }
 /** Per-employee and per-job totals for a set of pay lines (the pivot tables on the workbook). */
 export function summarize(keep: Line[]) {
-  const emp = new Map<string, { empNo: string; employee: string; company: string; reg: number; dbl: number; pd: number; rig: number; jobs: Map<string, number>; areas: Map<string, number> }>();
-  const job = new Map<string, { job: string; jobDesc: string; reg: number; dbl: number; pd: number; rig: number; people: Set<string> }>();
+  const emp = new Map<string, { empNo: string; employee: string; company: string; reg: number; dbl: number; hol: number; pd: number; rig: number; jobs: Map<string, number>; areas: Map<string, number> }>();
+  const job = new Map<string, { job: string; jobDesc: string; reg: number; dbl: number; hol: number; pd: number; rig: number; people: Set<string> }>();
   for (const l of keep) {
-    const ek = l.empNo + "|" + l.employee; const e = emp.get(ek) ?? { empNo: l.empNo, employee: l.employee, company: l.company, reg: 0, dbl: 0, pd: 0, rig: 0, jobs: new Map(), areas: new Map() }; emp.set(ek, e);
-    const jk = l.job || (l.zero ? "(didn't work)" : "(no job)"); const j = job.get(jk) ?? { job: l.job, jobDesc: l.zero ? "Days marked didn't work (0 hrs)" : l.jobDesc || "(one-off, no time that day)", reg: 0, dbl: 0, pd: 0, rig: 0, people: new Set<string>() }; job.set(jk, j);
+    const ek = l.empNo + "|" + l.employee; const e = emp.get(ek) ?? { empNo: l.empNo, employee: l.employee, company: l.company, reg: 0, dbl: 0, hol: 0, pd: 0, rig: 0, jobs: new Map(), areas: new Map() }; emp.set(ek, e);
+    const jk = l.job || (l.zero ? "(didn't work)" : "(no job)"); const j = job.get(jk) ?? { job: l.job, jobDesc: l.zero ? "Days marked didn't work (0 hrs)" : l.jobDesc || "(one-off, no time that day)", reg: 0, dbl: 0, hol: 0, pd: 0, rig: 0, people: new Set<string>() }; job.set(jk, j);
     if (l.payId === "Regular Hourly Pay") { e.reg += l.units!; j.reg += l.units!; } else if (l.payId === "Double Time") { e.dbl += l.units!; j.dbl += l.units!; }
+    else if (l.payId === HOLIDAY_PAY) { e.hol += l.units!; j.hol += l.units!; }
     else if (l.payId === "Per Diem") { e.pd += l.amount!; j.pd += l.amount!; } else { e.rig += l.amount!; j.rig += l.amount!; }
     if (l.units) { e.jobs.set(l.job, (e.jobs.get(l.job) ?? 0) + l.units); if (l.area) e.areas.set(l.area, (e.areas.get(l.area) ?? 0) + l.units); }
     j.people.add(ek);
@@ -54,10 +63,10 @@ export function summarize(keep: Line[]) {
   const top = (m: Map<string, number>) => [...m].sort((a, b) => b[1] - a[1]);
   const byEmployee = [...emp.values()].map((e) => {
     const jobsTop = top(e.jobs);
-    return { empNo: e.empNo, employee: e.employee, company: e.company, regular: r2(e.reg), double: r2(e.dbl), total: r2(e.reg + e.dbl), perDiem: r2(e.pd), rig: r2(e.rig), jobCount: e.jobs.size,
+    return { empNo: e.empNo, employee: e.employee, company: e.company, regular: r2(e.reg), double: r2(e.dbl), holiday: r2(e.hol), total: r2(e.reg + e.dbl + e.hol), perDiem: r2(e.pd), rig: r2(e.rig), jobCount: e.jobs.size,
       jobsWorked: jobsTop.map(([jn, h]) => `${jn} (${r2(h)} hrs)`).join("; "), homeArea: top(e.areas)[0]?.[0] ?? "" };
   }).sort((a, b) => a.employee.localeCompare(b.employee));
-  const byJob = [...job.values()].map((j) => ({ job: j.job, jobDesc: j.jobDesc, regular: r2(j.reg), double: r2(j.dbl), total: r2(j.reg + j.dbl), perDiem: r2(j.pd), rig: r2(j.rig), people: j.people.size, hrsPerMan: j.people.size ? r2((j.reg + j.dbl) / j.people.size) : 0 }))
+  const byJob = [...job.values()].map((j) => ({ job: j.job, jobDesc: j.jobDesc, regular: r2(j.reg), double: r2(j.dbl), holiday: r2(j.hol), total: r2(j.reg + j.dbl + j.hol), perDiem: r2(j.pd), rig: r2(j.rig), people: j.people.size, hrsPerMan: j.people.size ? r2((j.reg + j.dbl + j.hol) / j.people.size) : 0 }))
     .sort((a, b) => a.jobDesc.localeCompare(b.jobDesc));
   return { byEmployee, byJob };
 }
@@ -122,7 +131,7 @@ function splitEntry(s: number, f: number, paidMin: number): Seg[] {
   return segs;
 }
 
-export interface Line { date: string; empNo: string; employee: string; company: string; job: string; jobDesc: string; area: string; tab?: string; payId: string; units: number | null; amount: number | null; rigHours?: number; sections?: string[]; why?: string; always?: boolean; zero?: boolean }
+export interface Line { holTab?: string; date: string; empNo: string; employee: string; company: string; job: string; jobDesc: string; area: string; tab?: string; payId: string; units: number | null; amount: number | null; rigHours?: number; sections?: string[]; why?: string; always?: boolean; zero?: boolean }
 
 type RowT = { id: number; date: string; s: string; f: string; h: number; rank: string | null; er: string | null; uid: number; name: string; ext: string | null; urank: string | null; comp: string; jn: string; jd: string };
 const ROWS_SQL = `SELECT te.id AS id, te.date, te.start_time AS s, te.end_time AS f, te.hours AS h, te.rank AS rank, te.edit_review AS er, u.id AS uid, u.name AS name, u.external_id AS ext, u.rank AS urank,
@@ -188,6 +197,41 @@ function overtimeCalc(all: RowT[], keepKeys: Set<string>) {
   return { byJob, byEmployee, byArea, totals: fin(sum), cells: [...cells.values()].map((c) => [c.empNo, c.employee, c.job, c.date, r2(c.ot), r2(c.dt)] as [string, string, string, string, number, number]) };
 }
 
+export const HOLIDAY_PAY = "Holiday Pay", HOLIDAY_CODE = "HOL";
+type Hol = { uid: number; date: string; name: string; emp: string; no: string; comp: string; jn: string; jd: string; tab: string; typed: number };
+/** Who gets a paid holiday between from and to (each holiday's whole week is read), as "uid|date" -> the holiday line's facts. cid: the employees' company. */
+function holidaysIn(from: string, to: string, cid: number | null): Map<string, Hol> {
+  const out = new Map<string, Hol>();
+  let tb: ReturnType<typeof payTabber> | null = null;
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    const name = RULES.paidHoliday(d); if (!name) continue;
+    tb ??= payTabber();
+    const wk = mondayOf(d);
+    const rs = db.prepare(
+      `SELECT te.user_id AS uid, te.date, te.hours AS h, j.job_number AS jn, u.name, u.external_id AS ext, u.dismissed_at AS dis, COALESCE(sb.name, '') AS comp
+       FROM time_entries te JOIN users u ON u.id = te.user_id JOIN jobs j ON j.id = te.job_id LEFT JOIN subsidiaries sb ON sb.id = u.subsidiary_id
+       WHERE te.date BETWEEN ? AND ? AND COALESCE(u.salaried, 0) = 0 AND u.merged_into IS NULL AND (? IS NULL OR u.subsidiary_id = ?)`
+    ).all(wk, addDays(wk, 6), cid, cid) as unknown as { uid: number; date: string; h: number; jn: string; name: string; ext: string | null; dis: string | null; comp: string }[];
+    const per = new Map<number, { r: (typeof rs)[number]; area: Map<string, number>; tab: Map<string, number>; job: Map<string, number>; typed: number }>();
+    for (const r of rs) {
+      if (!(Number(r.h) > 0)) continue;
+      if (r.dis && String(r.dis).slice(0, 10) <= d) continue; // let go on or before the holiday
+      const p = per.get(r.uid) ?? per.set(r.uid, { r, area: new Map(), tab: new Map(), job: new Map(), typed: 0 }).get(r.uid)!;
+      const a = jobArea(r.jn), t = tb.forId(r.uid, a, r.date, r.jn), h = Number(r.h);
+      p.area.set(a, (p.area.get(a) ?? 0) + h); p.tab.set(t, (p.tab.get(t) ?? 0) + h); p.job.set(r.jn, (p.job.get(r.jn) ?? 0) + h);
+      if (r.date === d) p.typed += h;
+    }
+    const top = (m: Map<string, number>) => [...m].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0]?.[0] ?? "";
+    const job = (jn: string) => db.prepare("SELECT job_number AS jn, description AS jd FROM jobs WHERE upper(job_number) = upper(?)").get(jn) as { jn: string; jd: string | null } | undefined;
+    for (const [uid, p] of per) {
+      const area = top(p.area), most = top(p.job), pre = most.split("-")[0];
+      // the area's overhead account (01-D04-00000), the same company number first; else the job they worked most
+      const ovh = (area ? job(`${pre}-${area}-00000`) ?? db.prepare("SELECT job_number AS jn, description AS jd FROM jobs WHERE upper(job_number) LIKE upper(?) ORDER BY job_number LIMIT 1").get(`%-${area}-00000`) as { jn: string; jd: string | null } | undefined : undefined) ?? job(most);
+      out.set(uid + "|" + d, { uid, date: d, name, emp: p.r.name, no: p.r.ext || String(uid), comp: p.r.comp, jn: ovh?.jn ?? most, jd: ovh?.jd ?? "", tab: top(p.tab), typed: r2(p.typed) });
+    }
+  }
+  return out;
+}
 function build(req: Request, money = true) { return buildWith(who(req, money), req.query as Record<string, unknown>); }
 /** The pay lines and overtime for everyone (no filters) in a period: what Payroll Approval shows beside each person's hours. */
 export function payFor(from: string, to: string) {
@@ -221,6 +265,9 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
   const jobQ = String(q.job ?? "").trim().toLowerCase(), empQ = String(q.employee ?? "").trim().toLowerCase(), empNoQ = exactNo(empQ);
 
   const rows = (db.prepare(ROWS_SQL).all(from, to, cid, cid) as unknown as RowT[]).filter((r) => w.own == null || r.uid === w.own); // a login limited to its own time sees only its own pay
+  // paid holidays (rulebook paidHoliday): who gets one, over the whole weeks so overtime can leave the day out too
+  const hol = new Map([...holidaysIn(MONDAY(from), ADD_DAYS(MONDAY(to), 6), cid)].filter(([, h]) => w.own == null || h.uid === w.own));
+  const isHol = (uid: number, date: string) => hol.has(uid + "|" + date);
 
   // ---- entries that look wrong (shown to the admin, who can fix them) ----
   const sibsBy = new Map<string, { id: number; s: string; f: string; jn: string }[]>();
@@ -238,6 +285,7 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
     const s = mins(r.s) >= 1440 ? 0 : mins(r.s), f = mins(r.f); // a start stored as 24:00 means midnight
     if (!(f > s)) { skipped++; continue; }
     entries++;
+    if (isHol(r.uid, r.date)) continue; // a paid holiday: 8 holiday hours instead (below)
     const isG1 = GRADE1.test(r.jd || ""); if (isG1) g1Jobs.add(r.jn);
     const segs = splitEntry(s, f, isG1 ? f - s : Math.round(Number(r.h) * 60)); if (segs.length > 1) split++;
     const k = `${r.uid}|${r.date}|${r.jn}`;
@@ -251,6 +299,9 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
     if (l.reg > 0.004) lines.push({ ...l, payId: "Regular Hourly Pay", units: r2(l.reg), amount: null });
     if (l.dbl > 0.004) lines.push({ ...l, payId: "Double Time", units: r2(l.dbl), amount: null });
   }
+  for (const h of hol.values()) if (h.date >= from && h.date <= to)
+    lines.push({ date: h.date, empNo: h.no, employee: h.emp, company: h.comp, job: h.jn, jobDesc: `${h.jn} ${(h.jd || "").replace(h.jn, "").trim()}`.trim(), area: jobArea(h.jn), holTab: h.tab, payId: HOLIDAY_PAY,
+      units: RULES.HOLIDAY_HOURS, amount: null, why: `Paid holiday: ${h.name}. ${RULES.HOLIDAY_HOURS} hours whatever was entered${h.typed ? ` (${h.typed} hrs typed that day, not paid)` : ""}` });
 
   // ---- per diem ----
   const rules = (db.prepare("SELECT kind, pattern, amount FROM per_diem_rules ORDER BY id").all() as unknown as { kind: "area" | "text"; pattern: string; amount: number }[])
@@ -267,6 +318,7 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
   const days = new Map<string, { uid: number; emp: string; no: string; comp: string; date: string; jobs: { jn: string; jd: string }[]; welder: boolean }>();
   for (const r of rows) {
     if (!(mins(r.f) > (mins(r.s) >= 1440 ? 0 : mins(r.s)))) continue;
+    if (isHol(r.uid, r.date)) continue; // no per diem or rig on a paid holiday
     const k = r.uid + "|" + r.date;
     const g = days.get(k) ?? { uid: r.uid, emp: r.name, no: r.ext || String(r.uid), comp: r.comp, date: r.date, jobs: [], welder: false };
     g.jobs.push({ jn: r.jn, jd: r.jd });
@@ -303,7 +355,7 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
     if (!st.always || !(st.amount > 0)) continue;
     for (let d = new Date(from + "T00:00:00Z"); d.toISOString().slice(0, 10) <= to; d.setUTCDate(d.getUTCDate() + 1)) {
       const date = d.toISOString().slice(0, 10), dow = d.getUTCDay();
-      if (dow === 0 || dow === 6 || days.has(st.uid + "|" + date)) continue;
+      if (dow === 0 || dow === 6 || days.has(st.uid + "|" + date) || isHol(st.uid, date)) continue;
       if (!st.active && (!st.dis || date >= st.dis)) continue; // dismissed: no standing per diem from that day on
       pdLine({ emp: st.name, no: st.ext || String(st.uid), comp: st.comp, date }, st.jn ? { jn: st.jn, jd: st.jd } : null, "Per Diem", st.amount, "Standing amount, weekday with no time");
       lines[lines.length - 1].always = true;
@@ -313,6 +365,7 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
     `SELECT x.date, x.amount, x.pay_type AS pay, x.note, x.created_by AS by, u.id AS uid, u.name, u.external_id AS ext, COALESCE(s.name, '') AS comp FROM per_diem_extra x JOIN users u ON u.id = x.user_id
      LEFT JOIN subsidiaries s ON s.id = u.subsidiary_id WHERE x.date BETWEEN ? AND ? AND (? IS NULL OR u.subsidiary_id = ?)`
   ).all(from, to, cid, cid) as unknown as { date: string; amount: number; pay: string; note: string; by: string; uid: number; name: string; ext: string | null; comp: string }[];
+  for (const h of hol.values()) firstJob.set(h.uid + "|" + h.date, { jn: h.jn, jd: h.jd }); // a one-off amount on a holiday goes with the holiday line
   for (const x of extras) pdLine({ emp: x.name, no: x.ext || String(x.uid), comp: x.comp, date: x.date }, firstJob.get(x.uid + "|" + x.date) ?? null, x.pay === "Welders Rig Reimbursement" ? "Welders Rig Reimbursement" : "Per Diem", x.amount,
     `Added by hand${x.by ? " by " + x.by : ""}${x.note ? ": " + x.note : ""}`);
   // ---- 0s: days someone was marked as not working (Payroll Approval or Time Entry), as a 0-hour line with the reason. It goes in the
@@ -324,7 +377,7 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
   ).all(from, to, cid, cid) as unknown as { uid: number; date: string; reason: string; by: string | null; name: string; ext: string | null; areas: string | null; comp: string }[];
   const homesOf = new Map<string, Map<number, string>>(); // a week's home areas, worked out only when someone with no assigned area has a 0
   for (const z of zeros) {
-    if ((w.own != null && z.uid !== w.own) || days.has(z.uid + "|" + z.date)) continue;
+    if ((w.own != null && z.uid !== w.own) || days.has(z.uid + "|" + z.date) || isHol(z.uid, z.date)) continue;
     const wk = monday(z.date), area = splitAreas(z.areas)[0] ?? (homesOf.get(wk) ?? homesOf.set(wk, weekData(wk).homes).get(wk)!).get(z.uid) ?? "";
     lines.push({ date: z.date, empNo: z.ext || String(z.uid), employee: z.name, company: z.comp, job: "", jobDesc: `Didn't work (0 hrs): ${z.reason}`, area, payId: "Regular Hourly Pay", units: 0, amount: null,
       why: `0 entered${z.by ? " by " + z.by : ""}: ${z.reason}`, zero: true });
@@ -361,7 +414,7 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
     const set = new Set(g); if (ok(l.area)) set.add(l.area); l.sections = [...set];
   }
   // the pay area each line goes under: the job's area, except ATM is Poly Distribution's people only and their other-company hours (payTab.ts)
-  const tb = payTabber(); for (const l of lines) l.tab = tb.forKey(l.empNo + "|" + l.employee, l.area, l.date, l.job); // the job: its customer, for Pipeline
+  const tb = payTabber(); for (const l of lines) l.tab = l.holTab || tb.forKey(l.empNo + "|" + l.employee, l.area, l.date, l.job); // the job: its customer, for Pipeline; a holiday: where they worked most that week
   const nameOfCode = new Map(groupDefs.map((g) => [g.code, g.name]));
   const areaPeople = new Map<string, Set<string>>();
   for (const l of lines) for (const c of l.sections!) { if (!c) continue; (areaPeople.get(c) ?? areaPeople.set(c, new Set()).get(c)!).add(l.empNo + "|" + l.employee); }
@@ -385,7 +438,7 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
   const review = near.filter((n) => !GRADE1.test(n.jd || "")).map((n) => ({ job: n.jn, name: n.jd }));
   const keepKeys = new Set(keep.filter((l) => l.units).map((l) => `${l.empNo}|${l.date}|${l.job}`));
   const wkFrom = MONDAY(from), wkTo = ADD_DAYS(MONDAY(to), 6);
-  const otRows = wkFrom === from && wkTo === to ? rows : (db.prepare(ROWS_SQL).all(wkFrom, wkTo, cid, cid) as unknown as RowT[]);
+  const otRows = (wkFrom === from && wkTo === to ? rows : (db.prepare(ROWS_SQL).all(wkFrom, wkTo, cid, cid) as unknown as RowT[])).filter((r) => !isHol(r.uid, r.date)); // a paid holiday's hours aren't toward the 40
   const overtime = overtimeCalc(otRows, keepKeys);
   const visible = new Set(keep.map((l) => l.empNo + "|" + l.employee)), paid = new Set(lines.map((l) => l.empNo + "|" + l.employee));
   // someone whose only entries this period are broken has no pay lines at all; they're still listed, if they fit the area and employee filters
@@ -395,7 +448,7 @@ function buildFresh(w: ReturnType<typeof who>, q: Record<string, unknown>) {
   const sum = (f: (l: Line) => number) => r2(keep.reduce((a, l) => a + f(l), 0));
   return {
     from, to, lines: keep, byEmployee, byJob, overtime, otRows, review, issues, areas, jobAreas, jobAreaGroups, jobAreaCodes: jaSet ? [...jaSet] : null, areaCodes: areaSet ? [...areaSet] : null, groups: groupDefs, forcedAreas: w.admin ? [] : w.codes, admin: w.admin,
-    totals: { employees: byEmployee.length, regular: sum((l) => (l.payId === "Regular Hourly Pay" ? l.units! : 0)), double: sum((l) => (l.payId === "Double Time" ? l.units! : 0)), perDiem: sum((l) => (l.payId === "Per Diem" ? l.amount! : 0)), rig: sum((l) => (l.payId === "Welders Rig Reimbursement" ? l.amount! : 0)) },
+    totals: { employees: byEmployee.length, regular: sum((l) => (l.payId === "Regular Hourly Pay" ? l.units! : 0)), double: sum((l) => (l.payId === "Double Time" ? l.units! : 0)), holiday: sum((l) => (l.payId === HOLIDAY_PAY ? l.units! : 0)), perDiem: sum((l) => (l.payId === "Per Diem" ? l.amount! : 0)), rig: sum((l) => (l.payId === "Welders Rig Reimbursement" ? l.amount! : 0)) },
     stats: { entries, split, skipped, grade1Jobs: g1Jobs.size },
   };
 }
@@ -416,7 +469,7 @@ function byJobArea(b: { lines: Line[]; jobAreaCodes: string[] | null; groups: { 
 const MAX_LINES = 20000;
 /** The lines behind each Payroll tile, with the page's filters, so the list adds up to the tile:
     emp every pay line (per person), reg / dbl the hour lines, pd / rig the per diem and rig lines, ot the hours past 40 by person, job and day. */
-const TILE_PAY: Record<string, string> = { reg: "Regular Hourly Pay", dbl: "Double Time", pd: "Per Diem", rig: "Welders Rig Reimbursement" };
+const TILE_PAY: Record<string, string> = { reg: "Regular Hourly Pay", dbl: "Double Time", hol: HOLIDAY_PAY, pd: "Per Diem", rig: "Welders Rig Reimbursement" };
 payrollRouter.get("/tile", (req, res) => {
   try {
     const b = build(req), kind = String(req.query.kind || "");
@@ -488,8 +541,8 @@ payrollRouter.get("/export", (req, res) => {
     const wb = XLSX.utils.book_new();
     const add = (title: string, rows: Record<string, unknown>[], widths: number[]) => { const ws = XLSX.utils.json_to_sheet(rows); ws["!cols"] = cols(widths); XLSX.utils.book_append_sheet(wb, ws, title.slice(0, 31)); };
     add("Master", master, [11, 15, 30, 14, 52, 26, 9, 11]);
-    add("By job", b.byJob.map((j) => ({ Job: j.job, "Job Description": j.jobDesc, "Regular hrs": j.regular, "Double time hrs": j.double, "Total hrs": j.total, "Per diem $": j.perDiem, "Rig reimbursement $": j.rig, "PD/RIG $": r2(j.perDiem + j.rig), "Unique employees": j.people, "Hrs/Man": j.hrsPerMan })), [14, 52, 11, 14, 10, 11, 18, 11, 16, 9]);
-    add("By employee", b.byEmployee.map((e) => ({ "Employee number": e.empNo, "Employee Name": e.employee, Company: e.company, "Regular hrs": e.regular, "Double time hrs": e.double, "Total hrs": e.total, "Per diem $": e.perDiem, "Rig reimbursement $": e.rig, "PD/RIG $": r2(e.perDiem + e.rig), "Jobs worked": e.jobCount, "Where they worked": e.jobsWorked })), [15, 30, 26, 11, 14, 10, 11, 18, 11, 11, 90]);
+    add("By job", b.byJob.map((j) => ({ Job: j.job, "Job Description": j.jobDesc, "Regular hrs": j.regular, "Double time hrs": j.double, "Holiday hrs": j.holiday, "Total hrs": j.total, "Per diem $": j.perDiem, "Rig reimbursement $": j.rig, "PD/RIG $": r2(j.perDiem + j.rig), "Unique employees": j.people, "Hrs/Man": j.hrsPerMan })), [14, 52, 11, 14, 11, 10, 11, 18, 11, 16, 9]);
+    add("By employee", b.byEmployee.map((e) => ({ "Employee number": e.empNo, "Employee Name": e.employee, Company: e.company, "Regular hrs": e.regular, "Double time hrs": e.double, "Holiday hrs": e.holiday, "Total hrs": e.total, "Per diem $": e.perDiem, "Rig reimbursement $": e.rig, "PD/RIG $": r2(e.perDiem + e.rig), "Jobs worked": e.jobCount, "Where they worked": e.jobsWorked })), [15, 30, 26, 11, 14, 11, 10, 11, 18, 11, 11, 90]);
     add("Overtime by job", b.overtime.byJob.map((j) => ({ Job: j.job, "Job Description": j.jobDesc, Area: j.area, Men: j.people, "Total hrs": j.total, "Regular (to 40)": j.regular, "1.5x (over 40)": j.ot15, "2x Grade 1": j.g1, "Hrs over 40": j.over40, "% over 40": j.pctOver, "Pay-weighted hrs": j.weighted, "Premium hrs": j.premium })), [14, 52, 8, 7, 10, 15, 13, 11, 12, 10, 16, 12]);
     // one tab per area, holding every line of the employees whose most-worked area it is (like the D01, D02... tabs)
     const tabs = byJobArea(b);
@@ -527,7 +580,7 @@ payrollRouter.get("/export-pdrig", (req, res) => {
 });
 
 /* Hours only, in the payroll system's timesheet import layout (Date, Employee ID number, Job code, Cost code, Earning code, Hours).
-   Straight time is REG and double time is DOT; the payroll system works out the 1.5x itself, so weekly overtime hours stay REG. */
+   Straight time is REG, double time is DOT and a paid holiday's 8 hours HOL (the owner, 2026-12-02); the payroll system works out the 1.5x itself, so weekly overtime hours stay REG. */
 const TIME_HEAD = ["Date", "Employee ID number", "Job code", "Cost code", "Earning code", "Hours"];
 /** Salaried people (Employees checkbox), as pay lines name them: "<employee # or user id>|<name>" */
 const salariedKeys = () => new Set((db.prepare("SELECT id, external_id AS ext, name FROM users WHERE salaried = 1").all() as unknown as { id: number; ext: string | null; name: string }[]).map((u) => (u.ext || String(u.id)) + "|" + u.name));
@@ -545,7 +598,7 @@ payrollRouter.get("/export-time", (req, res) => {
     const b = build(req, false), acc = new Map<string, (string | number)[]>(), sal = salariedKeys(); // hours only
     for (const l of approvedOnly(req, b.lines)) {
       if (sal.has(l.empNo + "|" + l.employee)) continue; // salaried: paid their salary, not these hours
-      const code = l.payId === "Regular Hourly Pay" ? "REG" : l.payId === "Double Time" ? "DOT" : "";
+      const code = l.payId === "Regular Hourly Pay" ? "REG" : l.payId === "Double Time" ? "DOT" : l.payId === HOLIDAY_PAY ? HOLIDAY_CODE : "";
       if (!code || !l.units) continue;
       const k = [l.date, l.empNo, l.job, code].join("|"), r = acc.get(k);
       if (r) r[5] = r2(Number(r[5]) + l.units);
@@ -569,7 +622,7 @@ payrollRouter.get("/export-pdf", (req, res) => {
       const g = special.get(area);
       const overtime = overtimeCalc(b.otRows, new Set(ls.filter((l) => l.units).map((l) => `${l.empNo}|${l.date}|${l.job}`)));
       return { area, overtime, name: g?.name, note: g ? (g.rank ? `Everyone ranked ${g.rank}. ` : "Only the employees listed for this area, on every job they worked. ") + "Their time is also counted in the area of each job they worked." : undefined, lines: ls, byEmployee, byJob, totals: { employees: byEmployee.length,
-        regular: sum((l) => (l.payId === "Regular Hourly Pay" ? l.units! : 0)), double: sum((l) => (l.payId === "Double Time" ? l.units! : 0)),
+        regular: sum((l) => (l.payId === "Regular Hourly Pay" ? l.units! : 0)), double: sum((l) => (l.payId === "Double Time" ? l.units! : 0)), holiday: sum((l) => (l.payId === HOLIDAY_PAY ? l.units! : 0)),
         perDiem: sum((l) => (l.payId === "Per Diem" ? l.amount! : 0)), rig: sum((l) => (l.payId === "Welders Rig Reimbursement" ? l.amount! : 0)) } };
     });
     if (!sections.length) throw new HttpError(404, "There is no payroll in this period for those filters");
@@ -734,7 +787,7 @@ payrollRouter.post("/edits/:id(\\d+)/:act(accept|deny)", (req, res) => {
 payrollRouter.get("/approvals", (req, res) => {
   try {
     const b = build(req, false), ok = approvedKeys(b.from, b.to), seen = new Map<string, { area: string; week: string; hours: number }>();
-    for (const l of b.lines) { if (!l.units || !/Hourly|Double/.test(l.payId)) continue; const k = String(l.tab ?? l.area).toUpperCase() + "|" + monday(l.date); const x = seen.get(k) ?? seen.set(k, { area: String(l.tab ?? l.area).toUpperCase(), week: monday(l.date), hours: 0 }).get(k)!; x.hours += l.units; }
+    for (const l of b.lines) { if (!l.units || !/Hourly|Double|Holiday/.test(l.payId)) continue; const k = String(l.tab ?? l.area).toUpperCase() + "|" + monday(l.date); const x = seen.get(k) ?? seen.set(k, { area: String(l.tab ?? l.area).toUpperCase(), week: monday(l.date), hours: 0 }).get(k)!; x.hours += l.units; }
     const rows = [...seen.values()].map((x) => { const a = db.prepare("SELECT approved_by AS by FROM payroll_approvals WHERE area = ? AND week = ?").get(x.area, x.week) as { by: string } | undefined; return { ...x, hours: Math.round(x.hours * 100) / 100, status: ok.has(x.area + "|" + x.week) ? "approved" : a ? "changed" : "no", by: a?.by ?? "" }; })
       .sort((a, c) => a.week.localeCompare(c.week) || a.area.localeCompare(c.area));
     res.json({ rows });

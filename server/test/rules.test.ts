@@ -35,6 +35,7 @@ const TELLTALE: [string, RegExp][] = [
   ["kinds of jobs from the description's code (JOB_KIND_RE)", /PER\\s\+FOOT\|MAN\\s\+HOUR\|BID\|HOURLY/],
   ["Per Foot or Neighborhood Replacement tab (perFootTab)", /\(\^\|\[\^a-z\]\)NR\(\?!\[a-z\]\)/],
   ["a weekly update's billed items (pfAmount)", /Repl SL Insertion \(\$\{/],
+  ["the 4th Thursday of November (paidHolidays)", /\(\s*11\s*-\s*\w+\s*\)\s*%\s*7/],
   ["permit expiring within 14 days (permitExpiring)", /expires\s*<=\s*\w+\(\s*\w+\s*,\s*(14|R\.PERMIT_WARN_DAYS)\s*\)/],
 ];
 const files: string[] = [path.join(root, "web", "index.html")];
@@ -120,6 +121,12 @@ same([["01-D06-00003", "PER FOOT - NR 401 AAE Ph. 3 - Terrell, TX"], ["01-D01-00
   same([a.total, a.items.map((i) => i.label), a.missing], [80348.38, ['6" pipe (Rock)', "Repl SL (Rock)", "Steel Plates"], []], "a weekly update's dollars");
   same(RULES.pfAmount({ soil: "Dirt", pipe: [{ size: "8", ft: 10 }], tr: 2 }, prices).missing, ['8" pipe (Dirt)', "T&R"], "a weekly update item with no price yet"); }
 same([RULES.isBidJob("01-D04-00123", "BID - Power Way"), RULES.isBidJob("01-D04-00123", "HOURLY - Power Way"), RULES.jobKindLess("01-D04-00123", "BID - Power Way - Midlothian")], [true, false, "Power Way - Midlothian"], "a bid job and its description");
+
+// paid holidays (the owner, 2026-12-02): Thanksgiving, Christmas Eve, Christmas, New Year's Day; from Thanksgiving 2026; a Saturday or Sunday one isn't paid
+same(RULES.paidHolidays(2026), [{ date: "2026-11-26", name: "Thanksgiving" }, { date: "2026-12-24", name: "Christmas Eve" }, { date: "2026-12-25", name: "Christmas" }], "2026: from Thanksgiving on");
+same(RULES.paidHolidays(2027).map((h) => h.date), ["2027-01-01", "2027-11-25", "2027-12-24"], "2027: Christmas is a Saturday, not paid");
+same(RULES.paidHolidays(2028).map((h) => h.date), ["2028-11-23", "2028-12-25"], "2028: New Year's Day a Saturday, Christmas Eve a Sunday");
+same([RULES.paidHoliday("2026-11-26"), RULES.paidHoliday("2025-12-25"), RULES.paidHoliday("2026-11-27"), RULES.HOLIDAY_HOURS], ["Thanksgiving", "", "", 8], "a paid holiday by date");
 
 /* ---- 4. today is Central time (the check-up, 2026-11-17): the server's clock is UTC, so these were TOMORROW from 6 or 7 PM Central on
    (a fixed 6-hour shift is an hour off in summer). "Today" on the server is shared.ts centralToday(). ---- */

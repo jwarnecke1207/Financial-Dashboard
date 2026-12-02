@@ -15,7 +15,7 @@ export interface AreaSection {
   note?: string;
   lines: Line[];
   overtime?: { byJob: { job: string; jobDesc: string; people: number; total: number; regular: number; ot15: number; dt50: number; g1: number; over40: number; pctOver: number; premium: number }[]; totals: { total: number; regular: number; ot15: number; dt50: number; g1: number; over40: number; pctOver: number; premium: number }; cells: [string, string, string, string, number, number][] };
-  totals: { employees: number; regular: number; double: number; perDiem: number; rig: number };
+  totals: { employees: number; regular: number; double: number; holiday?: number; perDiem: number; rig: number };
   byJob: { job: string; jobDesc: string; regular: number; double: number; total: number; perDiem: number; rig: number; people: number; hrsPerMan: number }[];
   byEmployee: { empNo: string; employee: string; regular: number; double: number; total: number; perDiem: number; rig: number; jobCount: number }[];
 }
@@ -80,6 +80,7 @@ export function areaPdf(sections: AreaSection[], from: string, to: string, compa
       const c = e.days.get(l.date) ?? { h: 0, dbl: 0, pd: 0, crew: new Set<string>() }; e.days.set(l.date, c); c.crew.add(l.empNo + "|" + l.employee);
       if (l.payId === "Regular Hourly Pay") { c.h += l.units ?? 0; e.total += l.units ?? 0; }
       else if (l.payId === "Double Time") { c.h += l.units ?? 0; c.dbl += l.units ?? 0; e.total += l.units ?? 0; }
+      else if (l.payId === "Holiday Pay") { c.h += l.units ?? 0; e.total += l.units ?? 0; } // a paid holiday's 8 hours (payroll.ts)
       else { c.pd += l.amount ?? 0; e.pd += l.amount ?? 0; }
     }
     // days when a person (or a job) gets into weekly overtime: [empNo, employee, job, date, hours at 1.5x, hours over 50]
@@ -156,8 +157,9 @@ export function areaPdf(sections: AreaSection[], from: string, to: string, compa
     doc.y = PAGE.m + 52;
 
     // totals strip
-    const t = s.totals, tiles: [string, string][] = [["Employees", String(t.employees)], ["Regular hours", f1(t.regular)], ["Double-time hours", f1(t.double)], ["Total hours", f1(t.regular + t.double)], ["Per diem", usd(t.perDiem) || "$0.00"], ["Rig reimbursement", usd(t.rig) || "$0.00"], ["PD / RIG total", usd(t.perDiem + t.rig) || "$0.00"]];
+    const t = s.totals, tiles: [string, string][] = [["Employees", String(t.employees)], ["Regular hours", f1(t.regular)], ["Double-time hours", f1(t.double)], ["Total hours", f1(t.regular + t.double + (t.holiday ?? 0))], ["Per diem", usd(t.perDiem) || "$0.00"], ["Rig reimbursement", usd(t.rig) || "$0.00"], ["PD / RIG total", usd(t.perDiem + t.rig) || "$0.00"]];
     if (s.overtime) tiles.splice(4, 0, ["Hours over 40", f1(s.overtime.totals.over40)]);
+    if (t.holiday) tiles.splice(3, 0, ["Holiday hours", f1(t.holiday)]);
     const tw = width / tiles.length, ty = doc.y;
     tiles.forEach(([k, v], i) => {
       const x = PAGE.m + i * tw; doc.save().roundedRect(x + 2, ty, tw - 4, 38, 3).lineWidth(0.6).strokeColor(RULE).stroke().restore();
@@ -176,7 +178,7 @@ export function areaPdf(sections: AreaSection[], from: string, to: string, compa
       { key: "job", label: "JOB", w: 76 }, { key: "desc", label: "DESCRIPTION", w: 284 }, { key: "reg", label: "REGULAR", w: 56, align: "right" }, { key: "dbl", label: "DOUBLE TIME", w: 64, align: "right" },
       { key: "tot", label: "TOTAL HRS", w: 58, align: "right" }, { key: "pd", label: "PD / RIG $", w: 72, align: "right" }, { key: "ppl", label: "EMPLOYEES", w: 58, align: "right" }, { key: "hpm", label: "HRS/MAN", w: 52, align: "right" },
     ], s.byJob.map((j) => ({ job: j.job || "—", desc: j.jobDesc.replace(j.job, "").trim() || j.jobDesc, reg: f1(j.regular), dbl: j.double ? f1(j.double) : "", tot: f1(j.total), pd: usd(j.perDiem + j.rig), ppl: j.people, hpm: f1(j.hrsPerMan) })),
-    { total: { job: "Total", desc: "", reg: f1(t.regular), dbl: f1(t.double), tot: f1(t.regular + t.double), pd: usd(t.perDiem + t.rig) || "$0.00", ppl: t.employees, hpm: "" } });
+    { total: { job: "Total", desc: "", reg: f1(t.regular), dbl: f1(t.double), tot: f1(t.regular + t.double + (t.holiday ?? 0)), pd: usd(t.perDiem + t.rig) || "$0.00", ppl: t.employees, hpm: "" } });
 
     // weekly overtime by job: regular to 40, time-and-a-half 40 to 50, double over 50 (jobs with no overtime are left out)
     if (s.overtime) {
@@ -200,7 +202,7 @@ export function areaPdf(sections: AreaSection[], from: string, to: string, compa
       { key: "no", label: "EMP #", w: 54 }, { key: "name", label: "EMPLOYEE", w: 226 }, { key: "reg", label: "REGULAR", w: 70, align: "right" }, { key: "dbl", label: "DOUBLE TIME", w: 76, align: "right" },
       { key: "tot", label: "TOTAL HRS", w: 70, align: "right" }, { key: "pd", label: "PER DIEM $", w: 78, align: "right" }, { key: "rig", label: "RIG $", w: 70, align: "right" }, { key: "jobs", label: "JOBS", w: 76, align: "right" },
     ], s.byEmployee.map((e) => ({ no: e.empNo, name: e.employee, reg: f1(e.regular), dbl: e.double ? f1(e.double) : "", tot: f1(e.total), pd: usd(e.perDiem), rig: usd(e.rig), jobs: e.jobCount })),
-    { total: { no: "", name: "Total", reg: f1(t.regular), dbl: f1(t.double), tot: f1(t.regular + t.double), pd: usd(t.perDiem) || "$0.00", rig: usd(t.rig) || "$0.00", jobs: "" } });
+    { total: { no: "", name: "Total", reg: f1(t.regular), dbl: f1(t.double), tot: f1(t.regular + t.double + (t.holiday ?? 0)), pd: usd(t.perDiem) || "$0.00", rig: usd(t.rig) || "$0.00", jobs: "" } });
 
     // every pay line (the Master / area tab)
     h2("Pay detail", "Every line that goes into payroll, in job and date order (the same columns as the payroll workbook).");
