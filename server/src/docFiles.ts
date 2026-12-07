@@ -8,12 +8,13 @@ import { videoSource, webCopyPath, kickVideos, webCol } from "./videoCopy";
 
 /*
   Documents kept with a record (photos, videos, PDFs, any kind of file), in <data folder>/<folder>/<record id>/ under random names.
-  Uploads are written to disk as they arrive (up to 500 MB). Photos, PDFs and videos open in the browser; anything else downloads.
+  Uploads are written to disk as they arrive (up to 500 MB, or a record kind's own `maxBytes`). Photos, PDFs and videos open in the browser; anything else downloads.
   A removed document is hidden and moved to _removed, never erased.
     addDocRoutes(router, { table: "jsa_files", fk: "jsa_id", parent: "jsas", folder: "jsa-files", who })
   gives POST /:id/files?name=, GET /files/:fileId (?view=1), GET /files/:fileId/link and DELETE /files/:fileId.
 */
 const MAX_BYTES = 500 * 1024 * 1024;
+const KEEP_FREE = 5 * 1024 * 1024 * 1024;
 const TYPES: Record<string, string> = { pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", heic: "image/heic", mp4: "video/mp4", mov: "video/quicktime", m4v: "video/mp4", webm: "video/webm" };
 const INLINE = new Set(["pdf", "png", "jpg", "jpeg", "gif", "webp", "mp4", "mov", "m4v", "webm"]);
 /* Videos and big files straight from the server (the owner, 2026-11-18: "is there a reason someone who has access cant view or download a
@@ -32,9 +33,12 @@ const extOf = (n: string) => (n.includes(".") ? n.split(".").pop()!.toLowerCase(
 export class DocError extends Error { constructor(public status: number, message: string) { super(message); } }
 type Who = (req: Request, edit?: boolean, parentId?: number, act?: "upload" | "remove") => { name: string };
 
-/** after: called once a document was added to or removed from a record (e.g. to refresh a copy kept elsewhere) */
-export function addDocRoutes(router: Router, o: { table: string; fk: string; parent: string; folder: string; who: Who; after?: (parentId: number, by: string) => void }) {
+/** after: called once a document was added to or removed from a record (e.g. to refresh a copy kept elsewhere)
+    maxBytes: this record kind's own ceiling, if bigger uploads are needed there (default 500 MB) */
+export function addDocRoutes(router: Router, o: { table: string; fk: string; parent: string; folder: string; who: Who; after?: (parentId: number, by: string) => void; maxBytes?: number }) {
   const root = path.join(dataDir, o.folder);
+  const cap = o.maxBytes ?? MAX_BYTES, capGb = Math.round((cap / (1024 * 1024 * 1024)) * 10) / 10;
+  const capMsg = cap >= 1024 * 1024 * 1024 ? `${capGb} GB` : `${Math.round(cap / (1024 * 1024))} MB`;
   addStreamSource(o.folder, o.table, o.fk);
   const fail = (res: any, e: unknown) => {
     if (res.headersSent) return;
@@ -53,11 +57,15 @@ export function addDocRoutes(router: Router, o: { table: string; fk: string; par
       if (!db.prepare(`SELECT 1 AS x FROM ${o.parent} WHERE id = ?`).get(id)) throw new DocError(404, "Not found");
       const name = String(req.query.name ?? "").replace(/[\\/\u0000-\u001f]/g, " ").trim().slice(0, 150);
       if (!name) throw new DocError(400, "The file needs a name");
-      if (Number(req.headers["content-length"] || 0) > MAX_BYTES) throw new DocError(413, "That file is over 500 MB");
+      const len = Number(req.headers["content-length"] || 0);
+      if (len > cap) throw new DocError(413, `That file is over ${capMsg}`);
       const dir = path.join(root, String(id)), stored = crypto.randomUUID(), dest = path.join(dir, stored);
       fs.mkdirSync(dir, { recursive: true });
+      // the server's disk is small (64 GB): a full disk stops every save on the dashboard, so keep 5 GB free
+      const st = fs.statfsSync(dir), free = st.bavail * st.bsize;
+      if (len && free - len < KEEP_FREE) throw new DocError(507, "The server is running out of space for files. Ask the owner to make room before adding this one.");
       const out = fs.createWriteStream(dest); let size = 0, bad = "";
-      req.on("data", (c: Buffer) => { size += c.length; if (size > MAX_BYTES && !bad) { bad = "That file is over 500 MB"; req.unpipe(out); out.destroy(); } });
+      req.on("data", (c: Buffer) => { size += c.length; if (size > cap && !bad) { bad = `That file is over ${capMsg}`; req.unpipe(out); out.destroy(); } });
       req.pipe(out);
       const drop = () => fs.rm(dest, { force: true }, () => undefined);
       out.on("error", () => { drop(); fail(res, new DocError(500, "The file could not be saved")); });

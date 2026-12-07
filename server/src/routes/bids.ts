@@ -370,9 +370,11 @@ bidsRouter.post("/read", express.json({ limit: "45mb" }), handle(async (req) => 
 /** read the packet already on a bid */
 bidsRouter.post("/:id(\\d+)/read", handle(async (req) => {
   const w = who(req, true), b = getBid(Number(req.params.id));
-  const files = (db.prepare("SELECT name, stored FROM bid_files WHERE bid_id = ? AND removed_at IS NULL ORDER BY id LIMIT 12").all(b.id) as { name: string; stored: string }[])
+  // only the PDFs and pictures it can read, and none over the reader's 28 MB (a big video on the bid is never loaded into memory)
+  const files = (db.prepare("SELECT name, stored, size FROM bid_files WHERE bid_id = ? AND removed_at IS NULL ORDER BY id").all(b.id) as { name: string; stored: string; size: number }[])
+    .filter((f) => MEDIA[(f.name.split(".").pop() || "").toLowerCase()] && f.size <= 28 * 1024 * 1024).slice(0, 12)
     .map((f) => ({ name: f.name, p: path.join(dataDir, "bid-files", String(b.id), f.stored) })).filter((f) => fs.existsSync(f.p)).map((f) => ({ name: f.name, data: fs.readFileSync(f.p) }));
-  if (!files.length) throw new HttpError(400, "Drop the packet on the bid first");
+  if (!files.length) throw new HttpError(400, "There's no PDF or picture (under 28 MB) on this bid to read");
   const out = await readPacket(files); event(b.id, w.name, "Packet read by Claude");
   return out;
 }));
@@ -454,11 +456,14 @@ bidsRouter.post("/import", express.raw({ type: "*/*", limit: "25mb" }), handle((
 /* A .zip dropped on a bid is unpacked (the owner, 2026-11-16: "he uploaded a zip file instead. Is there anyway it can unzip it before it puts
    them into the folder with the file labels that are in the zip file"): every file in it becomes a packet file named as in the zip (a file in
    a folder inside it: "Folder › name.pdf"); the .zip itself is taken off the packet (kept on disk, restorable). Folders, Mac/Windows leftovers
-   and empty files are skipped; at most 1,000 files and 1.5 GB unpacked. A zip that can't be read stays as it is. */
+   and empty files are skipped; at most 1,000 files and 1.5 GB unpacked. A zip that can't be read stays as it is, and so does a zip over
+   500 MB (unpacking reads the whole zip into memory: since packets can be 20 GB, a bigger one would run the server out of memory). */
 const ZIP_JUNK = /(^|\/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini)(\/|$)/i;
+const ZIP_MAX = 500 * 1024 * 1024;
 function unpackZips(bidId: number, by: string) {
-  const zips = db.prepare("SELECT id, name, stored FROM bid_files WHERE bid_id = ? AND removed_at IS NULL AND lower(name) LIKE '%.zip'").all(bidId) as { id: number; name: string; stored: string }[];
+  const zips = db.prepare("SELECT id, name, stored, size FROM bid_files WHERE bid_id = ? AND removed_at IS NULL AND lower(name) LIKE '%.zip'").all(bidId) as { id: number; name: string; stored: string; size: number }[];
   for (const z of zips) {
+    if (z.size > ZIP_MAX) continue;
     const dir = path.join(dataDir, "bid-files", String(bidId)), src = path.join(dir, z.stored);
     let entries: Record<string, Uint8Array>;
     try {
@@ -504,9 +509,10 @@ bidsRouter.put("/files/:fid(\\d+)", express.json(), handle((req) => {
   return { ok: true, name };
 }));
 
-/* the packet on each bid */
+/* the packet on each bid (owner, 2026-12-07: "need for the user to be able to upload files larger than 500mb"): 20 GB, well past
+   the shared 500 MB default, for big drone videos and scan packets */
 addDocRoutes(bidsRouter, {
-  table: "bid_files", fk: "bid_id", parent: "bids", folder: "bid-files",
+  table: "bid_files", fk: "bid_id", parent: "bids", folder: "bid-files", maxBytes: 20 * 1024 * 1024 * 1024,
   who: (req, edit) => { const w = who(req, !!edit); return { name: w.name }; },
   after: (id, by) => {
     try { unpackZips(id, by); } catch (e) { console.error("Bids: unpacking a zip", e); } // (a .zip: its files instead)
