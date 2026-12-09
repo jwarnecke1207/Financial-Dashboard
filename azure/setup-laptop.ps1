@@ -60,12 +60,13 @@ if (Test-Path (Join-Path $Folder '.git')) {
   git clone $mainUrl $Folder
   if ($LASTEXITCODE) { throw "Getting the code from GitHub failed. Sign in to GitHub as $GitHubUser when it asks (the owner must have added you to jwarnecke01/bobcat-dashboard first), then run this again." }
 }
-# Two areas (owner, 2026-12-09): the owner works in 'wip' (work in progress); everyone else in 'main' (finished work, what gets deployed).
-$area = if ($owner) { 'wip' } else { 'main' }
+# Two areas (owner, 2026-12-09): everyone who edits works in 'wip' (work in progress); 'main' is finished work, what gets deployed.
+# ("do all four", 2026-12-09: Grayson Sanders takes the dashboard over and edits too, so it's wip for everyone, not just jwarnecke01.)
+$area = 'wip'
 git -C $Folder checkout $area
 if ($LASTEXITCODE) { throw "Could not switch to the '$area' area (see above). Save or undo any changes in $Folder, then run this again." }
 git -C $Folder pull --ff-only
-Write-Host "Working in '$area'$(if ($owner) { ' (work in progress; "go" moves it into main and puts it live)' } else { ' (finished work: get the latest, then deploy)' })." -ForegroundColor Green
+Write-Host "Working in '$area' (work in progress; saying go to Claude moves it into main and puts it live)." -ForegroundColor Green
 
 Step '3. GitHub copies'
 $push = @(git -C $Folder config --get-all remote.origin.pushurl)   # the push addresses set on purpose (none yet on a fresh copy)
@@ -101,7 +102,7 @@ Set-Clipboard $pub
 Write-Host ''
 Write-Host 'PUBLIC half of this laptop''s key (safe to share; it is on your clipboard now):' -ForegroundColor Green
 Write-Host $pub
-Write-Host 'Send it to the dashboard owner (or paste it to Claude on the office desktop) to be added to the server. (Never share the file without .pub.)'
+Write-Host 'Send it to whoever already has deploy access, for their Claude to add to the server. (Never share the file without .pub.)'
 
 Step "6. Claude's notes about the project"
 if (-not $MemoryFrom) {

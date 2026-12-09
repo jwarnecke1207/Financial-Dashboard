@@ -63,6 +63,36 @@ function items(): Item[] {
 }
 const list = (uid: number) => items().map((i) => ({ key: i.key, group: i.group, label: i.label, note: i.note, on: i.on(uid) }));
 
+/* The Architect goes to Grayson Sanders (the owner, 2026-12-09: "this is his thing now. i am handing it off. i will still have access but it is
+   his now"; "yes, do all four"). One time (meta architect_grayson_2026): only when exactly one login that is on, not merged and full access is
+   Grayson Sanders (by name or username gsanders); else nothing changes and it tries again at the next start. Joseph (username jwarnecke) keeps
+   full access and is given, person by person, every thing the Architect had through being the Architect (each bid list, Legal, Invoices,
+   Upload time files, Lineup Seen ticks, RoboBid), so he loses nothing but Logins and the Architect-only buttons. All logged on each History. */
+const HANDOFF_KEY = "architect_grayson_2026";
+if (!db.prepare("SELECT 1 AS x FROM meta WHERE key = ?").get(HANDOFF_KEY)) {
+  const to = db.prepare(`SELECT id, name FROM users WHERE active = 1 AND merged_into IS NULL AND COALESCE(login_off, 0) = 0 AND role = 'admin'
+    AND (name = 'Grayson Sanders' COLLATE NOCASE OR username = 'gsanders' COLLATE NOCASE)`).all() as { id: number; name: string }[];
+  const from = db.prepare("SELECT id, name FROM users WHERE username = 'jwarnecke' COLLATE NOCASE AND merged_into IS NULL").get() as { id: number; name: string } | undefined;
+  if (to.length !== 1) console.log(`Architect hand-off to Grayson Sanders: ${to.length ? "more than one matching login" : "no full-access login of his found"}; nothing changed, tried again at the next start`);
+  else {
+    const g = to[0], by = { id: null, name: "Dashboard update (hand-off)" } as never;
+    db.exec("BEGIN");
+    try {
+      if (from && from.id !== g.id) {
+        for (const i of items()) if (!i.on(from.id)) logAccess(by, from.id, i.key.startsWith("bid:") ? "Bid list" : i.label, `${i.set(from.id, true, from.name)} (kept when the Architect went to ${g.name})`);
+        logAccess(by, from.id, "Architect", `No longer the Architect: handed to ${g.name}. Keeps full access and everything above`);
+      }
+      db.prepare("UPDATE users SET architect = 0").run();
+      db.prepare("UPDATE users SET architect = 1 WHERE id = ?").run(g.id);
+      logAccess(by, g.id, "Architect", `Made the Architect (handed over by ${from?.name || "the owner"}): the only login that opens Logins`);
+      db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('architect_2026', ?)").run(JSON.stringify({ at: new Date().toISOString(), note: "superseded by the hand-off" }));
+      setMeta(HANDOFF_KEY, { at: new Date().toISOString(), architect: g.name, from: from?.name || null });
+      db.exec("COMMIT");
+      console.log(`Architect: handed to ${g.name}`);
+    } catch (e) { db.exec("ROLLBACK"); console.error("Architect hand-off failed; nothing changed", e); }
+  }
+}
+
 giftsRouter.get("/:uid(\\d+)", handle((req) => {
   architect(req); const u = personOf(req);
   return { architect: isArchitect(u.id), items: list(u.id), hasOwnList: !!db.prepare("SELECT 1 AS x FROM bid_books WHERE name = ? COLLATE NOCASE AND removed_at IS NULL").get(u.name) };

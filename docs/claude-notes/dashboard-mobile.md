@@ -1,0 +1,17 @@
+---
+name: dashboard-mobile
+description: The dashboard page had no viewport tag (phones showed shrunk desktop); added 2026-11-05 so the existing @media 860px phone layout works
+metadata:
+  type: project
+---
+2026-11-05: web/index.html had no `<meta name="viewport">` (and no doctype — still none; the page runs in quirks mode, left alone to avoid layout shifts). Phones rendered ~980px wide, shrunk. Added `<meta charset>` + viewport at the top; the existing `@media (max-width:860px)` rules (rail slides out from the › tab, one column, tables scroll in .tablewrap) now apply. Also .apick pick-list panels are capped to the screen width and shift left on open (document 'toggle' listener) so they don't run off the right edge.
+
+Checked at 375px as a superintendent: Home, Jobs, Employees, Time History, Crews, Lineup, Permits, Permit Requests, Payroll Approval — no sideways scroll.
+
+**Why:** supers/foremen use the web dashboard on phones (the phone app was removed 2026-11-03). **How to apply:** new pages must fit 375px (wide tables inside .tablewrap); test at mobile width. Usability review (same day) also suggested: a "new version — refresh" bar (#2), one drop box for several Tenna files / Tenna scheduled emails via the Document Inbox (#3), role Home cards for things needing attention (#4), remember last company & hide empty companies (#5). Related: [[dashboard-home-screens]], [[dashboard-fleet]].
+
+NEW VERSION BAR (2026-11-05, deployed — #2 from the review): index.ts serves index.html itself (/, /index.html, catch-all) with __BOBCAT_VERSION__ replaced by sha1(index.html).slice(0,12), ETag = version, Cache-Control no-cache; GET /version (no auth) returns {v}. Client verCheck() every 5 min + on focus/visibility; mismatch -> .verbar 'A new version of the dashboard is ready. [Refresh] [Later]' (Later = 30 min; Refresh flushes lineup save timers, asks once if a drawer is open). Keep exactly one __BOBCAT_VERSION__ in index.html. Users no longer need Ctrl+F5 after deploys (after their first refresh past this one).
+
+#5 DONE (2026-11-05, deployed): remember last company — go() saves lsSet('bobcat-last', {u, co, page}); start() opens that company+page (S.startPage used by chooseCompany) when the login has a chooser; ← Switch company still opens it. Chooser shows only companies the login can open something in (/me `list`: Fleet/Safety/OQs only with their pages; other companies only with a non-Fleet/Safety/OQ page); "All companies (admin view)" only for full access; multi = !full && list>1, else straight in. Company-held logins (Superintendent position, limit company) already skip the chooser — user was fine with that. Permits team/Safety team are "Every company" positions; user can narrow via Logins → Positions → Some companies.
+
+LAYOUT REVIEW 2026-11-09 (user: "are there any places on the dashboard that it looks funny... scroll sideways"; then "do it"; DEPLOYED 2026-11-09): measured every page at 1366 and 375 px. Done: Lineup crews are cards (.lu-crew/.lu-line/.lu-fld, two lines split at 'city', LU_COLS widths = flex bases; fits 1366 on two lines); Payroll Approval phone cards (≤640px, cards()/cardLines(), matchMedia redraw); superintendent name box sized; main bottom padding 84/76 so the floating Back button never hides the page end. Area picker already fits (re-positions on open). Left as is: Permits and Fleet lists ~65-110 px over at 1366; office tables scroll sideways on a phone (Employees, Fleet, Permits, Bore Logs by job 439px).

@@ -1,0 +1,62 @@
+- [Dashboard access model](dashboard-access-model.md) — per-page View/Change checkboxes + data limit replaced roles (2026-10-15)
+- [People keyed by employee #](dashboard-people-by-employee-number.md) — link/match people by employee number, show names prominently
+- [Permits page](dashboard-permits.md) — Atmos permit tracker page replacing the Poly Permits workbook; supers edit own areas
+- [Document Inbox agent](dashboard-inbox-agent.md) — emailed invoice/permit PDFs filed to jobs; needs INBOX_EMAIL/INBOX_APP_PASSWORD/ANTHROPIC_API_KEY set by user
+- [Home screens](dashboard-home-screens.md) — Overview renamed Home; per-person department home (general/permits/billing/field)
+- [Payroll approval](dashboard-payroll-approval.md) — 0-hr days, no missing weekdays, supers approve area-weeks; payroll exports approved only
+- [Backups](dashboard-backups.md) — Backups page zip download + nightly PC copy via BACKUP_KEY (user sets it); data on Railway volume /app/data
+- [Azure move](dashboard-azure-move.md) — LIVE on Azure VM since 2026-11-02; Railway URL just forwards (FORWARD_TO); deploy via azure/deploy.ps1
+- [Find duplicate time](dashboard-time-dupes.md) — Payroll/Time History finder: overlapping time + same entry on look-alike names; undo via deleted_entries
+- [Clickable tiles](dashboard-tile-drilldown.md) — every KPI tile drills down (drillDrawer/tapTile); new tiles must too
+- [Lineup columns](dashboard-lineup-columns.md) — lineup crew rows = Daily Crew Line-Up workbook columns + old leak/desc/date/new-leak
+- [Fleet & Safety companies](dashboard-fleet.md) — Fleet = assets + MVA incidents; Safety = all incident reports; Tenna exports; "+ New incident report" on Choose a company
+- [Stay off the X: drive](no-x-drive.md) — never open/list X:\ ; only use local copies the user names; ask before privileged files
+- [Two-step sign-in](dashboard-mfa.md) — TOTP MFA for every login + 5-try lockout; tokens need amr "mfa"; phone app + grace REMOVED 2026-11-03
+- [Sign in with Microsoft](dashboard-microsoft-signin.md) — Entra ID button next to password+TOTP; Default Directory + guests; ENTRA_* on VM; link by ms_email
+- [OQs section](dashboard-oqs.md) — OQ Department tracker from the OQ workbook (re-uploaded); supers+foremen heads-up = 7 days + last 30, in Needs your attention (2026-11-12)
+- [Phone layout](dashboard-mobile.md) — viewport tag added 2026-11-05; pages must fit 375px; usability to-dos from the review
+- [Leak sheets](dashboard-leak-sheets.md) — reader uses the company it's loaded in; town area needs 3+ jobs else the file's majority
+- [Employee ranks](dashboard-employee-ranks.md) — rank filter + bulk Set rank on Employees; words shown, codes stored (Payroll uses codes)
+- [Not rolled out](dashboard-not-rolled-out.md) — Billing REMOVED 2026-11-10 (NOT_ROLLED_OUT now empty); Time Entry paused via entry_rollout
+- [Hand-off docs](dashboard-handoff.md) — HANDOFF.md + CLAUDE.md in project root; keep current; git/GitHub step deferred
+- [Bore Logs](dashboard-bore-logs.md) — Poly Distribution drilling team's BORE LOG on the dashboard; save draft, sign+submit locks (2026-11-06); each log's PDF copied into its job's Files
+- [Dependencies / npm audit](dashboard-dependencies.md) — 2026-11-06 fixes; xlsx needs SheetJS CDN (blocked, user to approve); archiver glob left (unused path)
+- [Job maps](dashboard-job-maps.md) — pipe route + weld/tie-in/bore/valve events drawn on each job's page; supers draw in their areas (2026-11-06)
+- [Security review](dashboard-security.md) — Azure checked OK via screenshots; CSP/headers, no CORS, JWT_SECRET required at start (2026-11-06)
+- [Job Costing clean-up](dashboard-job-costing.md) — -00000 overhead split from jobs (done); other clean-up ideas 2–6 not chosen yet (2026-11-06)
+- [Jobs tab clean-up](dashboard-jobs-tab.md) — no Customer/Status columns, one-line rows with tags, kind filter buttons, More filters (2026-11-06)
+- [Time History clean-up](dashboard-time-history.md) — opens on This week + quick ranges; shared entries table: Time column, rank in words, job tags, no Block/Rank cols (2026-11-06)
+- [Payroll page clean-up](dashboard-payroll-page.md) — Download menu, Payroll settings button, approval one-liner, pay-type tags; zero tiles stay (user said no to hiding them) (2026-11-06)
+- [Bore Superintendent](dashboard-bore-superintendent.md) — position + DRL logins see all jobs but only DRL's time (fixed DRL seeing all time) (2026-11-06)
+- [Permit notifications](dashboard-permit-notifications.md) — admins get no permit counts/pop-ups; permits team + supers keep theirs (2026-11-06)
+- [Invoices page](dashboard-invoices.md) — owner-only Atmos man-hour invoice builder; FY 2026 rates; 50-hr weekly OT rule; who = meta invoice_users (2026-11-06)
+- [Drag and drop uploads](dashboard-drag-drop.md) — one shared handler: any file input takes dropped files (2026-11-09)
+- [Job Requests](dashboard-job-requests.md) — supers send new jobs + drag-drop files; office enters or marks Missing Info (red chart atop requester's Home) (2026-11-10)
+- [Bids page](dashboard-bids.md) — bid board by due date, job packets read by Claude, won/lost results, won bid → job; replaces Bid Schedule workbook (2026-11-10)
+- [Efficiency audit](dashboard-efficiency-audit.md) — 2026-11-10 audit FINISHED: speed fixes, Billing removed, one team import, shared helpers (src/shared.ts, saveBlob)
+- [Money access](dashboard-money-access.md) — Money tag: only full access + roles with it see $; new money screens must check seesMoney; borrowed sections need their page
+- [Agents plan](dashboard-agents-plan.md) — 2026-11-11 review: #6 hooks, #1 attention box, #2 emailed reports, #3 payroll week checker all LIVE
+- [Access tiers plan](dashboard-access-tiers-plan.md) — 2026-11-11 Logins rebuild: 5 reach tiers × View/Edit/Approve + per page/area/company boxes; step 1 (before/after check) LIVE; step 2 on hold until the owner asks (don't remind)
+- [Crews from Lineup](dashboard-crews-from-lineup.md) — every BC number on the week's Lineup is a crew led by its foreman (2026-11-11)
+- [Pop-out windows](dashboard-mobile.md) — sidebar "Pop out this page" opens page/company/job in own window (?pop=1, sessionStorage bobcat-pop), 2026-11-11
+- [One Upload button + drop box](dashboard-upload-buttons.md) — owner rule: one Upload per page, Bore Logs-style drop box everywhere; server tells file kinds apart
+- [3D job models](dashboard-3d-models.md) — Gregg Manor 3D (drawings+lidar+photo); file in CH Accounting\Gregg Manor 3D (not git); dashboard page for owner + Jeremy Christian
+- [Rulebook](dashboard-rulebook.md) — shared rules once in server/web/rules.js; deploy test blocks copies (2026-11-12)
+- [Crew board](dashboard-crew-board.md) — Crews page board of draggable name bars from the Crew Master sheet; owner's moves final; supers+office adjust (2026-11-13)
+- [Field ticket](dashboard-field-ticket.md) — Time Entry field ticket in the bore log style: own panel, photos, no FCC signature (2026-11-13)
+- [Org chart](dashboard-org-chart.md) — owner's fix for access (2026-11-16): boss lines drive reach, title = role; LIVE; chart starts empty
+- [HR module](dashboard-hr-module.md) — ON HOLD 2026-11-17; plan doc written (locked drawers); don't build or remind
+- [Lineup areas](dashboard-lineup-areas.md) — supers see only their own areas (2026-11-17, undid the 11-16 "see everyone")
+- [Pipeline Projects](dashboard-pipeline-projects.md) — footage by step + schedule + money/COs; owner's answers; LIVE 2026-11-17; Poly pieces hidden in Pipeline; next: PL lineup/jobs/billing
+- [Pipeline time calendar](dashboard-pipeline-time.md) — week calendar replaces paper Daily Timesheet; S/F/O/L/W; per diem asks approved by payroll (2026-11-18)
+- [Safety documents](dashboard-safety-documents.md) — round Safety button for everyone: manuals library + 4 paper forms, PDF like the paper (2026-11-18)
+- [Pipeline approval by customer](dashboard-pipeline-approval-by-customer.md) — Payroll Approval buttons per Pipeline customer (PL-MAG, PL-ATM, Poly jobs); LIVE 2026-11-18
+- [Bid jobs on Project Management](dashboard-bid-projects.md) — bid jobs only, a bid list per person (David Latimer), target profit % -> cost used vs Job Costing (2026-11-18); Poly gets one auto list from the Bids page, money only (2026-11-19)
+- [Upload time files tick](dashboard-time-upload-tick.md) — Logins > Given just to them: non-full login loads FileMaker time files on Import (Hannah Perkins, 2026-11-19)
+- [Per Foot / NR tabs](dashboard-per-foot-tabs.md) — Poly Project Management tabs; field's weekly update on the dashboard, sheet loaded once, weekly feet, NR = same prices (2026-11-19)
+- [Legal claims](dashboard-legal-claims.md) — Claims page on Legal replaces Glen's claims tracker workbook; $ for all Legal; re-upload w/ preview (2026-11-24)
+- [Field Tickets page](dashboard-field-tickets-page.md) — Poly leak tickets like Bore Logs; supers approve, foremen own only; LIVE 2026-11-30
+- [Soil map](dashboard-soil-map.md) — USDA soil layer on job/Jobs/RoboBid/Bids maps for bore super + bid team; Tarrant + Dallas, county upload, colors from zoom 9; next: nationwide USDA service (2026-11-30)
+- [Lineup Seen ticks](dashboard-lineup-seen-ticks.md) — owner + Brett Dupes tick lineup lines seen (own ticks, unseen again on change); New Leak box removed; LIVE 2026-12-01
+- [Paid holidays](dashboard-paid-holidays.md) — Thanksgiving/Xmas Eve/Xmas/New Year = exactly 8 HOL hrs, hourly w/ time that week, no PD, not toward 40; LIVE 2026-12-02 (42e0908)
+- [Laptop + collaborators](dashboard-laptop-and-collaborators.md) — setup-laptop.ps1, own key per PC, wip/main areas; keys to add when pasted (2026-12-09)

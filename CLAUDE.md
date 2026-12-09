@@ -1,7 +1,9 @@
 # CLAUDE.md — Bobcat Contracting Dashboard
 
 Read `HANDOFF.md` first: accounts, everyday jobs, and the business rules (OQs, permits, payroll, fleet...). This file is
-the technical background for working on the code.
+the technical background for working on the code. The owner is **Grayson Sanders** since 2026-12-09 (handed over by Joseph Warnecke,
+who keeps full access); "the owner" in older notes below means Joseph. Background notes from Joseph's Claude, one decision per file:
+`docs/claude-notes/` (index `MEMORY.md`): read the ones that touch your task; they're as of when written, so check the code before relying on one.
 
 ## Ground rules (from the owner; always apply)
 - Never handle secrets: don't ask for, print, echo or write passwords/keys/tokens. The user sets them with
@@ -11,7 +13,7 @@ the technical background for working on the code.
 - No Azure/Railway/Tenna sign-ins or account changes by Claude. Ask before anything that adds cost.
 - **Deploy to production only after the user says "go".** Show what changed and test locally first.
 - **Work in progress lives in the `wip` branch; `main` is only finished work** (owner, 2026-12-09: collaborators pull main and deploy it,
-  so half-done work must never be on main). The owner's copies (desktop, laptop) work on `wip`: before starting, `git pull --ff-only`
+  so half-done work must never be on main). Every copy that makes changes works on `wip` (everyone who edits, 2026-12-09): before starting, `git pull --ff-only`
   then `git merge origin/main` (someone may have deployed); "save it to GitHub" = commit + `git push origin wip`; "go" = merge wip into
   main and deploy from main (the deploy skill, step 0). deploy.ps1 refuses any branch but main. Never commit unfinished work on main.
 - Live data changes go through code + deploy (a one-time migration guarded by a `meta` key, logged), never by hand.
