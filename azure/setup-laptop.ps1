@@ -54,12 +54,18 @@ if (-not (git config --global user.email)) { git config --global user.email (Rea
 if (Test-Path (Join-Path $Folder '.git')) {
   Write-Host "Already here: $Folder. Getting the newest changes."
   git -C $Folder remote set-url origin $mainUrl
-  git -C $Folder pull --ff-only
+  git -C $Folder fetch origin
 } else {
   New-Item -ItemType Directory -Force (Split-Path $Folder -Parent) | Out-Null
   git clone $mainUrl $Folder
   if ($LASTEXITCODE) { throw "Getting the code from GitHub failed. Sign in to GitHub as $GitHubUser when it asks (the owner must have added you to jwarnecke01/bobcat-dashboard first), then run this again." }
 }
+# Two areas (owner, 2026-12-09): the owner works in 'wip' (work in progress); everyone else in 'main' (finished work, what gets deployed).
+$area = if ($owner) { 'wip' } else { 'main' }
+git -C $Folder checkout $area
+if ($LASTEXITCODE) { throw "Could not switch to the '$area' area (see above). Save or undo any changes in $Folder, then run this again." }
+git -C $Folder pull --ff-only
+Write-Host "Working in '$area'$(if ($owner) { ' (work in progress; "go" moves it into main and puts it live)' } else { ' (finished work: get the latest, then deploy)' })." -ForegroundColor Green
 
 Step '3. GitHub copies'
 $push = @(git -C $Folder config --get-all remote.origin.pushurl)   # the push addresses set on purpose (none yet on a fresh copy)

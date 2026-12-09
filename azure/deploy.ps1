@@ -32,6 +32,10 @@ function Invoke-Remote([string]$script) {
 # written on the VM by the last deploy (/srv/bobcat/deployed-commit: commit, clean/uncommitted, the folder it came from), is in this copy,
 # and if it went live with changes that were never committed, it came from this same folder.
 $head = (& git -C $root rev-parse HEAD 2>$null)
+# Only finished work goes live (owner, 2026-12-09: "set up the work in progress area"): unfinished changes are saved to GitHub in the
+# 'wip' branch; main holds only what's ready, and collaborators deploy main. So a deploy goes out only from main.
+$onBranch = (& git -C $root rev-parse --abbrev-ref HEAD 2>$null)
+if ($onBranch -ne 'main') { throw "This copy is on '$onBranch', not main, so nothing was deployed. Deploys go out only from main (finished work). Put the finished work into main first: git checkout main; git pull --ff-only; git merge $onBranch; then deploy again." }
 $shipped = '-- server Dockerfile .dockerignore azure/compose.yaml'  # what a deploy sends (azure/Caddyfile is made here)
 if ($SkipGitCheck) { Write-Host 'Check against GitHub and the live version skipped (-SkipGitCheck).' -ForegroundColor Yellow } else {
   $branch = (& git -C $root rev-parse --abbrev-ref HEAD 2>$null)

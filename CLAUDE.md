@@ -10,6 +10,10 @@ the technical background for working on the code.
   files; ask before anything marked privileged/confidential. Delete scratch copies of user files with personal data after use.
 - No Azure/Railway/Tenna sign-ins or account changes by Claude. Ask before anything that adds cost.
 - **Deploy to production only after the user says "go".** Show what changed and test locally first.
+- **Work in progress lives in the `wip` branch; `main` is only finished work** (owner, 2026-12-09: collaborators pull main and deploy it,
+  so half-done work must never be on main). The owner's copies (desktop, laptop) work on `wip`: before starting, `git pull --ff-only`
+  then `git merge origin/main` (someone may have deployed); "save it to GitHub" = commit + `git push origin wip`; "go" = merge wip into
+  main and deploy from main (the deploy skill, step 0). deploy.ps1 refuses any branch but main. Never commit unfinished work on main.
 - Live data changes go through code + deploy (a one-time migration guarded by a `meta` key, logged), never by hand.
 - No permanent deletes without asking; prefer soft delete / restorable copies.
 - Talk to the user in plain words; they are the business owner, not a developer.

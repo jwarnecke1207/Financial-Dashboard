@@ -8,6 +8,11 @@ description: Put the dashboard live on the Azure server and confirm it took, the
 Only after the owner said **"go"** in their own message for these changes. The guard hook (`.claude/hooks/guard.js`) refuses
 `deploy.ps1` unless they did within the last 2 hours; never try to get around it.
 
+0. **From main only** (owner, 2026-12-09: the work-in-progress area). The owner works in the `wip` branch; collaborators deploy `main`,
+   so main must only ever hold finished work. deploy.ps1 refuses any branch but main. The owner's "go" means the work is finished:
+   commit it on wip and `git push origin wip`, then `git checkout main; git pull --ff-only; git merge wip` (a conflict: stop and tell
+   the owner in plain words; never force anything), then steps 1-4 from main. Afterwards `git checkout wip; git merge main; git push
+   origin wip` so the next work starts from what's live. A collaborator on main just `git pull --ff-only` first.
 1. **Checks pass.** deploy.ps1 also runs the access and Money tests (`server/test/access.test.ts`) first and stops if any fail: read the
    failure, fix the code (or, if a rule changed on purpose, the test). Add `-SkipTests` only for a change that can't affect who sees
    what (wording, a menu name, colours, layout); anything touching the server, pages' data, access or logins runs them (owner, 2026-11-12).
@@ -26,6 +31,7 @@ Only after the owner said **"go"** in their own message for these changes. The g
    start-up log: `ssh -i <azure/vm.json sshKey> <adminUser>@<host> "sudo docker logs --since 10m bobcat-app-1 2>&1 | tail"`
    (it should show `Time entry API listening` and no errors). Never `docker inspect` (shows secrets).
 4. **Save to GitHub:** `git add` only the files this change touched (never `*.db`, `*.xlsx`, employee files), commit with a
-   plain-words message ending with the Co-Authored-By line, `git push`.
+   plain-words message ending with the Co-Authored-By line, `git push origin main` (origin pushes to both GitHub copies), then
+   bring wip up to date (step 0).
 5. **Tell the owner** in plain words: it's live, what they'll notice, and anything they need to do. Then update
    HANDOFF.md / memory if a business rule changed.
